@@ -26,8 +26,8 @@ Fertig, wenn: Die Ankunft bei jedem Zeitraffer am selben Ort liegt. Belegt durch
 - [x] Lage und Drehrate (Quaternion), RCS, Haupttriebwerk mit fester Achse
 - [x] Wende wirklich fliegen, statt sie als Pause zu rechnen
 - [x] Regelung, die Abweichungen vom Plan während des Flugs korrigiert
-- [ ] Handsteuerung, Autopilot und Neuplanung in der Karte: geschrieben und in
-      `mission` getestet, die Darstellung ist auf dem Mac noch ungeprüft
+- [x] Handsteuerung, Autopilot und Neuplanung in der Karte: in `mission`
+      getestet, Darstellung auf dem Mac geprüft
 - [ ] Bezugssystem wechseln: in Zielnähe relativ zu Planet oder Station rechnen
 
 Fertig, wenn: Ein gestörter Flug trotzdem im Zielorbit ankommt.
@@ -36,12 +36,27 @@ Fertig, wenn: Ein gestörter Flug trotzdem im Zielorbit ankommt.
 Die Außenansicht des Schiffs ist die Hauptansicht, die Karte ist zweitrangig.
 `big_space` ist derzeit unnötig: Die Szene ist um das Schiff zentriert, ferne
 Körper werden winkeltreu herangeholt (`mission::scene`).
-- [ ] Außenansicht mit Schiff, Planeten, Sternen und Marken: geschrieben und in
-      `mission` getestet, baut mit Bevy, Darstellung noch zu beurteilen
+- [ ] Außenansicht mit Schiff, Planeten, Sternen und Marken: in `mission`
+      getestet, Darstellung geprüft; Dreh- und Zoomgefühl noch zu beurteilen
 - [x] Triebwerksstrahl (in obigem Stand)
-- [ ] Planetentexturen, einfache Atmosphäre, Saturnringe
+- [x] Planetentexturen, Atmosphäre mit Einfachstreuung, Saturnringe
+- [x] Himmel mit Milchstraße und Farbnebeln, auch als Spiegelung
+      (`mission::sky`); Wirkung in Bewegung noch zu beurteilen
+- [x] Beleuchtung: hartes Sonnenlicht, Planetenschein, Triebwerkslicht
+      (`mission::light`); Wirkung in Bewegung noch zu beurteilen
+- [ ] Offen nach dem Sichtvergleich: eigenes Raytracing für das Schiff
+      (Weg 2 der Beleuchtungs-Spec); Planeten in der Spiegelumgebung, damit
+      auch blankes Metall ihren Schein zeigt
 - [ ] Später: Ansicht aus dem Cockpit (`CameraMode::Cockpit`), dann
       First-Person mit Wechsel zur Außenansicht
+
+## Vorgemerkt: Orbit und Absturz
+Umlaufbahnen folgen schon aus der Schwerkraft. Vom Nutzer gewünscht, aber
+bewusst zurückgestellt (28.12.2026), in dieser Reihenfolge:
+- [ ] Aufschlag erkennen, Warnung mit Zeit bis zum Einschlag, tiefster und
+      höchster Bahnpunkt in der Anzeige. Offen: Zerstört er das Schiff?
+- [ ] Autopilot „In den Orbit einschwenken“
+- [ ] Luftwiderstand und Hitze, damit zu tiefe Bahnen absinken
 
 ## 5. Spielbarer Kern
 - [ ] Andocken an einer Station

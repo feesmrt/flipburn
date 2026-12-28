@@ -19,6 +19,62 @@ cargo run -p game --features dev             # schnellere Neubauten
 | `crates/game` | Schiffsansicht und Karte mit Bevy, dünne Schicht über `mission` |
 | `PLAN.md` | nächste Schritte |
 
+Die Schrift Fira Mono in `crates/game/fonts` steht unter der SIL Open Font
+License (`OFL.txt`).
+
+## Schiffsmodell
+
+Das Schiff liegt fertig in `crates/game/assets/kestrel.glb` und wird nicht in
+die Programmdatei eingebettet. Unter cargo findet das Spiel den Ordner von
+selbst; wer die fertige Programmdatei weitergibt, legt `assets` daneben (oder
+setzt `BEVY_ASSET_ROOT` auf den Ordner, der `assets` enthält). Fehlt die Datei,
+läuft das Spiel mit einer Meldung ohne Schiff weiter.
+
+Neu erzeugt wird sie mit Blender 5.3 aus den Skripten in `tools/ship`:
+
+```sh
+blender -b --factory-startup -P tools/ship/export.py     # baut, backt, exportiert
+blender -b --factory-startup -P tools/ship/check.py -- --glb crates/game/assets/kestrel.glb
+blender -b --factory-startup -P tools/ship/render.py -- --out bilder --glb crates/game/assets/kestrel.glb
+cargo test -p mission --test kestrel_glb                 # Maße passen zum Spiel
+```
+
+Ein Bild aus dem laufenden Spiel, danach beendet es sich (weitere Angaben in
+`crates/game/src/screenshot.rs`):
+
+```sh
+FLIPBURN_SCREENSHOT=$PWD/bild.png FLIPBURN_ABSTAND=150 FLIPBURN_SCHUB=1 cargo run --release -p game
+```
+
+## Planeten
+
+Planetenkarten: [Solar System Scope](https://www.solarsystemscope.com/textures/),
+CC BY 4.0, bearbeitet (Einzelheiten in
+`crates/game/assets/planets/LIZENZ.md`). Wie das Schiffsmodell liegen sie im
+Ordner `assets` und werden nicht in die Programmdatei eingebettet. Eine Karte
+lädt erst, wenn ihr Körper mehr als 8 Pixel Radius hat; bis dahin und bei
+fehlender Datei bleibt er einfarbig, mit richtiger Phase. Die Drehlage folgt
+den IAU-Angaben (`sim::rotation`).
+
+Die Atmosphären sind Einfachstreuung (Rayleigh und Dunst) entlang des
+Sehstrahls mit Ozonschicht bei der Erde, gemeinsam für Scheibe und Saum
+(`planet.wgsl`, Referenz und Tests in `mission::air`, Werte je Körper in
+`mission::globe`). Skalenhöhen sind zur Sichtbarkeit überhöht; Mehrfachstreuung ist nur grob ersetzt.
+
+Zum Prüfen lässt sich ein Bild nahe einem Körper aufnehmen:
+
+```sh
+FLIPBURN_SCREENSHOT=$PWD/bild.png FLIPBURN_ORT=saturn FLIPBURN_RADIEN=6 FLIPBURN_OHNE=schiff,text cargo run --release -p game
+```
+
+## Licht
+
+Die Sonne ist praktisch die einzige Lampe, die Schattenseite ist fast schwarz.
+Nahe Körper beleuchten das Schiff in ihrer Farbe (Stärke aus Größe, Abstand,
+Albedo und Phase, `mission::light`), bei Schub beleuchtet der Abgasstrahl Düse
+und Schildrücken. Alles davor ist durch den Schild abgeschattet. Planeten,
+Sterne und Himmel trifft keines dieser Lichter. Kein Raytracing.
+
 ## Ansichten
 
 Hauptansicht ist die **Außenansicht des Schiffs**: Das Schiff steht in der
@@ -27,7 +83,15 @@ Ansicht aus dem Cockpit ist für später vorgesehen. Marken zeigen prograd und
 retrograd (relativ zum Körper, in dessen Einflusssphäre das Schiff ist) und das
 Ziel; außerhalb des Bildes stehen sie am Rand auf der Seite, zu der man drehen
 muss. Ferne Körper werden herangeholt, ohne dass sich ihr Bild ändert, und haben
-mindestens 1 Pixel Radius. Der Sternhimmel ist erfunden.
+mindestens 1 Pixel Radius.
+
+Der Himmel zeigt die Milchstraße an ihrer wahren Stelle (galaktischer Pol
+J2000), heller zum Zentrum im Schützen, mit Staubwolken, dazu vier kleine
+Farbnebel und zum Band hin dichtere Sterne. Sterne, Staub und Nebel sind
+erfunden. Er wird beim Start im Hintergrund gerechnet (auf dem M5 Pro knapp
+2 s, bis dahin schwarz) und spiegelt sich im Schiff. Zum Prüfen:
+`FLIPBURN_HIMMEL=zentrum|gegen|nebel1`, `FLIPBURN_ANSICHT=karte`,
+`FLIPBURN_HILFE=1`, `FLIPBURN_BLICK=standard`.
 
 Die **Karte** ist die zweite Ansicht und zeigt die Ekliptik von Norden.
 Flugziele sind Mars, Venus, Merkur und Jupiter. Die Flugtasten wirken in beiden

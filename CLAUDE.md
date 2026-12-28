@@ -41,17 +41,38 @@ Aufbau und Tasten stehen in `README.md`, die nächsten Schritte in `PLAN.md`.
   Bahn. Das Schiff hält danach eine eigene Zielbahn.
 - UI ohne `UiTargetCamera` hängt an der Kamera mit der höchsten `order`, auch
   wenn sie inaktiv ist. Beim Ansichtswechsel wird sie deshalb neu gesetzt.
+- Bevys eingebaute Schrift kennt keine Umlaute; `main.rs` ersetzt sie durch
+  Fira Mono aus `crates/game/fonts`.
 - 2D-Gizmos und `Text2d` erschienen auch in der 3D-Kamera: nur in der Karte
   zeichnen.
-- Planeten tragen ihr Licht als Eckenfarben (`mission::model`), eine gemeinsame
-  Lampe gäbe falsche Phasen.
+- Planeten haben ein eigenes Material (`game/src/planet.wgsl`) mit einer
+  Sonnenrichtung je Körper, eine gemeinsame Lampe gäbe falsche Phasen.
+- `ContactShadows` braucht TAA: Mit MSAA entsteht ein Punktraster.
+- Schatten von Punktlichtern kosten sechs Durchläufe: drei Lampen mit
+  Schatten waren +8 ms je Bild, drei Scheinwerfer +1,5 ms.
+- Bildvergleiche nur mit `FLIPBURN_SCHUB` (sonst dreht der Autopilot das
+  Schiff zwischen den Läufen).
+- `REFLECTANCE` im Schiffsmaterial ist sehr klein: Lack glänzt nur über den
+  Teil-Metallanteil in der ORM-Karte (`tools/ship/surface.py`).
 - `scene::apparent` holt ferne Körper heran und gilt nur für das aktuelle Auge.
 
 ## Stand
 
 - Karte, steuerbares Schiff mit Autopilot: fertig, Tests grün.
-- 3D-Schiffsansicht: baut mit Bevy 0.19.1 auf dem Mac. Helligkeit, Bloom,
-  Sterngröße und überlappende Marken hat noch niemand beurteilt.
+- 3D-Schiffsansicht: auf dem Mac an Screenshots geprüft, Marken weichen
+  einander aus. Dreh- und Zoomgefühl mit der Maus ist noch zu beurteilen.
+- Himmel: Milchstraße und vier Farbnebel aus `mission::sky`, beim Start als
+  Würfelkarte gerechnet (Release knapp 2 s), an Screenshots geprüft.
+- Planetenoberflächen, Drehlage, Atmosphäre und Saturnringe: an Screenshots
+  geprüft, IAU-Zahlen in `sim::rotation` mit NAIF `pck00011.tpc` verglichen.
+- Atmosphäre: Einfachstreuung, `mission::air` ist die Referenz zu
+  `planet.wgsl`; beide nur gemeinsam ändern. An Standbildern geprüft, in
+  Bewegung noch zu beurteilen.
+- Beleuchtung: fast kein Fülllicht, Planetenschein und Triebwerkslicht aus
+  `mission::light`, an Screenshots geprüft. SSAO (ohne sichtbare Wirkung) und
+  Bevys `ContactShadows` (Punktraster) sind geprüft und bewusst nicht drin.
+- Startkamera auf der Sonnenseite (`OrbitCamera::sunlit`), Lack mit
+  Gebrauchsspuren aus `tools/ship/surface.py`: an Screenshots geprüft.
 - Später: Ego-Perspektive im Cockpit, die in die Schiffsansicht umschaltet
   (`CameraMode::Cockpit` ist vorbereitet).
 - Bekannte Lücken: keine Kollisionen, der Autopilot weicht der Sonne nicht aus,
