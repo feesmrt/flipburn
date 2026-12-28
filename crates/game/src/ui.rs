@@ -12,7 +12,10 @@ use bevy::{prelude::*, text::FontSize};
 use mission::{
     hud,
     scene::{self, from_scene, project_marker, to_scene},
-    screen::{ViewKind, edge_arrow, hidden, label_position},
+    screen::{
+        LARGE_DISC, Rect, ViewKind, edge_arrow, hidden, min_pixels, ndc_to_pixel, pixel_angle,
+        place_mark, place_name,
+    },
 };
 use sim::Body;
 
@@ -34,8 +37,8 @@ pub enum Mark {
 
 const HUD_SIZE: f32 = 16.0;
 const MARK_SIZE: f32 = 14.0;
-/// Mittlere Zeichenbreite der Standardschrift je Punkt Schriftgröße, geschätzt.
-const CHAR_WIDTH: f64 = 0.55;
+/// Zeichenbreite je Punkt Schriftgröße; Fira Mono hat feste Breite.
+const CHAR_WIDTH: f64 = 0.6;
 
 fn absolute() -> Node {
     Node {
@@ -94,55 +97,117 @@ pub fn cameras(
     }
 }
 
+type Marks<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static Mark,
+        &'static mut Node,
+        &'static mut Text,
+        &'static mut TextColor,
+        &'static mut Visibility,
+    ),
+>;
+
+/// Zeigt eine Marke an der Stelle, die `place` für ihre Größe findet, und
+/// liefert die belegte Fläche.
+fn show(
+    marks: &mut Marks,
+    wanted: Mark,
+    label: String,
+    rgb: [f32; 3],
+    place: impl FnOnce([f64; 2]) -> Option<[f64; 2]>,
+) -> Option<Rect> {
+    let (_, mut node, mut text, mut color, mut visibility) =
+        marks.iter_mut().find(|m| *m.0 == wanted)?;
+    let width = CHAR_WIDTH * f64::from(MARK_SIZE) * label.chars().count() as f64;
+    let size = [width, f64::from(MARK_SIZE) * 1.2];
+    let min = place(size)?;
+    text.0 = label;
+    color.0 = Color::srgb(rgb[0], rgb[1], rgb[2]);
+    node.left = Val::Px(min[0] as f32);
+    node.top = Val::Px(min[1] as f32);
+    *visibility = Visibility::Inherited;
+    Some(Rect { min, size })
+}
+
 pub fn markers(
     window: Single<&Window>,
     screen: Res<ScreenState>,
     frame: Res<Frame>,
     mut game: ResMut<Game>,
-    mut marks: Query<(&Mark, &mut Node, &mut Text, &mut TextColor, &mut Visibility)>,
+    panel: Single<&ComputedNode, With<Hud>>,
+    mut marks: Marks,
 ) {
+    for (.., mut visibility) in &mut marks {
+        *visibility = Visibility::Hidden;
+    }
+    if screen.0.view != ViewKind::Ship {
+        return;
+    }
     let size = [f64::from(window.width()), f64::from(window.height())];
     let destination = game.voyage().flight().config.destination;
     let (ship, pose) = (frame.ship, frame.pose);
     let eye = from_scene(pose.0) + ship.pos;
+    let project = |direction| project_marker(direction, pose, FOV_Y, size[0] / size[1].max(1.0));
+
+    // Der Text oben links bleibt frei.
+    let text_size = panel.size * panel.inverse_scale_factor;
+    let mut blocked =
+        vec![Rect { min: [10.0, 10.0], size: [f64::from(text_size.x), f64::from(text_size.y)] }];
+
     let (_, prograde) = scene::prograde(ship);
-    for (&mark, mut node, mut text, mut color, mut visibility) in &mut marks {
-        let (direction, label, rgb) = match mark {
-            Mark::Prograde => (prograde, "(+) prograd", [0.6, 1.0, 0.3]),
-            Mark::Retrograde => (-prograde, "(x) retrograd", [1.0, 0.7, 0.2]),
-            Mark::Target => (
-                scene::target_direction(ship, destination, pose.0),
-                hud::body_name(destination),
-                [1.0, 0.4, 0.9],
-            ),
-            Mark::Name(body) => {
-                (to_scene(body.position(ship.t) - eye), hud::body_name(body), [0.75, 0.75, 0.8])
-            }
-        };
-        let marker = project_marker(direction, pose, FOV_Y, size[0] / size[1].max(1.0));
-        // Namen nur für Sichtbares, das Ziel trägt seine eigene Marke.
-        let wanted = match mark {
-            Mark::Name(body) => {
-                marker.on_screen && body != destination && !hidden(body, eye, ship.t)
-            }
-            _ => true,
-        };
-        if screen.0.view != ViewKind::Ship || !wanted {
-            *visibility = Visibility::Hidden;
-            continue;
-        }
-        let arrow = edge_arrow(marker);
-        let prefix = if mark == Mark::Target { "[ ] " } else { "" };
-        text.0 = format!("{arrow} {prefix}{label}").trim_start().into();
+    let target = format!("[ ] {}", hud::body_name(destination));
+    let directions = [
+        (Mark::Target, scene::target_direction(ship, destination, pose.0), target, [1.0, 0.4, 0.9]),
+        (Mark::Prograde, prograde, "(+) prograd".into(), [0.6, 1.0, 0.3]),
+        (Mark::Retrograde, -prograde, "(x) retrograd".into(), [1.0, 0.7, 0.2]),
+    ];
+    for (mark, direction, label, rgb) in directions {
+        let marker = project(direction);
+        let label = format!("{} {label}", edge_arrow(marker)).trim_start().to_string();
         // Am Rand gedämpft.
         let dim = if marker.on_screen { 1.0 } else { 0.6 };
-        let [r, g, b] = rgb.map(|c: f32| c * dim);
-        color.0 = Color::srgb(r, g, b);
-        let width = CHAR_WIDTH * f64::from(MARK_SIZE) * text.0.chars().count() as f64;
-        let [x, y] = label_position(marker.ndc, size, [width, f64::from(MARK_SIZE) * 1.2]);
-        node.left = Val::Px(x as f32);
-        node.top = Val::Px(y as f32);
-        *visibility = Visibility::Inherited;
+        let placed = show(&mut marks, mark, label, rgb.map(|c: f32| c * dim), |extent| {
+            let [x, y] = ndc_to_pixel(marker.ndc, size);
+            // Im Bild liegt das Symbol (3 Zeichen) auf der Richtung.
+            let anchor = if marker.on_screen {
+                1.5 * CHAR_WIDTH * f64::from(MARK_SIZE)
+            } else {
+                0.5 * extent[0]
+            };
+            Some(place_mark([x - anchor, y - 0.5 * extent[1]], extent, size, &blocked))
+        });
+        blocked.extend(placed);
+    }
+
+    let angle = pixel_angle(FOV_Y, size[1]);
+    let mut visible: Vec<_> = Body::ALL
+        .into_iter()
+        .filter_map(|body| {
+            let to = body.position(ship.t) - eye;
+            let marker = project(to_scene(to));
+            (marker.on_screen && !hidden(body, eye, ship.t)).then(|| {
+                let seen = (body.radius() / to.length()).min(1.0).asin() / angle;
+                (body, ndc_to_pixel(marker.ndc, size), seen.max(min_pixels(body)))
+            })
+        })
+        .collect();
+    blocked.extend(
+        visible
+            .iter()
+            .filter(|v| v.2 <= LARGE_DISC)
+            .map(|&(_, [x, y], r)| Rect { min: [x - r, y - r], size: [2.0 * r, 2.0 * r] }),
+    );
+    // Der Mond weicht der Erde.
+    visible.sort_by_key(|v| v.0 == Body::Moon);
+    // Das Ziel trägt schon seine eigene Marke.
+    for (body, center, radius) in visible.into_iter().filter(|v| v.0 != destination) {
+        let label = hud::body_name(body).to_string();
+        let placed = show(&mut marks, Mark::Name(body), label, [0.75, 0.75, 0.8], |extent| {
+            place_name(center, radius, extent, size, &blocked)
+        });
+        blocked.extend(placed);
     }
 }
 

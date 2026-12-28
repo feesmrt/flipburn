@@ -1,5 +1,5 @@
-//! Texte der Karte. Nur ASCII und Umlaute, weil der Zeichenvorrat der
-//! Standardschrift nicht bekannt ist.
+//! Texte der Anzeige. Nur ASCII und Umlaute, damit jede Schrift genügt, die
+//! Deutsch kann.
 
 use crate::{
     FlightConfig, Voyage, Warning, flight::date_in_range, scene::reference_body, screen::Screen,

@@ -15,6 +15,9 @@ use mission::{
 use sim::{AU, Body, Vec3 as DVec3, time::from_date};
 use std::sync::{Mutex, PoisonError};
 
+/// Bevys eingebaute Schrift ist auf ASCII gekürzt, ihr fehlen die Umlaute.
+const FONT: &[u8] = include_bytes!("../fonts/FiraMono-Regular.ttf");
+
 /// Der `Mutex` ist nur nötig, weil die Empfänger der Planung nicht `Sync` sind.
 #[derive(Resource)]
 pub struct Game(pub Mutex<Voyage>);
@@ -58,12 +61,17 @@ fn main() {
     // 1,7 AE bis zum Rand des 720 Pixel hohen Startfensters.
     let map = MapView { center: DVec3::ZERO, metres_per_pixel: 1.7 * AU / 360.0 };
 
-    App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window { title: "flipburn".into(), ..default() }),
-            ..default()
-        }))
-        .insert_resource(ClearColor(Color::BLACK))
+    let mut app = App::new();
+    app.add_plugins(DefaultPlugins.set(WindowPlugin {
+        primary_window: Some(Window { title: "flipburn".into(), ..default() }),
+        ..default()
+    }));
+    // Ersetzt die Standardschrift, damit gilt sie für jeden Text.
+    app.world_mut()
+        .resource_mut::<Assets<Font>>()
+        .insert(AssetId::default(), Font::from_bytes(FONT.to_vec()))
+        .expect("die Standardschrift ist kein Asset mit Generation");
+    app.insert_resource(ClearColor(Color::BLACK))
         .insert_resource(Game(Mutex::new(Voyage::new(flight))))
         .insert_resource(View { map, focus: Some(Focus::Body(Body::Sun)), drag: None })
         .insert_resource(ShipView::default())
