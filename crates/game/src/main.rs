@@ -5,8 +5,9 @@ mod draw;
 mod input;
 
 use bevy::prelude::*;
-use mission::{Flight, FlightConfig, Focus, MapView};
+use mission::{Flight, FlightConfig, Focus, MapView, Planner};
 use sim::{AU, Body, SimClock, Vec3 as DVec3, time::from_date};
+use std::sync::Mutex;
 
 #[derive(Resource)]
 pub struct Clock(pub SimClock);
@@ -18,6 +19,10 @@ pub struct CurrentFlight {
     pub pending: FlightConfig,
     pub error: Option<String>,
 }
+
+/// Der `Mutex` ist nur nötig, weil der Empfänger nicht `Sync` ist.
+#[derive(Resource, Default)]
+pub struct Planning(pub Mutex<Planner>);
 
 #[derive(Resource)]
 pub struct View {
@@ -50,11 +55,21 @@ fn main() {
         .insert_resource(ClearColor(Color::BLACK))
         .insert_resource(Clock(clock))
         .insert_resource(CurrentFlight { flight, pending: config, error: None })
+        .insert_resource(Planning::default())
         .insert_resource(View { map, focus: Some(Focus::Body(Body::Sun)), drag: None })
         .add_systems(Startup, draw::setup)
         .add_systems(
             Update,
-            (input::keys, input::mouse, input::advance, draw::map, draw::labels, draw::hud).chain(),
+            (
+                input::keys,
+                input::poll,
+                input::mouse,
+                input::advance,
+                draw::map,
+                draw::labels,
+                draw::hud,
+            )
+                .chain(),
         )
         .run();
 }

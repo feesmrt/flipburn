@@ -1,8 +1,8 @@
 //! Konsolen-Demo: Flug von der Erde zum Mars mit konstantem Schub.
 
-use mission::{Flight, FlightConfig, flight::date_in_range, hud::error_text};
+use mission::{Flight, FlightConfig, closest, flight::date_in_range, hud::error_text};
 use sim::{
-    AU, Body, C, G0, State, Vec3,
+    AU, Body, C, G0,
     ship::Ship,
     time::{DAY, parse_date},
 };
@@ -122,17 +122,4 @@ fn run() -> Result<(), Box<dyn Error>> {
         println!("  Bahn geschrieben: {path}");
     }
     Ok(())
-}
-
-/// Kleinster Abstand zum Körper. Zwischen zwei Bahnpunkten wird die relative
-/// Bewegung als geradlinig angenommen.
-fn closest(track: &[State], body: Body) -> f64 {
-    let rel: Vec<Vec3> = track.iter().map(|s| s.pos - body.position(s.t)).collect();
-    rel.windows(2)
-        .map(|w| {
-            let d = w[1] - w[0];
-            let k = (-w[0].dot(d) / d.dot(d).max(f64::MIN_POSITIVE)).clamp(0.0, 1.0);
-            (w[0] + d * k).length()
-        })
-        .fold(f64::INFINITY, f64::min)
 }

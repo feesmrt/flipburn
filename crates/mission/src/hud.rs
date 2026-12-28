@@ -1,9 +1,9 @@
 //! Texte der Karte. Nur ASCII und Umlaute, weil der Zeichenvorrat der
 //! Standardschrift nicht bekannt ist.
 
-use crate::{Flight, FlightConfig, flight::date_in_range};
+use crate::{Flight, FlightConfig, Warning, flight::date_in_range};
 use sim::{
-    Body, C, SimClock,
+    AU, Body, C, SimClock,
     autopilot::PlanError,
     time::{DAY, to_date},
 };
@@ -33,6 +33,19 @@ fn date(t: f64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+pub fn warning_text(warning: Warning) -> String {
+    let Warning { body, distance } = warning;
+    if body == Body::Sun {
+        let au = format!("{:.3}", distance / AU).replace('.', ",");
+        return format!("Warnung: Bahn nur {au} AE an der Sonne");
+    }
+    let at = match body {
+        Body::Venus | Body::Earth => "an der",
+        _ => "am",
+    };
+    format!("Warnung: Bahn nur {:.0} km {at} {}", distance / 1e3, body_name(body))
+}
+
 pub fn error_text(config: FlightConfig, error: PlanError) -> String {
     // `InvalidInput` steht bei gültigem Schub und Ziel für das Datum.
     let date_problem = error == PlanError::InvalidInput && config.g.is_finite() && config.g > 0.0;
@@ -48,6 +61,7 @@ pub fn text(
     flight: &Flight,
     clock: &SimClock,
     pending: FlightConfig,
+    planning: bool,
     error: Option<&str>,
 ) -> String {
     let t = clock.time();
@@ -79,8 +93,15 @@ pub fn text(
         pending.g,
         body_name(pending.destination),
     );
+    if planning {
+        out += "Plane neuen Flug ...\n";
+    }
     if let Some(error) = error {
         out += &format!("Fehler: {error}\n");
+    }
+    for warning in flight.warnings() {
+        out += &warning_text(warning);
+        out.push('\n');
     }
     out + "\n" + HELP
 }
@@ -100,9 +121,20 @@ mod tests {
         let error = error_text(late, PlanError::InvalidInput);
         assert_eq!(error, "Ankunft außerhalb 1800 bis 2050");
         assert_eq!(error_text(config, PlanError::NoConvergence), "keine Flugbahn gefunden");
-        let out = text(&flight, &clock, late, Some(&error));
+        let out = text(&flight, &clock, late, true, Some(&error));
         assert!(out.contains("Datum: 2035-09-10") && out.contains("1x (Pause)"), "{out}");
         assert!(out.contains("Phase: Schub") && out.contains("Fehler: Ankunft"), "{out}");
+        assert!(out.contains("Plane neuen Flug ...") && !out.contains("Warnung"), "{out}");
+        let quiet = text(&flight, &clock, config, false, None);
+        assert!(!quiet.contains("Plane") && !quiet.contains("Fehler"), "{quiet}");
+        let near = Flight::new(FlightConfig { date: from_date(2036, 9, 1), ..config }).unwrap();
+        let warned = text(&near, &clock, config, false, None);
+        assert!(warned.contains("AE an der Sonne"), "{warned}");
+        let venus = warning_text(Warning { body: Body::Venus, distance: 6_100e3 });
+        assert_eq!(venus, "Warnung: Bahn nur 6100 km an der Venus");
+        let sun = warning_text(Warning { body: Body::Sun, distance: 0.04 * AU });
+        assert_eq!(sun, "Warnung: Bahn nur 0,040 AE an der Sonne");
+        let out = out + &warned + &venus;
         let safe = |c: char| c.is_ascii() || "äöüÄÖÜß".contains(c);
         assert!(out.chars().all(safe), "{out}");
     }

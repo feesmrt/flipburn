@@ -1,6 +1,6 @@
 //! Zeichnen. `MapView` liefert Pixel, die Bevy-Kamera bleibt unbewegt.
 
-use crate::{Clock, CurrentFlight, View};
+use crate::{Clock, CurrentFlight, Planning, View, input::planner};
 use bevy::{prelude::*, text::FontSize};
 use mission::{MapView, circle_points, clip_segment, hud, orbit_points};
 use sim::{Body, Vec3 as DVec3};
@@ -180,6 +180,13 @@ pub fn labels(
     }
 }
 
-pub fn hud(clock: Res<Clock>, current: Res<CurrentFlight>, mut text: Single<&mut Text>) {
-    text.0 = hud::text(&current.flight, &clock.0, current.pending, current.error.as_deref());
+pub fn hud(
+    clock: Res<Clock>,
+    current: Res<CurrentFlight>,
+    mut planning: ResMut<Planning>,
+    mut text: Single<&mut Text>,
+) {
+    let busy = planner(&mut planning).is_planning();
+    let error = current.error.as_deref();
+    text.0 = hud::text(&current.flight, &clock.0, current.pending, busy, error);
 }

@@ -55,7 +55,7 @@ alte Flug.
 - Der Autopilot fand bei 0,15 g und 0,3 g für alle 261 geprüften Startdaten
   (alle 3 Tage, 2035 bis 2037) eine Bahn, bei 0,1 g für 255. Darunter scheitert
   er häufiger. Oberflächen müssen den Fehlerfall anzeigen.
-- Er weicht keinem Körper aus. Die Demo warnt bei zu geringem Abstand, die
-  Karte nicht. Manche Bahnen führen bis auf 0,034 AE an die Sonne.
-- Bei 0,05 g scheitert die Planung öfter und kann einige Sekunden dauern; die
-  Karte steht so lange.
+- Er weicht keinem Körper aus. Demo und Karte warnen bei zu geringem Abstand.
+  Manche Bahnen führen bis auf 0,034 AE an die Sonne.
+- Bei 0,05 g scheitert die Planung öfter und kann einige Sekunden dauern. Die
+  Karte plant im Hintergrund, der alte Flug läuft so lange weiter.

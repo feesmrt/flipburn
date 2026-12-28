@@ -1,7 +1,7 @@
 //! Ein Flug von der Erde zu einem Planeten.
 
 use sim::{
-    Body, G0, State, Track, Vec3,
+    AU, Body, G0, State, Track, Vec3,
     autopilot::{Plan, PlanError, Target, flip_and_burn},
     time::from_date,
 };
@@ -60,11 +60,23 @@ impl Phase {
     }
 }
 
+/// Die Bahn führt zu nah an einem Körper vorbei.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Warning {
+    pub body: Body,
+    /// Kleinster Abstand zum Mittelpunkt in m.
+    pub distance: f64,
+}
+
+/// Stücke je Integrationsschritt bei der Suche nach dem kleinsten Abstand.
+const CLOSEST_SUBDIVISIONS: u32 = 8;
+
 #[derive(Clone, Debug)]
 pub struct Flight {
     pub config: FlightConfig,
     pub plan: Plan,
     pub track: Track,
+    warnings: Vec<Warning>,
 }
 
 impl Flight {
@@ -81,7 +93,14 @@ impl Flight {
         if !date_in_range(track.end().t) {
             return Err(PlanError::InvalidInput);
         }
-        Ok(Self { config, plan, track })
+        let warnings = find_warnings(&track);
+        Ok(Self { config, plan, track, warnings })
+    }
+
+    /// Sonne unter 0,2 AE, andere Körper unter 1,05 Radien. Beim Planen
+    /// berechnet.
+    pub fn warnings(&self) -> Vec<Warning> {
+        self.warnings.clone()
     }
 
     /// Der angepeilte Zustand auf der Parkbahn.
@@ -106,25 +125,53 @@ impl Flight {
     /// die langen Schritte nicht als Ecken erscheinen.
     pub fn path(&self, t: f64, subdivisions: u32) -> (Vec<Vec3>, Vec<Vec3>) {
         let ship: State = self.track.sample(t);
-        let n = subdivisions.max(1);
         let mut flown = vec![self.track.start().pos];
         let mut remaining = vec![ship.pos];
-        for w in self.track.states().windows(2) {
-            for k in 1..=n {
-                let s = if k == n {
-                    w[1].t
-                } else {
-                    w[0].t + (w[1].t - w[0].t) * f64::from(k) / f64::from(n)
-                };
-                let part = if s < ship.t { &mut flown } else { &mut remaining };
-                if s != ship.t {
-                    part.push(self.track.sample(s).pos);
-                }
+        for s in times(&self.track, subdivisions).skip(1) {
+            let part = if s < ship.t { &mut flown } else { &mut remaining };
+            if s != ship.t {
+                part.push(self.track.sample(s).pos);
             }
         }
         flown.push(ship.pos);
         (flown, remaining)
     }
+}
+
+/// Start und jeder Schritt in `subdivisions` Stücke geteilt.
+fn times(track: &Track, subdivisions: u32) -> impl Iterator<Item = f64> {
+    let n = subdivisions.max(1);
+    let steps = track.states().windows(2).flat_map(move |w| {
+        (1..=n).map(move |k| {
+            if k == n { w[1].t } else { w[0].t + (w[1].t - w[0].t) * f64::from(k) / f64::from(n) }
+        })
+    });
+    std::iter::once(track.start().t).chain(steps)
+}
+
+/// Kleinster Abstand zum Körper. Zwischen zwei Bahnpunkten wird die relative
+/// Bewegung als geradlinig angenommen.
+pub fn closest(track: &[State], body: Body) -> f64 {
+    let rel: Vec<Vec3> = track.iter().map(|s| s.pos - body.position(s.t)).collect();
+    rel.windows(2)
+        .map(|w| {
+            let d = w[1] - w[0];
+            let k = (-w[0].dot(d) / d.dot(d).max(f64::MIN_POSITIVE)).clamp(0.0, 1.0);
+            (w[0] + d * k).length()
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+fn find_warnings(track: &Track) -> Vec<Warning> {
+    let states: Vec<State> = times(track, CLOSEST_SUBDIVISIONS).map(|t| track.sample(t)).collect();
+    Body::ALL
+        .into_iter()
+        .filter_map(|body| {
+            let limit = if body == Body::Sun { 0.2 * AU } else { 1.05 * body.radius() };
+            let distance = closest(&states, body);
+            (distance < limit).then_some(Warning { body, distance })
+        })
+        .collect()
 }
 
 /// Start- und Zielpunkt liegen seitlich zur Flugrichtung, damit die Bahn nicht
@@ -165,6 +212,28 @@ mod tests {
         // Start noch gültig, Ankunft nicht mehr.
         assert_eq!(err(from_date(2049, 12, 31), Body::Mars), bad);
         assert_eq!(err(from_date(2035, 9, 10), Body::Earth), bad);
+    }
+
+    #[test]
+    fn closest_between_samples() {
+        let state = |t, x| State { t, pos: Vec3::new(x, 3.0, 4.0), vel: Vec3::ZERO };
+        // Der nächste Punkt liegt zwischen den Stützstellen.
+        let track = [state(0.0, -10.0), state(1.0, 30.0)];
+        assert!((closest(&track, Body::Sun) - 5.0).abs() < 1e-12);
+        assert_eq!(closest(&track[..1], Body::Sun), f64::INFINITY);
+    }
+
+    #[test]
+    fn warns_close_to_the_sun() {
+        let near = Flight::new(config(from_date(2036, 9, 1), Body::Mars)).unwrap();
+        let [w] = near.warnings()[..] else { panic!("{:?}", near.warnings()) };
+        assert_eq!(w.body, Body::Sun);
+        assert!(w.distance < 0.2 * AU);
+        // Gegenprobe: dichter abgetastet kommt derselbe Abstand heraus.
+        let dense: Vec<State> = times(&near.track, 256).map(|t| near.track.sample(t)).collect();
+        assert!((closest(&dense, Body::Sun) - w.distance).abs() < 1e-4 * w.distance);
+        let far = Flight::new(config(from_date(2035, 9, 10), Body::Mars)).unwrap();
+        assert!(far.warnings().is_empty(), "{:?}", far.warnings());
     }
 
     #[test]

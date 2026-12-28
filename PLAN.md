@@ -16,8 +16,8 @@ Ziel: Flug Erde–Mars auf einer Karte ansehen, mit Zeitraffer.
       (`big_space` kommt erst mit der 3D-Ansicht)
 - [x] Planetenbahnen und Schiffsbahn als Gizmos, Zoom und Fokus
 - [x] Ziel, Startdatum und Schub per Tastatur wählen
-- [ ] Warnung, wenn eine Bahn zu nah an die Sonne führt
-- [ ] Planung im Hintergrund, damit das Bild nicht stehen bleibt
+- [x] Warnung, wenn eine Bahn zu nah an die Sonne führt
+- [x] Planung im Hintergrund, damit das Bild nicht stehen bleibt
 
 Fertig, wenn: Die Ankunft bei jedem Zeitraffer am selben Ort liegt. Belegt durch
 `crates/sim/tests/playback.rs`.

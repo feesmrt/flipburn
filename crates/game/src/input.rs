@@ -1,23 +1,24 @@
 //! Tastatur, Maus und Uhr.
 
-use crate::{Clock, CurrentFlight, View};
+use crate::{Clock, CurrentFlight, Planning, View};
 use bevy::{
     input::mouse::{AccumulatedMouseScroll, MouseScrollUnit},
     prelude::*,
 };
 use mission::{
-    Flight, Focus,
+    Flight, Focus, Planner,
     control::{cycle_focus, next_destination, step_g},
     flight::date_in_range,
-    hud::error_text,
 };
 use sim::time::DAY;
+use std::sync::PoisonError;
 
 pub fn keys(
     keys: Res<ButtonInput<KeyCode>>,
     mut clock: ResMut<Clock>,
     mut current: ResMut<CurrentFlight>,
     mut view: ResMut<View>,
+    mut planning: ResMut<Planning>,
 ) {
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     if keys.just_pressed(KeyCode::Space) {
@@ -49,19 +50,32 @@ pub fn keys(
     if keys.just_pressed(KeyCode::KeyZ) || keys.just_pressed(KeyCode::KeyY) {
         current.pending.destination = next_destination(current.pending.destination);
     }
-    // Die Planung dauert, deshalb nur auf Tastendruck.
     if keys.just_pressed(KeyCode::Enter) {
-        match Flight::new(current.pending) {
-            Ok(flight) => {
-                current.flight = flight;
-                current.error = None;
-                restart(&mut clock, &current.flight);
-            }
-            Err(e) => current.error = Some(error_text(current.pending, e)),
-        }
+        planner(&mut planning).request(current.pending);
+        current.error = None;
     }
     if keys.just_pressed(KeyCode::KeyR) {
         restart(&mut clock, &current.flight);
+    }
+}
+
+pub fn planner(planning: &mut Planning) -> &mut Planner {
+    planning.0.get_mut().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Übernimmt einen fertig geplanten Flug.
+pub fn poll(
+    mut planning: ResMut<Planning>,
+    mut current: ResMut<CurrentFlight>,
+    mut clock: ResMut<Clock>,
+) {
+    match planner(&mut planning).poll() {
+        Some(Ok(flight)) => {
+            current.flight = flight;
+            restart(&mut clock, &current.flight);
+        }
+        Some(Err(error)) => current.error = Some(error),
+        None => {}
     }
 }
 
