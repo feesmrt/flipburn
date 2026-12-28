@@ -1,7 +1,10 @@
 //! Texte der Karte. Nur ASCII und Umlaute, weil der Zeichenvorrat der
 //! Standardschrift nicht bekannt ist.
 
-use crate::{FlightConfig, Voyage, Warning, flight::date_in_range};
+use crate::{
+    FlightConfig, Voyage, Warning, flight::date_in_range, scene::reference_body, screen::Screen,
+    screen::ViewKind,
+};
 use sim::{
     AU, Body, C, Mode,
     autopilot::PlanError,
@@ -9,7 +12,9 @@ use sim::{
 };
 
 pub const HELP: &str = "Leertaste: Pause    Hoch/Runter: Zeitraffer    R: Neustart\n\
-Tab / Shift+Tab: Fokus    Mausrad: Zoom    Ziehen: verschieben\n\
+1: Schiff    2: Karte    T: wechseln    0: Hilfe\n\
+Mausrad: Zoom    Ziehen: Schiffsansicht drehen, Karte verschieben\n\
+Tab / Shift+Tab: Fokus der Karte\n\
 M: Handsteuerung    P: Autopilot    N: antriebslos\n\
 A/D: Gieren    W/S: Nicken    Q/E: Rollen    H: Drehung halten\n\
 V/C: Schub mehr/weniger    B: voll    X: aus\n\
@@ -70,7 +75,6 @@ fn mode_name(mode: Mode) -> &'static str {
 
 pub fn text(voyage: &Voyage) -> String {
     let (flight, clock, vessel) = (voyage.flight(), voyage.clock(), voyage.vessel());
-    let pending = voyage.pending;
     let (ship, _) = voyage.render_state();
     let t = clock.time();
     let destination = flight.config.destination;
@@ -111,8 +115,15 @@ pub fn text(voyage: &Voyage) -> String {
         vessel.ship().propellant / 1e3,
         vessel.ship().delta_v() / 1e3,
     );
+    status(voyage, &mut out);
+    out
+}
+
+/// Meldungen und der nächste Flug, für beide Anzeigen.
+fn status(voyage: &Voyage, out: &mut String) {
+    let (flight, vessel, pending) = (voyage.flight(), voyage.vessel(), voyage.pending);
     let mut line = |text: &str| {
-        out += text;
+        out.push_str(text);
         out.push('\n');
     };
     if vessel.ship().propellant <= 0.0 {
@@ -149,7 +160,52 @@ pub fn text(voyage: &Voyage) -> String {
     if let Some(error) = voyage.error() {
         line(&format!("Fehler: {error}"));
     }
-    out + "\n" + HELP
+}
+
+/// Kurze Flugdaten der Schiffsansicht.
+pub fn compact(voyage: &Voyage) -> String {
+    let (clock, vessel) = (voyage.clock(), voyage.vessel());
+    let (ship, _) = voyage.render_state();
+    let destination = voyage.flight().config.destination;
+    let goal = destination.state(ship.t);
+    let reference = reference_body(ship.pos, ship.t);
+    let pause = if clock.is_paused() { " (Pause)" } else { "" };
+    let phase = if voyage.mode() == Mode::Autopilot {
+        format!(" ({})", voyage.flight().phase(clock.time()).label())
+    } else {
+        String::new()
+    };
+    let name = body_name(destination);
+    let mut out = format!(
+        "{}    {}x{pause}\n\
+         {}{phase}    Triebwerk {:.0} %    Regler {:.0} %\n\
+         rel. {}: {:.1} km/s\n\
+         Ziel {name}: {:.3} Mio. km, {:.1} km/s\n\
+         Treibstoff: {:.1} t    Delta-v: {:.0} km/s\n",
+        date(clock.time()),
+        clock.warp(),
+        mode_name(voyage.mode()),
+        voyage.exhaust() * 100.0,
+        voyage.throttle() * 100.0,
+        body_name(reference),
+        (ship.vel - reference.state(ship.t).vel).length() / 1e3,
+        (ship.pos - goal.pos).length() / 1e9,
+        (ship.vel - goal.vel).length() / 1e3,
+        vessel.ship().propellant / 1e3,
+        vessel.ship().delta_v() / 1e3,
+    );
+    status(voyage, &mut out);
+    out
+}
+
+/// Der ganze Text oben links.
+pub fn panel(voyage: &Voyage, screen: Screen) -> String {
+    let out = match screen.view {
+        ViewKind::Ship => compact(voyage),
+        ViewKind::Map => text(voyage),
+    };
+    let help = if screen.help { HELP } else { "0: Hilfe" };
+    out + "\n" + help
 }
 
 #[cfg(test)]
@@ -187,6 +243,19 @@ mod tests {
         voyage.toggle_manual();
         assert!(text(&voyage).contains("Modus: Handsteuerung\n"));
         safe(HELP);
+
+        let out = compact(&voyage);
+        assert!(out.contains("Handsteuerung    Triebwerk") && out.contains("rel. Erde:"), "{out}");
+        assert!(out.contains("Ziel Mars:") && out.contains("Neuer Flug"), "{out}");
+        safe(&out);
+        let mut screen = Screen::default();
+        let short = panel(&voyage, screen);
+        assert!(short.starts_with(&out) && short.ends_with("\n0: Hilfe"), "{short}");
+        assert!(!short.contains("Leertaste"));
+        screen.help = true;
+        screen.toggle_view();
+        let long = panel(&voyage, screen);
+        assert!(long.starts_with(&text(&voyage)) && long.ends_with(HELP), "{long}");
 
         let near = Flight::new(FlightConfig { date: from_date(2036, 9, 1), ..config }).unwrap();
         let out = text(&Voyage::new(near));

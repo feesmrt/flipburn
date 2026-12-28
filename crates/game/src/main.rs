@@ -1,11 +1,17 @@
-//! Karte des Sonnensystems. Nur Eingabe und Zeichnen; die Logik liegt in
+//! Schiffsansicht und Karte. Nur Eingabe und Zeichnen; die Logik liegt in
 //! `mission` und `sim`.
 
-mod draw;
 mod input;
+mod map;
+mod ship_view;
+mod ui;
 
 use bevy::prelude::*;
-use mission::{Flight, FlightConfig, Focus, MapView, Voyage};
+use mission::{
+    Flight, FlightConfig, Focus, MapView, Voyage,
+    scene::{CameraMode, OrbitCamera},
+    screen::Screen,
+};
 use sim::{AU, Body, Vec3 as DVec3, time::from_date};
 use std::sync::{Mutex, PoisonError};
 
@@ -28,6 +34,18 @@ pub struct View {
     pub drag: Option<Vec2>,
 }
 
+/// Zustand der Schiffsansicht; bleibt beim Wechsel zur Karte erhalten.
+#[derive(Resource, Default)]
+pub struct ShipView {
+    pub orbit: OrbitCamera,
+    pub mode: CameraMode,
+    /// Mausposition beim Ziehen.
+    pub drag: Option<Vec2>,
+}
+
+#[derive(Resource, Default)]
+pub struct ScreenState(pub Screen);
+
 fn main() {
     let config = FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination: Body::Mars };
     let flight = match Flight::new(config) {
@@ -48,7 +66,11 @@ fn main() {
         .insert_resource(ClearColor(Color::BLACK))
         .insert_resource(Game(Mutex::new(Voyage::new(flight))))
         .insert_resource(View { map, focus: Some(Focus::Body(Body::Sun)), drag: None })
-        .add_systems(Startup, draw::setup)
+        .insert_resource(ShipView::default())
+        .insert_resource(ScreenState::default())
+        .insert_resource(ship_view::Frame::default())
+        .insert_resource(ship_view::ambient())
+        .add_systems(Startup, (map::setup, ship_view::setup, ui::setup))
         .add_systems(
             Update,
             (
@@ -56,9 +78,17 @@ fn main() {
                 input::steering,
                 input::mouse,
                 input::advance,
-                draw::map,
-                draw::labels,
-                draw::hud,
+                ui::cameras,
+                ship_view::camera,
+                ship_view::ship,
+                ship_view::plume,
+                ship_view::bodies,
+                ship_view::sky,
+                ship_view::light,
+                map::map,
+                map::labels,
+                ui::markers,
+                ui::hud,
             )
                 .chain(),
         )

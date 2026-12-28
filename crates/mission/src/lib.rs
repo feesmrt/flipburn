@@ -4,8 +4,11 @@
 pub mod control;
 pub mod flight;
 pub mod hud;
+pub mod model;
 pub mod orbit;
 pub mod planner;
+pub mod scene;
+pub mod screen;
 pub mod trail;
 pub mod view;
 pub mod voyage;

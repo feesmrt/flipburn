@@ -33,8 +33,15 @@ Fertig, wenn: Die Ankunft bei jedem Zeitraffer am selben Ort liegt. Belegt durch
 Fertig, wenn: Ein gestörter Flug trotzdem im Zielorbit ankommt.
 
 ## 4. 3D-Ansicht
-- [ ] `big_space` einbinden, Schiff und Planeten maßstäblich
-- [ ] Triebwerksstrahl, Planetentexturen, einfache Atmosphäre
+Die Außenansicht des Schiffs ist die Hauptansicht, die Karte ist zweitrangig.
+`big_space` ist derzeit unnötig: Die Szene ist um das Schiff zentriert, ferne
+Körper werden winkeltreu herangeholt (`mission::scene`).
+- [ ] Außenansicht mit Schiff, Planeten, Sternen und Marken: geschrieben und in
+      `mission` getestet, baut mit Bevy, Darstellung noch zu beurteilen
+- [x] Triebwerksstrahl (in obigem Stand)
+- [ ] Planetentexturen, einfache Atmosphäre, Saturnringe
+- [ ] Später: Ansicht aus dem Cockpit (`CameraMode::Cockpit`), dann
+      First-Person mit Wechsel zur Außenansicht
 
 ## 5. Spielbarer Kern
 - [ ] Andocken an einer Station

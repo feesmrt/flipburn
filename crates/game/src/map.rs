@@ -1,8 +1,9 @@
-//! Zeichnen. `MapView` liefert Pixel, die Bevy-Kamera bleibt unbewegt.
+//! Karte. `MapView` liefert Pixel, die Bevy-Kamera bleibt unbewegt. Gizmos
+//! und `Text2d` erschienen auch in der 3D-Kamera, daher nur in der Karte.
 
-use crate::{Game, View};
+use crate::{Game, ScreenState, View, ui::MapCamera};
 use bevy::{prelude::*, text::FontSize};
-use mission::{MapView, circle_points, clip_segment, hud, orbit_points};
+use mission::{MapView, circle_points, clip_segment, hud, orbit_points, screen::ViewKind};
 use sim::{Body, Mode, Vec3 as DVec3};
 
 const ORBIT_SEGMENTS: usize = 720;
@@ -15,11 +16,8 @@ const MOON_PIXELS: f64 = 10.0;
 #[derive(Component)]
 pub struct Label(Option<Body>);
 
-#[derive(Component)]
-pub struct Hud;
-
 pub fn setup(mut commands: Commands) {
-    commands.spawn(Camera2d);
+    commands.spawn((Camera2d, Camera { is_active: false, order: 1, ..default() }, MapCamera));
     for target in Body::ALL.map(Some).into_iter().chain([None]) {
         commands.spawn((
             Text2d::new(target.map_or("Schiff", hud::body_name)),
@@ -30,21 +28,9 @@ pub fn setup(mut commands: Commands) {
             Label(target),
         ));
     }
-    commands.spawn((
-        Text::new(""),
-        TextFont { font_size: FontSize::Px(16.0), ..default() },
-        TextColor(Color::srgb(0.85, 0.85, 0.85)),
-        Node {
-            position_type: PositionType::Absolute,
-            top: Val::Px(10.0),
-            left: Val::Px(10.0),
-            ..default()
-        },
-        Hud,
-    ));
 }
 
-fn rgb(body: Body) -> [f32; 3] {
+pub fn rgb(body: Body) -> [f32; 3] {
     match body {
         Body::Sun => [1.0, 0.85, 0.2],
         Body::Mercury => [0.65, 0.6, 0.55],
@@ -112,7 +98,16 @@ fn disc(gizmos: &mut Gizmos, half: [f64; 2], center: [f64; 2], radius: f64, colo
     }
 }
 
-pub fn map(mut gizmos: Gizmos, window: Single<&Window>, mut game: ResMut<Game>, view: Res<View>) {
+pub fn map(
+    mut gizmos: Gizmos,
+    window: Single<&Window>,
+    mut game: ResMut<Game>,
+    view: Res<View>,
+    screen: Res<ScreenState>,
+) {
+    if screen.0.view != ViewKind::Map {
+        return;
+    }
     let voyage = game.voyage();
     let map = &view.map;
     let half = [f64::from(window.width()) / 2.0, f64::from(window.height()) / 2.0];
@@ -157,8 +152,10 @@ pub fn labels(
     window: Single<&Window>,
     mut game: ResMut<Game>,
     view: Res<View>,
+    screen: Res<ScreenState>,
     mut labels: Query<(&Label, &mut Transform, &mut Visibility)>,
 ) {
+    let in_map = screen.0.view == ViewKind::Map;
     let voyage = game.voyage();
     let map = &view.map;
     let half = [f64::from(window.width()) / 2.0, f64::from(window.height()) / 2.0];
@@ -174,7 +171,7 @@ pub fn labels(
             None => (ship, -14.0, true),
         };
         let [x, y] = map.project(pos);
-        if shown && x.abs() < half[0] && y.abs() < half[1] {
+        if in_map && shown && x.abs() < half[0] && y.abs() < half[1] {
             transform.translation.x = x as f32;
             transform.translation.y = (y + offset) as f32;
             *visibility = Visibility::Inherited;
@@ -182,8 +179,4 @@ pub fn labels(
             *visibility = Visibility::Hidden;
         }
     }
-}
-
-pub fn hud(mut game: ResMut<Game>, mut text: Single<&mut Text>) {
-    text.0 = hud::text(game.voyage());
 }

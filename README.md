@@ -7,7 +7,7 @@ starken Dauerschub-Antrieben.
 cargo test -p sim -p mission                 # ohne Bevy-Build
 cargo run --release -p cli
 cargo run --release -p cli -- --g 0.3 --date 2036-04-01 --csv bahn.csv
-cargo run --release -p game                  # Karte (Bevy, Rust ab 1.95)
+cargo run --release -p game                  # Spiel (Bevy, Rust ab 1.95)
 cargo run -p game --features dev             # schnellere Neubauten
 ```
 
@@ -16,21 +16,32 @@ cargo run -p game --features dev             # schnellere Neubauten
 | `crates/sim` | Physik ohne Engine und ohne Abhängigkeiten: Ephemeriden, Gravitation, Integratoren, Antrieb, Autopilot |
 | `crates/mission` | Flüge, Kartenprojektion, Bahnlinien, Anzeigetexte; ohne Engine, getestet |
 | `crates/cli` | Konsolen-Demo Erde–Mars |
-| `crates/game` | Karte des Sonnensystems mit Bevy, dünne Schicht über `mission` |
+| `crates/game` | Schiffsansicht und Karte mit Bevy, dünne Schicht über `mission` |
 | `PLAN.md` | nächste Schritte |
 
-## Karte
+## Ansichten
 
-Die Karte zeigt die Ekliptik von Norden. Flugziele sind Mars, Venus, Merkur und
-Jupiter.
+Hauptansicht ist die **Außenansicht des Schiffs**: Das Schiff steht in der
+Mitte, die Kamera umkreist es im Inertialsystem (Norden der Ekliptik oben). Eine
+Ansicht aus dem Cockpit ist für später vorgesehen. Marken zeigen prograd und
+retrograd (relativ zum Körper, in dessen Einflusssphäre das Schiff ist) und das
+Ziel; außerhalb des Bildes stehen sie am Rand auf der Seite, zu der man drehen
+muss. Ferne Körper werden herangeholt, ohne dass sich ihr Bild ändert, und haben
+mindestens 1 Pixel Radius. Der Sternhimmel ist erfunden.
+
+Die **Karte** ist die zweite Ansicht und zeigt die Ekliptik von Norden.
+Flugziele sind Mars, Venus, Merkur und Jupiter. Die Flugtasten wirken in beiden
+Ansichten gleich.
 
 | Taste | Wirkung |
 |---|---|
 | Leertaste | Pause |
 | Hoch / Runter | Zeitraffer 1x bis 100.000x |
-| Tab / Shift+Tab | Fokus wechseln |
-| Mausrad | Zoom an der Mausposition |
-| Links ziehen | verschieben, löst den Fokus |
+| 1 / 2 / T | Schiffsansicht / Karte / wechseln |
+| 0 (oder F1) | Hilfe an / aus |
+| Mausrad | Zoom (Karte: an der Mausposition) |
+| Links ziehen | Schiffsansicht: Kamera drehen; Karte: verschieben, löst den Fokus |
+| Tab / Shift+Tab | Fokus der Karte wechseln |
 | G / F | Schub in Schritten von 0,05 g (0,05 bis 1 g) |
 | Rechts / Links | Startdatum um 1 Tag, mit Shift um 30 |
 | Z | nächstes Ziel (Y wirkt ebenso, wegen QWERTZ und QWERTY) |

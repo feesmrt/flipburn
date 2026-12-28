@@ -1,6 +1,6 @@
 //! Tastatur, Maus und Uhr.
 
-use crate::{Game, View};
+use crate::{Game, ScreenState, ShipView, View};
 use bevy::{
     input::mouse::{AccumulatedMouseScroll, MouseScrollUnit},
     prelude::*,
@@ -9,10 +9,29 @@ use mission::{
     Controls, Focus,
     control::{cycle_focus, next_destination, step_g},
     flight::date_in_range,
+    screen::{ViewKind, zoom_steps},
 };
 use sim::{Vec3 as DVec3, time::DAY};
 
-pub fn keys(keys: Res<ButtonInput<KeyCode>>, mut game: ResMut<Game>, mut view: ResMut<View>) {
+pub fn keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut game: ResMut<Game>,
+    mut view: ResMut<View>,
+    mut screen: ResMut<ScreenState>,
+) {
+    if keys.just_pressed(KeyCode::Digit1) {
+        screen.0.view = ViewKind::Ship;
+    }
+    if keys.just_pressed(KeyCode::Digit2) {
+        screen.0.view = ViewKind::Map;
+    }
+    if keys.just_pressed(KeyCode::KeyT) {
+        screen.0.toggle_view();
+    }
+    // Auf dem Mac liegt F1 auf der Bildschirmhelligkeit, daher auch 0.
+    if keys.just_pressed(KeyCode::F1) || keys.just_pressed(KeyCode::Digit0) {
+        screen.0.help = !screen.0.help;
+    }
     let voyage = game.voyage();
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     if keys.just_pressed(KeyCode::Space) {
@@ -95,8 +114,22 @@ pub fn mouse(
     scroll: Res<AccumulatedMouseScroll>,
     window: Single<&Window>,
     mut view: ResMut<View>,
+    mut ship: ResMut<ShipView>,
+    screen: Res<ScreenState>,
 ) {
     let cursor = window.cursor_position();
+    let held = cursor.filter(|_| buttons.pressed(MouseButton::Left));
+    if screen.0.view == ViewKind::Ship {
+        view.drag = None;
+        let pixels = matches!(scroll.unit, MouseScrollUnit::Pixel);
+        ship.orbit.zoom(zoom_steps(f64::from(scroll.delta.y), pixels));
+        if let (Some(from), Some(to)) = (ship.drag, held) {
+            ship.orbit.drag(f64::from(to.x - from.x), f64::from(to.y - from.y));
+        }
+        ship.drag = held;
+        return;
+    }
+    ship.drag = None;
     if let Some(c) = cursor
         && scroll.delta.y != 0.0
     {
@@ -115,7 +148,7 @@ pub fn mouse(
         view.map.pan([f64::from(to.x - from.x), f64::from(from.y - to.y)]);
         view.focus = None;
     }
-    view.drag = cursor.filter(|_| buttons.pressed(MouseButton::Left));
+    view.drag = held;
 }
 
 /// Reise weiterrechnen und die Karte dem Fokus nachführen.
