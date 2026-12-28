@@ -3,8 +3,10 @@
 
 use mission::{
     model::{NOSE_X, TAIL_X, plume_shape},
-    scene::{MIN_DISTANCE, SHIP_RADIUS},
+    scene::{MIN_DISTANCE, SHIP_RADIUS, to_scene},
+    thrusters::THRUSTERS,
 };
+use sim::Vec3;
 use std::{
     fs::File,
     io::{Read, Seek, SeekFrom},
@@ -174,4 +176,21 @@ fn plume_leaves_through_the_nozzle() {
         .map(|p| p[1].hypot(p[2]))
         .fold(f64::INFINITY, f64::min);
     assert!(inner.is_finite() && radius < inner, "{radius} {inner}");
+}
+
+#[test]
+fn every_thruster_sits_in_a_bell() {
+    let points: Vec<Vec3> = read().points.iter().map(|p| Vec3::new(p[0], p[1], p[2])).collect();
+    for t in THRUSTERS {
+        let (pos, axis) = (to_scene(t.pos), to_scene(t.exhaust));
+        // Ecken des Düsenrands: in der Ebene des Munds, gut einen halben Meter
+        // um die Mitte, rundherum verteilt.
+        let rim: Vec<Vec3> = points
+            .iter()
+            .map(|&p| p - pos)
+            .filter(|d| d.dot(axis).abs() < 0.05 && (0.45..0.65).contains(&d.length()))
+            .collect();
+        let middle = rim.iter().fold(Vec3::ZERO, |a, &b| a + b) * (1.0 / rim.len().max(1) as f64);
+        assert!(rim.len() >= 12 && middle.length() < 0.05, "{t:?}: {} {middle:?}", rim.len());
+    }
 }

@@ -86,6 +86,10 @@ const PLUME_PEAK: [f64; 3] = [8.0, 9.5, 12.0];
 /// Farbfaktor der äußersten Hülle; nach innen geht er gegen Weiß.
 const PLUME_RIM: [f64; 3] = [0.3, 0.55, 1.0];
 const PLUME_SHELLS: u32 = 32;
+/// Kaltes Gas: heller als der Lack in der Sonne, aber kaum mit Streulicht.
+const PUFF_PEAK: [f64; 3] = [2.2, 2.6, 3.2];
+const PUFF_RIM: [f64; 3] = [0.6, 0.8, 1.0];
+const PUFF_SHELLS: u32 = 12;
 const PLUME_RINGS: u32 = 14;
 const PLUME_SIDES: u32 = 24;
 
@@ -94,12 +98,23 @@ const PLUME_SIDES: u32 = 24;
 /// Querabstand b trifft ein Sehstrahl jede mit Radius über b einmal, die Summe
 /// folgt (1-b²)³. Die Farbe verblasst zur Spitze bis auf Schwarz.
 pub fn plume() -> MeshData {
+    beam(PLUME_SHELLS, PLUME_PEAK, PLUME_RIM, |u| (1.0 - u).powf(0.75))
+}
+
+/// Gasstoß einer Steuerdüse: wie [`plume`], aber schwächer und zur Spitze hin
+/// aufgeweitet, Radius 1 am Ende.
+pub fn puff() -> MeshData {
+    beam(PUFF_SHELLS, PUFF_PEAK, PUFF_RIM, |u| 0.3 + 0.7 * u)
+}
+
+/// `width` ist der Radius beim Anteil u der Länge, von 0 an der Wurzel bis 1.
+fn beam(count: u32, peak: [f64; 3], rim: [f64; 3], width: impl Fn(f64) -> f64) -> MeshData {
     let falloff = |b: f64| (1.0 - b * b).powi(3);
-    let shells: Vec<(f64, [f64; 3])> = (1..=PLUME_SHELLS)
+    let shells: Vec<(f64, [f64; 3])> = (1..=count)
         .map(|k| {
-            let [inner, s] = [k - 1, k].map(|i| f64::from(i) / f64::from(PLUME_SHELLS));
+            let [inner, s] = [k - 1, k].map(|i| f64::from(i) / f64::from(count));
             let weight = falloff(inner) - falloff(s);
-            (s, PLUME_RIM.map(|rim| weight * (1.0 + (rim - 1.0) * s)))
+            (s, rim.map(|rim| weight * (1.0 + (rim - 1.0) * s)))
         })
         .collect();
     // Die Tönung nimmt Licht weg; so bleibt die Mitte trotzdem beim Spitzenwert.
@@ -110,10 +125,10 @@ pub fn plume() -> MeshData {
         let profile: Vec<(f64, f64)> = (0..PLUME_RINGS)
             .map(|i| {
                 let u = 1.0 - f64::from(i) / f64::from(PLUME_RINGS - 1);
-                (-u, s * (1.0 - u).powf(0.75))
+                (-u, s * width(u))
             })
             .collect();
-        let color: [f64; 3] = std::array::from_fn(|c| PLUME_PEAK[c] * weight[c] / total[c]);
+        let color: [f64; 3] = std::array::from_fn(|c| peak[c] * weight[c] / total[c]);
         mesh.append(MeshData::default().lathe(&profile, PLUME_SIDES).paint(|p| {
             let fade = (1.0 + f64::from(p[0])).clamp(0.0, 1.0).powi(2);
             color.map(|x| (x * fade) as f32)
@@ -194,6 +209,7 @@ mod tests {
     #[test]
     fn meshes_face_outwards() {
         check(&plume());
+        check(&puff());
         check(&star_mesh(&stars(500, 3), 2e7, 1.6e-3));
     }
 

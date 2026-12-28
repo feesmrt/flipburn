@@ -2,11 +2,13 @@
 
 use sim::{
     Body, G0, ManualInput, Mode, Quat, State, Vec3, Vessel,
+    attitude::{NOSE, angle_between, turn_time},
     autopilot::{Plan, Target, flip_and_burn, replan},
     ephemeris::gravity,
     integrator::{Tolerance, dopri5},
     ship::Ship,
     time::{DAY, from_date},
+    vessel::Activity,
 };
 use std::time::Instant;
 
@@ -71,9 +73,8 @@ fn autopilot_flight_to_mars() {
     let (mut check, _, _) = mission();
     check.engage(plan, target);
     check.advance_to(ticks(flip) + 64);
-    let off =
-        sim::attitude::angle_between(check.attitude().rotate(sim::attitude::NOSE), plan.brake);
-    assert!(off.to_degrees() < 0.2, "{off}");
+    let off = nose_off(&check, plan.brake);
+    assert!(off < 0.2, "{off}");
 
     let at_end = finish(&mut vessel, 0.0);
     let elapsed = clock.elapsed();
@@ -92,6 +93,108 @@ fn autopilot_flight_to_mars() {
         day.1,
         vessel.ship().propellant / 1e3
     );
+}
+
+/// Winkel zwischen Nase und `dir` in Grad.
+fn nose_off(v: &Vessel, dir: Vec3) -> f64 {
+    angle_between(v.attitude().rotate(NOSE), dir).to_degrees()
+}
+
+/// Die Wende im Flug dauert so lange wie [`turn_time`] sagt, weit innerhalb der
+/// eingeplanten 120 s, und auch die erste Ausrichtung am Start.
+#[test]
+fn flip_is_flown_in_turn_time() {
+    let (mut v, plan, target) = mission();
+    v.engage(plan, target);
+    let limits = v.limits();
+    let [(boost_end, _), (flip_end, _), _] = plan.phases();
+    let epoch = plan.start.t;
+    let first = angle_between(v.attitude().rotate(NOSE), plan.boost);
+    v.advance_to(ticks(turn_time(first, limits) + 2.0));
+    assert!(nose_off(&v, plan.boost) < 0.2, "{}", nose_off(&v, plan.boost));
+    v.advance_to(ticks(boost_end - epoch) - 128);
+    let turn = turn_time(angle_between(v.attitude().rotate(NOSE), plan.brake), limits);
+    let begin = v.ticks();
+    // Erster Zeitpunkt, ab dem das Bremsen möglich wäre.
+    let mut reached = None;
+    while v.ticks() < ticks(flip_end - epoch) {
+        v.advance_to(v.ticks() + 64);
+        if reached.is_none() && nose_off(&v, plan.brake) < 5.0 {
+            reached =
+                Some((v.ticks() - begin) as f64 / 64.0 - (boost_end - epoch - begin as f64 / 64.0));
+        }
+    }
+    let reached = reached.unwrap();
+    println!(
+        "erste Ausrichtung {:.0}°, Wende {turn:.1} s, im Schubkegel nach {reached:.1} s",
+        first.to_degrees()
+    );
+    assert!(reached < turn + 1.0, "{reached} {turn}");
+    assert!(nose_off(&v, plan.brake) < 0.2);
+}
+
+#[test]
+fn activity_tells_what_the_next_step_does() {
+    let (mut v, plan, target) = mission();
+    assert_eq!(v.activity(), Activity::default());
+    v.engage(plan, target);
+    // Abfragen und dann fliegen: Verbrauch und Drehraten müssen dazu passen.
+    let check = |v: &mut Vessel, step: u64| {
+        let before = bits(v);
+        let a = v.activity();
+        assert_eq!(bits(v), before);
+        let (rates, dv) = (v.rates(), v.ship().delta_v());
+        v.advance_to(v.ticks() + step);
+        let h = step as f64 / 64.0;
+        let used = dv - v.ship().delta_v();
+        let said = (a.main * v.max_accel() + a.rcs.length()) * h;
+        assert!((used - said).abs() < 1e-6, "{used} {said}");
+        assert!((v.rates() - rates - a.turn * h).length() < 1e-12);
+        a
+    };
+    let first = check(&mut v, 64);
+    assert!(first.turn.length() > 0.0);
+    v.advance_to(64 * 1000);
+    let cruise = check(&mut v, 64);
+    assert!(cruise.main > 0.9 && cruise.rcs.length() <= sim::vessel::RCS_ACCEL);
+
+    v.set_mode(Mode::Manual);
+    v.set_input(ManualInput {
+        throttle: 0.5,
+        translate: Vec3::new(0.0, 0.0, 1.0),
+        rotate: Vec3::new(0.0, 0.0, 1.0),
+        hold: true,
+    });
+    let manual = check(&mut v, 8);
+    assert!((manual.main - 0.5).abs() < 1e-12);
+    assert!((manual.rcs - Vec3::new(0.0, 0.0, sim::vessel::RCS_MANUAL)).length() < 1e-12);
+    // Quer dazu bremst `hold` noch die winzigen Restraten des Autopiloten.
+    assert!((manual.turn - Vec3::new(0.0, 0.0, v.limits().accel)).length() < 1e-6);
+    v.set_mode(Mode::Coast);
+    assert_eq!(v.activity(), Activity::default());
+
+    // Leerer Tank: kein Schub, drehen geht weiter. Ein Rest reicht anteilig.
+    let start = v.state();
+    for (propellant, full) in [(0.0, false), (1e-3, false), (1e3, true)] {
+        let mut v = Vessel::new(start, Ship { propellant, ..Ship::default() }, MAX_ACCEL);
+        v.set_mode(Mode::Manual);
+        v.set_input(ManualInput {
+            throttle: 1.0,
+            translate: Vec3::new(0.0, 1.0, 0.0),
+            rotate: Vec3::new(1.0, 0.0, 0.0),
+            hold: false,
+        });
+        let a = v.activity();
+        assert!(a.turn.x > 0.0);
+        if full {
+            assert_eq!(a.main, 1.0);
+        } else if propellant == 0.0 {
+            assert_eq!((a.main, a.rcs), (0.0, Vec3::ZERO));
+        } else {
+            assert!(a.main > 0.0 && a.main < 1.0);
+        }
+        check(&mut v, 8);
+    }
 }
 
 fn bits(v: &Vessel) -> Vec<u64> {
@@ -198,6 +301,14 @@ fn recovers_from_manual_interference() {
 
             let new = replan(&v, &target).unwrap();
             v.engage(new, target);
+            // Die Wende passt in die Wartezeit: Zu Planbeginn darf gebrannt werden.
+            let mut probe = v.clone();
+            let epoch = probe.state().t - probe.ticks() as f64 / 64.0;
+            // Der Schritt nach dem Planbeginn, ab dann brennt er ganz.
+            probe.advance_to(ticks(new.start.t - epoch) + 128);
+            let off = nose_off(&probe, new.boost);
+            assert!(off < 0.2, "{fraction} {direction}: {off}° zu Planbeginn");
+            assert!(probe.activity().main > 0.9, "{:?}", probe.activity());
             let miss = finish(&mut v, 0.0);
             println!(
                 "Störung bei {:.0} % {direction}: neuer Flug {:.2} Tage, Δv {:.0} km/s, \
@@ -306,7 +417,7 @@ fn propellant_follows_rocket_equation_and_runs_out() {
     v.advance_to(7200 * 64);
     let used = before.delta_v() - v.ship().delta_v();
     // 28.800 Schritte, je ein Rundungsfehler von 1e-10 kg: bis zu 2e-5 m/s.
-    assert!((used - sim::vessel::RCS_ACCEL * 3600.0).abs() < 2e-5, "{used}");
+    assert!((used - sim::vessel::RCS_MANUAL * 3600.0).abs() < 2e-5, "{used}");
 
     // Leerer Tank: genau das vorhandene Δv, danach nichts mehr.
     let small = Ship { propellant: 1e3, ..full };

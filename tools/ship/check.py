@@ -19,6 +19,8 @@ from mathutils.bvhtree import BVHTree
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import duesen
+
 
 def verschweisse(punkte, ecken, schalen):
     """Führt Ecken derselben Schale am selben Ort zusammen. Nötig für eine wieder
@@ -203,6 +205,45 @@ def abdruck(sammlung):
     return h.hexdigest()[:16]
 
 
+STRAHL_LANG, STRAHL_WINKEL = 7.0, math.radians(12)
+
+
+def strahltreffer(baum):
+    """Düsen, deren Strahlkegel etwas trifft. Strahlen von der Mündungsmitte
+    und vom Mündungsrand, bis zum halben und vollen Öffnungswinkel."""
+    funde = []
+    for d in duesen.tabelle():
+        ort, r = d["ort"], d["richtung"]
+        u = r.orthogonal().normalized()
+        v = r.cross(u)
+        strahlen = []
+        for k in range(24):
+            w = 2 * math.pi * k / 24
+            quer = u * math.cos(w) + v * math.sin(w)
+            for start, grad in ((0, 0), (0, 1), (1, 0), (1, 0.5), (1, 1)):
+                strahlen.append((ort + r * 0.02 + quer * (start * duesen.INNEN),
+                                 r * math.cos(grad * STRAHL_WINKEL) + quer * math.sin(grad * STRAHL_WINKEL)))
+        for a, richtung in strahlen:
+            treffer = baum.ray_cast(a, richtung, STRAHL_LANG)[0]
+            if treffer is not None:
+                funde.append((d["block"], d["art"], treffer))
+                break
+    return funde
+
+
+def ohne_glocke(baum):
+    """Düsen der Tabelle, an deren Ort keine Glocke sitzt: rückwärts muss der
+    Hals zu treffen sein und quer der Mündungsrand."""
+    fehlt = []
+    for d in duesen.tabelle():
+        ort, r = d["ort"], d["richtung"]
+        tief = baum.ray_cast(ort + r * 0.05, -r, 2.0)[3]
+        rand = baum.ray_cast(ort - r * 0.05, r.orthogonal().normalized(), 1.0)[3]
+        if tief is None or not 0.6 < tief < 1.0 or rand is None or not 0.9 * duesen.INNEN < rand <= duesen.INNEN:
+            fehlt.append((d["block"], d["art"]))
+    return fehlt
+
+
 def pruefe(sammlung, schweissen=False):
     """Gibt die Messwerte aus und liefert die Liste der Verletzungen."""
     fehler = []
@@ -229,6 +270,13 @@ def pruefe(sammlung, schweissen=False):
     baum = BVHTree.FromPolygons([Vector(v) for v in punkte], flaechen)
     treffer = baum.ray_cast(Vector((-60, 0.01, 0.013)), Vector((1, 0, 0)))[0]
     soll(treffer is not None and treffer.x > -45, f"Düse innen offen bis x = {treffer.x if treffer else math.nan:.2f}")
+    anzahl = len(duesen.tabelle())
+    fehlt = ohne_glocke(baum)
+    soll(not fehlt, f"Steuerdüsen: {anzahl - len(fehlt)} von {anzahl} Glocken am Ort der Tabelle")
+    funde = strahltreffer(baum)
+    soll(not funde, f"Steuerstrahlen (7 m, 12 Grad): {len(funde)} von {anzahl} treffen das Schiff")
+    for b, art, ort in funde[:8]:
+        print("         bei", b, art, [round(a, 2) for a in ort])
     dreiecke = sum(len(f) - 2 for f in flaechen)
     soll(100_000 <= dreiecke <= 200_000, f"Dreiecke {dreiecke} (100000 bis 200000)")
     soll(1 <= len(stoffe) <= 8 and "-" not in stoffe, f"Materialien {len(stoffe)}: {', '.join(sorted(stoffe))} (höchstens 8)")

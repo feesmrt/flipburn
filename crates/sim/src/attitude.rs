@@ -119,15 +119,12 @@ pub struct Limits {
 }
 
 impl Default for Limits {
-    /// 0,2 °/s² und 2 °/s: Eine Wende um 180° dauert rund 100 s.
+    /// 2 °/s² und 10 °/s: Eine Wende um 180° dauert rund 23 s.
     fn default() -> Self {
-        Self { accel: 0.2 * PI / 180.0, rate: 2.0 * PI / 180.0 }
+        Self { accel: 2.0 * PI / 180.0, rate: 10.0 * PI / 180.0 }
     }
 }
 
-/// Verstärkung nahe am Ziel in 1/s. Bis 0,34 bei 1 s Schritt sind die
-/// Eigenwerte reell und positiv, es schwingt also nichts.
-const GAIN: f64 = 0.3;
 /// Anteil der Beschleunigung, mit dem die Bremsrampe geplant wird.
 const BRAKE_MARGIN: f64 = 0.9;
 
@@ -160,7 +157,10 @@ pub fn steer(attitude: Quat, rates: Vec3, dir: Vec3, limits: Limits, h: f64) -> 
     let brake = BRAKE_MARGIN * limits.accel;
     let room = angle - 0.5 * h * rates.dot(axis);
     let stop = brake * ((0.25 * h * h + 2.0 * room.max(0.0) / brake).sqrt() - 0.5 * h);
-    let rate = stop.min(GAIN * angle).min(limits.rate);
+    // Nahe am Ziel `room / h`: Die neue Rate ist Winkel/h minus die halbe alte.
+    // Beide Eigenwerte dieser Schrittfolge sind null, nach zwei Schritten ruht
+    // die Nase im Ziel, ohne zu schwingen. Weiter außen ist `stop` kleiner.
+    let rate = stop.min(room.max(0.0) / h).min(limits.rate);
     slew(rates, axis * rate, limits.accel * h)
 }
 
@@ -214,6 +214,8 @@ mod tests {
 
     struct Run {
         overshoot: f64,
+        /// Ab hier bleibt die Nase näher als 1° bzw. 0,1° am Ziel, in s.
+        near: f64,
         settled: f64,
         max_rate: f64,
         rest_rate: f64,
@@ -224,7 +226,7 @@ mod tests {
         let limits = Limits::default();
         let dir = Vec3::new(angle.cos(), angle.sin(), 0.0);
         let (mut q, mut w) = (Quat::identity(), rates);
-        let mut r = Run { overshoot: 0.0, settled: 0.0, max_rate: 0.0, rest_rate: 0.0 };
+        let mut r = Run { overshoot: 0.0, near: 0.0, settled: 0.0, max_rate: 0.0, rest_rate: 0.0 };
         let steps = (400.0 / h) as u32;
         for i in 1..=steps {
             let next = steer(q, w, dir, limits, h);
@@ -237,6 +239,9 @@ mod tests {
             let beyond = nose.y.atan2(nose.x).rem_euclid(2.0 * PI) - angle;
             let beyond = if beyond > PI { beyond - 2.0 * PI } else { beyond };
             r.overshoot = r.overshoot.max(beyond);
+            if angle_between(nose, dir) > DEG {
+                r.near = t;
+            }
             if angle_between(nose, dir) > 0.1 * DEG {
                 r.settled = t;
             }
@@ -255,19 +260,53 @@ mod tests {
             for deg in [0.05, 1.0, 10.0, 45.0, 90.0, 135.0, 179.0, 180.0] {
                 let r = turn(deg * DEG, Vec3::ZERO, h);
                 println!(
-                    "h {h}: {deg}° -> ruhig (<0,1°) nach {:.1} s, Überschwingen {:.5}°, \
-                     Ruherate {:.1e}",
+                    "h {h}: {deg}° -> unter 1° nach {:.1} s, unter 0,1° nach {:.1} s, \
+                     Überschwingen {:.5}°, Ruherate {:.1e}",
+                    r.near,
                     r.settled,
                     r.overshoot / DEG,
                     r.rest_rate
                 );
                 assert!(r.overshoot < 0.1 * DEG);
-                assert!(r.settled < turn_time(deg * DEG, limits) + 20.0);
+                assert!(r.settled < turn_time(deg * DEG, limits) + 2.0);
                 assert!(r.max_rate <= limits.rate * (1.0 + 1e-9));
                 assert!(r.rest_rate < 1e-9);
             }
         }
-        assert!((turn_time(PI, limits) - 100.0).abs() < 1e-9);
+        assert!((turn_time(PI, limits) - 23.0).abs() < 1e-9);
+    }
+
+    /// Schiefe Ziele und Taumeln bis zur Höchstrate: Die Nase findet immer ins
+    /// Ziel und bleibt dort, die Raten gehen auf null.
+    #[test]
+    fn settles_from_any_tumble() {
+        let limits = Limits::default();
+        let mut seed = 1_u64;
+        let mut random = || {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+        };
+        let mut slowest = 0.0_f64;
+        for h in [1.0, 0.125] {
+            for _ in 0..500 {
+                let dir = Vec3::new(random(), random(), random()).normalize();
+                let tumble =
+                    Vec3::new(random(), random(), random()) * (limits.rate / 3.0_f64.sqrt());
+                let (mut q, mut w) = (Quat::identity(), tumble);
+                let mut settled = 0.0;
+                for i in 1..=(120.0 / h) as u32 {
+                    let next = steer(q, w, dir, limits, h);
+                    q = integrate(q, w, next, h);
+                    w = next;
+                    if angle_between(q.rotate(NOSE), dir) > 0.1 * DEG || w.length() > 0.1 * DEG {
+                        settled = f64::from(i) * h;
+                    }
+                }
+                slowest = slowest.max(settled);
+            }
+        }
+        println!("aus beliebigem Taumeln ruhig nach höchstens {slowest:.1} s");
+        assert!(slowest < turn_time(PI, limits) + 10.0);
     }
 
     #[test]

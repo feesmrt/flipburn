@@ -28,6 +28,9 @@ Fertig, wenn: Die Ankunft bei jedem Zeitraffer am selben Ort liegt. Belegt durch
 - [x] Regelung, die Abweichungen vom Plan während des Flugs korrigiert
 - [x] Handsteuerung, Autopilot und Neuplanung in der Karte: in `mission`
       getestet, Darstellung auf dem Mac geprüft
+- [x] Wendig mit 2 °/s² und 10 °/s (180° in 23 s), Handschub der Düsen 0,5 m/s²
+- [x] Steuerdüsen sichtbar: acht Blöcke am Modell, Verteilung in
+      `mission::thrusters`; Wirkung in Bewegung noch zu beurteilen
 - [ ] Bezugssystem wechseln: in Zielnähe relativ zu Planet oder Station rechnen
 
 Fertig, wenn: Ein gestörter Flug trotzdem im Zielorbit ankommt.

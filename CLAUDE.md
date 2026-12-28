@@ -54,6 +54,10 @@ Aufbau und Tasten stehen in `README.md`, die nächsten Schritte in `PLAN.md`.
   Schiff zwischen den Läufen).
 - `REFLECTANCE` im Schiffsmaterial ist sehr klein: Lack glänzt nur über den
   Teil-Metallanteil in der ORM-Karte (`tools/ship/surface.py`).
+- Düsenorte stehen zweimal: `tools/ship/duesen.py` und `mission::thrusters`.
+  Nur gemeinsam ändern, `kestrel_glb.rs` prüft sie am Modell.
+- `RenderDiagnosticsPlugin` lässt das Spiel auf Metal abstürzen,
+  `SystemInformationDiagnosticsPlugin` meldet auf dem Mac nur Nullen.
 - `scene::apparent` holt ferne Körper heran und gilt nur für das aktuelle Auge.
 
 ## Stand

@@ -20,6 +20,8 @@
 //! - `FLIPBURN_ANSICHT=karte`: die Karte statt der Schiffsansicht.
 //! - `FLIPBURN_HILFE=1`: mit offener Hilfe.
 //! - `FLIPBURN_LEISTUNG=1`: mit der Leistungsanzeige (F3).
+//! - `FLIPBURN_DUESEN=x,y,z,rx,ry,rz`: Steuerdüsen für Schub und Drehung im
+//!   Körpersystem, je -1 bis 1.
 //! - `FLIPBURN_OHNE=schiff,text`: blendet Schiff oder Schrift aus.
 //! - `FLIPBURN_MESSEN=<Bilder>`: Bildzeit messen und beenden, ohne Vsync.
 
@@ -29,7 +31,7 @@ use crate::{
     perf::Perf,
     planets::Maps,
     ship_model::{Model, ShipModel},
-    ship_view::{Place, Plume, ShipCamera},
+    ship_view::{Firing, Place, Plume, Puff, ShipCamera},
     ui::{MapCamera, UiRoot},
 };
 use bevy::{
@@ -49,8 +51,9 @@ use mission::{
     scene::{self, quat_to_scene, to_scene},
     screen::ViewKind,
     sky::{SEED, Sky},
+    thrusters,
 };
-use sim::{Body, Quat as DQuat, State, Vec3 as DVec3, time::parse_date};
+use sim::{Body, Quat as DQuat, State, Vec3 as DVec3, time::parse_date, vessel::RCS_MANUAL};
 
 /// Bilder, bis Umgebung, Schatten und Belichtung stehen.
 const SETTLE: u32 = 60;
@@ -139,6 +142,15 @@ pub fn setup(
         voyage.toggle_manual();
         voyage.set_throttle(throttle);
     }
+    if let Ok(text) = std::env::var("FLIPBURN_DUESEN") {
+        let v: Vec<f64> = text.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        if let [x, y, z, rx, ry, rz] = v[..] {
+            let limits = voyage.vessel().limits();
+            let push = DVec3::new(x, y, z) * RCS_MANUAL;
+            let turn = DVec3::new(rx, ry, rz) * limits.accel;
+            commands.insert_resource(Firing(thrusters::levels(push, turn, limits)));
+        }
+    }
     let (mut ship, attitude) = voyage.render_state();
     let mut look = None;
     if let Some((state, body)) = place(&mut game) {
@@ -199,7 +211,7 @@ pub fn setup(
 #[allow(clippy::type_complexity)]
 pub fn hide(
     shot: Option<Res<Shot>>,
-    mut ship: Query<&mut Visibility, Or<(With<Model>, With<Plume>)>>,
+    mut ship: Query<&mut Visibility, Or<(With<Model>, With<Plume>, With<Puff>)>>,
     mut text: Query<&mut Node, With<UiRoot>>,
 ) {
     let (Some(_), Ok(without)) = (shot, std::env::var("FLIPBURN_OHNE")) else { return };

@@ -12,8 +12,8 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 import atlas
+import duesen
 import geo
-import rumpf
 
 PI = math.pi
 
@@ -258,18 +258,23 @@ def abstand(m, ort, mass=(1.0, 1.0, 1.0)):
     return (a * a + b * b + c * c).wurzel()
 
 
-# Mitten der Steuerdüsenblöcke wie in rumpf.steuerduesen
-DUESEN = [tuple((p[i] + p[(i + 1) % 8]) / 2) for x in (39.5, 15.0) for p in (rumpf.haut(x),) for i in (0, 2, 4, 6)]
+# Mündungen der Steuerdüsen
+DUESEN = [tuple(d["ort"]) for d in duesen.tabelle()]
+
+
+def muendungsabstand(m):
+    weit = wert_w(m, 9.0)
+    for ort in DUESEN:
+        weit = weit.min(abstand(m, ort))
+    return weit
 
 
 def duesenhof(m):
-    """(Ruß 0..1, gelbbrauner Rand 0..1) um die Steuerdüsen, längs X gezogen."""
-    weit = wert_w(m, 9.0)
-    for ort in DUESEN:
-        weit = weit.min(abstand(m, ort, (2.0, 1.0, 1.0)))
-    strahl = m.rauschen_in(m.x * 0.35, m.y * 1.5, m.z * 1.5, stufen=3)
-    weit = weit + (strahl - 0.5) * 1.8
-    return weit.stufe(1.9, 0.8), weit.stufe(2.5, 1.7) * weit.stufe(1.0, 1.8)
+    """(Ruß 0..1, gelbbrauner Rand 0..1) um die Mündungen der Steuerdüsen."""
+    weit = muendungsabstand(m)
+    strahl = m.rauschen_in(m.x * 1.1, m.y * 1.5, m.z * 1.5, stufen=3)
+    weit = weit + (strahl - 0.5) * 1.1
+    return weit.stufe(1.7, 0.8), weit.stufe(2.1, 1.5) * weit.stufe(1.0, 1.6)
 
 
 def schleusenzone(m):
@@ -523,9 +528,14 @@ def duese(material):
     farbe = stufen[0][1]
     for (a, _), (b, c) in zip(stufen, stufen[1:]):
         farbe = m.misch(farbe, c, wacklig.stufe(a, b))
-    # Steuerdüsen weiter vorn: nur dunkle Bronze
-    vorn = m.x.stufe(-36.0, -30.0)
+    # Steuerdüsen (vorn oder weit außen): dunkle Bronze
+    vorn = m.x.stufe(-36.0, -30.0).max(m.radius.stufe(8.0, 8.6))
     farbe = m.misch(farbe, (0.17, 0.125, 0.09), vorn)
+    # an der Mündung angelaufen, innen rußig
+    muendung = muendungsabstand(m)
+    farbe = m.misch(farbe, (0.085, 0.07, 0.085), muendung.stufe(0.72, 0.6) * vorn * 0.7)
+    hohl = (1.0 - m.ao(1.0)).stufe(0.05, 0.35) * muendung.stufe(1.3, 0.9) * vorn
+    farbe = m.misch(farbe, (0.010, 0.009, 0.008), hohl)
     farbe = m.mal(farbe, 1.0 + (m.rauschen(1.7, (0.25, 1, 1), 3) - 0.5) * 0.35)
     innen = ((m.ny * m.y + m.nz * m.z) / m.radius.max(0.01)).stufe(-0.15, -0.45) * m.x.kleiner(-40.0)
     k = (m.winkel * (144.0 / (2 * PI))).rest()
@@ -538,7 +548,8 @@ def duese(material):
     rund, _ = m.kante(0.05)
     rauh = 0.33 + (m.rauschen(2.0, stufen=3, versatz=3.0) - 0.5) * 0.2 + russ * 0.3
     hoehe = kanal * -0.028 + spant * 0.014
-    return abschluss(m, farbe, rauh, 0.9 - russ * 0.3, hoehe, rund, ao=m.ao(1.5).max(0.25))
+    return abschluss(m, farbe, rauh + hohl * 0.45, 0.9 - russ * 0.3 - hohl * 0.7, hoehe, rund,
+                     ao=m.ao(1.5).max(0.25))
 
 
 # Umriss der Klinge wie in spant.klinge: (radial, Vorderkante, Hinterkante)

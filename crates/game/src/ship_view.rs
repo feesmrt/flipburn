@@ -18,6 +18,7 @@ use mission::{
     model::{self, MeshData},
     scene::{self, quat_to_scene, to_scene},
     screen::pixel_angle,
+    thrusters,
 };
 use sim::{Quat as DQuat, State, Vec3 as DVec3};
 
@@ -65,6 +66,9 @@ pub struct ShipCamera;
 pub struct ShipRoot;
 #[derive(Component)]
 pub struct Plume;
+/// Gasstoß der Düse mit diesem Platz in [`thrusters::THRUSTERS`].
+#[derive(Component)]
+pub struct Puff(usize);
 #[derive(Component)]
 pub struct Sky;
 #[derive(Component)]
@@ -168,6 +172,19 @@ pub fn setup(
         NO_SHADOWS,
         ChildOf(ship),
     ));
+    let puff = (meshes.add(mesh(model::puff())), materials.add(additive()));
+    for (index, thruster) in thrusters::THRUSTERS.iter().enumerate() {
+        let along = Quat::from_rotation_arc(Vec3::NEG_X, vec3(to_scene(thruster.exhaust)));
+        commands.spawn((
+            Mesh3d(puff.0.clone()),
+            MeshMaterial3d(puff.1.clone()),
+            Transform::from_translation(vec3(to_scene(thruster.pos))).with_rotation(along),
+            Visibility::Hidden,
+            Puff(index),
+            NO_SHADOWS,
+            ChildOf(ship),
+        ));
+    }
     ship_model::spawn(&mut commands, &assets, ship);
 
     // Die Sterngröße richtet sich nach dem Fenster beim Start.
@@ -254,6 +271,31 @@ pub fn plume(
     **visibility = Visibility::Inherited;
     transform.translation = vec3(root);
     transform.scale = Vec3::new(length as f32, radius as f32, radius as f32);
+}
+
+/// Erzwungene Stärken der Steuerdüsen, nur für die Bildhilfe.
+#[derive(Resource)]
+pub struct Firing(pub [f64; thrusters::COUNT]);
+
+/// Gasstöße der Steuerdüsen, in Echtzeit geglättet.
+pub fn puffs(
+    time: Res<Time<Real>>,
+    mut game: ResMut<Game>,
+    firing: Option<Res<Firing>>,
+    mut shown: Local<Option<[f64; thrusters::COUNT]>>,
+    mut puffs: Query<(&Puff, &mut Transform, &mut Visibility)>,
+) {
+    let target = firing.map_or_else(|| game.voyage().thruster_levels(), |f| f.0);
+    let shown = shown.get_or_insert([0.0; thrusters::COUNT]);
+    thrusters::smooth(shown, &target, time.delta_secs_f64());
+    for (&Puff(index), mut transform, mut visibility) in &mut puffs {
+        let Some((length, radius)) = thrusters::puff_shape(shown[index]) else {
+            visibility.set_if_neq(Visibility::Hidden);
+            continue;
+        };
+        visibility.set_if_neq(Visibility::Inherited);
+        transform.scale = Vec3::new(length as f32, radius as f32, radius as f32);
+    }
 }
 
 /// Die Sterne wandern mit der Kamera und stehen so unendlich fern.

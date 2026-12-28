@@ -5,8 +5,9 @@ import math
 
 from mathutils import Matrix, Vector
 
-from geo import (X, Y, Z, Teil, band, dreh, entlang, huelle, kasten, kennlinie, paneel, platte, rahmen, ring,
-                 rohr, schicht, schrift, textbreite, zylinder)
+import duesen
+from geo import (X, Y, Z, Teil, band, dreh, entlang, huelle, kasten, kennlinie, paneel, platte, pol, radial, rahmen,
+                 ring, rohr, schicht, schrift, textbreite, zylinder)
 
 # x, halbe Breite, halbe Höhe, Eckfase (quer, hoch), Versatz z
 SPANTEN = [(12.0, 4.0, 3.6, 2.0, 1.8, 0.0), (17.0, 6.8, 5.4, 2.9, 2.5, 0.2), (31.0, 6.8, 5.4, 2.9, 2.5, 0.2),
@@ -266,29 +267,65 @@ def schleuse():
     return t
 
 
+def glocke(t, m, richtung, halb):
+    """Düsenglocke, die aus der Gehäusefläche ragt."""
+    d, l = richtung, duesen.LAENGE
+    mm = m @ entlang(d * halb, d)
+    r = duesen.INNEN
+    dreh(t, [(-0.06, 0.0), (-0.06, 0.35), (0.2, 0.35), (0.28, 0.25), (l - 0.13, r + 0.02), (l - 0.13, r + 0.09), (l, r + 0.09),
+             (l, r), (0.26, 0.14), (0.26, 0.0)], 12, "Nozzle", mm)
+
+
+def duesenblock(t, sx, winkel):
+    """Gepanzertes Gehäuse mit vier Glocken (Orte aus duesen.py)."""
+    m = duesen.block(sx, winkel)
+    a, b, c = duesen.HALB
+    f = 0.35
+    huelle(t, [p for u in (-1, 1) for v in (-1, 1) for w in (-1, 1) for p in
+               ((u * a, v * (b - f), w * (c - f)), (u * (a - f), v * b, w * (c - f)),
+                (u * (a - f), v * (b - f), w * c))], "HullDark", m)
+    # Panzerdeckel und Seitenschilde, dazwischen sitzen die Glocken
+    for u0, u1 in ((-1.32, -0.62), (0.62, 1.32)):
+        huelle(t, [(u, v, w) for u, v, w0 in ((u0, b - 0.1, 0.62), (u1, b - 0.1, 0.62), (u0 + 0.12, b + 0.2, 0.46),
+                                              (u1 - 0.12, b + 0.2, 0.46)) for w in (-w0, w0)], "Hull", m)
+        for s in (-1, 1):
+            kasten(t, ((u0 + u1) / 2, -0.04, s * (c + 0.06)), (u1 - u0 - 0.06, 1.14, 0.24), "Hull", 0.08, m)
+    # sparsame Warnfarbe
+    kasten(t, (-0.98, b + 0.2, 0), (0.26, 0.1, 0.86), "Accent", 0.0, m)
+    for richtung, _ in duesen.lokal():
+        glocke(t, m, richtung, sum(abs(k) * h for k, h in zip(richtung, duesen.HALB)))
+
+
 def steuerduesen():
-    """Bündige Düsenblöcke an vier Ecken."""
+    """Vier abstehende Blöcke am Bug auf Pylonen, vier hinter dem Schild."""
     t = Teil("Steuerduesen")
-    for x in (39.5, 15.0):
-        for i in (0, 2, 4, 6):
-            p = haut(x)
-            a, b = p[i], p[(i + 1) % 8]
-            mitte = (a + b) / 2
-            n = Vector((0, mitte.y, mitte.z - 0.1)).normalized()
-            m = rahmen(mitte, X.copy(), n.cross(X), n)
-            huelle(t, [(u * s, v, h) for u, v, h in ((1.7, 0.95, -0.9), (1.55, 0.85, 0.45), (1.05, 0.62, 0.85))
-                       for s in (-1, 1) for v in (-v, v)], "Metal", m)
-            huelle(t, [(u * s, v, h) for u, v, h in ((0.95, 0.56, 0.8), (0.85, 0.48, 0.96)) for s in (-1, 1)
-                       for v in (-v, v)], "HullDark", m)
-            for u in (-0.45, 0.45):
-                mm = m @ Matrix.Translation((u, 0, 0.92)) @ Matrix.Rotation(-math.pi / 2, 4, "Y")
-                dreh(t, [(0.0, 0.0), (0.0, 0.2), (0.26, 0.36), (0.26, 0.29), (0.08, 0.14), (0.08, 0.0)], 18, "Nozzle",
-                     mm)
-                ring(t, 0.03, 0.23, 0.05, "Metal", 18, 6, mm)
-            for s in (-1, 1):
-                mm = m @ Matrix.Translation((s * 1.45, 0, 0.35))
-                dreh(t, [(0.0, 0.0), (0.0, 0.18), (0.4, 0.3), (0.4, 0.23), (0.1, 0.12), (0.1, 0.0)], 14, "Nozzle",
-                     mm if s > 0 else mm @ Matrix.Rotation(math.pi, 4, "Z"))
+    r = duesen.R_BLOCK
+    for sx in (1, -1):
+        for winkel in duesen.WINKEL:
+            duesenblock(t, sx, winkel)
+
+            def p(x, abstand, quer=0.0):
+                return pol(x, abstand, winkel) + radial(winkel + 90) * quer
+
+            if sx > 0:
+                # gepfeilter Pylon aus der Eckfacette des Rumpfs
+                huelle(t, [p(x, ab, s * q) for x, ab, q in ((33.6, 4.6, 0.62), (38.4, 4.3, 0.5), (34.9, r - 0.7, 0.4),
+                                                            (37.0, r - 0.7, 0.4)) for s in (-1, 1)], "Metal")
+                for s in (-1, 1):
+                    zylinder(t, p(33.4, 4.9, s * 1.7), p(35.3, r - 0.55, s * 0.6), 0.17, "Metal", 8)
+                    zylinder(t, p(33.4, 4.6, s * 1.7), p(33.4, 5.3, s * 1.7), 0.36, "HullDark", 8)
+                    rohr(t, [p(36.4, 4.5, s * 0.6), p(36.2, 7.0, s * 0.72), p(36.0, r - 0.6, s * 0.55)], 0.11,
+                         "Accent" if s > 0 else "HullDark", 6, runden=False)
+            else:
+                # kurzer Ausleger vom Rand des Schilds und zwei Streben zur Rückseite
+                huelle(t, [p(x, ab, s * q) for x, ab, q in ((-33.7, 9.2, 0.75), (-33.7, 10.6, 0.55),
+                                                            (-35.0, 8.7, 0.6), (-35.0, 9.5, 0.6)) for s in (-1, 1)],
+                       "Metal")
+                for s in (-1, 1):
+                    zylinder(t, p(-34.7, 6.4, s * 1.5), p(-36.6, r - 0.6, s * 0.6), 0.2, "Metal", 8)
+                    zylinder(t, p(-34.4, 6.4, s * 1.5), p(-35.1, 6.4, s * 1.5), 0.4, "HullDark", 8)
+                    rohr(t, [p(-34.7, 7.3, s * 0.4), p(-36.0, 7.9, s * 0.45), p(-36.3, r - 0.6, s * 0.4)], 0.11,
+                         "Accent" if s > 0 else "HullDark", 6, runden=False)
     return t
 
 

@@ -21,6 +21,9 @@ pub const STEP_MANUAL: u64 = 8;
 /// Beschleunigung der Steuerdüsen in m/s². Genug, um Reste von einigen m/s in
 /// Minuten auszugleichen, ohne das Schiff zu drehen.
 pub const RCS_ACCEL: f64 = 0.05;
+/// Die Düsen von Hand: voller Schub, damit man die Bewegung spürt. Der
+/// Autopilot bleibt bei [`RCS_ACCEL`].
+pub const RCS_MANUAL: f64 = 0.5;
 
 /// Positions- und Geschwindigkeitsrückführung: Eigenfrequenz
 /// 0,02 rad/s, kritisch gedämpft. Deutlich langsamer als die Lageregelung.
@@ -74,6 +77,17 @@ struct Core {
     ship: Ship,
     /// Zielbahn ab dem Ende des Plans.
     hold: Option<State>,
+}
+
+/// Was die Triebwerke im nächsten Regelschritt tun.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Activity {
+    /// Haupttriebwerk, 0 bis 1 von `max_accel`.
+    pub main: f64,
+    /// Beschleunigung durch die Steuerdüsen im Körpersystem in m/s².
+    pub rcs: Vec3,
+    /// Winkelbeschleunigung im Körpersystem in rad/s².
+    pub turn: Vec3,
 }
 
 /// Stellgrößen eines Schritts.
@@ -234,21 +248,8 @@ impl Vessel {
         let command = self.command(core, h);
 
         let rates = core.rates + (command.rates - core.rates) * (dt / h);
-        let middle = attitude::integrate(
-            core.attitude,
-            core.rates,
-            core.rates + (rates - core.rates) * 0.5,
-            0.5 * dt,
-        );
+        let (middle, main, rcs) = self.engines(core, &command.action, rates, dt);
         let nose = middle.rotate(NOSE);
-        let (main, rcs) = match command.action {
-            Action::Direct { main, rcs_body } => (main, middle.rotate(rcs_body)),
-            Action::Track { accel, main } => {
-                let aligned = main && angle_between(nose, accel) < THRUST_CONE;
-                let main = if aligned { accel.dot(nose).clamp(0.0, self.max_accel) } else { 0.0 };
-                (main, clamp_length(accel - nose * main, RCS_ACCEL))
-            }
-        };
         let thrust = burn(&mut core.ship, nose * main + rcs, (main + rcs.length()) * dt);
 
         // Leapfrog wie in `integrator`, mit gemerkter Schwerebeschleunigung.
@@ -272,6 +273,45 @@ impl Vessel {
             let mut hold = leapfrog(from, span, gravity);
             hold.t = t;
             core.hold = Some(hold);
+        }
+    }
+
+    /// Lage in der Mitte eines Stücks `dt`, an dessen Ende die Drehraten
+    /// `rates` gelten, dazu Haupttriebwerk in m/s² und Düsen (Welt).
+    fn engines(&self, core: &Core, action: &Action, rates: Vec3, dt: f64) -> (Quat, f64, Vec3) {
+        let middle = attitude::integrate(
+            core.attitude,
+            core.rates,
+            core.rates + (rates - core.rates) * 0.5,
+            0.5 * dt,
+        );
+        let (main, rcs) = match *action {
+            Action::Direct { main, rcs_body } => (main, middle.rotate(rcs_body)),
+            Action::Track { accel, main } => {
+                let nose = middle.rotate(NOSE);
+                let aligned = main && angle_between(nose, accel) < THRUST_CONE;
+                let main = if aligned { accel.dot(nose).clamp(0.0, self.max_accel) } else { 0.0 };
+                (main, clamp_length(accel - nose * main, RCS_ACCEL))
+            }
+        };
+        (middle, main, rcs)
+    }
+
+    /// Triebwerke und Drehung im nächsten vollen Regelschritt, ohne das Schiff
+    /// zu verändern. Drehen kostet keinen Treibstoff, Schub bei leerem Tank
+    /// gibt es nicht.
+    pub fn activity(&self) -> Activity {
+        let core = &self.core;
+        let h = self.step_ticks() as f64 / f64::from(TICKS_PER_SECOND);
+        let command = self.command(core, h);
+        let (middle, main, rcs) = self.engines(core, &command.action, command.rates, h);
+        // Anteil, für den der Treibstoff noch reicht.
+        let mut ship = core.ship;
+        let share = burn(&mut ship, NOSE, (main + rcs.length()) * h).x;
+        Activity {
+            main: main / self.max_accel * share,
+            rcs: middle.inverse().rotate(rcs) * share,
+            turn: (command.rates - core.rates) * (1.0 / h),
         }
     }
 
@@ -305,7 +345,7 @@ impl Vessel {
             rates: clamp_length(rates, self.limits.rate),
             action: Action::Direct {
                 main: input.throttle.clamp(0.0, 1.0) * self.max_accel,
-                rcs_body: clamp_length(input.translate, 1.0) * RCS_ACCEL,
+                rcs_body: clamp_length(input.translate, 1.0) * RCS_MANUAL,
             },
         }
     }

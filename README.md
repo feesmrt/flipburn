@@ -136,6 +136,11 @@ Die Tasten meinen die Position auf einer US-Tastatur. Drehen und Schieben
 beziehen sich auf das Schiff: Liegt es in der Ekliptik mit der Oberseite nach
 Norden, dreht A auf der Karte gegen den Uhrzeiger.
 
+Das Schiff dreht mit 2 °/s² und höchstens 10 °/s, eine Wende um 180° dauert
+23 s. Die Steuerdüsen schieben von Hand mit 0,5 m/s², im Autopiloten mit
+0,05 m/s². Drehen kostet keinen Treibstoff. Wo die Düsen sitzen und welche
+zünden, rechnet `mission::thrusters`.
+
 Schub, Datum und Ziel des nächsten Flugs gelten erst nach Enter. Scheitert die
 Planung, bleibt der alte Flug. Während einer Neuplanung mit P steht die Zeit,
 bei einem neuen Flug läuft der alte weiter. Von Hand ist der Zeitraffer auf 100x

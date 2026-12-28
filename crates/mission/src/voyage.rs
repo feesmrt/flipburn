@@ -1,15 +1,14 @@
 //! Eine laufende Reise: Schiff, Uhr, Flug und Planung. `game` reicht nur
 //! Eingaben herein und zeichnet.
 
-use crate::{Flight, FlightConfig, Planner, trail::Trail};
+use crate::{Flight, FlightConfig, Planner, thrusters, trail::Trail};
 use sim::{
     AU, Body, G0, ManualInput, Mode, Quat, SimClock, State, Vec3, Vessel,
     attitude::NOSE,
     autopilot::{Target, replan},
-    clock::TICKS_PER_SECOND,
     ship::Ship,
     time::{DAY, from_date},
-    vessel::{RCS_ACCEL, STEP_AUTO, STEP_MANUAL},
+    vessel::Activity,
 };
 
 /// Höchster Zeitraffer bei Handsteuerung.
@@ -60,7 +59,7 @@ pub struct Voyage {
     prediction: Vec<State>,
     /// Alter der Vorschau in s Echtzeit; `None` heißt neu rechnen.
     prediction_age: Option<f64>,
-    exhaust: f64,
+    activity: Activity,
     hint: f64,
     /// Vor Planbeginn von Hand geflogen: der Plan passt nicht mehr, auch wenn
     /// das Schiff das erst nach dessen Beginn merken könnte.
@@ -90,7 +89,7 @@ impl Voyage {
             next_trail: TRAIL_TICKS,
             prediction: Vec::new(),
             prediction_age: None,
-            exhaust: 0.0,
+            activity: Activity::default(),
             hint: 0.0,
             disturbed: false,
         }
@@ -145,7 +144,21 @@ impl Voyage {
 
     /// Stärke des Haupttriebwerks, 0 bis 1; 0 heißt aus.
     pub fn exhaust(&self) -> f64 {
-        self.exhaust
+        self.activity.main
+    }
+
+    /// Triebwerke und Drehung im nächsten Regelschritt, Stand des letzten Bilds.
+    pub fn activity(&self) -> Activity {
+        self.activity
+    }
+
+    /// Ungeglättete Stärke jeder Düse aus [`thrusters::THRUSTERS`]. Ohne
+    /// Treibstoff bleiben alle dunkel, auch wenn das Schiff noch dreht.
+    pub fn thruster_levels(&self) -> [f64; thrusters::COUNT] {
+        if self.vessel.ship().propellant <= 0.0 {
+            return [0.0; thrusters::COUNT];
+        }
+        thrusters::levels(self.activity.rcs, self.activity.turn, self.vessel.limits())
     }
 
     /// Drehung des Kurses auf der Karte in rad/s, gegen den Uhrzeiger positiv.
@@ -172,7 +185,7 @@ impl Voyage {
             self.clock.advance(dt);
             self.fly();
         }
-        self.exhaust = self.measure_exhaust();
+        self.activity = self.vessel.activity();
         self.update_prediction(dt);
     }
 
@@ -326,21 +339,6 @@ impl Voyage {
         self.input.throttle =
             (self.input.throttle + controls.throttle * dt / THROTTLE_TIME).clamp(0.0, 1.0);
         self.vessel.set_input(self.input);
-    }
-
-    /// Das Schiff verrät den Schub nicht, deshalb wird der nächste Regelschritt
-    /// an einer Kopie geflogen und am Treibstoff abgelesen. Verbrauch in der
-    /// Größe der Steuerdüsen zählt nicht als Haupttriebwerk.
-    fn measure_exhaust(&self) -> f64 {
-        if self.mode() == Mode::Coast {
-            return 0.0;
-        }
-        let step = if self.mode() == Mode::Manual { STEP_MANUAL } else { STEP_AUTO };
-        let mut probe = self.vessel.clone();
-        probe.advance_to(self.vessel.ticks() + step);
-        let used = self.vessel.ship().delta_v() - probe.ship().delta_v();
-        let accel = used * f64::from(TICKS_PER_SECOND) / step as f64;
-        if accel > 1.001 * RCS_ACCEL { (accel / self.vessel.max_accel()).min(1.0) } else { 0.0 }
     }
 
     fn update_prediction(&mut self, dt: f64) {
@@ -749,6 +747,7 @@ mod tests {
         v.control(Controls { translate: Vec3::new(1.0, 1.0, 1.0), ..Default::default() }, 0.1);
         v.advance(0.1);
         assert_eq!(v.exhaust(), 0.0);
+        assert!(v.thruster_levels().iter().any(|&x| x > 0.9));
         // Der Autopilot wendet zu Beginn erst, später brennt er.
         let mut auto = voyage();
         warp(&mut auto, 1000);
@@ -767,6 +766,9 @@ mod tests {
         assert!(text.contains("Treibstoff reicht nicht") && !text.contains("Tank leer"), "{text}");
         v.toggle_manual();
         v.set_throttle(1.0);
+        v.control(Controls { translate: Vec3::new(0.0, 1.0, 0.0), ..Default::default() }, 0.0);
+        v.advance(0.1);
+        assert!(v.thruster_levels().iter().any(|&x| x > 0.9));
         warp(&mut v, 100);
         // 9 km/s reichen bei 0,3 g für rund 50 Minuten.
         for _ in 0..200 {
@@ -774,6 +776,12 @@ mod tests {
         }
         assert!(crate::hud::text(&v).contains("Tank leer"));
         assert_eq!(v.exhaust(), 0.0);
+        // Auch beim Drehen zündet ohne Treibstoff keine Düse.
+        v.control(Controls { rotate: Vec3::new(0.0, 0.0, 1.0), ..Default::default() }, 0.0);
+        // Ohne Zeit zu verbrauchen, sonst ist die Höchstrate schon erreicht.
+        v.advance(0.0);
+        assert!(v.activity().turn.z > 0.0);
+        assert_eq!(v.thruster_levels(), [0.0; thrusters::COUNT]);
     }
 
     #[test]

@@ -18,6 +18,7 @@ pub mod screen;
 pub mod sky;
 pub mod sky_map;
 pub mod texture;
+pub mod thrusters;
 pub mod trail;
 pub mod view;
 pub mod voyage;

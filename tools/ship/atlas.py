@@ -23,6 +23,7 @@ SYMMETRIE = {
     "Geruest": (120.0, -2.0),
     "Tanks": (120.0, -2.0),
     "Radiatoren": (120.0, 30.0),
+    "Steuerduesen": (90.0, 0.0),
 }
 LUECKE = 8  # Pixel zwischen den Inseln bei 4096
 STRAHLEN = 96

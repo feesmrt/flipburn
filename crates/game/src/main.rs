@@ -106,6 +106,7 @@ fn main() {
                 ship_view::camera,
                 ship_view::ship,
                 ship_view::plume,
+                ship_view::puffs,
                 planets::update,
                 ship_view::sky,
                 ship_view::light,
@@ -124,7 +125,7 @@ fn main() {
                 ship_model::progress,
                 ship_view::shadows,
                 environment::update,
-                screenshot::hide.after(ship_model::progress).after(ship_view::plume),
+                screenshot::hide.after(ship_model::progress).after(ship_view::puffs),
                 screenshot::take,
             )
                 .after(ship_view::light),
