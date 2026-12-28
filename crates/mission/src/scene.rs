@@ -8,6 +8,7 @@
 //! Das Schiffsmodell hat in der Szene die Nase auf +X, oben auf +Y und
 //! Steuerbord auf +Z. Damit ist `quat_to_scene(attitude)` direkt seine Drehung.
 
+use crate::galaxy::{self, Frame};
 use sim::{AU, Body, Quat, State, Vec3};
 use std::f64::consts::{FRAC_PI_2, TAU};
 
@@ -43,6 +44,9 @@ const ZOOM_STEP: f64 = 1.2;
 /// Sitz im Körpersystem des Schiffs in m: nahe der Nase, etwas über der Achse.
 pub const COCKPIT: Vec3 = Vec3::new(40.0, 0.0, 3.0);
 
+/// Winkel zwischen Sonne und Anfangsblick um die Hochachse.
+const SUNLIT_YAW: f64 = -0.9;
+
 /// Umkreist das Schiff im Inertialsystem, Norden bleibt oben. Die Lage des
 /// Schiffs spielt keine Rolle.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -62,6 +66,13 @@ impl Default for OrbitCamera {
 }
 
 impl OrbitCamera {
+    /// Anfangsblick auf die Sonnenseite des Schiffs, schräg zum Licht, damit
+    /// Schatten die Form zeigen. `sun` zeigt vom Schiff zur Sonne (Szene).
+    pub fn sunlit(sun: Vec3) -> Self {
+        let yaw = (sun.x.atan2(sun.z) + SUNLIT_YAW).rem_euclid(TAU);
+        Self { yaw, ..Self::default() }
+    }
+
     /// Mausweg in Pixeln, x nach rechts, y nach unten. Das Schiff dreht sich
     /// scheinbar mit der Maus, als würde man es anfassen.
     pub fn drag(&mut self, dx_px: f64, dy_px: f64) {
@@ -77,6 +88,14 @@ impl OrbitCamera {
             let d = self.distance * ZOOM_STEP.powf(-steps);
             self.distance = d.clamp(MIN_DISTANCE, MAX_DISTANCE);
         }
+    }
+
+    /// Stellt die Kamera so, dass sie in Richtung `toward` (vom Schiff aus,
+    /// Szenenachsen) steht.
+    pub fn look_from(&mut self, toward: Vec3) {
+        let d = toward.normalize();
+        self.yaw = d.x.atan2(d.z).rem_euclid(TAU);
+        self.pitch = d.y.asin().clamp(-MAX_PITCH, MAX_PITCH);
     }
 
     pub fn eye(&self) -> Vec3 {
@@ -110,6 +129,18 @@ impl CameraMode {
             }
         }
     }
+}
+
+/// Keine Ecke des Schiffs liegt weiter vom Ursprung.
+pub const SHIP_RADIUS: f64 = 58.0;
+/// Weiter weg ist das Schiff zu klein, als dass Schatten darauf zählten.
+const SHADOW_LIMIT: f64 = 3e3;
+
+/// Tiefenbereich (nah, fern) vor der Kamera, den die Schattenkarte abdecken
+/// muss: eng um das Schiff. `None`: ohne Schatten.
+pub fn shadow_range(distance: f64) -> Option<(f64, f64)> {
+    let margin = SHIP_RADIUS + 2.0;
+    (distance <= SHADOW_LIMIT).then(|| ((distance - margin).max(0.5), distance + margin))
 }
 
 /// Bis zu diesem Abstand bleibt alles unverändert.
@@ -186,28 +217,37 @@ fn random(state: &mut u64) -> f64 {
     ((z ^ (z >> 31)) >> 11) as f64 / (1_u64 << 53) as f64
 }
 
-/// Erfundener Sternhimmel, kein Katalog: gleichmäßig auf der Kugel, ohne
-/// Sternbilder und Milchstraße. Die Zahl der Sterne heller als `m` wächst wie
+/// Erfundener Sternhimmel, kein Katalog und ohne Sternbilder: zur Milchstraße
+/// hin dichter ([`galaxy::star_density`]). Die Zahl der Sterne heller als `m` wächst wie
 /// `10^(0,5 m)`, ungefähr wie in Wirklichkeit. Gleicher `seed`, gleicher Himmel.
 pub fn stars(n: usize, seed: u64) -> Vec<Star> {
     const WHITE: [f64; 3] = [1.0, 1.0, 1.0];
     const BLUE: [f64; 3] = [0.75, 0.84, 1.0];
     const ORANGE: [f64; 3] = [1.0, 0.82, 0.65];
     let floor = 10f64.powf(0.5 * (BRIGHTEST - FAINTEST));
+    let frame = Frame::new();
     let mut state = seed;
     (0..n)
         .map(|_| {
-            // Gleichverteiltes z gibt eine gleichverteilte Kugelfläche.
-            let z = 2.0 * random(&mut state) - 1.0;
-            let (s, c) = (TAU * random(&mut state)).sin_cos();
-            let ring = (1.0 - z * z).sqrt();
+            // Gleichverteiltes z gibt eine gleichverteilte Kugelfläche; davon
+            // bleibt jede Richtung mit ihrer relativen Dichte.
+            let direction = loop {
+                let z = 2.0 * random(&mut state) - 1.0;
+                let (s, c) = (TAU * random(&mut state)).sin_cos();
+                let ring = (1.0 - z * z).sqrt();
+                let d = Vec3::new(ring * c, z, ring * s);
+                if random(&mut state) * galaxy::MAX_DENSITY <= galaxy::star_density(frame.local(d))
+                {
+                    break d;
+                }
+            };
             let u = floor + (1.0 - floor) * random(&mut state);
             let magnitude = FAINTEST + 2.0 * u.log10();
             let tint = 2.0 * random(&mut state) - 1.0;
             let end = if tint < 0.0 { BLUE } else { ORANGE };
             let mix = tint * tint;
             Star {
-                direction: Vec3::new(ring * c, z, ring * s),
+                direction,
                 brightness: 10f64.powf(-0.4 * (magnitude - BRIGHTEST)),
                 color: std::array::from_fn(|i| (WHITE[i] + (end[i] - WHITE[i]) * mix) as f32),
             }
@@ -303,6 +343,7 @@ pub fn render_light(pos: Vec3) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::galaxy::{Frame, star_density};
     use sim::{
         attitude::{NOSE, angle_between},
         time::from_date,
@@ -316,6 +357,16 @@ mod tests {
 
     fn close(a: Vec3, b: Vec3) -> bool {
         (a - b).length() < 1e-12
+    }
+
+    #[test]
+    fn first_view_shows_the_sunlit_side() {
+        for k in 0..12 {
+            let angle = f64::from(k) * TAU / 12.0;
+            let sun = Vec3::new(angle.sin(), 0.0, angle.cos());
+            let cos = OrbitCamera::sunlit(sun).eye().normalize().dot(sun);
+            assert!((0.5..0.8).contains(&cos), "{k}: {cos}");
+        }
     }
 
     #[test]
@@ -361,6 +412,41 @@ mod tests {
         cam.zoom(f64::NAN);
         cam.drag(f64::INFINITY, 0.0);
         assert_eq!(cam, before);
+    }
+
+    #[test]
+    fn camera_can_be_placed_in_a_direction() {
+        let mut cam = OrbitCamera::default();
+        for d in [Vec3::new(1.0, 0.0, 0.0), Vec3::new(-1.0, 2.0, -3.0), Vec3::new(0.2, -0.5, 0.1)] {
+            cam.look_from(d);
+            assert!(close(cam.eye() * (1.0 / cam.distance), d.normalize()), "{d:?}");
+        }
+        cam.look_from(Vec3::new(0.0, 5.0, 0.0));
+        assert_eq!(cam.pitch, MAX_PITCH);
+    }
+
+    #[test]
+    fn shadows_enclose_the_ship() {
+        for distance in [MIN_DISTANCE, 150.0, 2e3] {
+            let (near, far) = shadow_range(distance).unwrap();
+            assert!(near > 0.0 && near <= distance - SHIP_RADIUS);
+            assert!(far >= distance + SHIP_RADIUS && far <= distance + 80.0);
+        }
+        assert_eq!(shadow_range(MAX_DISTANCE), None);
+    }
+
+    #[test]
+    fn model_axes_match_the_ship() {
+        // Das Modell hat Nase +X, oben +Y, Steuerbord +Z. Im Körpersystem von
+        // `sim` ist die Nase +X und oben +Z, Steuerbord also -Y.
+        let up = Vec3::Z;
+        let starboard = NOSE.cross(up);
+        for attitude in [Quat::identity(), Quat::from_axis_angle(Vec3::new(1.0, -2.0, 0.5), 2.0)] {
+            let q = quat_to_scene(attitude);
+            for (model, body) in [(X, NOSE), (Y, up), (Z, starboard)] {
+                assert!(close(q.rotate(model), to_scene(attitude.rotate(body))));
+            }
+        }
     }
 
     #[test]
@@ -480,18 +566,37 @@ mod tests {
         assert_eq!(sky, stars(n, 7));
         assert_ne!(sky, stars(n, 8));
         let count = |f: &dyn Fn(&Star) -> bool| sky.iter().filter(|s| f(s)).count() as f64;
-        let mean = sky.iter().fold(Vec3::ZERO, |a, s| a + s.direction) * (1.0 / n as f64);
+        // Bis auf die festgelegte Dichte zum Band gleichmäßig: Jeden Stern mit
+        // 1/Dichte gewichtet, gelten dieselben Grenzen wie für eine gleichmäßig
+        // besetzte Kugel.
+        let frame = Frame::new();
+        let weight = |s: &Star| 1.0 / star_density(frame.local(s.direction));
+        let total: f64 = sky.iter().map(weight).sum();
+        let share = |f: &dyn Fn(Vec3) -> bool| {
+            sky.iter().filter(|s| f(s.direction)).map(weight).sum::<f64>() / total
+        };
+        let mean = sky.iter().fold(Vec3::ZERO, |a, s| a + s.direction * weight(s)) * (1.0 / total);
         assert!(mean.length() < 0.02, "{mean:?}");
         for octant in 0..8 {
-            let found = count(&|s| {
-                let d = s.direction;
+            let found = share(&|d| {
                 usize::from(d.x > 0.0) + 2 * usize::from(d.y > 0.0) + 4 * usize::from(d.z > 0.0)
                     == octant
             });
-            assert!((found / n as f64 - 0.125).abs() < 0.01);
+            assert!((found - 0.125).abs() < 0.01);
         }
         // Gleiche Flächen: die Polkappen |y| > 0,5 halten die Hälfte.
-        assert!((count(&|s| s.direction.y.abs() > 0.5) / n as f64 - 0.5).abs() < 0.01);
+        assert!((share(&|d| d.y.abs() > 0.5) - 0.5).abs() < 0.01);
+        // Ungewichtet drängen sie zum Band und dort zum Zentrum.
+        let pole = |s: &Star| frame.local(s.direction).z.abs();
+        let near = count(&|s| pole(s) < 0.25);
+        // Gleichmäßig wären es je 25 % der Kugel.
+        let far = count(&|s| pole(s) > 0.75);
+        assert!(near > 1.8 * far, "{near} {far}");
+        let toward = |s: &Star| frame.local(s.direction).x;
+        assert!(
+            count(&|s| pole(s) < 0.25 && toward(s) > 0.7)
+                > 1.15 * count(&|s| pole(s) < 0.25 && toward(s) < -0.7)
+        );
         assert!(sky.iter().all(|s| (s.direction.length() - 1.0).abs() < 1e-12));
         assert!(sky.iter().all(|s| s.brightness > 0.0 && s.brightness <= 1.0));
         assert!(sky.iter().all(|s| s.color.iter().all(|c| (0.6..=1.0).contains(c))));

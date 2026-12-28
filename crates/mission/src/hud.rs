@@ -19,7 +19,8 @@ M: Handsteuerung    P: Autopilot    N: antriebslos\n\
 A/D: Gieren    W/S: Nicken    Q/E: Rollen    H: Drehung halten\n\
 V/C: Schub mehr/weniger    B: voll    X: aus\n\
 I/K: vor/zurück    J/L: links/rechts    U/O: hoch/runter\n\
-Neuer Flug: G/F Schub, Rechts/Links Datum (Shift: 30 Tage), Z Ziel, Enter";
+Neuer Flug: G/F Schub, Rechts/Links Datum (Shift: 30 Tage), Z Ziel, Enter\n\
+Planetenkarten: Solar System Scope, CC BY 4.0, bearbeitet";
 
 pub fn body_name(body: Body) -> &'static str {
     match body {

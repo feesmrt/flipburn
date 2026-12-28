@@ -1,14 +1,22 @@
 //! Missionslogik und Kartenmathematik ohne Engine. `game` und `cli` sind nur
 //! dünne Schichten darüber.
 
+pub mod air;
 pub mod control;
 pub mod flight;
+pub mod galaxy;
+pub mod globe;
 pub mod hud;
+pub mod light;
 pub mod model;
+pub mod noise;
 pub mod orbit;
 pub mod planner;
 pub mod scene;
 pub mod screen;
+pub mod sky;
+pub mod sky_map;
+pub mod texture;
 pub mod trail;
 pub mod view;
 pub mod voyage;

@@ -1,0 +1,215 @@
+//! Das Schiffsmodell `assets/kestrel.glb`: laden, Mipmaps im Hintergrund
+//! rechnen, dann zeigen. Bevy sucht `assets` über `BEVY_ASSET_ROOT`, unter
+//! cargo im Paketordner, sonst neben der Programmdatei.
+
+use crate::{ScreenState, textures, ui::UiRoot};
+use bevy::{
+    asset::{LoadState, RecursiveDependencyLoadState, io::file::FileAssetReader},
+    prelude::*,
+    tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
+    text::FontSize,
+    world_serialization::{WorldAsset, WorldInstanceReady},
+};
+use mission::{
+    screen::ViewKind,
+    texture::{TextureKind, mip_chain, polish_metal},
+};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Instant,
+};
+
+const FILE: &str = "kestrel.glb";
+/// Faktor auf die Leuchtstärke der Datei, damit der Bloom greift.
+const GLOW: f32 = 1.5;
+/// Glanz nichtmetallischer Flächen (Bevys Vorgabe 0,5, also 4 % Spiegelung).
+/// Mit ihr wirkt die mattschwarze Keramik der Radiatoren in der Sonne grau.
+const REFLECTANCE: f32 = 0.15;
+/// Bilder Abstand, bis die neuen Texturen sicher auf der GPU liegen. Bevy
+/// bereitet Material und Textur ohne feste Reihenfolge vor.
+const UPLOAD_FRAMES: u32 = 2;
+
+type Chain = (AssetId<Image>, Vec<u8>, u32);
+
+enum Stage {
+    Loading,
+    Filtering { tasks: Vec<Task<Option<Chain>>>, done: Vec<Chain> },
+    Uploading { frames: u32 },
+    Ready,
+    Failed,
+}
+
+#[derive(Resource)]
+pub struct ShipModel {
+    scene: Handle<WorldAsset>,
+    materials: Vec<AssetId<StandardMaterial>>,
+    stage: Stage,
+    started: Instant,
+}
+
+impl ShipModel {
+    /// Fertig geladen oder endgültig gescheitert.
+    pub fn settled(&self) -> bool {
+        matches!(self.stage, Stage::Ready | Stage::Failed)
+    }
+}
+
+/// Die Wurzel des Modells; unsichtbar, bis alles bereit ist.
+#[derive(Component)]
+pub struct Model;
+#[derive(Component)]
+pub struct Status;
+
+/// Hängt das Modell unter `ship`.
+pub fn spawn(commands: &mut Commands, assets: &AssetServer, ship: Entity) {
+    let scene: Handle<WorldAsset> = assets.load(GltfAssetLabel::Scene(0).from_asset(FILE));
+    commands
+        .spawn((WorldAssetRoot(scene.clone()), Visibility::Hidden, Model, ChildOf(ship)))
+        .observe(ready);
+    commands.insert_resource(ShipModel {
+        scene,
+        materials: Vec::new(),
+        stage: Stage::Loading,
+        started: Instant::now(),
+    });
+    commands.spawn((
+        Text::new("Schiffsmodell wird geladen ..."),
+        TextFont { font_size: FontSize::Px(14.0), ..default() },
+        TextColor(Color::srgb(1.0, 0.75, 0.3)),
+        Node {
+            position_type: PositionType::Absolute,
+            bottom: Val::Px(10.0),
+            left: Val::Px(10.0),
+            right: Val::Px(10.0),
+            ..default()
+        },
+        Status,
+        UiRoot,
+    ));
+}
+
+/// Die Szene steht: Materialien merken, Texturen an die Arbeiter geben.
+fn ready(
+    scene: On<WorldInstanceReady>,
+    children: Query<&Children>,
+    handles: Query<&MeshMaterial3d<StandardMaterial>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut model: ResMut<ShipModel>,
+) {
+    let mut textures = HashMap::new();
+    // Metall-Rauheit-Karten; die werden zuerst poliert.
+    let mut orm = HashSet::new();
+    for entity in children.iter_descendants(scene.entity) {
+        let Ok(handle) = handles.get(entity) else { continue };
+        if model.materials.contains(&handle.id()) {
+            continue;
+        }
+        let Some(mut material) = materials.get_mut(handle.id()) else { continue };
+        material.emissive *= GLOW;
+        material.reflectance = REFLECTANCE;
+        model.materials.push(handle.id());
+        orm.extend(material.metallic_roughness_texture.as_ref().map(Handle::id));
+        for (texture, kind) in [
+            (&material.base_color_texture, TextureKind::Color),
+            (&material.emissive_texture, TextureKind::Color),
+            (&material.normal_map_texture, TextureKind::Normal),
+            (&material.metallic_roughness_texture, TextureKind::Linear),
+            (&material.occlusion_texture, TextureKind::Linear),
+        ] {
+            if let Some(texture) = texture {
+                textures.insert(texture.id(), kind);
+            }
+        }
+    }
+
+    let pool = AsyncComputeTaskPool::get();
+    let tasks = textures
+        .into_iter()
+        .filter_map(|(id, kind)| {
+            // Ohne Änderungsmeldung: Die Daten kommen gleich zurück.
+            let image = images.get_mut_untracked(id)?;
+            if !textures::needs_mips(image) {
+                warn!("Schiffstextur ohne Mipmaps: {:?}", image.texture_descriptor.format);
+                return None;
+            }
+            let (width, height) = (image.width(), image.height());
+            let mut data = image.data.take()?;
+            let polish = orm.contains(&id);
+            Some(pool.spawn(async move {
+                if polish {
+                    polish_metal(&mut data);
+                }
+                mip_chain(&data, width, height, kind).map(|(chain, levels)| (id, chain, levels))
+            }))
+        })
+        .collect();
+    info!("Schiffsmodell gelesen nach {:.2} s", model.started.elapsed().as_secs_f64());
+    model.stage = Stage::Filtering { tasks, done: Vec::new() };
+}
+
+/// Bringt das Laden voran: Fehler melden, Mipmaps einsetzen, Modell zeigen.
+pub fn progress(
+    mut model: ResMut<ShipModel>,
+    assets: Res<AssetServer>,
+    screen: Res<ScreenState>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut root: Single<&mut Visibility, (With<Model>, Without<Status>)>,
+    status: Single<(&mut Text, &mut Visibility), With<Status>>,
+) {
+    let (mut text, mut visibility) = status.into_inner();
+    let model = &mut *model;
+    match &mut model.stage {
+        Stage::Loading => {
+            let error = match assets.get_load_states(&model.scene) {
+                Some((LoadState::Failed(e), ..))
+                | Some((_, _, RecursiveDependencyLoadState::Failed(e))) => Some(e),
+                _ => None,
+            };
+            if let Some(error) = error {
+                let path = FileAssetReader::get_base_path().join("assets").join(FILE);
+                text.0 = format!(
+                    "Schiffsmodell nicht geladen: {}\nDie Datei fehlt oder ist beschädigt. \
+                     Der Ordner assets muss neben dem Programm liegen\n(neu erzeugen: \
+                     siehe README, tools/ship). Das Spiel läuft ohne Schiff weiter.",
+                    path.display()
+                );
+                eprintln!("Fehler: {}\nUrsache: {error}", text.0);
+                model.stage = Stage::Failed;
+            }
+        }
+        Stage::Filtering { tasks, done } => {
+            tasks.retain_mut(|task| match check_ready(task) {
+                Some(chain) => {
+                    done.extend(chain);
+                    false
+                }
+                None => true,
+            });
+            if tasks.is_empty() {
+                for (id, data, levels) in done.drain(..) {
+                    if let Some(image) = images.get_mut(id) {
+                        textures::apply(image.into_inner(), data, levels);
+                    }
+                }
+                info!("Mipmaps fertig nach {:.2} s", model.started.elapsed().as_secs_f64());
+                model.stage = Stage::Uploading { frames: UPLOAD_FRAMES };
+            }
+        }
+        Stage::Uploading { frames: 0 } => {
+            for &id in &model.materials {
+                // Neu binden, sonst zeigt das Material auf die alte Textur.
+                if let Some(material) = materials.get_mut(id) {
+                    material.into_inner();
+                }
+            }
+            **root = Visibility::Inherited;
+            model.stage = Stage::Ready;
+        }
+        Stage::Uploading { frames } => *frames -= 1,
+        Stage::Ready | Stage::Failed => {}
+    }
+    let shown = screen.0.view == ViewKind::Ship && !matches!(model.stage, Stage::Ready);
+    visibility.set_if_neq(if shown { Visibility::Inherited } else { Visibility::Hidden });
+}

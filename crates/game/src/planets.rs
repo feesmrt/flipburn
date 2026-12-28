@@ -1,0 +1,459 @@
+//! Himmelskörper der Schiffsansicht: eigenes Material, Karten im Hintergrund
+//! laden, Lage und Licht je Bild. Netze, Aussehen und Ladeschwellen liegen in
+//! `mission::globe`, die Drehlage in `sim`.
+
+use crate::{
+    ScreenState,
+    ship_view::{FOV_Y, Frame, mesh, quat, vec3},
+    textures,
+};
+use bevy::{
+    asset::{RenderAssetUsages, embedded_asset, io::file::FileAssetReader},
+    image::{
+        CompressedImageFormats, ImageAddressMode, ImageSampler, ImageSamplerDescriptor, ImageType,
+    },
+    light::{NotShadowCaster, NotShadowReceiver},
+    mesh::MeshVertexBufferLayoutRef,
+    pbr::{MaterialPipeline, MaterialPipelineKey},
+    prelude::*,
+    render::render_resource::{
+        AsBindGroup, Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+    },
+    shader::ShaderRef,
+    tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
+};
+use mission::{
+    air,
+    globe::{self, Demand, Look},
+    model::NIGHT,
+    scene::{apparent, quat_to_scene, to_scene},
+    screen::{ViewKind, min_pixels, min_radius, pixel_angle},
+    texture::{TextureKind, mip_chain},
+};
+use sim::{Body, Vec3 as DVec3};
+
+const SHADER: &str = "embedded://game/planet.wgsl";
+/// Feinheit der Kugeln: Längen- und Breitenstreifen.
+const SECTORS: u32 = 192;
+const STACKS: u32 = 128;
+const RING_SEGMENTS: u32 = 512;
+/// Sekunden, in denen eine geladene Karte einblendet.
+const FADE: f32 = 0.6;
+/// Unter diesem Bildradius in Pixeln lohnt kein Saum.
+const AIR_PIXELS: f64 = 3.0;
+
+/// Welche Fläche ein Netz ist; bestimmt Mischung und Seiten im Shader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Part {
+    Surface,
+    Air,
+    Ring,
+}
+
+#[derive(Clone, Copy, Default, ShaderType)]
+struct Uniforms {
+    /// Mitte in der Szene, gezeichneter Radius.
+    center: Vec4,
+    /// Richtung zur Sonne, Helligkeit der Nachtseite.
+    sun: Vec4,
+    /// Nordpol in der Szene, Einblendung der Karte.
+    pole: Vec4,
+    /// Farbe ohne Karte.
+    flat_color: Vec4,
+    /// Lufthülle, siehe `globe::Air`: Rayleigh-Tiefe und Skalenhöhe.
+    rayleigh: Vec4,
+    /// Dunststreuung und seine Skalenhöhe.
+    haze: Vec4,
+    /// Dunstabsorption und Oberkante (0: keine Luft).
+    absorb: Vec4,
+    /// Vorwärtsstreuung je Farbe, Sonnenlicht.
+    phase: Vec4,
+    /// Ozontiefe je Farbe und Unterkante der Schicht.
+    ozone: Vec4,
+    /// Hof um die Sonne, je Farbe.
+    aureole: Vec4,
+    /// Sättigung, Helligkeit, Randverdunklung, Oberkante des Ozons.
+    params: Vec4,
+    /// Art (0 Planet, 1 Erde, 2 Sonne, 3 Saturn), Ringradien, `Air::fill`.
+    extra: Vec4,
+}
+
+#[derive(Asset, TypePath, AsBindGroup, Clone)]
+#[bind_group_data(Part)]
+pub struct PlanetMaterial {
+    #[uniform(0)]
+    data: Uniforms,
+    #[texture(1)]
+    #[sampler(2)]
+    map: Option<Handle<Image>>,
+    #[texture(3)]
+    night: Option<Handle<Image>>,
+    #[texture(4)]
+    clouds: Option<Handle<Image>>,
+    #[texture(5)]
+    water: Option<Handle<Image>>,
+    #[texture(6)]
+    normals: Option<Handle<Image>>,
+    #[texture(7)]
+    #[sampler(8)]
+    ring: Option<Handle<Image>>,
+    part: Part,
+}
+
+impl From<&PlanetMaterial> for Part {
+    fn from(material: &PlanetMaterial) -> Self {
+        material.part
+    }
+}
+
+impl Material for PlanetMaterial {
+    fn fragment_shader() -> ShaderRef {
+        SHADER.into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        match self.part {
+            Part::Surface => AlphaMode::Opaque,
+            Part::Air => AlphaMode::Add,
+            Part::Ring => AlphaMode::Premultiplied,
+        }
+    }
+
+    /// Der Ring kommt nach dem Saum seines Planeten.
+    fn depth_bias(&self) -> f32 {
+        if self.part == Part::Ring { 100.0 } else { 0.0 }
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
+    fn specialize(
+        _: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _: &MeshVertexBufferLayoutRef,
+        key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        let (def, cull) = match key.bind_group_data {
+            Part::Surface => ("SURFACE", Some(Face::Back)),
+            // Nur die Rückseite: Vor dem Planeten verdeckt er sie, übrig bleibt
+            // der Saum, auch von innen.
+            Part::Air => ("AIR", Some(Face::Front)),
+            Part::Ring => ("RING", None),
+        };
+        descriptor.primitive.cull_mode = cull;
+        if let Some(fragment) = &mut descriptor.fragment {
+            fragment.shader_defs.push(def.into());
+        }
+        Ok(())
+    }
+}
+
+pub struct PlanetPlugin;
+
+impl Plugin for PlanetPlugin {
+    fn build(&self, app: &mut App) {
+        embedded_asset!(app, "planet.wgsl");
+        app.add_plugins(MaterialPlugin::<PlanetMaterial>::default()).add_systems(Update, load);
+    }
+}
+
+/// Karten eines Körpers in der Reihenfolge der Texturen im Material.
+struct Set {
+    images: [Option<Handle<Image>>; 6],
+}
+
+type Decoded = Result<Vec<(usize, Image)>, String>;
+
+#[derive(Default)]
+enum Stage {
+    #[default]
+    Flat,
+    Loading(Task<Decoded>),
+    Ready(Set),
+    Failed,
+}
+
+#[derive(Default)]
+struct Map {
+    demand: Demand,
+    stage: Stage,
+    fade: f32,
+    /// Bildradius in Pixeln im letzten Bild der Schiffsansicht.
+    pixels: f64,
+}
+
+/// Ladezustand je Körper, in der Reihenfolge von `Body::ALL`.
+#[derive(Resource, Default)]
+pub struct Maps([Map; Body::ALL.len()]);
+
+impl Maps {
+    /// Nichts lädt mehr und alles ist eingeblendet.
+    pub fn settled(&self) -> bool {
+        self.0.iter().all(|m| match m.stage {
+            Stage::Loading(_) => false,
+            Stage::Ready(_) => m.fade >= 1.0,
+            Stage::Flat => m.pixels <= 8.0,
+            Stage::Failed => true,
+        })
+    }
+}
+
+/// Dateien eines Körpers: Platz im Material, Name, Inhalt.
+fn files(body: Body) -> Vec<(usize, &'static str, TextureKind)> {
+    let mut files = vec![(0, globe::look(body).map, TextureKind::Color)];
+    match body {
+        Body::Earth => files.extend([
+            (1, "earth_night.jpg", TextureKind::Color),
+            (2, "earth_clouds.jpg", TextureKind::Linear),
+            (3, "earth_specular.png", TextureKind::Linear),
+            (4, "earth_normal.png", TextureKind::Normal),
+        ]),
+        Body::Saturn => files.push((5, "saturn_ring.png", TextureKind::Color)),
+        _ => {}
+    }
+    files
+}
+
+/// Liest, dekodiert und filtert eine Karte; läuft im Hintergrund.
+fn read(name: &str, kind: TextureKind, ring: bool) -> Result<Image, String> {
+    let path = FileAssetReader::get_base_path().join("assets/planets").join(name);
+    let fail = |e: String| format!("{}: {e}", path.display());
+    let bytes = std::fs::read(&path).map_err(|e| fail(e.to_string()))?;
+    let extension = name.rsplit('.').next().unwrap_or_default();
+    // Der Ring darf am Rand nicht umlaufen, die Kugelkarten in der Länge schon.
+    let u = if ring { ImageAddressMode::ClampToEdge } else { ImageAddressMode::Repeat };
+    let sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: u,
+        ..ImageSamplerDescriptor::linear()
+    });
+    let mut image = Image::from_buffer(
+        &bytes,
+        ImageType::Extension(extension),
+        CompressedImageFormats::NONE,
+        kind == TextureKind::Color,
+        sampler,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+    .map_err(|e| fail(e.to_string()))?;
+    if !textures::needs_mips(&image) {
+        return Err(fail("keine Karte mit 8 Bit je Kanal".into()));
+    }
+    let (width, height) = (image.width(), image.height());
+    let data = image.data.take().ok_or_else(|| fail("leer".into()))?;
+    let (chain, levels) =
+        mip_chain(&data, width, height, kind).ok_or_else(|| fail("unpassende Größe".into()))?;
+    textures::apply(&mut image, chain, levels);
+    Ok(image)
+}
+
+/// Lädt Karten, wenn ein Körper groß genug ist, und gibt sie wieder frei.
+fn load(time: Res<Time<Real>>, mut maps: ResMut<Maps>, mut images: ResMut<Assets<Image>>) {
+    let dt = time.delta_secs_f64();
+    for (body, map) in Body::ALL.into_iter().zip(&mut maps.0) {
+        let wanted = map.demand.update(map.pixels, dt);
+        match &mut map.stage {
+            Stage::Flat if wanted => {
+                map.stage = Stage::Loading(AsyncComputeTaskPool::get().spawn(async move {
+                    files(body)
+                        .into_iter()
+                        .map(|(slot, name, kind)| Ok((slot, read(name, kind, slot == 5)?)))
+                        .collect()
+                }));
+            }
+            Stage::Loading(task) => match check_ready(task) {
+                Some(Ok(decoded)) => {
+                    let mut set = Set { images: Default::default() };
+                    for (slot, image) in decoded {
+                        set.images[slot] = Some(images.add(image));
+                    }
+                    map.stage = Stage::Ready(set);
+                    map.fade = 0.0;
+                }
+                Some(Err(e)) => {
+                    error!(
+                        "Planetenkarte nicht geladen: {e}\nDer Ordner assets/planets muss neben \
+                         dem Programm liegen. Der Körper bleibt einfarbig."
+                    );
+                    map.stage = Stage::Failed;
+                }
+                None => {}
+            },
+            Stage::Ready(_) if !wanted => {
+                map.stage = Stage::Flat;
+                map.fade = 0.0;
+            }
+            Stage::Ready(_) => map.fade = (map.fade + time.delta_secs() / FADE).min(1.0),
+            _ => {}
+        }
+    }
+}
+
+#[derive(Component, Clone, Copy)]
+pub struct BodyView {
+    body: Body,
+    part: Part,
+}
+
+fn uniforms(body: Body, look: &Look) -> Uniforms {
+    let flat_color = if body == Body::Sun {
+        Vec3::from(globe::SUN_GLOW)
+    } else {
+        let [r, g, b] = crate::map::rgb(body);
+        Color::srgb(r, g, b).to_linear().to_vec3()
+    };
+    let vec4 = |v: [f32; 3], w| Vec3::from(v).extend(w);
+    let [rayleigh, haze, absorb, phase] = match globe::air(body) {
+        Some(a) => [
+            vec4(a.rayleigh, a.scale),
+            vec4(a.haze, a.haze_scale),
+            vec4(a.absorb, a.top()),
+            vec4(a.g, air::SUNLIGHT as f32),
+        ],
+        None => [Vec4::ZERO; 4],
+    };
+    let (ozone, ozone_top, fill) = globe::air(body).map_or((Vec4::ZERO, 0.0, 1.0), |a| {
+        (vec4(a.ozone, a.ozone_layer[0]), a.ozone_layer[1], a.fill)
+    });
+    let aureole = globe::air(body).map_or(Vec4::ZERO, |a| vec4(a.aureole, 0.0));
+    let kind = match body {
+        Body::Earth => 1.0,
+        Body::Sun => 2.0,
+        Body::Saturn => 3.0,
+        _ => 0.0,
+    };
+    let (inner, outer) = globe::ring_radii();
+    Uniforms {
+        flat_color: flat_color.extend(1.0),
+        rayleigh,
+        haze,
+        absorb,
+        phase,
+        ozone,
+        aureole,
+        params: Vec4::new(look.saturation, look.brightness, look.limb, ozone_top),
+        extra: Vec4::new(kind, inner as f32, outer as f32, fill),
+        ..default()
+    }
+}
+
+pub fn setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<PlanetMaterial>>,
+) {
+    commands.init_resource::<Maps>();
+    let sphere = meshes.add(mesh(globe::globe(SECTORS, STACKS)));
+    let (inner, outer) = globe::ring_radii();
+    let ring = meshes.add(mesh(globe::ring(inner, outer, RING_SEGMENTS)));
+    for body in Body::ALL {
+        let look = globe::look(body);
+        let mut spawn = |part, shape: &Handle<Mesh>| {
+            let material = PlanetMaterial {
+                data: uniforms(body, &look),
+                map: None,
+                night: None,
+                clouds: None,
+                water: None,
+                normals: None,
+                ring: None,
+                part,
+            };
+            commands.spawn((
+                Mesh3d(shape.clone()),
+                MeshMaterial3d(materials.add(material)),
+                Transform::default(),
+                Visibility::default(),
+                BodyView { body, part },
+                NotShadowCaster,
+                NotShadowReceiver,
+            ));
+        };
+        spawn(Part::Surface, &sphere);
+        if globe::air(body).is_some() {
+            spawn(Part::Air, &sphere);
+        }
+        if body == Body::Saturn {
+            spawn(Part::Ring, &ring);
+        }
+    }
+}
+
+/// Ort, Drehung, Licht und Karten aller Körper in diesem Bild. Alles folgt
+/// allein aus der Zeit und dem Ort des Schiffs.
+pub fn update(
+    frame: Res<Frame>,
+    screen: Res<ScreenState>,
+    window: Single<&Window>,
+    mut maps: ResMut<Maps>,
+    mut materials: ResMut<Assets<PlanetMaterial>>,
+    mut bodies: Query<(
+        &BodyView,
+        &MeshMaterial3d<PlanetMaterial>,
+        &mut Transform,
+        &mut Visibility,
+    )>,
+) {
+    let eye = frame.pose.0;
+    let angle = pixel_angle(FOV_Y, f64::from(window.height()));
+    let t = frame.ship.t;
+    for (&BodyView { body, part }, handle, mut transform, mut visibility) in &mut bodies {
+        let position = body.position(t);
+        let placed = apparent(to_scene(position - frame.ship.pos), body.radius(), eye);
+        let distance = (placed.position - eye).length();
+        let radius = min_radius(placed.radius, distance, angle, min_pixels(body));
+        let real = (placed.radius / distance).min(1.0).asin() / angle;
+        let index = Body::ALL.iter().position(|&b| b == body).unwrap_or_default();
+        let map = &mut maps.0[index];
+        // In der Karte ruht die Schiffsansicht, dort lädt nichts Neues.
+        if screen.0.view == ViewKind::Ship {
+            map.pixels = real;
+        }
+
+        let rotation = quat(quat_to_scene(body.orientation(t)));
+        let scale = match part {
+            Part::Air => {
+                // Etwas größer als die Oberkante, das Netz liegt innen an.
+                radius * (1.002 + f64::from(globe::air(body).map_or(0.0, |a| a.top())))
+            }
+            _ => radius,
+        };
+        *transform = Transform {
+            translation: vec3(placed.position),
+            rotation,
+            scale: Vec3::splat(scale as f32),
+        };
+        let shown = match part {
+            Part::Surface => true,
+            Part::Air => real > AIR_PIXELS,
+            Part::Ring => matches!(map.stage, Stage::Ready(_)),
+        };
+        visibility.set_if_neq(if shown { Visibility::Inherited } else { Visibility::Hidden });
+
+        let Some(mut material) = materials.get_mut(&handle.0) else { continue };
+        let sun = if body == Body::Sun {
+            DVec3::new(0.0, 1.0, 0.0)
+        } else {
+            to_scene(-position).normalize()
+        };
+        let pole = rotation * Vec3::Y;
+        material.data.center = vec3(placed.position).extend(radius as f32);
+        material.data.sun = vec3(sun).extend(NIGHT);
+        material.data.pole = pole.extend(map.fade);
+        let images: [Option<Handle<Image>>; 6] = match &map.stage {
+            Stage::Ready(set) => set.images.clone(),
+            _ => Default::default(),
+        };
+        let [base, night, clouds, water, normals, ring] = images;
+        material.map = base;
+        material.night = night;
+        material.clouds = clouds;
+        material.water = water;
+        material.normals = normals;
+        material.ring = ring;
+    }
+}

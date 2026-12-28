@@ -1,15 +1,20 @@
 //! Schiffsansicht und Karte. Nur Eingabe und Zeichnen; die Logik liegt in
 //! `mission` und `sim`.
 
+mod environment;
 mod input;
 mod map;
+mod planets;
+mod screenshot;
+mod ship_model;
 mod ship_view;
+mod textures;
 mod ui;
 
 use bevy::prelude::*;
 use mission::{
     Flight, FlightConfig, Focus, MapView, Voyage,
-    scene::{CameraMode, OrbitCamera},
+    scene::{CameraMode, OrbitCamera, to_scene},
     screen::Screen,
 };
 use sim::{AU, Body, Vec3 as DVec3, time::from_date};
@@ -58,6 +63,8 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let voyage = Voyage::new(flight);
+    let orbit = OrbitCamera::sunlit(to_scene(-voyage.render_state().0.pos));
     // 1,7 AE bis zum Rand des 720 Pixel hohen Startfensters.
     let map = MapView { center: DVec3::ZERO, metres_per_pixel: 1.7 * AU / 360.0 };
 
@@ -71,14 +78,17 @@ fn main() {
         .resource_mut::<Assets<Font>>()
         .insert(AssetId::default(), Font::from_bytes(FONT.to_vec()))
         .expect("die Standardschrift ist kein Asset mit Generation");
+    app.add_plugins(planets::PlanetPlugin);
     app.insert_resource(ClearColor(Color::BLACK))
-        .insert_resource(Game(Mutex::new(Voyage::new(flight))))
+        .insert_resource(Game(Mutex::new(voyage)))
         .insert_resource(View { map, focus: Some(Focus::Body(Body::Sun)), drag: None })
-        .insert_resource(ShipView::default())
+        .insert_resource(ShipView { orbit, ..default() })
         .insert_resource(ScreenState::default())
         .insert_resource(ship_view::Frame::default())
         .insert_resource(ship_view::ambient())
-        .add_systems(Startup, (map::setup, ship_view::setup, ui::setup))
+        .insert_resource(ship_view::shadow_map())
+        .add_systems(Startup, (map::setup, ship_view::setup, planets::setup, ui::setup))
+        .add_systems(PostStartup, screenshot::setup)
         .add_systems(
             Update,
             (
@@ -90,15 +100,28 @@ fn main() {
                 ship_view::camera,
                 ship_view::ship,
                 ship_view::plume,
-                ship_view::bodies,
+                planets::update,
                 ship_view::sky,
                 ship_view::light,
+                ship_view::shine,
+                ship_view::engine,
                 map::map,
                 map::labels,
                 ui::markers,
                 ui::hud,
             )
                 .chain(),
+        )
+        .add_systems(
+            Update,
+            (
+                ship_model::progress,
+                ship_view::shadows,
+                environment::update,
+                screenshot::hide.after(ship_model::progress).after(ship_view::plume),
+                screenshot::take,
+            )
+                .after(ship_view::light),
         )
         .run();
 }
