@@ -1,0 +1,823 @@
+//! Eine laufende Reise: Schiff, Uhr, Flug und Planung. `game` reicht nur
+//! Eingaben herein und zeichnet.
+
+use crate::{Flight, FlightConfig, Planner, trail::Trail};
+use sim::{
+    AU, Body, G0, ManualInput, Mode, Quat, SimClock, State, Vec3, Vessel,
+    attitude::NOSE,
+    autopilot::{Target, replan},
+    clock::TICKS_PER_SECOND,
+    ship::Ship,
+    time::{DAY, from_date},
+    vessel::{RCS_ACCEL, STEP_AUTO, STEP_MANUAL},
+};
+
+/// Höchster Zeitraffer bei Handsteuerung.
+pub const MANUAL_WARP: u32 = 100;
+/// Längere Bilder (z. B. nach einem Hänger) zählen nur so lang, in s.
+const MAX_FRAME: f64 = 0.25;
+/// Abstand der Spurpunkte in Takten (64 s).
+const TRAIL_TICKS: u64 = 4096;
+/// Die Vorschau wird höchstens so oft neu gerechnet, in s Echtzeit.
+const PREDICTION_PERIOD: f64 = 0.25;
+/// Längste Vorschau ohne Antrieb in s.
+const HORIZON: f64 = 10.0 * DAY;
+/// Voller Schubregler in so vielen Sekunden.
+const THROTTLE_TIME: f64 = 2.0;
+/// Anzeigedauer des Hinweises in s.
+const HINT_TIME: f64 = 3.0;
+
+pub const HINT: &str = "Zum Steuern erst M drücken";
+
+/// Gehaltene Tasten der Handsteuerung.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Controls {
+    /// Um die Körperachsen: x Rollen, y Nicken, z Gieren, je -1 bis 1.
+    /// Positives z dreht bei +Z nach Norden auf der Karte gegen den Uhrzeiger.
+    pub rotate: Vec3,
+    /// Steuerdüsen: x vor, y links, z hoch.
+    pub translate: Vec3,
+    /// -1 weniger, 1 mehr Schub.
+    pub throttle: f64,
+}
+
+pub struct Voyage {
+    /// Auswahl für den nächsten Flug.
+    pub pending: FlightConfig,
+    error: Option<String>,
+    /// Der gezeigte Flug, nach einer Neuplanung der neue.
+    flight: Flight,
+    /// Der Flug, mit dem die Reise begann; dorthin führt [`Voyage::restart`].
+    origin: Flight,
+    plan_path: Vec<Vec3>,
+    vessel: Vessel,
+    clock: SimClock,
+    input: ManualInput,
+    new_flight: Planner,
+    replanning: Planner,
+    trail: Trail,
+    next_trail: u64,
+    prediction: Vec<State>,
+    /// Alter der Vorschau in s Echtzeit; `None` heißt neu rechnen.
+    prediction_age: Option<f64>,
+    exhaust: f64,
+    hint: f64,
+    /// Vor Planbeginn von Hand geflogen: der Plan passt nicht mehr, auch wenn
+    /// das Schiff das erst nach dessen Beginn merken könnte.
+    disturbed: bool,
+}
+
+impl Voyage {
+    /// Das Schiff steht am Start des Plans, der Autopilot fliegt.
+    pub fn new(flight: Flight) -> Self {
+        let start = flight.plan.start;
+        let mut vessel = Vessel::new(start, Ship::default(), flight.config.g * G0);
+        vessel.engage(flight.plan, flight.target());
+        let mut clock = SimClock::new(start.t);
+        clock.set_limit(Some(from_date(2050, 1, 1) - start.t));
+        Self {
+            pending: flight.config,
+            error: None,
+            plan_path: plan_path(&flight),
+            origin: flight.clone(),
+            flight,
+            vessel,
+            clock,
+            input: ManualInput { hold: true, ..ManualInput::default() },
+            new_flight: Planner::default(),
+            replanning: Planner::default(),
+            trail: Trail::new(start.pos),
+            next_trail: TRAIL_TICKS,
+            prediction: Vec::new(),
+            prediction_age: None,
+            exhaust: 0.0,
+            hint: 0.0,
+            disturbed: false,
+        }
+    }
+
+    pub fn flight(&self) -> &Flight {
+        &self.flight
+    }
+    pub fn vessel(&self) -> &Vessel {
+        &self.vessel
+    }
+    pub fn clock(&self) -> &SimClock {
+        &self.clock
+    }
+    pub fn mode(&self) -> Mode {
+        self.vessel.mode()
+    }
+    /// Schubregler, 0 bis 1.
+    pub fn throttle(&self) -> f64 {
+        self.input.throttle
+    }
+    pub fn hold(&self) -> bool {
+        self.input.hold
+    }
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+    pub fn hint(&self) -> Option<&'static str> {
+        (self.hint > 0.0).then_some(HINT)
+    }
+    /// Ein neuer Flug wird geplant; der laufende geht weiter.
+    pub fn is_planning(&self) -> bool {
+        self.new_flight.is_planning()
+    }
+    /// Neuplanung des laufenden Flugs; die Zeit steht.
+    pub fn is_replanning(&self) -> bool {
+        self.replanning.is_planning()
+    }
+    pub fn at_end_of_data(&self) -> bool {
+        self.clock.at_limit()
+    }
+
+    /// Zustand und Lage zur Anzeige.
+    pub fn render_state(&self) -> (State, Quat) {
+        self.vessel.render_state(self.clock.ticks())
+    }
+
+    /// Richtung der Nase in der Welt.
+    pub fn nose(&self) -> Vec3 {
+        self.render_state().1.rotate(NOSE)
+    }
+
+    /// Stärke des Haupttriebwerks, 0 bis 1; 0 heißt aus.
+    pub fn exhaust(&self) -> f64 {
+        self.exhaust
+    }
+
+    /// Drehung des Kurses auf der Karte in rad/s, gegen den Uhrzeiger positiv.
+    pub fn heading_rate(&self) -> f64 {
+        let attitude = self.vessel.attitude();
+        let nose = attitude.rotate(NOSE);
+        let turn = attitude.rotate(self.vessel.rates()).cross(nose);
+        let flat = nose.x * nose.x + nose.y * nose.y;
+        if flat < 1e-6 { 0.0 } else { (nose.x * turn.y - nose.y * turn.x) / flat }
+    }
+
+    /// Δv, das der Plan noch braucht. 0 nach der Ankunft.
+    pub fn delta_v_needed(&self) -> f64 {
+        let plan = &self.flight.plan;
+        (plan.delta_v() - plan.delta_v_used(self.vessel.state().t)).max(0.0)
+    }
+
+    /// Ein Bild: Planung abholen, Uhr stellen, Schiff nachführen.
+    pub fn advance(&mut self, real_dt: f64) {
+        let dt = if real_dt.is_finite() { real_dt.clamp(0.0, MAX_FRAME) } else { 0.0 };
+        self.hint = (self.hint - dt).max(0.0);
+        self.poll();
+        if !self.is_replanning() {
+            self.clock.advance(dt);
+            self.fly();
+        }
+        self.exhaust = self.measure_exhaust();
+        self.update_prediction(dt);
+    }
+
+    fn fly(&mut self) {
+        let target = self.clock.ticks();
+        // In festen Abständen anhalten, damit die Spur nicht von den Bildern
+        // abhängt. Das Schiff selbst hängt ohnehin nicht davon ab.
+        while self.next_trail <= target {
+            self.vessel.advance_to(self.next_trail);
+            self.trail.push(self.vessel.state().pos);
+            self.next_trail += TRAIL_TICKS;
+        }
+        self.vessel.advance_to(target);
+    }
+
+    fn poll(&mut self) {
+        match self.new_flight.poll() {
+            Some(Ok(flight)) => *self = Self { pending: self.pending, ..self.take_over(flight) },
+            Some(Err(error)) => self.error = Some(error),
+            None => {}
+        }
+        match self.replanning.poll() {
+            Some(Ok(flight)) => {
+                self.vessel.engage(flight.plan, flight.target());
+                self.plan_path = plan_path(&flight);
+                self.flight = flight;
+                self.disturbed = false;
+                self.prediction_age = None;
+            }
+            // Das Schiff bleibt antriebslos, die Uhr läuft weiter.
+            Some(Err(error)) => self.error = Some(format!("Neuplanung: {error}")),
+            None => {}
+        }
+    }
+
+    /// Frische Reise mit `flight`; Zeitraffer und Pause bleiben.
+    fn take_over(&mut self, flight: Flight) -> Self {
+        let mut next = Self::new(flight);
+        while next.clock.warp() < self.clock.warp() {
+            next.clock.faster();
+        }
+        if self.clock.is_paused() {
+            next.clock.toggle_pause();
+        }
+        next.input.hold = self.input.hold;
+        next
+    }
+
+    /// Plant den Flug aus [`Voyage::pending`].
+    pub fn plan_new(&mut self) {
+        self.error = None;
+        self.new_flight.request(self.pending);
+    }
+
+    /// Derselbe Flug von vorn, mit vollem Tank.
+    pub fn restart(&mut self) {
+        let new_flight = std::mem::take(&mut self.new_flight);
+        let origin = self.origin.clone();
+        *self = Self { pending: self.pending, new_flight, ..self.take_over(origin) };
+    }
+
+    pub fn toggle_pause(&mut self) {
+        self.clock.toggle_pause();
+    }
+    pub fn faster(&mut self) {
+        if self.mode() != Mode::Manual || self.clock.warp() < MANUAL_WARP {
+            self.clock.faster();
+        }
+    }
+    pub fn slower(&mut self) {
+        self.clock.slower();
+    }
+
+    /// Von Hand steuern bzw. zurück zum antriebslosen Flug.
+    pub fn toggle_manual(&mut self) {
+        if self.mode() == Mode::Manual {
+            self.coast();
+            return;
+        }
+        self.replanning.cancel();
+        if self.vessel.state().t < self.flight.plan.start.t {
+            self.disturbed = true;
+        }
+        while self.clock.warp() > MANUAL_WARP {
+            self.clock.slower();
+        }
+        self.input.throttle = 0.0;
+        self.input.rotate = Vec3::ZERO;
+        self.input.translate = Vec3::ZERO;
+        self.set_mode(Mode::Manual);
+    }
+
+    /// Alle Triebwerke aus.
+    pub fn coast(&mut self) {
+        self.replanning.cancel();
+        self.set_mode(Mode::Coast);
+    }
+
+    /// Fliegt den Plan weiter, wenn er noch passt, sonst wird neu geplant.
+    pub fn autopilot(&mut self) {
+        if self.mode() == Mode::Autopilot || self.is_replanning() {
+            return;
+        }
+        self.error = None;
+        let stale = self.disturbed && self.vessel.state().t < self.flight.plan.start.t;
+        if self.vessel.plan().is_some() && !self.vessel.needs_replan() && !stale {
+            self.set_mode(Mode::Autopilot);
+            return;
+        }
+        self.set_mode(Mode::Coast);
+        let (vessel, config) = (self.vessel.clone(), self.flight.config);
+        let target: Target = self.flight.target();
+        self.replanning.spawn(config, move || {
+            replan(&vessel, &target).and_then(|plan| Flight::from_plan(config, plan))
+        });
+    }
+
+    fn set_mode(&mut self, mode: Mode) {
+        self.vessel.set_input(self.input);
+        self.vessel.set_mode(mode);
+        self.prediction_age = None;
+    }
+
+    pub fn toggle_hold(&mut self) {
+        self.input.hold = !self.input.hold;
+        self.vessel.set_input(self.input);
+    }
+
+    /// Schubregler direkt setzen; wirkt nur von Hand.
+    pub fn set_throttle(&mut self, throttle: f64) {
+        if self.mode() == Mode::Manual {
+            self.input.throttle = throttle.clamp(0.0, 1.0);
+            self.vessel.set_input(self.input);
+        } else {
+            self.hint = HINT_TIME;
+        }
+    }
+
+    /// Einmal je Bild mit den gehaltenen Tasten, vor [`Voyage::advance`].
+    pub fn control(&mut self, controls: Controls, real_dt: f64) {
+        if self.mode() != Mode::Manual {
+            // Der Autopilot wird nie nebenbei verlassen.
+            if controls != Controls::default() {
+                self.hint = HINT_TIME;
+            }
+            return;
+        }
+        let dt = if real_dt.is_finite() { real_dt.clamp(0.0, MAX_FRAME) } else { 0.0 };
+        self.input.rotate = controls.rotate;
+        self.input.translate = controls.translate;
+        self.input.throttle =
+            (self.input.throttle + controls.throttle * dt / THROTTLE_TIME).clamp(0.0, 1.0);
+        self.vessel.set_input(self.input);
+    }
+
+    /// Das Schiff verrät den Schub nicht, deshalb wird der nächste Regelschritt
+    /// an einer Kopie geflogen und am Treibstoff abgelesen. Verbrauch in der
+    /// Größe der Steuerdüsen zählt nicht als Haupttriebwerk.
+    fn measure_exhaust(&self) -> f64 {
+        if self.mode() == Mode::Coast {
+            return 0.0;
+        }
+        let step = if self.mode() == Mode::Manual { STEP_MANUAL } else { STEP_AUTO };
+        let mut probe = self.vessel.clone();
+        probe.advance_to(self.vessel.ticks() + step);
+        let used = self.vessel.ship().delta_v() - probe.ship().delta_v();
+        let accel = used * f64::from(TICKS_PER_SECOND) / step as f64;
+        if accel > 1.001 * RCS_ACCEL { (accel / self.vessel.max_accel()).min(1.0) } else { 0.0 }
+    }
+
+    fn update_prediction(&mut self, dt: f64) {
+        if self.mode() == Mode::Autopilot {
+            self.prediction_age = None;
+            return;
+        }
+        let age = self.prediction_age.map(|a| a + dt);
+        if age.is_none_or(|a| a >= PREDICTION_PERIOD) {
+            self.prediction = self.vessel.predict_coast(horizon(self.vessel.state()));
+            self.prediction_age = Some(0.0);
+        } else {
+            self.prediction_age = age;
+        }
+    }
+
+    /// Der geplante Flug als Linie.
+    pub fn plan_path(&self) -> &[Vec3] {
+        &self.plan_path
+    }
+
+    /// Wohin es geht, ab dem Schiff: im Autopilot der Rest des Plans, sonst
+    /// die Bahn ohne Antrieb.
+    pub fn prediction(&self) -> Vec<Vec3> {
+        let (ship, _) = self.render_state();
+        let mut points = vec![ship.pos];
+        if self.mode() == Mode::Autopilot {
+            if ship.t < self.flight.track.end().t {
+                points.extend(self.flight.path(ship.t, 8).1.into_iter().skip(1));
+            }
+        } else {
+            points.extend(self.prediction.iter().filter(|s| s.t > ship.t).map(|s| s.pos));
+        }
+        points
+    }
+
+    /// Die geflogene Spur vom Start bis zum Schiff.
+    pub fn trail(&self) -> Vec<Vec3> {
+        let mut points = self.trail.points().to_vec();
+        points.push(self.render_state().0.pos);
+        points
+    }
+}
+
+fn plan_path(flight: &Flight) -> Vec<Vec3> {
+    flight.path(flight.plan.start.t, 8).1
+}
+
+/// Nahe an einem Körper zwei örtliche Umlaufzeiten, sonst zehn Tage.
+fn horizon(s: State) -> f64 {
+    Body::ALL
+        .into_iter()
+        .filter(|&b| b != Body::Sun)
+        .map(|b| (b, (s.pos - b.position(s.t)).length()))
+        .filter(|&(b, d)| d < (200.0 * b.radius()).min(0.1 * AU))
+        .map(|(b, d)| 2.0 * std::f64::consts::TAU * (d.powi(3) / b.mu()).sqrt())
+        .fold(HORIZON, f64::min)
+        .max(3600.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::trail::TRAIL_POINTS;
+    use sim::autopilot::PlanError;
+    use std::{sync::mpsc, thread, time::Duration, time::Instant};
+
+    fn config() -> FlightConfig {
+        FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination: Body::Mars }
+    }
+
+    fn voyage() -> Voyage {
+        Voyage::new(Flight::new(config()).unwrap())
+    }
+
+    fn warp(v: &mut Voyage, level: u32) {
+        while v.clock.warp() < level {
+            v.faster();
+        }
+        while v.clock.warp() > level {
+            v.slower();
+        }
+    }
+
+    /// Bilder mit unregelmäßiger Dauer genau bis zum Takt `tick`.
+    fn run_to(v: &mut Voyage, tick: u64, frame: f64, seed: &mut u64) {
+        v.clock.set_limit(Some(tick as f64 / 64.0));
+        while !v.clock.at_limit() {
+            *seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            v.advance(frame * (0.25 + 1.5 * (*seed >> 11) as f64 / (1u64 << 53) as f64));
+        }
+        assert_eq!(v.clock.ticks(), tick);
+        v.clock.set_limit(Some(from_date(2050, 1, 1) - v.origin.plan.start.t));
+    }
+
+    fn wait(v: &mut Voyage) {
+        for _ in 0..6000 {
+            if !v.is_replanning() && !v.is_planning() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(5));
+            v.advance(0.0);
+        }
+        panic!("Planung endet nicht");
+    }
+
+    fn bits(v: &Voyage) -> Vec<u64> {
+        let (s, q) = v.render_state();
+        let p = v.vessel.ship().propellant;
+        let mut out: Vec<u64> =
+            [s.t, s.pos.x, s.pos.y, s.pos.z, s.vel.x, s.vel.y, s.vel.z, q.w, q.x, q.y, q.z, p]
+                .map(f64::to_bits)
+                .to_vec();
+        out.extend(v.trail().iter().flat_map(|p| [p.x, p.y, p.z].map(f64::to_bits)));
+        out
+    }
+
+    /// Takt 1000 s nach dem Ende des Plans.
+    fn after_arrival(v: &Voyage) -> u64 {
+        ((v.flight.track.end().t - v.origin.plan.start.t + 1000.0) * 64.0) as u64
+    }
+
+    #[test]
+    fn autopilot_flight_is_independent_of_frames_and_warp() {
+        let run = |level, frame: f64| {
+            let mut v = voyage();
+            assert_eq!(v.mode(), Mode::Autopilot);
+            assert_eq!(v.flight.plan.accel, v.vessel.plan_accel());
+            warp(&mut v, level);
+            let end = after_arrival(&v);
+            let mut seed = u64::from(level);
+            run_to(&mut v, end / 3, frame, &mut seed);
+            let middle = bits(&v);
+            run_to(&mut v, end, frame, &mut seed);
+            assert!(v.vessel.arrived() && !v.vessel.needs_replan());
+            assert_eq!(v.delta_v_needed(), 0.0);
+            assert!(v.prediction().len() == 1 && v.exhaust() == 0.0);
+            (middle, bits(&v))
+        };
+        let reference = run(100_000, 1.0 / 60.0);
+        for (level, frame) in [(10_000, 1.0 / 30.0), (1_000, 0.05), (100_000, 0.2)] {
+            assert_eq!(run(level, frame), reference, "{level}x");
+        }
+    }
+
+    #[test]
+    fn manual_interference_then_autopilot_arrives() {
+        let script = |frame: f64| {
+            let mut v = voyage();
+            let mut seed = 7;
+            warp(&mut v, 10_000);
+            run_to(&mut v, 64 * 200_000 + 3, frame, &mut seed);
+            v.toggle_manual();
+            assert_eq!((v.mode(), v.clock.warp(), v.throttle()), (Mode::Manual, 100, 0.0));
+            v.control(Controls { rotate: Vec3::new(0.0, 0.0, 1.0), ..Default::default() }, 0.0);
+            v.set_throttle(0.5);
+            run_to(&mut v, 64 * 200_040 + 5, frame, &mut seed);
+            v.control(Controls::default(), 0.0);
+            run_to(&mut v, 64 * 203_600, frame, &mut seed);
+            assert!(v.vessel.needs_replan());
+            v.coast();
+            let old = v.flight.plan.start.t;
+            v.autopilot();
+            assert!(v.is_replanning());
+            wait(&mut v);
+            assert_eq!((v.mode(), v.error()), (Mode::Autopilot, None));
+            assert!(v.flight.plan.start.t > old);
+            assert_eq!(v.plan_path()[0], v.flight.plan.start.pos);
+            assert_eq!(*v.plan_path().last().unwrap(), v.flight.track.end().pos);
+            warp(&mut v, 100_000);
+            let end = after_arrival(&v);
+            run_to(&mut v, end, frame, &mut seed);
+            assert!(v.vessel.arrived(), "{}", crate::hud::text(&v));
+            bits(&v)
+        };
+        assert_eq!(script(1.0 / 60.0), script(0.043));
+    }
+
+    #[test]
+    fn unchanged_plan_is_resumed_without_planning() {
+        let mut v = voyage();
+        warp(&mut v, 100);
+        run_to(&mut v, 64 * 5000, 0.1, &mut 1);
+        v.coast();
+        run_to(&mut v, 64 * 5001, 0.1, &mut 1);
+        let start = v.flight.plan.start.t;
+        v.autopilot();
+        assert!(!v.is_replanning());
+        assert_eq!((v.mode(), v.flight.plan.start.t), (Mode::Autopilot, start));
+    }
+
+    #[test]
+    fn manual_flight_before_plan_start_forces_a_replan() {
+        let mut v = voyage();
+        // Neuplanung erzwingen: deren Plan beginnt erst nach einer Wartezeit.
+        v.toggle_manual();
+        v.set_throttle(1.0);
+        warp(&mut v, 100);
+        run_to(&mut v, 64 * 600, 0.1, &mut 1);
+        v.autopilot();
+        wait(&mut v);
+        assert!(v.vessel.state().t < v.flight.plan.start.t);
+        v.toggle_manual();
+        v.set_throttle(1.0);
+        let tick = v.clock.ticks() + 64 * 5;
+        run_to(&mut v, tick, 0.1, &mut 1);
+        v.autopilot();
+        assert!(v.is_replanning());
+    }
+
+    #[test]
+    fn clock_stands_still_while_replanning() {
+        let mut v = voyage();
+        warp(&mut v, 100_000);
+        v.advance(0.1);
+        v.coast();
+        // Auftrag, der erst auf Zuruf endet.
+        let (go, gate) = mpsc::channel::<()>();
+        v.replanning.spawn(config(), move || {
+            gate.recv().ok();
+            Err(PlanError::NoConvergence)
+        });
+        let (ticks, state) = (v.clock.ticks(), bits(&v));
+        for _ in 0..10 {
+            v.advance(0.1);
+        }
+        assert_eq!((v.clock.ticks(), bits(&v)), (ticks, state));
+        v.autopilot(); // ändert nichts
+        assert!(v.is_replanning());
+
+        // Fehlschlag: antriebslos, Meldung, die Uhr läuft weiter.
+        go.send(()).unwrap();
+        wait(&mut v);
+        assert_eq!(v.mode(), Mode::Coast);
+        assert_eq!(v.error(), Some("Neuplanung: keine Flugbahn gefunden"));
+        v.advance(0.1);
+        assert!(v.clock.ticks() > ticks && v.exhaust() == 0.0);
+    }
+
+    #[test]
+    fn manual_or_coast_cancels_replanning() {
+        for manual in [true, false] {
+            let mut v = voyage();
+            v.coast();
+            let (_go, gate) = mpsc::channel::<()>();
+            v.replanning.spawn(config(), move || {
+                gate.recv().ok();
+                Err(PlanError::NoConvergence)
+            });
+            if manual {
+                v.toggle_manual()
+            } else {
+                v.coast()
+            }
+            assert!(!v.is_replanning());
+        }
+    }
+
+    #[test]
+    fn new_flight_is_planned_while_the_old_one_runs() {
+        let mut v = voyage();
+        warp(&mut v, 1000);
+        v.advance(0.1);
+        v.pending.destination = Body::Venus;
+        v.plan_new();
+        let ticks = v.clock.ticks();
+        v.advance(0.1);
+        // Entweder ist das Ergebnis schon da oder die Zeit lief weiter.
+        assert!(!v.is_planning() || v.clock.ticks() > ticks);
+        wait(&mut v);
+        assert_eq!(v.flight.config.destination, Body::Venus);
+        assert_eq!((v.clock.warp(), v.mode()), (1000, Mode::Autopilot));
+    }
+
+    #[test]
+    fn warp_is_limited_while_manual() {
+        let mut v = voyage();
+        warp(&mut v, 10);
+        v.toggle_manual();
+        assert_eq!(v.clock.warp(), 10);
+        for _ in 0..8 {
+            v.faster();
+        }
+        assert_eq!(v.clock.warp(), MANUAL_WARP);
+        v.toggle_manual();
+        assert_eq!(v.mode(), Mode::Coast);
+        v.faster();
+        assert_eq!(v.clock.warp(), 1000);
+    }
+
+    #[test]
+    fn trail_stays_bounded() {
+        let mut v = voyage();
+        warp(&mut v, 100_000);
+        v.coast();
+        // 17 Tage, das sind rund 23.000 Spurpunkte vor dem Ausdünnen.
+        for i in 0..60 {
+            v.advance(0.25);
+            if i % 20 == 0 {
+                assert!(v.trail().len() <= TRAIL_POINTS);
+            }
+        }
+        let trail = v.trail();
+        assert!(v.clock.elapsed() > 15.0 * DAY);
+        assert!((1000..=TRAIL_POINTS).contains(&trail.len()), "{}", trail.len());
+        assert_eq!(trail[0], v.origin.plan.start.pos);
+        assert_eq!(*trail.last().unwrap(), v.render_state().0.pos);
+    }
+
+    #[test]
+    fn clock_stops_at_the_end_of_the_data() {
+        let late = FlightConfig { date: from_date(2049, 12, 20), ..config() };
+        let mut v = Voyage::new(Flight::new(late).unwrap());
+        warp(&mut v, 100_000);
+        for _ in 0..50 {
+            v.advance(0.25);
+        }
+        assert!(v.at_end_of_data());
+        assert_eq!(v.clock.time(), from_date(2050, 1, 1));
+        assert!(crate::hud::text(&v).contains("Ende der Bahndaten"));
+    }
+
+    #[test]
+    fn restart_resets_everything() {
+        let mut v = voyage();
+        let fresh = bits(&v);
+        warp(&mut v, 100);
+        v.toggle_manual();
+        v.set_throttle(1.0);
+        v.toggle_hold();
+        v.control(Controls { rotate: Vec3::new(1.0, 1.0, 1.0), ..Default::default() }, 0.1);
+        for _ in 0..100 {
+            v.advance(0.1);
+        }
+        v.autopilot();
+        wait(&mut v);
+        v.restart();
+        assert_eq!(bits(&v), fresh);
+        assert_eq!((v.mode(), v.clock.ticks(), v.clock.warp()), (Mode::Autopilot, 0, 100));
+        assert_eq!(v.vessel.ship().propellant, Ship::default().propellant);
+        assert_eq!(v.flight.plan.start.t, v.origin.plan.start.t);
+        assert!(!v.hold() && v.throttle() == 0.0);
+    }
+
+    #[test]
+    fn yaw_left_turns_counterclockwise_on_the_map() {
+        for (stick, sign) in [(1.0, 1.0), (-1.0, -1.0)] {
+            let mut v = voyage();
+            v.toggle_manual();
+            v.vessel.set_attitude(Quat::look_along(Vec3::new(1.0, 1.0, 0.0), Vec3::Z));
+            let heading = |v: &Voyage| v.nose().y.atan2(v.nose().x);
+            let before = heading(&v);
+            v.control(Controls { rotate: Vec3::new(0.0, 0.0, stick), ..Default::default() }, 0.1);
+            for _ in 0..20 {
+                v.advance(0.1);
+            }
+            assert!(sign * (heading(&v) - before) > 0.0);
+            assert!(sign * v.heading_rate() > 0.0);
+        }
+    }
+
+    #[test]
+    fn orientation_of_a_new_vessel_is_close_to_north() {
+        let v = voyage();
+        assert!(v.render_state().1.rotate(Vec3::Z).z > 0.9);
+    }
+
+    #[test]
+    fn steering_keys_only_hint_outside_manual() {
+        let mut v = voyage();
+        let yaw = Controls { rotate: Vec3::new(0.0, 0.0, 1.0), ..Default::default() };
+        v.control(Controls::default(), 0.1);
+        assert_eq!(v.hint(), None);
+        for controls in [
+            yaw,
+            Controls { translate: Vec3::new(1.0, 0.0, 0.0), ..Default::default() },
+            Controls { throttle: 1.0, ..Default::default() },
+        ] {
+            v.control(controls, 0.1);
+            assert_eq!((v.mode(), v.hint(), v.throttle()), (Mode::Autopilot, Some(HINT), 0.0));
+            for _ in 0..13 {
+                v.advance(0.25);
+            }
+            assert_eq!(v.hint(), None);
+        }
+        v.toggle_manual();
+        v.control(yaw, 0.1);
+        assert_eq!(v.hint(), None);
+    }
+
+    #[test]
+    fn throttle_and_exhaust() {
+        let mut v = voyage();
+        v.toggle_manual();
+        v.advance(0.1);
+        assert_eq!(v.exhaust(), 0.0);
+        let up = Controls { throttle: 1.0, ..Default::default() };
+        for _ in 0..10 {
+            v.control(up, 0.1);
+        }
+        assert!((v.throttle() - 0.5).abs() < 1e-9);
+        v.advance(0.1);
+        assert!((v.exhaust() - 0.5).abs() < 1e-6, "{}", v.exhaust());
+        v.set_throttle(0.0);
+        // Nur Steuerdüsen: kein Strahl.
+        v.control(Controls { translate: Vec3::new(1.0, 1.0, 1.0), ..Default::default() }, 0.1);
+        v.advance(0.1);
+        assert_eq!(v.exhaust(), 0.0);
+        // Der Autopilot wendet zu Beginn erst, später brennt er.
+        let mut auto = voyage();
+        warp(&mut auto, 1000);
+        for _ in 0..20 {
+            auto.advance(0.25);
+        }
+        assert!(auto.exhaust() > 0.9, "{}", auto.exhaust());
+    }
+
+    #[test]
+    fn empty_tank_and_missing_propellant_are_reported() {
+        let mut v = voyage();
+        let ship = Ship { propellant: 1e3, ..Ship::default() };
+        v.vessel = Vessel::new(v.flight.plan.start, ship, v.vessel.max_accel());
+        let text = crate::hud::text(&v);
+        assert!(text.contains("Treibstoff reicht nicht") && !text.contains("Tank leer"), "{text}");
+        v.toggle_manual();
+        v.set_throttle(1.0);
+        warp(&mut v, 100);
+        // 9 km/s reichen bei 0,3 g für rund 50 Minuten.
+        for _ in 0..200 {
+            v.advance(0.25);
+        }
+        assert!(crate::hud::text(&v).contains("Tank leer"));
+        assert_eq!(v.exhaust(), 0.0);
+    }
+
+    #[test]
+    fn prediction_is_refreshed_at_most_four_times_a_second() {
+        let mut v = voyage();
+        warp(&mut v, 100);
+        v.coast();
+        v.advance(0.1);
+        let first = v.prediction[0].t;
+        v.advance(0.1);
+        v.advance(0.1);
+        assert_eq!(v.prediction[0].t, first);
+        v.advance(0.1);
+        assert!(v.prediction[0].t > first);
+        let points = v.prediction();
+        assert_eq!(points[0], v.render_state().0.pos);
+        assert!(points.len() > 2);
+    }
+
+    /// Nur eine Messung: `cargo test --release -p mission frame_cost -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "Zeitmessung"]
+    fn frame_cost() {
+        let time = |label: &str, v: &mut Voyage, frames: u32| {
+            let before = v.clock.ticks();
+            let clock = Instant::now();
+            for _ in 0..frames {
+                v.advance(1.0 / 60.0);
+            }
+            let each = clock.elapsed() / frames;
+            println!("{label}: {each:?} je Bild, {} s Flug", (v.clock.ticks() - before) / 64);
+        };
+        let mut v = voyage();
+        warp(&mut v, 100_000);
+        time("Autopilot", &mut v, 300);
+        time("nach der Ankunft", &mut v, 600);
+        v.coast();
+        time("antriebslos", &mut v, 300);
+        let clock = Instant::now();
+        v.prediction_age = None;
+        v.update_prediction(0.0);
+        println!("Vorschau: {:?}", clock.elapsed());
+        let clock = Instant::now();
+        let _ = (v.trail(), v.prediction(), v.render_state());
+        println!("Zeichendaten: {:?}", clock.elapsed());
+    }
+}

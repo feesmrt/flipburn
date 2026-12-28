@@ -8,8 +8,10 @@
 
 use crate::{
     Body, State, Vec3,
+    attitude::{NOSE, angle_between, turn_time},
     ephemeris::gravity,
     integrator::{Tolerance, dopri5},
+    vessel::Vessel,
 };
 
 /// Gewünschter Endzustand relativ zu einem Körper.
@@ -136,10 +138,54 @@ pub fn flip_and_burn(
     if !(accel.is_finite() && accel > 0.0 && flip_time.is_finite() && flip_time >= 0.0) {
         return Err(PlanError::InvalidInput);
     }
-    let guess = initial_guess(start, target, accel, flip_time);
     // Volle Newton-Schritte sind meist schneller; gedämpft klappt es auch,
     // wenn eine Näherungsbahn dicht am Zielkörper vorbeiführt.
-    refine(guess, target, false).or_else(|_| refine(guess, target, true))
+    let solve_from = |guess| refine(guess, target, false).or_else(|_| refine(guess, target, true));
+    bang_bang_guess(start, target, accel, flip_time)
+        .map_or(Err(PlanError::NoConvergence), solve_from)
+        .or_else(|_| solve_from(symmetric_guess(start, target, accel, flip_time)))
+}
+
+/// Anteil von `max_accel`, mit dem neu geplant wird; der Rest ist Reserve für
+/// die Regelung.
+pub const PLAN_MARGIN: f64 = 0.95;
+/// Ausweichstufen für [`replan`]: Führt die Anflugrichtung durch den
+/// Zielkörper, dreht sanfteres Beschleunigen sie oft daneben.
+const FALLBACK_MARGINS: [f64; 3] = [PLAN_MARGIN, 0.8, 0.6];
+/// Wendezeit neuer Pläne in s.
+pub const REPLAN_FLIP_TIME: f64 = 120.0;
+/// Zeit zum Einschwingen nach einer Drehung in s.
+const SETTLE_TIME: f64 = 15.0;
+
+/// Plant aus der laufenden Bewegung neu. Der Plan beginnt erst, wenn das
+/// Schiff die neue Schubrichtung erreicht haben kann; bis dahin fliegt es
+/// antriebslos.
+pub fn replan(vessel: &Vessel, target: &Target) -> Result<Plan, PlanError> {
+    let limits = vessel.limits();
+    let now = vessel.state();
+    let nose = vessel.attitude().rotate(NOSE);
+    // Laufende Drehung abbremsen und das dabei Verdrehte zurückholen.
+    let stop = 2.0 * vessel.rates().length() / limits.accel;
+    let mut delay = stop + SETTLE_TIME;
+    let mut round = 0;
+    loop {
+        let start = dopri5(now, now.t + delay, Tolerance::default(), gravity, |_| {});
+        let mut result = Err(PlanError::NoConvergence);
+        for margin in FALLBACK_MARGINS {
+            let accel = margin * vessel.max_accel();
+            result = result.or_else(|_| flip_and_burn(start, target, accel, REPLAN_FLIP_TIME));
+            if result.is_ok() {
+                break;
+            }
+        }
+        let plan = result?;
+        let need = stop + turn_time(angle_between(nose, plan.boost), limits) + SETTLE_TIME;
+        round += 1;
+        if need <= delay || round == 4 {
+            return Ok(plan);
+        }
+        delay = need + 5.0;
+    }
 }
 
 /// Newton-Verfahren mit numerischer Jacobi-Matrix.
@@ -198,8 +244,52 @@ fn split(m: [f64; 6]) -> (f64, f64) {
     (Vec3::new(m[0], m[1], m[2]).length(), Vec3::new(m[3], m[4], m[5]).length())
 }
 
-/// Startwert ohne Gravitation: Fixpunktiteration über `t = 2·√(d(t)/a)`.
-fn initial_guess(start: State, target: &Target, accel: f64, flip_time: f64) -> Plan {
+/// Startwert ohne Gravitation für beliebige Anfangsgeschwindigkeit.
+///
+/// Mit `b1 + b2 = Δv(T)`, `t1 = |b1|/a`, `t2 = |b2|/a` und
+/// `T = t1 + Wende + t2` folgt aus der Position
+/// `b1 = (2d - Δv·t2) / (T + Wende)` mit `d = Ziel(T) - p0 - v0·T`.
+/// `|Δv - b1| = a·t2` ist dann quadratisch in `t2`; die Gesamtzeit `T` wird
+/// durch Intervallhalbierung gesucht.
+fn bang_bang_guess(start: State, target: &Target, accel: f64, flip_time: f64) -> Option<Plan> {
+    // Überschuss der Brenn- und Wendezeit über `total`, dazu die Schubphase.
+    let eval = |total: f64| {
+        let goal = target.state(start.t + total);
+        let dv = goal.vel - start.vel;
+        let d = goal.pos - start.pos - start.vel * total;
+        let k = total + flip_time;
+        let a = dv * k - d * 2.0;
+        let c = (accel * k).powi(2) - dv.dot(dv);
+        if c <= 0.0 {
+            return (f64::INFINITY, Vec3::ZERO, dv);
+        }
+        let b = a.dot(dv);
+        let t2 = (b + (b * b + c * a.dot(a)).sqrt()) / c;
+        let boost = (d * 2.0 - dv * t2) * (1.0 / k);
+        (boost.length() / accel + t2 + flip_time - total, boost, dv)
+    };
+    let (mut low, mut high) = (flip_time, flip_time + 1.0);
+    while eval(high).0 > 0.0 {
+        (low, high) = (high, high * 1.1 + 1.0);
+        if high > 1e9 {
+            return None;
+        }
+    }
+    for _ in 0..50 {
+        let mid = 0.5 * (low + high);
+        if eval(mid).0 > 0.0 {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    let (_, boost, dv) = eval(high);
+    Some(Plan { start, accel, flip_time, boost, brake: dv - boost })
+}
+
+/// Ersatz-Startwert für fast ruhende Starts: Fixpunktiteration über
+/// `t = 2·√(d(t)/a)`.
+fn symmetric_guess(start: State, target: &Target, accel: f64, flip_time: f64) -> Plan {
     let mut burn = 0.0;
     let mut dir = Vec3::ZERO;
     let mut dv = Vec3::ZERO;

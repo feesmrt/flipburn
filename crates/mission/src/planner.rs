@@ -20,7 +20,12 @@ impl Planner {
         self.spawn(config, move || Flight::new(config));
     }
 
-    fn spawn(
+    /// Verwirft den laufenden Auftrag.
+    pub fn cancel(&mut self) {
+        self.job = None;
+    }
+
+    pub(crate) fn spawn(
         &mut self,
         config: FlightConfig,
         work: impl FnOnce() -> Result<Flight, PlanError> + Send + 'static,

@@ -5,24 +5,19 @@ mod draw;
 mod input;
 
 use bevy::prelude::*;
-use mission::{Flight, FlightConfig, Focus, MapView, Planner};
-use sim::{AU, Body, SimClock, Vec3 as DVec3, time::from_date};
-use std::sync::Mutex;
+use mission::{Flight, FlightConfig, Focus, MapView, Voyage};
+use sim::{AU, Body, Vec3 as DVec3, time::from_date};
+use std::sync::{Mutex, PoisonError};
 
+/// Der `Mutex` ist nur nötig, weil die Empfänger der Planung nicht `Sync` sind.
 #[derive(Resource)]
-pub struct Clock(pub SimClock);
+pub struct Game(pub Mutex<Voyage>);
 
-#[derive(Resource)]
-pub struct CurrentFlight {
-    pub flight: Flight,
-    /// Auswahl für den nächsten Flug.
-    pub pending: FlightConfig,
-    pub error: Option<String>,
+impl Game {
+    pub fn voyage(&mut self) -> &mut Voyage {
+        self.0.get_mut().unwrap_or_else(PoisonError::into_inner)
+    }
 }
-
-/// Der `Mutex` ist nur nötig, weil der Empfänger nicht `Sync` ist.
-#[derive(Resource, Default)]
-pub struct Planning(pub Mutex<Planner>);
 
 #[derive(Resource)]
 pub struct View {
@@ -42,8 +37,6 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let mut clock = SimClock::new(flight.plan.start.t);
-    clock.set_limit(Some(flight.track.duration()));
     // 1,7 AE bis zum Rand des 720 Pixel hohen Startfensters.
     let map = MapView { center: DVec3::ZERO, metres_per_pixel: 1.7 * AU / 360.0 };
 
@@ -53,16 +46,14 @@ fn main() {
             ..default()
         }))
         .insert_resource(ClearColor(Color::BLACK))
-        .insert_resource(Clock(clock))
-        .insert_resource(CurrentFlight { flight, pending: config, error: None })
-        .insert_resource(Planning::default())
+        .insert_resource(Game(Mutex::new(Voyage::new(flight))))
         .insert_resource(View { map, focus: Some(Focus::Body(Body::Sun)), drag: None })
         .add_systems(Startup, draw::setup)
         .add_systems(
             Update,
             (
                 input::keys,
-                input::poll,
+                input::steering,
                 input::mouse,
                 input::advance,
                 draw::map,

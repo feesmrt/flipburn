@@ -10,7 +10,7 @@
 ## 2. Karte in Bevy
 Ziel: Flug Erde–Mars auf einer Karte ansehen, mit Zeitraffer.
 - [x] `SimClock` mit festem Takt von 1/64 s und Zeitraffer 1x bis 100.000x;
-      die Schiffsbahn wird aus `Track` abgetastet
+      die Karte fliegt das Schiff aus `sim::Vessel`
 - [x] Crate `crates/mission`: Flüge, Projektion, Bahnlinien, Anzeigetexte
 - [x] Crate `crates/game` mit Bevy 0.19.1, auf dem Mac gebaut
       (`big_space` kommt erst mit der 3D-Ansicht)
@@ -23,9 +23,11 @@ Fertig, wenn: Die Ankunft bei jedem Zeitraffer am selben Ort liegt. Belegt durch
 `crates/sim/tests/playback.rs`.
 
 ## 3. Steuerbares Schiff
-- [ ] Lage und Drehrate (Quaternion), RCS, Haupttriebwerk mit fester Achse
-- [ ] Wende wirklich fliegen, statt sie als Pause zu rechnen
-- [ ] Regelung, die Abweichungen vom Plan während des Flugs korrigiert
+- [x] Lage und Drehrate (Quaternion), RCS, Haupttriebwerk mit fester Achse
+- [x] Wende wirklich fliegen, statt sie als Pause zu rechnen
+- [x] Regelung, die Abweichungen vom Plan während des Flugs korrigiert
+- [ ] Handsteuerung, Autopilot und Neuplanung in der Karte: geschrieben und in
+      `mission` getestet, die Darstellung ist auf dem Mac noch ungeprüft
 - [ ] Bezugssystem wechseln: in Zielnähe relativ zu Planet oder Station rechnen
 
 Fertig, wenn: Ein gestörter Flug trotzdem im Zielorbit ankommt.

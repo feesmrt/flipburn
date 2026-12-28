@@ -1,17 +1,20 @@
 //! Texte der Karte. Nur ASCII und Umlaute, weil der Zeichenvorrat der
 //! Standardschrift nicht bekannt ist.
 
-use crate::{Flight, FlightConfig, Warning, flight::date_in_range};
+use crate::{FlightConfig, Voyage, Warning, flight::date_in_range};
 use sim::{
-    AU, Body, C, SimClock,
+    AU, Body, C, Mode,
     autopilot::PlanError,
     time::{DAY, to_date},
 };
 
 pub const HELP: &str = "Leertaste: Pause    Hoch/Runter: Zeitraffer    R: Neustart\n\
 Tab / Shift+Tab: Fokus    Mausrad: Zoom    Ziehen: verschieben\n\
-G/F: Schub    Rechts/Links: Startdatum (Shift: 30 Tage)\n\
-Z: Ziel    Enter: neu planen";
+M: Handsteuerung    P: Autopilot    N: antriebslos\n\
+A/D: Gieren    W/S: Nicken    Q/E: Rollen    H: Drehung halten\n\
+V/C: Schub mehr/weniger    B: voll    X: aus\n\
+I/K: vor/zurück    J/L: links/rechts    U/O: hoch/runter\n\
+Neuer Flug: G/F Schub, Rechts/Links Datum (Shift: 30 Tage), Z Ziel, Enter";
 
 pub fn body_name(body: Body) -> &'static str {
     match body {
@@ -57,51 +60,94 @@ pub fn error_text(config: FlightConfig, error: PlanError) -> String {
     }
 }
 
-pub fn text(
-    flight: &Flight,
-    clock: &SimClock,
-    pending: FlightConfig,
-    planning: bool,
-    error: Option<&str>,
-) -> String {
+fn mode_name(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Coast => "antriebslos",
+        Mode::Manual => "Handsteuerung",
+        Mode::Autopilot => "Autopilot",
+    }
+}
+
+pub fn text(voyage: &Voyage) -> String {
+    let (flight, clock, vessel) = (voyage.flight(), voyage.clock(), voyage.vessel());
+    let pending = voyage.pending;
+    let (ship, _) = voyage.render_state();
     let t = clock.time();
-    let ship = flight.track.sample(t);
     let destination = flight.config.destination;
     let (earth, goal) = (Body::Earth.state(t), destination.state(t));
     let to_earth = (ship.pos - earth.pos).length();
     let pause = if clock.is_paused() { " (Pause)" } else { "" };
     let name = body_name(destination);
+    // Die Flugphase gilt nur, solange der Plan geflogen wird.
+    let phase = if voyage.mode() == Mode::Autopilot {
+        format!(" ({})", flight.phase(t).label())
+    } else {
+        String::new()
+    };
+    let hold = if voyage.hold() { "an" } else { "aus" };
     let mut out = format!(
-        "Datum: {}    Tag {:.2} von {:.2}\n\
+        "Datum: {}    Tag {:.2}, Plan bis Tag {:.2}\n\
          Zeitraffer: {}x{pause}\n\
-         Phase: {}\n\
+         Modus: {}{phase}\n\
          Abstand Erde: {:.3} Mio. km\n\
          Abstand {name}: {:.3} Mio. km\n\
          Geschwindigkeit rel. {name}: {:.1} km/s\n\
-         Funklaufzeit zur Erde: {:.2} min\n\n\
-         Neuer Flug: Start {}, {:.2} g, Ziel {}\n",
+         Funklaufzeit zur Erde: {:.2} min\n\
+         Schubregler: {:.0} %    Haupttriebwerk: {:.0} %\n\
+         Kursdrehung: {:+.2} Grad/s    Halten: {hold}\n\
+         Treibstoff: {:.1} t    Delta-v: {:.0} km/s\n",
         date(t),
         clock.elapsed() / DAY,
-        flight.track.duration() / DAY,
+        (flight.track.end().t - (t - clock.elapsed())) / DAY,
         clock.warp(),
-        flight.phase(t).label(),
+        mode_name(voyage.mode()),
         to_earth / 1e9,
         (ship.pos - goal.pos).length() / 1e9,
         (ship.vel - goal.vel).length() / 1e3,
         to_earth / C / 60.0,
-        date(pending.date),
-        pending.g,
-        body_name(pending.destination),
+        voyage.throttle() * 100.0,
+        voyage.exhaust() * 100.0,
+        voyage.heading_rate().to_degrees(),
+        vessel.ship().propellant / 1e3,
+        vessel.ship().delta_v() / 1e3,
     );
-    if planning {
-        out += "Plane neuen Flug ...\n";
+    let mut line = |text: &str| {
+        out += text;
+        out.push('\n');
+    };
+    if vessel.ship().propellant <= 0.0 {
+        line("Tank leer");
+    } else if voyage.delta_v_needed() > vessel.ship().delta_v() {
+        let needed = voyage.delta_v_needed() / 1e3;
+        line(&format!("Warnung: Treibstoff reicht nicht, Plan braucht noch {needed:.0} km/s"));
     }
-    if let Some(error) = error {
-        out += &format!("Fehler: {error}\n");
+    if vessel.arrived() {
+        line("Im Zielorbit");
     }
     for warning in flight.warnings() {
-        out += &warning_text(warning);
-        out.push('\n');
+        line(&warning_text(warning));
+    }
+    if voyage.at_end_of_data() {
+        line("Ende der Bahndaten (2050) erreicht");
+    }
+    if voyage.is_replanning() {
+        line("Plane Flug neu, die Zeit steht ...");
+    }
+    if let Some(hint) = voyage.hint() {
+        line(hint);
+    }
+    line("");
+    line(&format!(
+        "Neuer Flug: Start {}, {:.2} g, Ziel {}",
+        date(pending.date),
+        pending.g,
+        body_name(pending.destination)
+    ));
+    if voyage.is_planning() {
+        line("Plane neuen Flug ...");
+    }
+    if let Some(error) = voyage.error() {
+        line(&format!("Fehler: {error}"));
     }
     out + "\n" + HELP
 }
@@ -109,33 +155,46 @@ pub fn text(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Flight;
     use sim::time::from_date;
+
+    fn safe(out: &str) {
+        let ok = |c: char| c.is_ascii() || "äöüÄÖÜß".contains(c);
+        assert!(out.chars().all(ok), "{out}");
+    }
 
     #[test]
     fn hud_uses_only_safe_characters() {
         let config = FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination: Body::Mars };
-        let flight = Flight::new(config).unwrap();
-        let mut clock = SimClock::new(flight.plan.start.t);
-        clock.toggle_pause();
-        let late = FlightConfig { date: from_date(2049, 12, 31), ..config };
-        let error = error_text(late, PlanError::InvalidInput);
+        let mut voyage = Voyage::new(Flight::new(config).unwrap());
+        voyage.toggle_pause();
+        voyage.pending = FlightConfig { date: from_date(2049, 12, 31), ..config };
+        let error = error_text(voyage.pending, PlanError::InvalidInput);
         assert_eq!(error, "Ankunft außerhalb 1800 bis 2050");
         assert_eq!(error_text(config, PlanError::NoConvergence), "keine Flugbahn gefunden");
-        let out = text(&flight, &clock, late, true, Some(&error));
+
+        let out = text(&voyage);
         assert!(out.contains("Datum: 2035-09-10") && out.contains("1x (Pause)"), "{out}");
-        assert!(out.contains("Phase: Schub") && out.contains("Fehler: Ankunft"), "{out}");
-        assert!(out.contains("Plane neuen Flug ...") && !out.contains("Warnung"), "{out}");
-        let quiet = text(&flight, &clock, config, false, None);
-        assert!(!quiet.contains("Plane") && !quiet.contains("Fehler"), "{quiet}");
+        assert!(out.contains("Modus: Autopilot (Schub)"), "{out}");
+        assert!(out.contains("Treibstoff: 250.0 t    Delta-v: 1823 km/s"), "{out}");
+        assert!(!out.contains("Warnung") && !out.contains("Fehler"), "{out}");
+        safe(&out);
+        voyage.set_throttle(1.0);
+        voyage.plan_new();
+        let out = text(&voyage);
+        assert!(out.contains("Plane neuen Flug ...") && out.contains("erst M"), "{out}");
+        safe(&out);
+        voyage.toggle_manual();
+        assert!(text(&voyage).contains("Modus: Handsteuerung\n"));
+        safe(HELP);
+
         let near = Flight::new(FlightConfig { date: from_date(2036, 9, 1), ..config }).unwrap();
-        let warned = text(&near, &clock, config, false, None);
-        assert!(warned.contains("AE an der Sonne"), "{warned}");
+        let out = text(&Voyage::new(near));
+        assert!(out.contains("AE an der Sonne"), "{out}");
+        safe(&out);
         let venus = warning_text(Warning { body: Body::Venus, distance: 6_100e3 });
         assert_eq!(venus, "Warnung: Bahn nur 6100 km an der Venus");
         let sun = warning_text(Warning { body: Body::Sun, distance: 0.04 * AU });
         assert_eq!(sun, "Warnung: Bahn nur 0,040 AE an der Sonne");
-        let out = out + &warned + &venus;
-        let safe = |c: char| c.is_ascii() || "äöüÄÖÜß".contains(c);
-        assert!(out.chars().all(safe), "{out}");
     }
 }

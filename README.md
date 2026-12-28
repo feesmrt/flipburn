@@ -35,10 +35,28 @@ Jupiter.
 | Rechts / Links | Startdatum um 1 Tag, mit Shift um 30 |
 | Z | nächstes Ziel (Y wirkt ebenso, wegen QWERTZ und QWERTY) |
 | Enter | neu planen und starten |
-| R | denselben Flug neu starten |
+| R | denselben Flug von vorn, mit vollem Tank und Autopilot |
+| M | Handsteuerung an / aus (aus: antriebslos) |
+| P | Autopilot; passt der Plan nicht mehr, wird neu geplant |
+| N | antriebslos |
+| A / D | Gieren links / rechts |
+| W / S | Nase runter / hoch |
+| Q / E | Rollen links / rechts |
+| H | Drehung abbremsen an / aus (Vorgabe an) |
+| V / C | Schub mehr / weniger (ganzer Weg in 2 s) |
+| B / X | voller Schub / Schub aus |
+| I / K | Steuerdüsen vor / zurück |
+| J / L | Steuerdüsen links / rechts |
+| U / O | Steuerdüsen hoch / runter |
 
-Schub, Datum und Ziel gelten erst nach Enter. Scheitert die Planung, bleibt der
-alte Flug.
+Die Tasten meinen die Position auf einer US-Tastatur. Drehen und Schieben
+beziehen sich auf das Schiff: Liegt es in der Ekliptik mit der Oberseite nach
+Norden, dreht A auf der Karte gegen den Uhrzeiger.
+
+Schub, Datum und Ziel des nächsten Flugs gelten erst nach Enter. Scheitert die
+Planung, bleibt der alte Flug. Während einer Neuplanung mit P steht die Zeit,
+bei einem neuen Flug läuft der alte weiter. Von Hand ist der Zeitraffer auf 100x
+begrenzt. Nach der Ankunft hält das Schiff die Zielbahn; die Uhr läuft bis 2050.
 
 ## Regeln für `sim`
 
@@ -58,4 +76,4 @@ alte Flug.
 - Er weicht keinem Körper aus. Demo und Karte warnen bei zu geringem Abstand.
   Manche Bahnen führen bis auf 0,034 AE an die Sonne.
 - Bei 0,05 g scheitert die Planung öfter und kann einige Sekunden dauern. Die
-  Karte plant im Hintergrund, der alte Flug läuft so lange weiter.
+  Karte plant im Hintergrund, das Bild bleibt dabei nicht stehen.

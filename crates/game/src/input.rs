@@ -1,87 +1,93 @@
 //! Tastatur, Maus und Uhr.
 
-use crate::{Clock, CurrentFlight, Planning, View};
+use crate::{Game, View};
 use bevy::{
     input::mouse::{AccumulatedMouseScroll, MouseScrollUnit},
     prelude::*,
 };
 use mission::{
-    Flight, Focus, Planner,
+    Controls, Focus,
     control::{cycle_focus, next_destination, step_g},
     flight::date_in_range,
 };
-use sim::time::DAY;
-use std::sync::PoisonError;
+use sim::{Vec3 as DVec3, time::DAY};
 
-pub fn keys(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut clock: ResMut<Clock>,
-    mut current: ResMut<CurrentFlight>,
-    mut view: ResMut<View>,
-    mut planning: ResMut<Planning>,
-) {
+pub fn keys(keys: Res<ButtonInput<KeyCode>>, mut game: ResMut<Game>, mut view: ResMut<View>) {
+    let voyage = game.voyage();
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     if keys.just_pressed(KeyCode::Space) {
-        clock.0.toggle_pause();
+        voyage.toggle_pause();
     }
     if keys.just_pressed(KeyCode::ArrowUp) {
-        clock.0.faster();
+        voyage.faster();
     }
     if keys.just_pressed(KeyCode::ArrowDown) {
-        clock.0.slower();
+        voyage.slower();
     }
     if keys.just_pressed(KeyCode::Tab) {
         view.focus = Some(cycle_focus(view.focus, shift));
     }
+    if keys.just_pressed(KeyCode::KeyM) {
+        voyage.toggle_manual();
+    }
+    if keys.just_pressed(KeyCode::KeyP) {
+        voyage.autopilot();
+    }
+    if keys.just_pressed(KeyCode::KeyN) {
+        voyage.coast();
+    }
+    if keys.just_pressed(KeyCode::KeyH) {
+        voyage.toggle_hold();
+    }
+    if keys.just_pressed(KeyCode::KeyX) {
+        voyage.set_throttle(0.0);
+    }
+    if keys.just_pressed(KeyCode::KeyB) {
+        voyage.set_throttle(1.0);
+    }
     if keys.just_pressed(KeyCode::KeyG) {
-        current.pending.g = step_g(current.pending.g, 1);
+        voyage.pending.g = step_g(voyage.pending.g, 1);
     }
     if keys.just_pressed(KeyCode::KeyF) {
-        current.pending.g = step_g(current.pending.g, -1);
+        voyage.pending.g = step_g(voyage.pending.g, -1);
     }
     let days = if shift { 30.0 } else { 1.0 };
     for (key, sign) in [(KeyCode::ArrowRight, 1.0), (KeyCode::ArrowLeft, -1.0)] {
-        let date = current.pending.date + sign * days * DAY;
+        let date = voyage.pending.date + sign * days * DAY;
         if keys.just_pressed(key) && date_in_range(date) {
-            current.pending.date = date;
+            voyage.pending.date = date;
         }
     }
     // `KeyCode` meint die Position: auf deutscher Tastatur ist Z bei `KeyY`.
     if keys.just_pressed(KeyCode::KeyZ) || keys.just_pressed(KeyCode::KeyY) {
-        current.pending.destination = next_destination(current.pending.destination);
+        voyage.pending.destination = next_destination(voyage.pending.destination);
     }
     if keys.just_pressed(KeyCode::Enter) {
-        planner(&mut planning).request(current.pending);
-        current.error = None;
+        voyage.plan_new();
     }
     if keys.just_pressed(KeyCode::KeyR) {
-        restart(&mut clock, &current.flight);
+        voyage.restart();
     }
 }
 
-pub fn planner(planning: &mut Planning) -> &mut Planner {
-    planning.0.get_mut().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Übernimmt einen fertig geplanten Flug.
-pub fn poll(
-    mut planning: ResMut<Planning>,
-    mut current: ResMut<CurrentFlight>,
-    mut clock: ResMut<Clock>,
-) {
-    match planner(&mut planning).poll() {
-        Some(Ok(flight)) => {
-            current.flight = flight;
-            restart(&mut clock, &current.flight);
-        }
-        Some(Err(error)) => current.error = Some(error),
-        None => {}
-    }
-}
-
-fn restart(clock: &mut Clock, flight: &Flight) {
-    clock.0.reset(flight.plan.start.t);
-    clock.0.set_limit(Some(flight.track.duration()));
+/// Die gehaltenen Tasten der Handsteuerung.
+pub fn steering(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut game: ResMut<Game>) {
+    let axis =
+        |plus, minus| f64::from(i8::from(keys.pressed(plus)) - i8::from(keys.pressed(minus)));
+    let controls = Controls {
+        rotate: DVec3::new(
+            axis(KeyCode::KeyE, KeyCode::KeyQ),
+            axis(KeyCode::KeyW, KeyCode::KeyS),
+            axis(KeyCode::KeyA, KeyCode::KeyD),
+        ),
+        translate: DVec3::new(
+            axis(KeyCode::KeyI, KeyCode::KeyK),
+            axis(KeyCode::KeyJ, KeyCode::KeyL),
+            axis(KeyCode::KeyU, KeyCode::KeyO),
+        ),
+        throttle: axis(KeyCode::KeyV, KeyCode::KeyC),
+    };
+    game.voyage().control(controls, time.delta_secs_f64());
 }
 
 pub fn mouse(
@@ -112,19 +118,14 @@ pub fn mouse(
     view.drag = cursor.filter(|_| buttons.pressed(MouseButton::Left));
 }
 
-/// Uhr weiterstellen und die Karte dem Fokus nachführen.
-pub fn advance(
-    time: Res<Time>,
-    current: Res<CurrentFlight>,
-    mut clock: ResMut<Clock>,
-    mut view: ResMut<View>,
-) {
-    clock.0.advance(time.delta_secs_f64());
-    let t = clock.0.time();
+/// Reise weiterrechnen und die Karte dem Fokus nachführen.
+pub fn advance(time: Res<Time>, mut game: ResMut<Game>, mut view: ResMut<View>) {
+    let voyage = game.voyage();
+    voyage.advance(time.delta_secs_f64());
     if let Some(focus) = view.focus {
         view.map.center = match focus {
-            Focus::Ship => current.flight.track.sample(t).pos,
-            Focus::Body(body) => body.position(t),
+            Focus::Ship => voyage.render_state().0.pos,
+            Focus::Body(body) => body.position(voyage.clock().time()),
         };
     }
 }

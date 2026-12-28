@@ -51,7 +51,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let accel = args.g * G0;
 
     let config = FlightConfig { date: t0, g: args.g, destination: Body::Mars };
-    let flight = Flight::new(config).map_err(|e| error_text(config, e))?;
+    let flight = Flight::with_margin(config, 1.0).map_err(|e| error_text(config, e))?;
     let (plan, track) = (&flight.plan, flight.track.states());
     let end = *flight.track.end();
 

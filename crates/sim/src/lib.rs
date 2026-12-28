@@ -4,6 +4,7 @@
 //! J2000 (2000-01-01 12:00). Der Unterschied zwischen UTC und TDB (~1 min)
 //! wird ignoriert.
 
+pub mod attitude;
 pub mod autopilot;
 pub mod clock;
 pub mod ephemeris;
@@ -12,12 +13,15 @@ pub mod ship;
 pub mod time;
 pub mod track;
 pub mod vec3;
+pub mod vessel;
 
+pub use attitude::Quat;
 pub use clock::SimClock;
 pub use ephemeris::Body;
 pub use integrator::State;
 pub use track::Track;
 pub use vec3::Vec3;
+pub use vessel::{ManualInput, Mode, Vessel};
 
 /// Astronomische Einheit in m.
 pub const AU: f64 = 1.495_978_707e11;

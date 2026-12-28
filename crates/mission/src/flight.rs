@@ -2,7 +2,7 @@
 
 use sim::{
     AU, Body, G0, State, Track, Vec3,
-    autopilot::{Plan, PlanError, Target, flip_and_burn},
+    autopilot::{PLAN_MARGIN, Plan, PlanError, Target, flip_and_burn},
     time::from_date,
 };
 
@@ -80,15 +80,28 @@ pub struct Flight {
 }
 
 impl Flight {
+    /// Plan für das steuerbare Schiff: mit [`PLAN_MARGIN`] des Schubs, der
+    /// Rest bleibt der Regelung.
+    pub fn new(config: FlightConfig) -> Result<Self, PlanError> {
+        Self::with_margin(config, PLAN_MARGIN)
+    }
+
+    /// Plant mit dem Anteil `margin` von `config.g`.
+    ///
     /// `InvalidInput` auch dann, wenn Start oder Ankunft außerhalb von
     /// [`date_in_range`] liegen oder der Körper kein Ziel ist.
-    pub fn new(config: FlightConfig) -> Result<Self, PlanError> {
+    pub fn with_margin(config: FlightConfig, margin: f64) -> Result<Self, PlanError> {
         let radius = parking_radius(config.destination).ok_or(PlanError::InvalidInput)?;
         if !date_in_range(config.date) {
             return Err(PlanError::InvalidInput);
         }
         let (start, target) = orbits(config, radius);
-        let plan = flip_and_burn(start, &target, config.g * G0, FLIP_TIME)?;
+        let plan = flip_and_burn(start, &target, margin * (config.g * G0), FLIP_TIME)?;
+        Self::from_plan(config, plan)
+    }
+
+    /// Flug zu einem fertigen Plan, z. B. nach einer Neuplanung.
+    pub fn from_plan(config: FlightConfig, plan: Plan) -> Result<Self, PlanError> {
         let track = Track::from_plan(&plan);
         if !date_in_range(track.end().t) {
             return Err(PlanError::InvalidInput);

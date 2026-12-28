@@ -1,9 +1,9 @@
 //! Zeichnen. `MapView` liefert Pixel, die Bevy-Kamera bleibt unbewegt.
 
-use crate::{Clock, CurrentFlight, Planning, View, input::planner};
+use crate::{Game, View};
 use bevy::{prelude::*, text::FontSize};
 use mission::{MapView, circle_points, clip_segment, hud, orbit_points};
-use sim::{Body, Vec3 as DVec3};
+use sim::{Body, Mode, Vec3 as DVec3};
 
 const ORBIT_SEGMENTS: usize = 720;
 /// Bis zu diesem Radius werden Scheiben gefüllt gezeichnet.
@@ -112,54 +112,58 @@ fn disc(gizmos: &mut Gizmos, half: [f64; 2], center: [f64; 2], radius: f64, colo
     }
 }
 
-pub fn map(
-    mut gizmos: Gizmos,
-    window: Single<&Window>,
-    clock: Res<Clock>,
-    current: Res<CurrentFlight>,
-    view: Res<View>,
-) {
+pub fn map(mut gizmos: Gizmos, window: Single<&Window>, mut game: ResMut<Game>, view: Res<View>) {
+    let voyage = game.voyage();
     let map = &view.map;
     let half = [f64::from(window.width()) / 2.0, f64::from(window.height()) / 2.0];
-    let t = clock.0.time();
-    let project = |points: Vec<DVec3>| -> Vec<[f64; 2]> {
-        points.into_iter().map(|p| map.project(p)).collect()
-    };
+    let t = voyage.clock().time();
+    let project =
+        |points: &[DVec3]| -> Vec<[f64; 2]> { points.iter().map(|p| map.project(*p)).collect() };
 
     for body in Body::ALL {
         if !visible(map, body, t) {
             continue;
         }
-        let orbit = project(orbit_points(body, t, ORBIT_SEGMENTS));
+        let orbit = project(&orbit_points(body, t, ORBIT_SEGMENTS));
         line(&mut gizmos, half, &orbit, color(body, 0.4));
         let center = map.project(body.position(t));
         disc(&mut gizmos, half, center, body_radius(map, body), color(body, 1.0));
     }
 
-    let flight = &current.flight;
-    let (flown, remaining) = flight.path(t, 8);
-    line(&mut gizmos, half, &project(flown), ship_color());
-    line(&mut gizmos, half, &project(remaining), Color::srgb(0.5, 0.5, 0.6));
+    // Plan, Vorschau und Spur in eigenen Farben.
+    line(&mut gizmos, half, &project(voyage.plan_path()), Color::srgb(0.45, 0.35, 0.6));
+    let ahead = if voyage.mode() == Mode::Autopilot {
+        Color::srgb(0.6, 0.6, 0.7)
+    } else {
+        Color::srgb(1.0, 0.9, 0.2)
+    };
+    line(&mut gizmos, half, &project(&voyage.prediction()), ahead);
+    line(&mut gizmos, half, &project(&voyage.trail()), ship_color());
 
-    let ship = map.project(flight.track.sample(t).pos);
+    let ship = map.project(voyage.render_state().0.pos);
     disc(&mut gizmos, half, ship, 4.0, ship_color());
-    let thrust = flight.plan.thrust(t).normalize();
-    if thrust != DVec3::ZERO {
-        let tip = [ship[0] + 24.0 * thrust.x, ship[1] + 24.0 * thrust.y];
-        line(&mut gizmos, half, &[ship, tip], Color::srgb(1.0, 0.6, 0.1));
+    // Die Nase in die Kartenebene projiziert: senkrecht dazu wird sie kurz.
+    let nose = voyage.nose();
+    let ray = |length: f64| [ship[0] + length * nose.x, ship[1] + length * nose.y];
+    line(&mut gizmos, half, &[ship, ray(16.0)], Color::srgb(1.0, 1.0, 1.0));
+    let exhaust = voyage.exhaust();
+    if exhaust > 0.0 {
+        let flame = ray(-8.0 - 24.0 * exhaust);
+        line(&mut gizmos, half, &[ship, flame], Color::srgb(1.0, 0.6, 0.1));
     }
 }
 
 pub fn labels(
     window: Single<&Window>,
-    clock: Res<Clock>,
-    current: Res<CurrentFlight>,
+    mut game: ResMut<Game>,
     view: Res<View>,
     mut labels: Query<(&Label, &mut Transform, &mut Visibility)>,
 ) {
+    let voyage = game.voyage();
     let map = &view.map;
     let half = [f64::from(window.width()) / 2.0, f64::from(window.height()) / 2.0];
-    let t = clock.0.time();
+    let t = voyage.clock().time();
+    let ship = voyage.render_state().0.pos;
     for (label, mut transform, mut visibility) in &mut labels {
         // Schiff unter, Körper über dem Punkt, damit sie sich nicht decken.
         let (pos, offset, shown) = match label.0 {
@@ -167,7 +171,7 @@ pub fn labels(
                 let above = body_radius(map, body).min(DOT_PIXELS) + 10.0;
                 (body.position(t), above, visible(map, body, t))
             }
-            None => (current.flight.track.sample(t).pos, -14.0, true),
+            None => (ship, -14.0, true),
         };
         let [x, y] = map.project(pos);
         if shown && x.abs() < half[0] && y.abs() < half[1] {
@@ -180,13 +184,6 @@ pub fn labels(
     }
 }
 
-pub fn hud(
-    clock: Res<Clock>,
-    current: Res<CurrentFlight>,
-    mut planning: ResMut<Planning>,
-    mut text: Single<&mut Text>,
-) {
-    let busy = planner(&mut planning).is_planning();
-    let error = current.error.as_deref();
-    text.0 = hud::text(&current.flight, &clock.0, current.pending, busy, error);
+pub fn hud(mut game: ResMut<Game>, mut text: Single<&mut Text>) {
+    text.0 = hud::text(game.voyage());
 }
