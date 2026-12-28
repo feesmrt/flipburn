@@ -5,7 +5,7 @@
 //! von [`Vessel::advance_to`] die Zeit aufteilen.
 
 use crate::{
-    Body, State, Track, Vec3,
+    Assist, Body, State, Track, Vec3,
     attitude::{self, Limits, NOSE, Quat, angle_between},
     autopilot::{PLAN_MARGIN, Plan, Target},
     clock::TICKS_PER_SECOND,
@@ -154,6 +154,7 @@ pub struct Vessel {
     limits: Limits,
     mode: Mode,
     input: ManualInput,
+    assist: Option<Assist>,
     route: Option<Route>,
 }
 
@@ -181,6 +182,7 @@ impl Vessel {
             limits: Limits::default(),
             mode: Mode::Coast,
             input: ManualInput::default(),
+            assist: None,
             route: None,
         }
     }
@@ -218,6 +220,10 @@ impl Vessel {
     }
     pub fn input(&self) -> ManualInput {
         self.input
+    }
+    /// Die eingeschaltete Ausrichthilfe; sie wirkt nur von Hand.
+    pub fn assist(&self) -> Option<Assist> {
+        self.assist
     }
     pub fn plan(&self) -> Option<&Plan> {
         self.route.as_ref().map(|r| &r.plan)
@@ -261,6 +267,7 @@ impl Vessel {
         };
         self.core.orbit = Some(Insertion { body, normal, radius: None });
         self.mode = Mode::Orbit;
+        self.assist = None;
         true
     }
 
@@ -269,13 +276,26 @@ impl Vessel {
         self.core.attitude = attitude.normalize();
         self.core.rates = Vec3::ZERO;
     }
-    /// Gilt ab dem nächsten Regelschritt.
+    /// Gilt ab dem nächsten Regelschritt. Außer der Handsteuerung schaltet
+    /// jeder Modus die Ausrichthilfe ab.
     pub fn set_mode(&mut self, mode: Mode) {
         self.mode = mode;
+        if mode != Mode::Manual {
+            self.assist = None;
+        }
     }
-    /// Gilt ab dem nächsten Regelschritt.
+    /// Gilt ab dem nächsten Regelschritt. Drehen von Hand schaltet die
+    /// Ausrichthilfe ab.
     pub fn set_input(&mut self, input: ManualInput) {
         self.input = input;
+        if input.rotate != Vec3::ZERO {
+            self.assist = None;
+        }
+    }
+    /// Gilt ab dem nächsten Regelschritt: Die Nase folgt in der Handsteuerung
+    /// der Richtung, Schub und Düsen bleiben beim Spieler.
+    pub fn set_assist(&mut self, assist: Option<Assist>) {
+        self.assist = assist;
     }
 
     /// Folgt ab jetzt dem Plan und schaltet den Autopiloten ein.
@@ -285,6 +305,7 @@ impl Vessel {
         self.route = Some(Route { plan, target, track, end });
         self.core.hold = None;
         self.mode = Mode::Autopilot;
+        self.assist = None;
     }
 
     fn step_ticks(&self) -> u64 {
@@ -454,6 +475,10 @@ impl Vessel {
         let main = input.throttle.clamp(0.0, 1.0) * self.max_accel;
         let rcs_body = clamp_length(input.translate, 1.0) * RCS_MANUAL;
         let action = Action::Direct { main, rcs_body };
+        if let Some(assist) = self.assist.filter(|_| input.rotate == Vec3::ZERO) {
+            let thrust = core.attitude.rotate(NOSE * main + rcs_body);
+            return Command { rates: self.follow(assist, core, thrust, h), action };
+        }
         let max = self.limits.accel * h;
         let axis = |rate: f64, stick: f64| {
             if stick != 0.0 {
@@ -467,6 +492,36 @@ impl Vessel {
         let (w, r) = (core.rates, input.rotate);
         let rates = Vec3::new(axis(w.x, r.x), axis(w.y, r.y), axis(w.z, r.z));
         Command { rates: clamp_length(rates, self.limits.rate), action }
+    }
+
+    /// Drehraten der Ausrichthilfe. Die Richtung wandert mit Bahn und Schub,
+    /// deshalb wird ein Schritt vorausgerechnet und ihre Drehung vorgesteuert:
+    /// [`attitude::steer`] regelt im mitdrehenden System.
+    fn follow(&self, assist: Assist, core: &Core, thrust: Vec3, h: f64) -> Vec3 {
+        let now = core.state;
+        let Some(dir) = assist.aim.direction(now, assist.body) else {
+            return attitude::steer(core.attitude, core.rates, Vec3::ZERO, self.limits, h);
+        };
+        let accel = core.gravity + thrust;
+        let next = State {
+            t: now.t + h,
+            pos: now.pos + now.vel * h + accel * (0.5 * h * h),
+            vel: now.vel + accel * h,
+        };
+        let drift = assist.aim.direction(next, assist.body).map_or(Vec3::ZERO, |to| {
+            let angle = angle_between(dir, to);
+            // Ein Sprung, z. B. beim Durchgang durch Tempo null, ist keine Drehung.
+            if angle > self.limits.rate * h {
+                Vec3::ZERO
+            } else {
+                dir.cross(to).normalize() * (angle / h)
+            }
+        });
+        let drift = core.attitude.inverse().rotate(drift);
+        // Um die Nase gibt es nichts nachzuführen.
+        let drift = Vec3::new(0.0, drift.y, drift.z);
+        let rates = attitude::steer(core.attitude, core.rates - drift, dir, self.limits, h);
+        clamp_length(rates + drift, self.limits.rate)
     }
 
     /// Vorsteuerung aus dem Plan plus PD-Rückführung auf die Referenzbahn.

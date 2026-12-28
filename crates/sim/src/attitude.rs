@@ -179,6 +179,24 @@ pub fn turn_time(angle: f64, limits: Limits) -> f64 {
     }
 }
 
+/// Geschätzte Restzeit einer Drehung um `angle`, wenn sich die Nase schon mit
+/// `rate` aufs Ziel zu dreht: beschleunigen, höchstens mit der Höchstrate
+/// weiter, bremsen. Aus der Ruhe gleich [`turn_time`].
+pub fn time_left(angle: f64, rate: f64, limits: Limits) -> f64 {
+    let (a, max) = (limits.accel, limits.rate);
+    let now = rate.clamp(0.0, max);
+    if now * now >= 2.0 * a * angle {
+        return if now > 0.0 { 2.0 * angle / now } else { 0.0 };
+    }
+    let peak = (a * angle + 0.5 * now * now).sqrt();
+    if peak <= max {
+        (2.0 * peak - now) / a
+    } else {
+        let ramps = (2.0 * max * max - now * now) / (2.0 * a);
+        (2.0 * max - now) / a + (angle - ramps) / max
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -307,6 +325,18 @@ mod tests {
         }
         println!("aus beliebigem Taumeln ruhig nach höchstens {slowest:.1} s");
         assert!(slowest < turn_time(PI, limits) + 10.0);
+    }
+
+    #[test]
+    fn time_left_matches_turn_time() {
+        let limits = Limits::default();
+        for deg in [0.0, 1.0, 45.0, 90.0, 180.0] {
+            let angle = deg * DEG;
+            assert!((time_left(angle, 0.0, limits) - turn_time(angle, limits)).abs() < 1e-9);
+        }
+        // Schon in Fahrt geht es schneller, im Bremsen bleibt die Rampe.
+        assert!(time_left(45.0 * DEG, 5.0 * DEG, limits) < turn_time(45.0 * DEG, limits));
+        assert!((time_left(25.0 * DEG, 10.0 * DEG, limits) - 5.0).abs() < 1e-9);
     }
 
     #[test]

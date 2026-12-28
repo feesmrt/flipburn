@@ -4,6 +4,7 @@
 //! J2000 (2000-01-01 12:00). Der Unterschied zwischen UTC und TDB (~1 min)
 //! wird ignoriert.
 
+pub mod aim;
 pub mod attitude;
 pub mod autopilot;
 pub mod clock;
@@ -17,6 +18,7 @@ pub mod track;
 pub mod vec3;
 pub mod vessel;
 
+pub use aim::{Aim, Assist};
 pub use attitude::Quat;
 pub use clock::SimClock;
 pub use ephemeris::Body;

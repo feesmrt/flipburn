@@ -19,6 +19,8 @@
 //!   Himmel in diese Richtung, `FLIPBURN_SEITE` und `FLIPBURN_NEIGEN` daneben.
 //! - `FLIPBURN_ANSICHT=karte`: die Karte statt der Schiffsansicht.
 //! - `FLIPBURN_HILFE=1`: mit offener Hilfe.
+//! - `FLIPBURN_AUSRICHTEN=5..9`, `FLIPBURN_ORBIT`, `FLIPBURN_VOR`,
+//!   `FLIPBURN_FENSTER`: Flugzustand und Fenstergröße, siehe `scenario`.
 //! - `FLIPBURN_LEISTUNG=1`: mit der Leistungsanzeige (F3).
 //! - `FLIPBURN_DUESEN=x,y,z,rx,ry,rz`: Steuerdüsen für Schub und Drehung im
 //!   Körpersystem, je -1 bis 1.
@@ -62,7 +64,7 @@ use mission::{
     sky::{SEED, Sky},
     thrusters,
 };
-use sim::{Body, Quat as DQuat, State, Vec3 as DVec3, time::parse_date, vessel::RCS_MANUAL};
+use sim::{Body, Mode, Quat as DQuat, State, Vec3 as DVec3, time::parse_date, vessel::RCS_MANUAL};
 
 /// Bilder, bis Umgebung, Schatten und Belichtung stehen.
 const SETTLE: u32 = 60;
@@ -124,6 +126,7 @@ pub struct Exploding(Blast);
 pub fn explosion(
     mut commands: Commands,
     test: Option<ResMut<Exploding>>,
+    real: Option<Res<Blast>>,
     shot: Option<Res<Shot>>,
     time: Res<Time<Real>>,
     mut view: ResMut<ShipView>,
@@ -140,6 +143,10 @@ pub fn explosion(
     let Some(mut test) = test else { return };
     if shot.is_some_and(|s| s.measure > 0 && s.frame > SETTLE) {
         test.0.since += time.delta_secs_f64();
+    }
+    // Ein echter Aufschlag (`FLIPBURN_VOR`) gibt Ort und Tempo vor.
+    if let Some(real) = real {
+        test.0 = Blast { since: test.0.since, ..*real };
     }
     // Vor der Berührung (negative Zeit) gibt es noch nichts.
     if test.0.since >= 0.0 {
@@ -185,8 +192,13 @@ pub fn setup(
     let Ok(path) = std::env::var("FLIPBURN_SCREENSHOT") else { return };
     let voyage = game.voyage();
     if let Some(throttle) = number("FLIPBURN_SCHUB") {
-        voyage.toggle_manual();
-        voyage.set_throttle(throttle);
+        if voyage.mode() != Mode::Manual {
+            voyage.toggle_manual();
+        }
+        // Der Vorlauf in `scenario` hat ihn vielleicht schon abgestellt.
+        if std::env::var_os("FLIPBURN_AUS").is_none() {
+            voyage.set_throttle(throttle);
+        }
     }
     if let Ok(text) = std::env::var("FLIPBURN_DUESEN") {
         let v: Vec<f64> = text.split(',').filter_map(|x| x.trim().parse().ok()).collect();

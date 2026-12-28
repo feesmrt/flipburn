@@ -8,6 +8,8 @@ pub mod flight;
 pub mod galaxy;
 pub mod globe;
 pub mod hud;
+pub mod layout;
+pub mod lens;
 pub mod light;
 pub mod model;
 pub mod noise;

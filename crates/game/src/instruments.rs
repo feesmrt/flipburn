@@ -1,0 +1,721 @@
+//! Das HUD der Schiffsansicht: Kurslinse, Zahlen, Ausrichtleiste und
+//! Meldungen. Nur Zeichnen; Werte aus `mission::hud` und `mission::lens`,
+//! Aufteilung aus `mission::layout`.
+
+use crate::{Game, ScreenState, perf::PerfPanel, ship_view::ShipCamera, ui::UiRoot};
+use bevy::{
+    asset::embedded_asset,
+    prelude::*,
+    render::render_resource::{AsBindGroup, ShaderType},
+    shader::ShaderRef,
+    text::{FontSize, LetterSpacing},
+    ui_render::prelude::{MaterialNode, UiMaterial, UiMaterialPlugin},
+};
+use mission::{
+    hud::{self, Instruments, Severity},
+    layout::{self, Layout},
+    lens,
+    screen::{Rect, ViewKind},
+};
+use sim::{Aim, Mode};
+
+const SHADER: &str = "embedded://game/instruments.wgsl";
+
+pub const ICE: Color = Color::srgb(0.863, 0.922, 0.949);
+pub const DIM: Color = Color::srgb(0.70, 0.79, 0.84);
+const TEAL: Color = Color::srgb(0.310, 0.890, 0.757);
+const AMBER: Color = Color::srgb(1.0, 0.690, 0.341);
+const CORAL: Color = Color::srgb(1.0, 0.435, 0.569);
+const RED: Color = Color::srgb(1.0, 0.30, 0.37);
+const VIOLET: Color = Color::srgb(0.561, 0.659, 1.0);
+const GROUND: Color = Color::srgba(0.027, 0.075, 0.102, 0.86);
+/// Die fünf Knöpfe: Richtung, Gegenrichtung (Shift) und ihre Namen.
+const ASSISTS: [(Aim, Aim, [&str; 2]); layout::BUTTONS] = [
+    (Aim::Prograde, Aim::Prograde, ["PROGRAD", "PROGRAD"]),
+    (Aim::Retrograde, Aim::Retrograde, ["RETROGRAD", "RETROGRAD"]),
+    (Aim::Target, Aim::AntiTarget, ["ZIEL", "ZIEL WEG"]),
+    (Aim::Normal, Aim::AntiNormal, ["NORMAL", "ANTINORMAL"]),
+    (Aim::RadialOut, Aim::RadialIn, ["RADIAL", "RADIAL IN"]),
+];
+/// So viele Sekunden nach dem Aufschlag erscheint die Meldung; bis dahin gehört
+/// das Bild der Explosion.
+const REPORT_AFTER: f64 = 3.0;
+/// Höchstzahl gleichzeitiger Meldungen.
+const PILLS: usize = 6;
+
+/// Farbe einer Richtung, wie im Shader.
+pub fn color(aim: Aim) -> Color {
+    match aim {
+        Aim::Prograde => TEAL,
+        Aim::Retrograde => AMBER,
+        Aim::Target | Aim::AntiTarget => CORAL,
+        _ => VIOLET,
+    }
+}
+
+/// Platz des Zeichens im Shader.
+fn kind(aim: Aim) -> f32 {
+    Aim::ALL.iter().position(|&a| a == aim).map_or(-1.0, |i| i as f32)
+}
+
+#[derive(Clone, Copy, Default, ShaderType)]
+pub struct Params {
+    head: Vec4,
+    arcs: Vec4,
+    rings: Vec4,
+    marks: [Vec4; 8],
+}
+
+#[derive(Asset, TypePath, AsBindGroup, Clone)]
+pub struct Instrument {
+    #[uniform(0)]
+    params: Params,
+}
+
+impl UiMaterial for Instrument {
+    fn fragment_shader() -> ShaderRef {
+        SHADER.into()
+    }
+}
+
+pub struct InstrumentPlugin;
+
+impl Plugin for InstrumentPlugin {
+    fn build(&self, app: &mut App) {
+        embedded_asset!(app, "instruments.wgsl");
+        app.add_plugins(UiMaterialPlugin::<Instrument>::default()).init_resource::<Occupied>();
+    }
+}
+
+/// Vom HUD belegte Flächen; Marken und Namen weichen aus.
+#[derive(Resource, Default)]
+pub struct Occupied(pub Vec<Rect>);
+
+/// Material für ein einzelnes Zeichen.
+pub fn symbol(materials: &mut Assets<Instrument>, aim: Aim) -> MaterialNode<Instrument> {
+    let head = Vec4::new(1.0, 10.0, kind(aim), 1.0);
+    MaterialNode(materials.add(Instrument { params: Params { head, ..default() } }))
+}
+
+#[derive(Component)]
+pub struct Root;
+
+/// Schrift in Entwurfspunkten: Größe, Sperrung und Abstand nach oben.
+#[derive(Component, Clone, Copy)]
+pub struct Style {
+    size: f32,
+    spacing: f32,
+    gap: f32,
+}
+
+#[derive(Component, Clone, Copy, PartialEq)]
+pub enum Field {
+    Date,
+    Warp,
+    Pause,
+    Mode,
+    Next,
+    Help,
+    TargetName,
+    TargetDistance,
+    TargetSpeed,
+    Speed,
+    SpeedName,
+    Thrust,
+    ThrustName,
+    Angle,
+    Turn,
+    Height,
+    HeightName,
+    DeltaV,
+    DeltaVName,
+    Low,
+    Period,
+    Ring(usize),
+    Destroyed(usize),
+    HelpText,
+}
+
+#[derive(Component, Clone, Copy, PartialEq)]
+pub enum Block {
+    TopLeft,
+    Target,
+    Left,
+    Right,
+    Destroyed,
+    HelpPanel,
+}
+
+#[derive(Component)]
+pub struct Lens;
+#[derive(Component)]
+pub struct Backdrop(Block);
+#[derive(Component)]
+pub struct Pills;
+#[derive(Component)]
+pub struct Pill(usize);
+#[derive(Component)]
+pub struct AssistButton(usize);
+#[derive(Component)]
+pub struct AssistIcon(usize);
+#[derive(Component)]
+pub struct AssistText(usize);
+#[derive(Component)]
+pub struct AssistKey;
+
+fn absolute() -> Node {
+    Node { position_type: PositionType::Absolute, ..default() }
+}
+
+fn shadow() -> TextShadow {
+    TextShadow { offset: Vec2::splat(1.0), color: Color::srgba(0.0, 0.0, 0.0, 0.85) }
+}
+
+fn text(label: Field, size: f32, spacing: f32, gap: f32, color: Color) -> impl Bundle {
+    (
+        Text::new(""),
+        TextFont::default(),
+        LetterSpacing::default(),
+        TextColor(color),
+        TextLayout::no_wrap(),
+        shadow(),
+        Node::default(),
+        Style { size, spacing, gap },
+        label,
+    )
+}
+
+fn column(align: AlignItems) -> Node {
+    Node { flex_direction: FlexDirection::Column, align_items: align, ..absolute() }
+}
+
+pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) {
+    use Field as L;
+    let screen = Node { width: Val::Percent(100.0), height: Val::Percent(100.0), ..absolute() };
+    let root = commands.spawn((screen, Visibility::Hidden, Root, UiRoot)).id();
+
+    // Zuerst der Grund, dann alles Übrige darüber.
+    for block in [Block::TopLeft, Block::Target, Block::Left, Block::Right, Block::Destroyed] {
+        let head = Vec4::new(2.0, 1.0, 0.0, 0.8);
+        let material = materials.add(Instrument { params: Params { head, ..default() } });
+        commands.spawn((MaterialNode(material), absolute(), Backdrop(block), ChildOf(root)));
+    }
+    let lens = materials.add(Instrument { params: Params::default() });
+    commands.spawn((MaterialNode(lens), absolute(), Lens, ChildOf(root)));
+    for (i, _) in lens::RINGS.iter().enumerate() {
+        commands.spawn((text(L::Ring(i), 8.5, 0.0, 0.0, DIM), ChildOf(root))).insert(absolute());
+    }
+
+    let block =
+        |commands: &mut Commands, block, node| commands.spawn((node, block, ChildOf(root))).id();
+    let top = block(&mut commands, Block::TopLeft, column(AlignItems::FlexStart));
+    let row = Node { column_gap: Val::Px(12.0), ..default() };
+    let row = commands.spawn((row, ChildOf(top))).id();
+    for (label, color) in [(L::Date, ICE), (L::Warp, TEAL), (L::Pause, AMBER)] {
+        commands.spawn((text(label, 15.0, 0.0, 0.0, color), ChildOf(row)));
+    }
+    commands.spawn((text(L::Mode, 12.0, 1.5, 4.0, DIM), ChildOf(top)));
+    commands.spawn((text(L::Next, 11.0, 0.0, 9.0, DIM), ChildOf(top)));
+    commands.spawn((text(L::Help, 10.0, 0.0, 3.0, DIM.with_alpha(0.7)), ChildOf(top)));
+
+    let target = block(&mut commands, Block::Target, column(AlignItems::FlexEnd));
+    commands.spawn((text(L::TargetName, 12.0, 1.5, 0.0, CORAL), ChildOf(target)));
+    commands.spawn((text(L::TargetDistance, 18.0, 0.0, 4.0, ICE), ChildOf(target)));
+    commands.spawn((text(L::TargetSpeed, 12.5, 0.0, 2.0, DIM), ChildOf(target)));
+
+    let left = block(&mut commands, Block::Left, column(AlignItems::FlexEnd));
+    let right = block(&mut commands, Block::Right, column(AlignItems::FlexStart));
+    // Beide Spalten haben dieselben Zeilen, damit sie sich entsprechen.
+    for (parent, [big, big_name, value, name, first, second]) in [
+        (left, [L::Speed, L::SpeedName, L::Thrust, L::ThrustName, L::Angle, L::Turn]),
+        (right, [L::Height, L::HeightName, L::DeltaV, L::DeltaVName, L::Low, L::Period]),
+    ] {
+        for (label, size, spacing, gap, color) in [
+            (big, 24.0, 0.0, 0.0, ICE),
+            (big_name, 10.5, 1.4, 0.0, DIM),
+            (value, 20.0, 0.0, 12.0, ICE),
+            (name, 10.5, 1.4, 0.0, DIM),
+            (first, 13.0, 0.0, 25.0, ICE),
+            (second, 11.5, 0.0, 2.0, DIM),
+        ] {
+            commands.spawn((text(label, size, spacing, gap, color), ChildOf(parent)));
+        }
+    }
+
+    let destroyed = block(&mut commands, Block::Destroyed, column(AlignItems::Center));
+    commands.spawn((text(L::Destroyed(0), 24.0, 0.0, 0.0, RED), ChildOf(destroyed)));
+    commands.spawn((text(L::Destroyed(1), 13.0, 1.0, 8.0, ICE), ChildOf(destroyed)));
+
+    for (index, _) in ASSISTS.iter().enumerate() {
+        let node = Node { border: UiRect::all(Val::Px(1.0)), ..absolute() };
+        let button = commands
+            .spawn((Button, node, BackgroundColor(GROUND), BorderColor::all(Color::NONE)))
+            .insert((AssistButton(index), ChildOf(root)))
+            .id();
+        let icon = symbol(&mut materials, ASSISTS[index].0);
+        commands.spawn((icon, absolute(), AssistIcon(index), ChildOf(button)));
+        for (key, size) in [(false, 10.5), (true, 8.5)] {
+            let mut entity = commands.spawn((
+                Text::new(if key { (index + 5).to_string() } else { String::new() }),
+                TextFont::default(),
+                LetterSpacing::default(),
+                TextColor(DIM),
+                TextLayout::no_wrap(),
+                absolute(),
+                Style { size, spacing: 0.4, gap: 0.0 },
+                ChildOf(button),
+            ));
+            if key {
+                entity.insert(AssistKey);
+            } else {
+                entity.insert(AssistText(index));
+            }
+        }
+    }
+
+    // Meldungen stapeln sich über der Linse.
+    let stack =
+        Node { width: Val::Percent(100.0), row_gap: Val::Px(6.0), ..column(AlignItems::Center) };
+    let stack = commands.spawn((stack, Pills, ChildOf(root))).id();
+    for index in 0..PILLS {
+        let node = Node {
+            border: UiRect::all(Val::Px(1.0)),
+            border_radius: BorderRadius::all(Val::Px(4.0)),
+            padding: UiRect::axes(Val::Px(12.0), Val::Px(4.0)),
+            max_width: Val::Percent(94.0),
+            ..default()
+        };
+        let pill = commands
+            .spawn((node, BackgroundColor(GROUND), BorderColor::all(Color::NONE), ChildOf(stack)))
+            .insert(Pill(index))
+            .id();
+        commands.spawn((
+            Text::new(""),
+            TextFont::default(),
+            LetterSpacing::default(),
+            TextColor(ICE),
+            TextLayout::justify(Justify::Center),
+            Style { size: 14.0, spacing: 0.0, gap: 0.0 },
+            ChildOf(pill),
+        ));
+    }
+
+    let wrap = Node { width: Val::Percent(100.0), ..column(AlignItems::Center) };
+    let wrap = commands.spawn((wrap, Block::HelpPanel, ChildOf(root))).id();
+    let card = Node {
+        border: UiRect::all(Val::Px(1.0)),
+        border_radius: BorderRadius::all(Val::Px(6.0)),
+        padding: UiRect::all(Val::Px(16.0)),
+        max_width: Val::Percent(96.0),
+        ..default()
+    };
+    let card = commands
+        .spawn((card, BackgroundColor(GROUND.with_alpha(0.94)), ChildOf(wrap)))
+        .insert(BorderColor::all(ICE.with_alpha(0.12)))
+        .id();
+    commands.spawn((
+        Text::new(hud::HELP),
+        TextFont::default(),
+        LetterSpacing::default(),
+        TextColor(ICE),
+        Style { size: 12.5, spacing: 0.0, gap: 0.0 },
+        Field::HelpText,
+        ChildOf(card),
+    ));
+}
+
+/// Ein Klick wirkt wie die Taste, mit Shift auf die Gegenrichtung.
+pub fn click(
+    keys: Res<ButtonInput<KeyCode>>,
+    buttons: Query<(&Interaction, &AssistButton), Changed<Interaction>>,
+    mut game: ResMut<Game>,
+) {
+    let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    for (interaction, &AssistButton(index)) in &buttons {
+        if *interaction == Interaction::Pressed {
+            let (aim, opposite, _) = ASSISTS[index];
+            game.voyage().aim(if shift { opposite } else { aim });
+        }
+    }
+}
+
+/// Inhalt und Farbe eines Textes; `None` behält die Farbe.
+fn content(label: Field, i: &Instruments, mode: Mode) -> (String, Option<Color>) {
+    use Field as L;
+    let orbit = i.orbit.as_ref();
+    let assist = i.assist.as_ref();
+    let text = match label {
+        L::Date => i.date.clone(),
+        L::Warp => i.warp.clone(),
+        L::Pause if i.paused => "PAUSE".into(),
+        L::Mode => match i.phase {
+            Some(phase) => format!("{} · {phase}", i.mode).to_uppercase(),
+            None => i.mode.to_uppercase(),
+        },
+        L::Next => i.next_flight.clone(),
+        L::Help => "0: Hilfe".into(),
+        L::TargetName => format!("ZIEL  {}", i.target.name.to_uppercase()),
+        L::TargetDistance => i.target.distance.clone(),
+        L::TargetSpeed => format!("{} relativ", i.target.speed),
+        L::Speed => i.speed.clone(),
+        L::SpeedName => i.speed_label.to_uppercase(),
+        L::Thrust => i.engine.text.clone(),
+        L::ThrustName if mode == Mode::Manual && i.engine != i.throttle => {
+            format!("SCHUB · REGLER {}", i.throttle.text)
+        }
+        L::ThrustName => "SCHUB".into(),
+        L::Angle => {
+            return match assist {
+                Some(a) => (a.angle.clone(), Some(color(a.aim))),
+                None => (String::new(), None),
+            };
+        }
+        L::Turn => match assist.and_then(|a| a.remaining.as_ref()) {
+            Some(left) => format!("{} · {left}", i.rotation),
+            None if i.hold => i.rotation.clone(),
+            None => format!("{} · Halten aus", i.rotation),
+        },
+        L::Height => orbit.map(|o| o.altitude.clone()).unwrap_or_default(),
+        L::HeightName => {
+            orbit.map(|o| format!("HÖHE · {}", o.body.to_uppercase())).unwrap_or_default()
+        }
+        L::DeltaV => i.delta_v.text.clone(),
+        L::DeltaVName => format!("DELTA-V · {}", i.propellant.text),
+        L::Low => orbit
+            .map(|o| match &o.apoapsis {
+                Some(high) => format!("tief {} · hoch {high}", o.periapsis),
+                None => format!("tief {}", o.periapsis),
+            })
+            .unwrap_or_default(),
+        L::Period => orbit
+            .map(|o| match o.apoapsis {
+                Some(_) => format!("Umlauf {}", o.period),
+                None => o.period.clone(),
+            })
+            .unwrap_or_default(),
+        L::Ring(n) => format!("{:.0}°", lens::RINGS[n]),
+        L::Destroyed(n) => {
+            let line = i.destroyed.as_ref().map(|d| d[n].clone()).unwrap_or_default();
+            line.replace("    ", " · ")
+        }
+        L::HelpText => hud::HELP.into(),
+        L::Pause => String::new(),
+    };
+    (text, None)
+}
+
+fn place(node: &mut Mut<Node>, min: [f64; 2], size: Option<[f64; 2]>) {
+    let px = |v: f64| Val::Px(v as f32);
+    let mut new = (**node).clone();
+    (new.left, new.top) = (px(min[0]), px(min[1]));
+    if let Some([w, h]) = size {
+        (new.width, new.height) = (px(w), px(h));
+    }
+    node.set_if_neq(new);
+}
+
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+pub fn update(
+    time: Res<Time<Real>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    screen: Res<ScreenState>,
+    mut game: ResMut<Game>,
+    camera: Single<&Camera, With<ShipCamera>>,
+    perf: Single<(&ComputedNode, &Visibility), (With<PerfPanel>, Without<Root>)>,
+    mut occupied: ResMut<Occupied>,
+    mut materials: ResMut<Assets<Instrument>>,
+    mut root: Single<&mut Visibility, With<Root>>,
+    mut texts: Query<(
+        &Style,
+        Option<&Field>,
+        &mut Text,
+        &mut TextFont,
+        &mut LetterSpacing,
+        &mut TextColor,
+        &mut Node,
+        Option<&ChildOf>,
+    )>,
+    mut parts: Query<
+        (
+            &mut Node,
+            Option<&Block>,
+            Option<&Backdrop>,
+            Option<&Lens>,
+            Option<&AssistButton>,
+            Option<&AssistIcon>,
+            Option<&Pills>,
+            Option<&Pill>,
+            Option<&mut BackgroundColor>,
+            Option<&mut BorderColor>,
+            Option<&MaterialNode<Instrument>>,
+        ),
+        Without<Style>,
+    >,
+    assist_texts: Query<(Option<&AssistText>, Option<&AssistKey>)>,
+    entities: Query<Entity, With<Style>>,
+    pills: Query<&Pill>,
+) {
+    let shown = screen.0.view == ViewKind::Ship;
+    root.set_if_neq(if shown { Visibility::Inherited } else { Visibility::Hidden });
+    occupied.0.clear();
+    let Some(window) = camera.logical_viewport_size() else { return };
+    if !shown {
+        return;
+    }
+    let l = Layout::new([f64::from(window.x), f64::from(window.y)]);
+    let s = l.scale;
+    let voyage = game.voyage();
+    let i = hud::instruments(voyage);
+    let mode = voyage.mode();
+    let marks = voyage.marks();
+    let free = matches!(mode, Mode::Manual | Mode::Coast)
+        && voyage.crash().is_none()
+        && !voyage.is_replanning();
+    let crash = voyage.crash().map(|c| c.since);
+    let active = voyage.assist().map(|a| a.aim);
+    let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    let shown_aim = |index: usize| {
+        let (aim, opposite, names) = ASSISTS[index];
+        let other = opposite != aim && (active == Some(opposite) || shift);
+        if other { (opposite, names[1]) } else { (aim, names[0]) }
+    };
+
+    // Die Leistungsanzeige liegt oben rechts, das Ziel rückt darunter.
+    let (node, visibility) = *perf;
+    let panel = (*visibility != Visibility::Hidden).then(|| {
+        let [width, height] = (node.size * node.inverse_scale_factor).to_array().map(f64::from);
+        Rect { min: [f64::from(window.x) - 10.0 - width, 10.0], size: [width, height] }
+    });
+    let below = panel.map_or(0.0, |p| p.min[1] + p.size[1]);
+    let pill_texts: Vec<(String, Option<Severity>)> = i
+        .alerts
+        .iter()
+        .map(|a| (a.text.clone(), Some(a.severity)))
+        .chain(i.hints.iter().map(|h| (h.clone(), None)))
+        .take(PILLS)
+        .collect();
+    occupied.0 = l.blocked(below, pill_texts.len());
+    occupied.0.extend(panel);
+    let pulse = 0.5 + 0.5 * (time.elapsed_secs() * 3.5).sin();
+
+    // Nach dem Aufschlag bleiben nur die Meldung und die Hilfe.
+    let display = |block: Option<Block>| {
+        let on = match block {
+            Some(Block::HelpPanel) => screen.0.help,
+            Some(Block::Destroyed) => crash.is_some_and(|t| t >= REPORT_AFTER),
+            _ => crash.is_none(),
+        };
+        if on { Display::Flex } else { Display::None }
+    };
+    let rect_of = |block: Block| -> Rect {
+        let [left, right] = l.columns();
+        match block {
+            Block::TopLeft => l.top_left(),
+            Block::Target => l.target(below),
+            Block::Left => left,
+            Block::Right => right,
+            Block::Destroyed => {
+                let w = l.window[0].min(720.0 * s);
+                let min = [0.5 * (l.window[0] - w), 0.8 * l.window[1]];
+                Rect { min, size: [w, 72.0 * s] }
+            }
+            Block::HelpPanel => Rect { min: [0.0, 0.14 * l.window[1]], size: [l.window[0], 0.0] },
+        }
+    };
+
+    for (mut node, block, backdrop, lens_node, button, icon, stack, pill, bg, border, material) in
+        &mut parts
+    {
+        if let Some(&block) = block {
+            let r = rect_of(block);
+            let mut new = node.clone();
+            new.display = display(Some(block));
+            node.set_if_neq(new);
+            let size = (block != Block::HelpPanel).then_some(r.size);
+            place(&mut node, r.min, size);
+        } else if let Some(&Backdrop(block)) = backdrop {
+            let r = rect_of(block);
+            let grow = [0.2 * r.size[0], 0.3 * r.size[1]];
+            let mut new = node.clone();
+            new.display = display(Some(block));
+            node.set_if_neq(new);
+            let min = [r.min[0] - grow[0], r.min[1] - grow[1]];
+            place(&mut node, min, Some([r.size[0] + 2.0 * grow[0], r.size[1] + 2.0 * grow[1]]));
+        } else if lens_node.is_some() {
+            let half = layout::HALF * s;
+            let mut new = node.clone();
+            new.display = display(None);
+            node.set_if_neq(new);
+            place(&mut node, l.at(-layout::HALF, -layout::HALF), Some([2.0 * half, 2.0 * half]));
+            let Some(mut material) = material.and_then(|m| materials.get_mut(&m.0)) else {
+                continue;
+            };
+            let radius = |deg: f64| (layout::LENS * lens::radius(deg.to_radians())) as f32;
+            let [a, b, c] = lens::RINGS.map(radius);
+            let params = &mut material.params;
+            params.head = Vec4::new(0.0, layout::HALF as f32, 0.0, 1.0);
+            let lever = if mode == Mode::Manual && i.destroyed.is_none() {
+                i.throttle.share as f32
+            } else {
+                -1.0
+            };
+            params.arcs = Vec4::new(i.engine.share as f32, lever, i.delta_v.share as f32, 0.0);
+            params.rings = Vec4::new(a, b, c, layout::LENS as f32);
+            params.marks = marks.map(|m| {
+                let [x, y] = m.pos.map(|v| (v * layout::LENS) as f32);
+                let alpha = match (m.active, m.covered) {
+                    (true, _) => 2.0,
+                    (false, true) => 0.4,
+                    (false, false) => 1.0,
+                };
+                Vec4::new(x, -y, if m.visible { kind(m.aim) } else { -1.0 }, alpha)
+            });
+        } else if let Some(&AssistButton(index)) = button {
+            let r = l.button(index);
+            place(&mut node, r.min, Some(r.size));
+            let mut new = node.clone();
+            new.border_radius = BorderRadius::all(Val::Px((4.0 * s) as f32));
+            new.display = display(None);
+            node.set_if_neq(new);
+            let (aim, _) = shown_aim(index);
+            let on = active == Some(aim);
+            if let Some(mut bg) = bg {
+                bg.0 = if on {
+                    color(aim).mix(&Color::BLACK, 0.72).with_alpha(0.94)
+                } else {
+                    GROUND.with_alpha(if free { 0.86 } else { 0.6 })
+                };
+            }
+            if let Some(mut border) = border {
+                *border = BorderColor::all(if on {
+                    color(aim)
+                } else {
+                    ICE.with_alpha(if free { 0.16 } else { 0.07 })
+                });
+            }
+        } else if let Some(&AssistIcon(index)) = icon {
+            let side = 20.0 * s;
+            place(
+                &mut node,
+                [6.0 * s, 0.5 * (layout::BUTTON[1] * s - side) - 1.0],
+                Some([side, side]),
+            );
+            let Some(material) = material else { continue };
+            let (aim, _) = shown_aim(index);
+            let alpha = if free { 1.0 } else { 0.35 };
+            let head = Vec4::new(1.0, 10.0, kind(aim), alpha);
+            if materials.get(&material.0).is_some_and(|m| m.params.head != head)
+                && let Some(mut m) = materials.get_mut(&material.0)
+            {
+                m.params.head = head;
+            }
+        } else if stack.is_some() {
+            let mut new = node.clone();
+            new.display = display(None);
+            new.bottom = Val::Px((l.window[1] - l.alerts_bottom() + 2.0) as f32);
+            node.set_if_neq(new);
+        } else if let Some(&Pill(index)) = pill {
+            let mut new = node.clone();
+            new.display = if index < pill_texts.len() { Display::Flex } else { Display::None };
+            node.set_if_neq(new);
+            let severity = pill_texts.get(index).and_then(|p| p.1);
+            let (fill, edge) = match severity {
+                Some(Severity::Critical) => (
+                    Color::srgb(0.22 + 0.08 * pulse, 0.035, 0.06).with_alpha(0.94),
+                    RED.with_alpha(0.55 + 0.45 * pulse),
+                ),
+                Some(Severity::Warning) => {
+                    (Color::srgba(0.12, 0.08, 0.03, 0.92), AMBER.with_alpha(0.6))
+                }
+                None => (GROUND, ICE.with_alpha(0.16)),
+            };
+            if let Some(mut bg) = bg {
+                bg.0 = fill;
+            }
+            if let Some(mut border) = border {
+                *border = BorderColor::all(edge);
+            }
+        }
+    }
+
+    for entity in &entities {
+        let Ok((style, label, mut text, mut font, mut spacing, mut tint, mut node, parent)) =
+            texts.get_mut(entity)
+        else {
+            continue;
+        };
+        let mut size = l.font(f64::from(style.size)) as f32;
+        let parent = parent.map(ChildOf::parent);
+        let mut margin = f64::from(style.gap) * s;
+        if let Some(&label) = label {
+            let (wanted, colored) = content(label, &i, mode);
+            if text.0 != wanted {
+                text.0 = wanted;
+            }
+            if let Some(c) = colored {
+                tint.set_if_neq(TextColor(c));
+            }
+            match label {
+                Field::Ring(n) => {
+                    let r = layout::LENS * lens::radius(lens::RINGS[n].to_radians());
+                    // Auf der Diagonale rechts unten, wo selten eine Marke liegt.
+                    let d = r * std::f64::consts::FRAC_1_SQRT_2;
+                    let mut new = node.clone();
+                    new.display = display(None);
+                    node.set_if_neq(new);
+                    place(&mut node, l.at(d + 1.0, d - 4.0), None);
+                    margin = 0.0;
+                }
+                Field::HelpText => {
+                    // Die längste Zeile passt auch ins schmale Fenster.
+                    let longest = hud::HELP.lines().map(|s| s.chars().count()).max().unwrap_or(1);
+                    let fit = (l.window[0] - 60.0) / (0.6 * longest as f64);
+                    size = size.min(fit as f32);
+                }
+                _ => {}
+            }
+        } else if let Ok((assist, key)) = assist_texts.get(entity) {
+            let alpha = if free { 1.0 } else { 0.4 };
+            if let Some(&AssistText(index)) = assist {
+                let (aim, name) = shown_aim(index);
+                if text.0 != name {
+                    text.0 = name.into();
+                }
+                let c = if active == Some(aim) { ICE } else { DIM };
+                tint.set_if_neq(TextColor(c.with_alpha(alpha)));
+                let y = 0.5 * (layout::BUTTON[1] * s - 1.2 * f64::from(size)) - 1.0;
+                place(&mut node, [29.0 * s, y], None);
+            } else if key.is_some() {
+                tint.set_if_neq(TextColor(DIM.with_alpha(0.8 * alpha)));
+                place(&mut node, [(layout::BUTTON[0] - 9.0) * s, 1.0 * s], None);
+            } else if let Some(&Pill(index)) = parent.and_then(|p| pills.get(p).ok()) {
+                let (wanted, severity) = pill_texts.get(index).cloned().unwrap_or_default();
+                if text.0 != wanted {
+                    text.0 = wanted;
+                }
+                let (c, base) = match severity {
+                    Some(Severity::Critical) => (Color::WHITE, 15.0),
+                    Some(Severity::Warning) => (AMBER, 13.0),
+                    None => (ICE, 12.5),
+                };
+                tint.set_if_neq(TextColor(c));
+                size = l.font(base) as f32;
+            }
+        }
+        if font.font_size != FontSize::Px(size) {
+            font.font_size = FontSize::Px(size);
+        }
+        spacing.set_if_neq(LetterSpacing::Px(style.spacing * s as f32));
+        let mut new = node.clone();
+        new.margin.top = Val::Px(margin as f32);
+        // Leere Zeilen halten ihren Platz, damit nichts springt.
+        // Meldungen und Hilfe brechen um und wachsen mit ihrem Text.
+        let one_line = label.is_some_and(|&l| l != Field::HelpText);
+        if one_line && !(label == Some(&Field::Pause) && !i.paused) {
+            new.min_height = Val::Px(1.2 * size);
+        } else if label == Some(&Field::Pause) {
+            new.min_height = Val::Auto;
+        }
+        node.set_if_neq(new);
+    }
+}

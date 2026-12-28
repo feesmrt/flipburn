@@ -9,7 +9,7 @@
 //! Steuerbord auf +Z. Damit ist `quat_to_scene(attitude)` direkt seine Drehung.
 
 use crate::galaxy::{self, Frame};
-use sim::{AU, Body, Quat, State, Vec3};
+use sim::{AU, Aim, Body, Quat, State, Vec3};
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 /// Ekliptik -> Szene: (x, y, z) -> (x, z, -y).
@@ -321,7 +321,8 @@ pub fn reference_body(pos: Vec3, t: f64) -> Body {
 /// Retrograd ist die Gegenrichtung.
 pub fn prograde(ship: State) -> (Body, Vec3) {
     let body = reference_body(ship.pos, ship.t);
-    (body, to_scene(ship.vel - body.state(ship.t).vel).normalize())
+    let dir = Aim::Prograde.direction(ship, body).unwrap_or_default();
+    (body, to_scene(dir))
 }
 
 /// Richtung von der Kamera zum Ziel für [`project_marker`].

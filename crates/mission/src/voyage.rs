@@ -1,9 +1,9 @@
 //! Eine laufende Reise: Schiff, Uhr, Flug und Planung. `game` reicht nur
 //! Eingaben herein und zeichnet.
 
-use crate::{Flight, FlightConfig, Planner, scene::reference_body, thrusters, trail::Trail};
+use crate::{Flight, FlightConfig, Planner, lens, scene::reference_body, thrusters, trail::Trail};
 use sim::{
-    AU, Body, G0, Impact, ManualInput, Mode, Quat, SimClock, State, Vec3, Vessel,
+    AU, Aim, Assist, Body, G0, Impact, ManualInput, Mode, Quat, SimClock, State, Vec3, Vessel,
     attitude::NOSE,
     autopilot::{Target, replan},
     clock::TICKS_PER_SECOND,
@@ -165,6 +165,23 @@ impl Voyage {
     }
     pub fn crash(&self) -> Option<Crash> {
         self.crash
+    }
+    /// Die eingeschaltete Ausrichthilfe.
+    pub fn assist(&self) -> Option<Assist> {
+        self.vessel.assist().filter(|_| self.crash.is_none())
+    }
+    /// Bezugskörper für Tempo und Marken: der von der Ausrichthilfe gemerkte,
+    /// sonst der, in dessen Einflusssphäre das Schiff ist.
+    pub fn reference(&self) -> Body {
+        let ship = self.render_state().0;
+        let kept = self.assist().filter(|a| !a.aim.is_target()).map(|a| a.body);
+        kept.unwrap_or_else(|| reference_body(ship.pos, ship.t))
+    }
+    /// Die Marken der Kurslinse in Zeichenreihenfolge.
+    pub fn marks(&self) -> [lens::Marker; 8] {
+        let (ship, attitude) = self.render_state();
+        let target = self.flight.config.destination;
+        lens::marks(ship, attitude, self.reference(), target, self.assist().map(|a| a.aim))
     }
     /// Körper und Restzeit in s, wenn das Schiff so wie jetzt geflogen
     /// aufschlägt.
@@ -425,6 +442,28 @@ impl Voyage {
         self.input.rotate = Vec3::ZERO;
         self.input.translate = Vec3::ZERO;
         self.set_mode(Mode::Manual);
+    }
+
+    /// Ausrichthilfe ein- oder, mit derselben Richtung, ausschalten. Aus dem
+    /// antriebslosen Flug geht es dazu auf Handsteuerung mit Schub 0;
+    /// Autopilot und Orbit werden nie nebenbei verlassen.
+    pub fn aim(&mut self, aim: Aim) {
+        if self.crash.is_some() {
+            return;
+        }
+        match self.mode() {
+            Mode::Manual => {}
+            Mode::Coast if !self.is_replanning() => self.toggle_manual(),
+            _ => return self.show_hint(HINT),
+        }
+        let ship = self.vessel.state();
+        let body = if aim.is_target() {
+            self.flight.config.destination
+        } else {
+            reference_body(ship.pos, ship.t)
+        };
+        let off = self.vessel.assist().is_some_and(|a| a.aim == aim);
+        self.vessel.set_assist((!off).then_some(Assist { aim, body }));
     }
 
     /// Alle Triebwerke aus.
@@ -826,6 +865,73 @@ mod tests {
     }
 
     #[test]
+    fn aim_keys_toggle_and_never_leave_the_autopilot() {
+        let mut v = voyage();
+        v.aim(Aim::Prograde);
+        assert_eq!((v.mode(), v.assist(), v.hint()), (Mode::Autopilot, None, Some(HINT)));
+        v.orbit();
+        v.aim(Aim::Prograde);
+        assert_eq!((v.mode(), v.assist()), (Mode::Orbit, None));
+        v.coast();
+        v.aim(Aim::Prograde);
+        let on = Some(Assist { aim: Aim::Prograde, body: Body::Earth });
+        assert_eq!((v.mode(), v.assist(), v.throttle()), (Mode::Manual, on, 0.0));
+        v.set_throttle(0.5);
+        v.control(Controls { translate: Vec3::Z, ..Default::default() }, 0.0);
+        assert_eq!(v.assist(), on);
+        v.aim(Aim::Target);
+        assert_eq!(v.assist().map(|a| a.body), Some(Body::Mars));
+        assert!(v.marks()[7].active && v.marks()[7].aim == Aim::Target);
+        v.aim(Aim::Target);
+        assert_eq!((v.mode(), v.assist()), (Mode::Manual, None));
+        // Drehen von Hand, jeder Moduswechsel und der Neustart schalten ab.
+        let yaw = Controls { rotate: Vec3::Z, ..Default::default() };
+        let ends: [&dyn Fn(&mut Voyage); 6] = [
+            &|v| v.control(yaw, 0.0),
+            &Voyage::toggle_manual,
+            &Voyage::coast,
+            &Voyage::autopilot,
+            &Voyage::orbit,
+            &Voyage::restart,
+        ];
+        for end in ends {
+            let mut v = voyage();
+            v.coast();
+            v.aim(Aim::Normal);
+            assert!(v.assist().is_some());
+            end(&mut v);
+            assert_eq!(v.assist(), None);
+        }
+        v.coast();
+        let (_go, gate) = mpsc::channel::<()>();
+        v.replanning.spawn(config(), move || {
+            gate.recv().ok();
+            Err(PlanError::NoConvergence)
+        });
+        v.aim(Aim::Prograde);
+        assert!(v.is_replanning() && v.assist().is_none());
+    }
+
+    #[test]
+    fn aimed_flight_is_independent_of_frames_and_warp() {
+        let run = |level, frame: f64| {
+            let mut v = voyage();
+            let mut seed = u64::from(level);
+            v.coast();
+            v.aim(Aim::Prograde);
+            v.set_throttle(1.0);
+            warp(&mut v, level);
+            run_to(&mut v, 64 * 300 + 3, frame, &mut seed);
+            v.aim(Aim::RadialOut);
+            run_to(&mut v, 64 * 600 + 5, frame, &mut seed);
+            bits(&v)
+        };
+        let reference = run(100, 1.0 / 60.0);
+        assert_eq!(run(100, 0.043), reference);
+        assert_eq!(run(10, 0.2), reference);
+    }
+
+    #[test]
     fn warp_is_limited_while_manual() {
         let mut v = voyage();
         warp(&mut v, 10);
@@ -1097,6 +1203,8 @@ mod tests {
         v.autopilot();
         v.orbit();
         v.coast();
+        v.aim(Aim::Prograde);
+        assert_eq!(v.assist(), None);
         v.control(Controls { throttle: 1.0, ..Default::default() }, 0.1);
         for _ in 0..20 {
             v.advance(0.1);
@@ -1105,10 +1213,11 @@ mod tests {
         assert_eq!((v.mode(), v.clock.warp(), v.clock.is_paused()), (Mode::Coast, 1, false));
         assert!(!v.is_replanning() && v.hold() && v.hint().is_none());
         assert!((v.crash().unwrap().since - crash.since - 2.0).abs() < 1e-9);
-        let text = crate::hud::text(&v);
-        assert!(text.contains("Zerstört: Aufschlag auf der Erde mit 1,"), "{text}");
-        assert!(text.contains("R: Neustart") && !text.contains("Umlauf"), "{text}");
-        assert!(text.contains("Modus: zerstört\n"), "{text}");
+        let hud = crate::hud::instruments(&v);
+        let [what, keys] = hud.destroyed.clone().unwrap();
+        assert!(what.contains("Zerstört: Aufschlag auf der Erde mit 1,"), "{what}");
+        assert!(keys.contains("R: Neustart") && hud.orbit.is_none(), "{hud:?}");
+        assert_eq!(hud.mode, "zerstört");
         v.plan_new();
         wait(&mut v);
         assert!(v.crash().is_none() && v.mode() == Mode::Autopilot);
@@ -1195,13 +1304,11 @@ mod tests {
             stage(&mut v, Body::Earth, 20_000e3, 0.1, 1.2);
             v.orbit();
             assert_eq!((v.mode(), v.orbit_doomed(), v.collision()), (Mode::Orbit, false, None));
-            let text = crate::hud::text(&v);
-            for part in
-                ["Modus: Orbit einschwenken\n", "Höhe: 13629 km    Umlauf: ", "Bahn (Erde): "]
-            {
-                assert!(text.contains(part), "{text}");
-            }
-            assert!(text.contains(", höchster "), "{text}");
+            let hud = crate::hud::instruments(&v);
+            assert_eq!(hud.mode, "Orbit einschwenken");
+            let orbit = hud.orbit.unwrap();
+            assert_eq!((orbit.body, orbit.altitude.as_str()), ("Erde", "13.629 km"));
+            assert!(orbit.apoapsis.is_some() && orbit.period != "Fluchtbahn", "{orbit:?}");
             warp(&mut v, level);
             let mut seed = 3;
             run_to(&mut v, 64 * 20_000, frame, &mut seed);
@@ -1226,9 +1333,10 @@ mod tests {
         assert!(v.orbit_doomed());
         v.advance(MAX_FRAME);
         assert!(v.clock.warp() <= 100 && v.crash().is_none());
-        let text = crate::hud::text(&v);
-        assert!(text.contains("Schub reicht nicht, Aufschlag droht"), "{text}");
-        assert!(text.contains("Kollisionskurs Erde, Aufschlag in "), "{text}");
+        let alerts = crate::hud::instruments(&v).alerts;
+        let says = |part: &str| alerts.iter().any(|a| a.text.contains(part));
+        assert!(says("Schub reicht nicht, Aufschlag droht"), "{alerts:?}");
+        assert!(says("Kollisionskurs Erde, Aufschlag in "), "{alerts:?}");
         let expected = v.probe.as_ref().unwrap().impact().unwrap();
         until_crash(&mut v, 0.1);
         assert_eq!(v.vessel.impact(), Some(expected));
@@ -1240,7 +1348,7 @@ mod tests {
         stage(&mut v, Body::Sun, AU, 0.0, 1.0);
         v.orbit();
         assert_eq!((v.mode(), v.hint()), (Mode::Coast, Some(SUN_HINT)));
-        assert!(!crate::hud::text(&v).contains("Umlauf"));
+        assert_eq!(crate::hud::instruments(&v).orbit, None);
     }
 
     /// Nur eine Messung: `cargo test --release -p mission frame_cost -- --ignored --nocapture`.

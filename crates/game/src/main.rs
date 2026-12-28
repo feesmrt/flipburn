@@ -4,9 +4,11 @@
 mod blast;
 mod environment;
 mod input;
+mod instruments;
 mod map;
 mod perf;
 mod planets;
+mod scenario;
 mod screenshot;
 mod ship_model;
 mod ship_view;
@@ -80,7 +82,7 @@ fn main() {
         .resource_mut::<Assets<Font>>()
         .insert(AssetId::default(), Font::from_bytes(FONT.to_vec()))
         .expect("die Standardschrift ist kein Asset mit Generation");
-    app.add_plugins((planets::PlanetPlugin, blast::BlastPlugin));
+    app.add_plugins((planets::PlanetPlugin, blast::BlastPlugin, instruments::InstrumentPlugin));
     app.insert_resource(ClearColor(Color::BLACK))
         .insert_resource(Game(Mutex::new(voyage)))
         .insert_resource(View { map, focus: Some(Focus::Body(Body::Sun)), drag: None })
@@ -92,10 +94,18 @@ fn main() {
         .insert_resource(ship_view::shadow_map())
         .add_systems(
             Startup,
-            (map::setup, ship_view::setup, planets::setup, blast::setup, ui::setup, perf::setup),
+            (
+                map::setup,
+                ship_view::setup,
+                planets::setup,
+                blast::setup,
+                ui::setup,
+                instruments::setup,
+                perf::setup,
+            ),
         )
         .add_systems(Update, perf::update.after(ui::cameras))
-        .add_systems(PostStartup, screenshot::setup)
+        .add_systems(PostStartup, (scenario::setup, screenshot::setup).chain())
         .add_systems(
             Update,
             (
@@ -115,6 +125,7 @@ fn main() {
                 ship_view::engine,
                 map::map,
                 map::labels,
+                (instruments::click, instruments::update).chain(),
                 ui::markers,
                 ui::hud,
             )

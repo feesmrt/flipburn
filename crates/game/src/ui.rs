@@ -1,4 +1,4 @@
-//! Kamerawechsel, Text oben links und die Marken der Schiffsansicht.
+//! Kamerawechsel, Text der Karte und die Marken der Schiffsansicht.
 //!
 //! Immer ist genau eine Kamera aktiv. Bevys Standardkamera für UI wäre die mit
 //! der höchsten `order`, auch wenn sie ruht; deshalb bekommt jeder UI-Knoten
@@ -6,7 +6,7 @@
 
 use crate::{
     Game, ScreenState,
-    perf::PerfPanel,
+    instruments::{self, Instrument, Occupied},
     ship_view::{FOV_Y, Frame, ShipCamera},
 };
 use bevy::{prelude::*, text::FontSize};
@@ -18,7 +18,7 @@ use mission::{
         place_mark, place_name,
     },
 };
-use sim::Body;
+use sim::{Aim, Body};
 
 #[derive(Component)]
 pub struct MapCamera;
@@ -27,6 +27,9 @@ pub struct Hud;
 /// UI-Knoten ohne Eltern.
 #[derive(Component)]
 pub struct UiRoot;
+
+#[derive(Component)]
+pub struct MarkIcon(Mark);
 
 #[derive(Component, Clone, Copy, PartialEq)]
 pub enum Mark {
@@ -40,6 +43,10 @@ const HUD_SIZE: f32 = 16.0;
 const MARK_SIZE: f32 = 14.0;
 /// Zeichenbreite je Punkt Schriftgröße; Fira Mono hat feste Breite.
 const CHAR_WIDTH: f64 = 0.6;
+/// Kante des Zeichens vor dem Namen einer Richtungsmarke.
+const ICON: f32 = 18.0;
+/// Platz dafür im Text.
+const ICON_SPACE: &str = "   ";
 
 fn absolute() -> Node {
     Node {
@@ -50,7 +57,7 @@ fn absolute() -> Node {
     }
 }
 
-pub fn setup(mut commands: Commands) {
+pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) {
     commands.spawn((
         Text::new(""),
         TextFont { font_size: FontSize::Px(HUD_SIZE), ..default() },
@@ -67,9 +74,25 @@ pub fn setup(mut commands: Commands) {
             TextColor(Color::WHITE),
             absolute(),
             Visibility::Hidden,
+            TextShadow { offset: Vec2::splat(1.0), color: Color::BLACK },
             mark,
             UiRoot,
         ));
+    }
+    // Zeichen der Richtungsmarken; ein Textknoten darf keine Kinder haben.
+    for (mark, aim) in [
+        (Mark::Prograde, Aim::Prograde),
+        (Mark::Retrograde, Aim::Retrograde),
+        (Mark::Target, Aim::Target),
+    ] {
+        let node = Node {
+            position_type: PositionType::Absolute,
+            width: Val::Px(ICON),
+            height: Val::Px(ICON),
+            ..default()
+        };
+        let icon = instruments::symbol(&mut materials, aim);
+        commands.spawn((icon, node, Visibility::Hidden, MarkIcon(mark), UiRoot));
     }
 }
 
@@ -134,59 +157,71 @@ fn show(
 
 #[allow(clippy::type_complexity)]
 pub fn markers(
-    window: Single<&Window>,
+    camera: Single<&Camera, With<ShipCamera>>,
     screen: Res<ScreenState>,
     frame: Res<Frame>,
     mut game: ResMut<Game>,
-    panel: Single<&ComputedNode, With<Hud>>,
-    perf: Single<(&ComputedNode, &Visibility), (With<PerfPanel>, Without<Mark>)>,
+    occupied: Res<Occupied>,
     mut marks: Marks,
+    mut icons: Query<(&MarkIcon, &mut Node, &mut Visibility), Without<Mark>>,
 ) {
     for (.., mut visibility) in &mut marks {
+        *visibility = Visibility::Hidden;
+    }
+    for (.., mut visibility) in &mut icons {
         *visibility = Visibility::Hidden;
     }
     if screen.0.view != ViewKind::Ship {
         return;
     }
-    let size = [f64::from(window.width()), f64::from(window.height())];
-    let destination = game.voyage().flight().config.destination;
+    let Some(window) = camera.logical_viewport_size() else { return };
+    let size = [f64::from(window.x), f64::from(window.y)];
+    let voyage = game.voyage();
+    if voyage.crash().is_some() {
+        return;
+    }
+    let destination = voyage.flight().config.destination;
+    // Dieselben Richtungen wie in der Kurslinse.
+    let directions = voyage.marks();
     let (ship, pose) = (frame.ship, frame.pose);
     let eye = from_scene(pose.0) + ship.pos;
     let project = |direction| project_marker(direction, pose, FOV_Y, size[0] / size[1].max(1.0));
 
-    // Der Text oben links bleibt frei.
-    let text_size = panel.size * panel.inverse_scale_factor;
-    let mut blocked =
-        vec![Rect { min: [10.0, 10.0], size: [f64::from(text_size.x), f64::from(text_size.y)] }];
-    // Ebenso die Leistungsanzeige oben rechts.
-    let (node, shown) = *perf;
-    if *shown != Visibility::Hidden {
-        let [width, height] = (node.size * node.inverse_scale_factor).to_array().map(f64::from);
-        blocked.push(Rect { min: [size[0] - 10.0 - width, 10.0], size: [width, height] });
-    }
+    // Das HUD bleibt frei.
+    let mut blocked = occupied.0.clone();
 
-    let (_, prograde) = scene::prograde(ship);
-    let target = format!("[ ] {}", hud::body_name(destination));
-    let directions = [
-        (Mark::Target, scene::target_direction(ship, destination, pose.0), target, [1.0, 0.4, 0.9]),
-        (Mark::Prograde, prograde, "(+) prograd".into(), [0.6, 1.0, 0.3]),
-        (Mark::Retrograde, -prograde, "(x) retrograd".into(), [1.0, 0.7, 0.2]),
-    ];
-    for (mark, direction, label, rgb) in directions {
+    let target = hud::body_name(destination).to_string();
+    let target_direction = scene::target_direction(ship, destination, pose.0);
+    let along = |aim| directions.iter().find(|m| m.aim == aim && m.visible);
+    for (mark, aim, label) in [
+        (Mark::Target, Aim::Target, target),
+        (Mark::Prograde, Aim::Prograde, "prograd".into()),
+        (Mark::Retrograde, Aim::Retrograde, "retrograd".into()),
+    ] {
+        let Some(found) = along(aim) else { continue };
+        // Die Zielmarke zeigt von der Kamera aus auf den Körper.
+        let direction =
+            if mark == Mark::Target { target_direction } else { to_scene(found.direction) };
         let marker = project(direction);
-        let label = format!("{} {label}", edge_arrow(marker)).trim_start().to_string();
+        let label =
+            format!("{ICON_SPACE}{}", format!("{} {label}", edge_arrow(marker)).trim_start());
         // Am Rand gedämpft.
-        let dim = if marker.on_screen { 1.0 } else { 0.6 };
-        let placed = show(&mut marks, mark, label, rgb.map(|c: f32| c * dim), |extent| {
+        let dim = if marker.on_screen { 1.0 } else { 0.75 };
+        let rgb = instruments::color(aim).to_srgba();
+        let rgb = [rgb.red * dim, rgb.green * dim, rgb.blue * dim];
+        let placed = show(&mut marks, mark, label, rgb, |extent| {
             let [x, y] = ndc_to_pixel(marker.ndc, size);
-            // Im Bild liegt das Symbol (3 Zeichen) auf der Richtung.
-            let anchor = if marker.on_screen {
-                1.5 * CHAR_WIDTH * f64::from(MARK_SIZE)
-            } else {
-                0.5 * extent[0]
-            };
+            // Im Bild liegt das Zeichen auf der Richtung.
+            let anchor = if marker.on_screen { 0.5 * f64::from(ICON) } else { 0.5 * extent[0] };
             Some(place_mark([x - anchor, y - 0.5 * extent[1]], extent, size, &blocked))
         });
+        for (icon, mut node, mut visibility) in &mut icons {
+            if let Some(r) = placed.filter(|_| icon.0 == mark) {
+                node.left = Val::Px(r.min[0] as f32);
+                node.top = Val::Px(r.min[1] as f32 + 0.6 * MARK_SIZE - 0.5 * ICON);
+                *visibility = Visibility::Inherited;
+            }
+        }
         blocked.extend(placed);
     }
 
@@ -220,10 +255,17 @@ pub fn markers(
     }
 }
 
+/// Der Text oben links; in der Schiffsansicht zeichnet `instruments`.
 pub fn hud(
     mut game: ResMut<Game>,
     screen: Res<ScreenState>,
     mut text: Single<&mut Text, With<Hud>>,
 ) {
-    text.0 = hud::panel(game.voyage(), screen.0);
+    let wanted = match screen.0.view {
+        ViewKind::Map => hud::panel(game.voyage(), screen.0.help),
+        ViewKind::Ship => String::new(),
+    };
+    if text.0 != wanted {
+        text.0 = wanted;
+    }
 }

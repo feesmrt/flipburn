@@ -61,6 +61,7 @@ Aufbau und Tasten stehen in `README.md`, die nächsten Schritte in `PLAN.md`.
 - Der Boden der Planeten wird in `planet.wgsl` analytisch geschnitten, das Netz
   ist nur die Hülle. Die Facetten lagen sonst über 1 km unter dem Radius, dicht
   über dem Boden klaffte ein Streifen.
+- Anzeige und Regelung der Ausrichthilfen nehmen beide `sim::Aim::direction`.
 - Die Explosionswolke wird in einem kleineren Bild gerechnet
   (`blast_show.wgsl` setzt es ein), sonst kostet sie nah bis 39 ms.
 - Nicht dasselbe `target` für mehrere Arbeitskopien: Danach baute das
@@ -84,9 +85,9 @@ Aufbau und Tasten stehen in `README.md`, die nächsten Schritte in `PLAN.md`.
   Bevys `ContactShadows` (Punktraster) sind geprüft und bewusst nicht drin.
 - Startkamera auf der Sonnenseite (`OrbitCamera::sunlit`), Lack mit
   Gebrauchsspuren aus `tools/ship/surface.py`: an Screenshots geprüft.
-- Orbit und Absturz (Aufschlag in `sim::impact`, Taste 4, Explosion): gegen
-  Kepler nachgerechnet und an Screenshots geprüft. Bewegung der Explosion ist
-  noch zu beurteilen.
+- Orbit und Absturz (Aufschlag in `sim::impact`, Taste 4, Explosion) und HUD mit
+  Kurslinse: gegen Kepler nachgerechnet und an Screenshots geprüft. Gefühl der
+  Steuerung, Mausklicks und Bewegung der Explosion sind noch zu beurteilen.
 - Später: Ego-Perspektive im Cockpit, die in die Schiffsansicht umschaltet
   (`CameraMode::Cockpit` ist vorbereitet).
 - Bekannte Lücken: kein Luftwiderstand, kein Landen, der Autopilot weicht der

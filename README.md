@@ -91,7 +91,18 @@ Farbnebel und zum Band hin dichtere Sterne. Sterne, Staub und Nebel sind
 erfunden. Er wird beim Start im Hintergrund gerechnet (auf dem M5 Pro knapp
 2 s, bis dahin schwarz) und spiegelt sich im Schiff. Zum Prüfen:
 `FLIPBURN_HIMMEL=zentrum|gegen|nebel1`, `FLIPBURN_ANSICHT=karte`,
-`FLIPBURN_HILFE=1`, `FLIPBURN_BLICK=standard`.
+`FLIPBURN_HILFE=1`, `FLIPBURN_BLICK=standard`, für Flugzustand und
+Fenstergröße `FLIPBURN_AUSRICHTEN=5..9`, `FLIPBURN_ORBIT`, `FLIPBURN_VOR`,
+`FLIPBURN_AUS` und `FLIPBURN_FENSTER=BxH` (`game/src/scenario.rs`).
+
+Das **HUD** der Schiffsansicht hat unten die Kurslinse: eine Scheibe mit der
+Nase in der Mitte, der Abstand einer Marke ist ihr Winkel zur Nase (Rand:
+genau hinten). Die Bögen zeigen Triebwerk (links, mit Kerbe für den Regler)
+und Delta-v (rechts). Daneben stehen Tempo, Schub und Ausrichtwinkel bzw.
+Höhe, Delta-v und Bahn, darunter die fünf Ausrichthilfen, auch mit der Maus
+anklickbar. Oben links Datum und Modus, oben rechts das Ziel, Meldungen über
+der Linse. Gezeichnet in `game/src/instruments.rs`, aufgeteilt in
+`mission::layout`.
 
 Die **Karte** ist die zweite Ansicht und zeigt die Ekliptik von Norden.
 Flugziele sind Mars, Venus, Merkur und Jupiter. Die Flugtasten wirken in beiden
@@ -123,6 +134,10 @@ misst.
 | P | Autopilot; passt der Plan nicht mehr, wird neu geplant |
 | N | antriebslos |
 | 4 | in den Orbit einschwenken und ihn halten |
+| 5 / 6 | Nase nach prograd / retrograd ausrichten und halten |
+| 7 / Shift+7 | zum Ziel / vom Ziel weg |
+| 8 / Shift+8 | normal / antinormal |
+| 9 / Shift+9 | radial nach außen / innen |
 | A / D | Gieren links / rechts |
 | W / S | Nase runter / hoch |
 | Q / E | Rollen links / rechts |
@@ -133,9 +148,20 @@ misst.
 | J / L | Steuerdüsen links / rechts |
 | U / O | Steuerdüsen hoch / runter |
 
+## Ausrichthilfen
+
+Die Tasten 5 bis 9 drehen die Nase in die Richtung und halten sie, auch wenn
+sie wandert; nochmal dieselbe Taste oder Drehen von Hand schaltet ab. Schub und
+Steuerdüsen bleiben beim Spieler. Aus dem antriebslosen Flug wird dabei auf
+Handsteuerung geschaltet, Autopilot und Orbit werden nicht verlassen.
+Prograd, normal und radial gelten relativ zu dem Körper, in dessen
+Einflusssphäre das Schiff beim Einschalten war; radial zeigt senkrecht von ihm
+weg. Die Richtungen rechnet `sim::aim`, ihre Lage in der Kurslinse
+`mission::lens`.
+
 ## Orbit und Absturz
 
-Im Textblock stehen Höhe, Umlaufzeit sowie
+Neben der Kurslinse (Karte: im Textblock) stehen Höhe, Umlaufzeit sowie
 tiefster und höchster Bahnpunkt um den Körper, in dessen Einflusssphäre das
 Schiff ist. Führt die Bahn in einen Körper, wird gewarnt und der Zeitraffer
 gebremst, so dass bis zum Aufschlag mindestens 10 s Echtzeit bleiben. Jede

@@ -11,7 +11,7 @@ use mission::{
     flight::date_in_range,
     screen::{ViewKind, zoom_steps},
 };
-use sim::{Vec3 as DVec3, time::DAY};
+use sim::{Aim, Vec3 as DVec3, time::DAY};
 
 pub fn keys(
     keys: Res<ButtonInput<KeyCode>>,
@@ -57,6 +57,18 @@ pub fn keys(
     }
     if keys.just_pressed(KeyCode::Digit4) {
         voyage.orbit();
+    }
+    // Ausrichthilfen; mit Shift bei 7 bis 9 die Gegenrichtung.
+    for (key, aim, opposite) in [
+        (KeyCode::Digit5, Aim::Prograde, Aim::Prograde),
+        (KeyCode::Digit6, Aim::Retrograde, Aim::Retrograde),
+        (KeyCode::Digit7, Aim::Target, Aim::AntiTarget),
+        (KeyCode::Digit8, Aim::Normal, Aim::AntiNormal),
+        (KeyCode::Digit9, Aim::RadialOut, Aim::RadialIn),
+    ] {
+        if keys.just_pressed(key) {
+            voyage.aim(if shift { opposite } else { aim });
+        }
     }
     if keys.just_pressed(KeyCode::KeyH) {
         voyage.toggle_hold();
@@ -112,6 +124,7 @@ pub fn steering(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut game: ResM
     game.voyage().control(controls, time.delta_secs_f64());
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn mouse(
     buttons: Res<ButtonInput<MouseButton>>,
     scroll: Res<AccumulatedMouseScroll>,
@@ -119,9 +132,15 @@ pub fn mouse(
     mut view: ResMut<View>,
     mut ship: ResMut<ShipView>,
     screen: Res<ScreenState>,
+    knobs: Query<&Interaction, With<Button>>,
+    mut on_knob: Local<bool>,
 ) {
     let cursor = window.cursor_position();
-    let held = cursor.filter(|_| buttons.pressed(MouseButton::Left));
+    // Ein Klick auf das HUD zieht nicht an der Kamera.
+    if buttons.just_pressed(MouseButton::Left) {
+        *on_knob = knobs.iter().any(|i| *i != Interaction::None);
+    }
+    let held = cursor.filter(|_| buttons.pressed(MouseButton::Left) && !*on_knob);
     if screen.0.view == ViewKind::Ship {
         view.drag = None;
         let pixels = matches!(scroll.unit, MouseScrollUnit::Pixel);
