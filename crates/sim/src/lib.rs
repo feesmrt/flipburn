@@ -9,6 +9,7 @@ pub mod autopilot;
 pub mod clock;
 pub mod ephemeris;
 pub mod integrator;
+pub mod rotation;
 pub mod ship;
 pub mod time;
 pub mod track;
