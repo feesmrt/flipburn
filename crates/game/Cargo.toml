@@ -1,0 +1,14 @@
+[package]
+name = "game"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[features]
+# Schnellere Neubauten beim Entwickeln.
+dev = ["bevy/dynamic_linking"]
+
+[dependencies]
+bevy = { version = "0.19.1", default-features = false, features = ["2d", "ui"] }
+mission = { path = "../mission" }
+sim = { path = "../sim" }
