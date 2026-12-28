@@ -6,6 +6,7 @@
 
 use crate::{
     Game, ScreenState,
+    perf::PerfPanel,
     ship_view::{FOV_Y, Frame, ShipCamera},
 };
 use bevy::{prelude::*, text::FontSize};
@@ -131,12 +132,14 @@ fn show(
     Some(Rect { min, size })
 }
 
+#[allow(clippy::type_complexity)]
 pub fn markers(
     window: Single<&Window>,
     screen: Res<ScreenState>,
     frame: Res<Frame>,
     mut game: ResMut<Game>,
     panel: Single<&ComputedNode, With<Hud>>,
+    perf: Single<(&ComputedNode, &Visibility), (With<PerfPanel>, Without<Mark>)>,
     mut marks: Marks,
 ) {
     for (.., mut visibility) in &mut marks {
@@ -155,6 +158,12 @@ pub fn markers(
     let text_size = panel.size * panel.inverse_scale_factor;
     let mut blocked =
         vec![Rect { min: [10.0, 10.0], size: [f64::from(text_size.x), f64::from(text_size.y)] }];
+    // Ebenso die Leistungsanzeige oben rechts.
+    let (node, shown) = *perf;
+    if *shown != Visibility::Hidden {
+        let [width, height] = (node.size * node.inverse_scale_factor).to_array().map(f64::from);
+        blocked.push(Rect { min: [size[0] - 10.0 - width, 10.0], size: [width, height] });
+    }
 
     let (_, prograde) = scene::prograde(ship);
     let target = format!("[ ] {}", hud::body_name(destination));

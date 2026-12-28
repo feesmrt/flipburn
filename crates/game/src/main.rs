@@ -4,6 +4,7 @@
 mod environment;
 mod input;
 mod map;
+mod perf;
 mod planets;
 mod screenshot;
 mod ship_model;
@@ -84,10 +85,15 @@ fn main() {
         .insert_resource(View { map, focus: Some(Focus::Body(Body::Sun)), drag: None })
         .insert_resource(ShipView { orbit, ..default() })
         .insert_resource(ScreenState::default())
+        .init_resource::<perf::Perf>()
         .insert_resource(ship_view::Frame::default())
         .insert_resource(ship_view::ambient())
         .insert_resource(ship_view::shadow_map())
-        .add_systems(Startup, (map::setup, ship_view::setup, planets::setup, ui::setup))
+        .add_systems(
+            Startup,
+            (map::setup, ship_view::setup, planets::setup, ui::setup, perf::setup),
+        )
+        .add_systems(Update, perf::update.after(ui::cameras))
         .add_systems(PostStartup, screenshot::setup)
         .add_systems(
             Update,

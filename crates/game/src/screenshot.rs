@@ -19,12 +19,14 @@
 //!   Himmel in diese Richtung, `FLIPBURN_SEITE` und `FLIPBURN_NEIGEN` daneben.
 //! - `FLIPBURN_ANSICHT=karte`: die Karte statt der Schiffsansicht.
 //! - `FLIPBURN_HILFE=1`: mit offener Hilfe.
+//! - `FLIPBURN_LEISTUNG=1`: mit der Leistungsanzeige (F3).
 //! - `FLIPBURN_OHNE=schiff,text`: blendet Schiff oder Schrift aus.
 //! - `FLIPBURN_MESSEN=<Bilder>`: Bildzeit messen und beenden, ohne Vsync.
 
 use crate::{
     Game, ScreenState, ShipView,
     environment::Surroundings,
+    perf::Perf,
     planets::Maps,
     ship_model::{Model, ShipModel},
     ship_view::{Place, Plume, ShipCamera},
@@ -127,6 +129,7 @@ pub fn setup(
     mut images: ResMut<Assets<Image>>,
     mut window: Single<&mut Window>,
     mut screen: ResMut<ScreenState>,
+    mut perf: ResMut<Perf>,
     camera: Single<Entity, With<ShipCamera>>,
     map_camera: Single<Entity, With<MapCamera>>,
 ) {
@@ -165,6 +168,7 @@ pub fn setup(
     }
     let toward = look.unwrap_or(toward);
     screen.0.help = number("FLIPBURN_HILFE").is_some_and(|x| x > 0.0);
+    perf.visible = number("FLIPBURN_LEISTUNG").is_some_and(|x| x > 0.0);
     if std::env::var("FLIPBURN_ANSICHT").as_deref() == Ok("karte") {
         screen.0.view = ViewKind::Map;
     }

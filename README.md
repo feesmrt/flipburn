@@ -97,12 +97,20 @@ Die **Karte** ist die zweite Ansicht und zeigt die Ekliptik von Norden.
 Flugziele sind Mars, Venus, Merkur und Jupiter. Die Flugtasten wirken in beiden
 Ansichten gleich.
 
+Die **Leistungsanzeige** (oben rechts) zeigt Bilder je Sekunde (letzte
+Sekunde), das Mittel der langsamsten 1 % aus 8 s, Pixelzahl und Grafikkarte.
+Mit Vsync deckelt der Bildschirm die FPS; die Reserve zeigt erst Shift+3.
+GPU-Zeit, CPU-Last und Arbeitsspeicher fehlen, weil Bevy sie auf dem Mac nicht
+misst.
+
 | Taste | Wirkung |
 |---|---|
 | Leertaste | Pause |
 | Hoch / Runter | Zeitraffer 1x bis 100.000x |
 | 1 / 2 / T | Schiffsansicht / Karte / wechseln |
 | 0 (oder F1) | Hilfe an / aus |
+| 3 (oder F3) | Leistungsanzeige an / aus |
+| Shift+3 (bei offener Anzeige) | Vsync aus / an |
 | Mausrad | Zoom (Karte: an der Mausposition) |
 | Links ziehen | Schiffsansicht: Kamera drehen; Karte: verschieben, löst den Fokus |
 | Tab / Shift+Tab | Fokus der Karte wechseln |

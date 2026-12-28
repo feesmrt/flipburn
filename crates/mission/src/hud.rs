@@ -13,6 +13,7 @@ use sim::{
 
 pub const HELP: &str = "Leertaste: Pause    Hoch/Runter: Zeitraffer    R: Neustart\n\
 1: Schiff    2: Karte    T: wechseln    0: Hilfe\n\
+F3 oder 3: Leistungsanzeige    dazu Shift: Vsync\n\
 Mausrad: Zoom    Ziehen: Schiffsansicht drehen, Karte verschieben\n\
 Tab / Shift+Tab: Fokus der Karte\n\
 M: Handsteuerung    P: Autopilot    N: antriebslos\n\
