@@ -53,12 +53,13 @@ Körper werden winkeltreu herangeholt (`mission::scene`).
 - [ ] Später: Ansicht aus dem Cockpit (`CameraMode::Cockpit`), dann
       First-Person mit Wechsel zur Außenansicht
 
-## Vorgemerkt: Orbit und Absturz
-Umlaufbahnen folgen schon aus der Schwerkraft. Vom Nutzer gewünscht, aber
-bewusst zurückgestellt (28.12.2026), in dieser Reihenfolge:
-- [ ] Aufschlag erkennen, Warnung mit Zeit bis zum Einschlag, tiefster und
-      höchster Bahnpunkt in der Anzeige. Offen: Zerstört er das Schiff?
-- [ ] Autopilot „In den Orbit einschwenken“
+## Orbit und Absturz
+Umlaufbahnen folgen schon aus der Schwerkraft.
+- [x] Aufschlag zerstört das Schiff, Warnung mit Restzeit und gebremstem
+      Zeitraffer, tiefster und höchster Bahnpunkt in der Anzeige
+- [x] Autopilot „In den Orbit einschwenken“ (Taste 4)
+- [x] Explosion beim Aufschlag (`mission::blast`); in Bewegung noch zu
+      beurteilen
 - [ ] Luftwiderstand und Hitze, damit zu tiefe Bahnen absinken
 
 ## 5. Spielbarer Kern

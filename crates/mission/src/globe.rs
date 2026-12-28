@@ -51,6 +51,28 @@ pub fn globe(sectors: u32, stacks: u32) -> MeshData {
     mesh
 }
 
+/// Kartenkoordinaten zu einer Richtung vom Mittelpunkt (körperfest, in
+/// Szenenachsen), passend zu [`globe`]. Referenz zu `planet.wgsl`.
+pub fn map_uv(local: Vec3) -> [f64; 2] {
+    let d = local.normalize();
+    [0.5 + (-d.z).atan2(d.x) / TAU, 0.5 - d.y.clamp(-1.0, 1.0).asin() / PI]
+}
+
+/// Mindesthöhe des Auges in Körperradien (bei der Erde gut 1 m), damit der
+/// Boden auch dann bleibt, wenn die Kamera in ihm steckt.
+const LOWEST_EYE: f64 = 2e-7;
+
+/// Richtung und Höhe in Körperradien eines Auges am Ort `from_center`.
+pub fn eye_above(from_center: Vec3, radius: f64) -> (Vec3, f64) {
+    let distance = from_center.length();
+    if distance > 0.0 {
+        let height = ((distance - radius) / radius).max(LOWEST_EYE);
+        (from_center * (1.0 / distance), height)
+    } else {
+        (Vec3::new(0.0, 1.0, 0.0), LOWEST_EYE)
+    }
+}
+
 /// Radien in m am linken und rechten Rand von `saturn_ring.png`. An den Kanten
 /// der Karte abgemessen: Außenrand des B-Rings (117.580 km), Enckelücke
 /// (133.590 km), Außenrand des A-Rings (136.775 km); Fehler einige 100 km.
@@ -353,6 +375,39 @@ mod tests {
             let expected = [(lon + 180.0) / 360.0, (90.0 - lat) / 180.0];
             assert!((u - expected[0]).abs() < 2e-3, "{name}: {u} {expected:?}");
             assert!((w - expected[1]).abs() < 2e-3, "{name}: {w} {expected:?}");
+        }
+    }
+
+    #[test]
+    fn shader_map_coordinates_match_the_mesh() {
+        let mesh = globe(128, 96);
+        for (lon, lat) in [(0.0, 0.0), (37.0, 51.0), (-122.0, -40.0), (170.0, 5.0), (91.0, 80.0)] {
+            let dir = to_scene(surface_direction(lon * DEG, lat * DEG));
+            let (a, b) = (map_uv(dir), uv_toward(&mesh, dir));
+            assert!((a[0] - b[0]).abs() < 2e-3 && (a[1] - b[1]).abs() < 2e-3, "{a:?} {b:?}");
+        }
+    }
+
+    /// Dieselbe Rechnung wie im Shader, in `f32`: Weg zum Boden in Radien.
+    fn ground(up_dot_ray: f32, height: f32) -> Option<f32> {
+        let b = (1.0 + height) * up_dot_ray;
+        let c = height * (2.0 + height);
+        let disc = b * b - c;
+        (b < 0.0 && disc >= 0.0).then(|| c / (disc.sqrt() - b))
+    }
+
+    #[test]
+    fn ground_stays_exact_in_f32() {
+        let radius = 6_371e3;
+        for metres in [2.0, 100.0, 5e3, 400e3] {
+            let (_, height) = eye_above(Vec3::Z * (radius + metres), radius);
+            // Senkrecht nach unten trifft man nach genau der Höhe.
+            let down = f64::from(ground(-1.0, height as f32).unwrap()) * radius;
+            assert!((down - metres).abs() < 1e-4 * metres, "{metres}: {down}");
+            // Der Horizont liegt bei der wahren Kimmtiefe.
+            let dip = (radius / (radius + metres)).acos();
+            let at = |angle: f64| ground(-(angle.sin()) as f32, height as f32);
+            assert!(at(dip * 1.001).is_some() && at(dip * 0.999).is_none(), "{metres}");
         }
     }
 

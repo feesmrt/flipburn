@@ -2,8 +2,8 @@
 //! Deutsch kann.
 
 use crate::{
-    FlightConfig, Voyage, Warning, flight::date_in_range, scene::reference_body, screen::Screen,
-    screen::ViewKind,
+    FlightConfig, Voyage, Warning, flight::date_in_range, orbit, scene::reference_body,
+    screen::Screen, screen::ViewKind,
 };
 use sim::{
     AU, Body, C, Mode,
@@ -16,7 +16,7 @@ pub const HELP: &str = "Leertaste: Pause    Hoch/Runter: Zeitraffer    R: Neusta
 F3 oder 3: Leistungsanzeige    dazu Shift: Vsync\n\
 Mausrad: Zoom    Ziehen: Schiffsansicht drehen, Karte verschieben\n\
 Tab / Shift+Tab: Fokus der Karte\n\
-M: Handsteuerung    P: Autopilot    N: antriebslos\n\
+M: Handsteuerung    P: Autopilot    N: antriebslos    4: Orbit\n\
 A/D: Gieren    W/S: Nicken    Q/E: Rollen    H: Drehung halten\n\
 V/C: Schub mehr/weniger    B: voll    X: aus\n\
 I/K: vor/zurück    J/L: links/rechts    U/O: hoch/runter\n\
@@ -67,8 +67,67 @@ pub fn error_text(config: FlightConfig, error: PlanError) -> String {
     }
 }
 
-fn mode_name(mode: Mode) -> &'static str {
-    match mode {
+/// „auf der Erde“, „auf dem Mars“, „in der Sonne“.
+fn on_body(body: Body) -> String {
+    let at = match body {
+        Body::Sun => "in der",
+        Body::Venus | Body::Earth => "auf der",
+        _ => "auf dem",
+    };
+    format!("{at} {}", body_name(body))
+}
+
+fn decimal(value: f64, digits: usize) -> String {
+    format!("{value:.digits$}").replace('.', ",")
+}
+
+/// Zeitspanne in s, min, h oder Tagen.
+fn span(seconds: f64) -> String {
+    let whole = seconds as u64;
+    match whole {
+        0..60 => format!("{whole} s"),
+        60..3600 => format!("{}:{:02} min", whole / 60, whole % 60),
+        3600..172_800 => format!("{} h", decimal(seconds / 3600.0, 1)),
+        _ => format!("{} Tage", decimal(seconds / DAY, 1)),
+    }
+}
+
+fn height(metres: f64) -> String {
+    if metres.abs() < 1e9 {
+        format!("{:.0} km", metres / 1e3)
+    } else {
+        format!("{} Mio. km", decimal(metres / 1e9, 2))
+    }
+}
+
+/// Bahn um den Körper, in dessen Sphäre das Schiff ist, bzw. um den der
+/// Orbit-Autopilot fliegt. `None` um die Sonne.
+fn orbit_now(voyage: &Voyage) -> Option<(Body, orbit::Orbit)> {
+    let (ship, _) = voyage.render_state();
+    let kept = voyage.vessel().orbit_body().filter(|_| voyage.mode() == Mode::Orbit);
+    let body = kept.unwrap_or_else(|| reference_body(ship.pos, ship.t));
+    (body != Body::Sun).then(|| (body, orbit::around(body, ship)))
+}
+
+/// Höhe, Umlaufzeit und Bahnpunkte.
+fn orbit_lines(voyage: &Voyage, line: &mut impl FnMut(&str)) {
+    let Some((body, o)) = orbit_now(voyage) else { return };
+    let period = o.period.map_or_else(|| "Fluchtbahn".into(), |p| format!("Umlauf: {}", span(p)));
+    line(&format!("Höhe: {}    {period}", height(o.altitude)));
+    let low = format!("Bahn ({}): tiefster {}", body_name(body), height(o.periapsis));
+    match o.apoapsis {
+        Some(high) => line(&format!("{low}, höchster {}", height(high))),
+        None => line(&low),
+    }
+}
+
+fn mode_name(voyage: &Voyage) -> &'static str {
+    if voyage.crash().is_some() {
+        return "zerstört";
+    }
+    match voyage.mode() {
+        Mode::Orbit if voyage.vessel().orbit_radius().is_some() => "im Orbit",
+        Mode::Orbit => "Orbit einschwenken",
         Mode::Coast => "antriebslos",
         Mode::Manual => "Handsteuerung",
         Mode::Autopilot => "Autopilot",
@@ -85,7 +144,7 @@ pub fn text(voyage: &Voyage) -> String {
     let pause = if clock.is_paused() { " (Pause)" } else { "" };
     let name = body_name(destination);
     // Die Flugphase gilt nur, solange der Plan geflogen wird.
-    let phase = if voyage.mode() == Mode::Autopilot {
+    let phase = if voyage.mode() == Mode::Autopilot && voyage.crash().is_none() {
         format!(" ({})", flight.phase(t).label())
     } else {
         String::new()
@@ -106,7 +165,7 @@ pub fn text(voyage: &Voyage) -> String {
         clock.elapsed() / DAY,
         (flight.track.end().t - (t - clock.elapsed())) / DAY,
         clock.warp(),
-        mode_name(voyage.mode()),
+        mode_name(voyage),
         to_earth / 1e9,
         (ship.pos - goal.pos).length() / 1e9,
         (ship.vel - goal.vel).length() / 1e3,
@@ -128,17 +187,30 @@ fn status(voyage: &Voyage, out: &mut String) {
         out.push_str(text);
         out.push('\n');
     };
-    if vessel.ship().propellant <= 0.0 {
-        line("Tank leer");
-    } else if voyage.delta_v_needed() > vessel.ship().delta_v() {
-        let needed = voyage.delta_v_needed() / 1e3;
-        line(&format!("Warnung: Treibstoff reicht nicht, Plan braucht noch {needed:.0} km/s"));
-    }
-    if vessel.arrived() {
-        line("Im Zielorbit");
-    }
-    for warning in flight.warnings() {
-        line(&warning_text(warning));
+    if let Some(crash) = voyage.crash() {
+        let speed = decimal(crash.velocity.length() / 1e3, 1);
+        line(&format!("Zerstört: Aufschlag {} mit {speed} km/s", on_body(crash.body)));
+        line("R: Neustart    Enter: neuer Flug");
+    } else {
+        orbit_lines(voyage, &mut line);
+        if voyage.orbit_doomed() {
+            line("Schub reicht nicht, Aufschlag droht");
+        }
+        if let Some((body, left)) = voyage.collision() {
+            line(&format!("Kollisionskurs {}, Aufschlag in {}", body_name(body), span(left)));
+        }
+        if vessel.ship().propellant <= 0.0 {
+            line("Tank leer");
+        } else if voyage.delta_v_needed() > vessel.ship().delta_v() {
+            let needed = voyage.delta_v_needed() / 1e3;
+            line(&format!("Warnung: Treibstoff reicht nicht, Plan braucht noch {needed:.0} km/s"));
+        }
+        if vessel.arrived() {
+            line("Im Zielorbit");
+        }
+        for warning in flight.warnings() {
+            line(&warning_text(warning));
+        }
     }
     if voyage.at_end_of_data() {
         line("Ende der Bahndaten (2050) erreicht");
@@ -172,7 +244,7 @@ pub fn compact(voyage: &Voyage) -> String {
     let goal = destination.state(ship.t);
     let reference = reference_body(ship.pos, ship.t);
     let pause = if clock.is_paused() { " (Pause)" } else { "" };
-    let phase = if voyage.mode() == Mode::Autopilot {
+    let phase = if voyage.mode() == Mode::Autopilot && voyage.crash().is_none() {
         format!(" ({})", voyage.flight().phase(clock.time()).label())
     } else {
         String::new()
@@ -186,7 +258,7 @@ pub fn compact(voyage: &Voyage) -> String {
          Treibstoff: {:.1} t    Delta-v: {:.0} km/s\n",
         date(clock.time()),
         clock.warp(),
-        mode_name(voyage.mode()),
+        mode_name(voyage),
         voyage.exhaust() * 100.0,
         voyage.throttle() * 100.0,
         body_name(reference),

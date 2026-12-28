@@ -1,6 +1,7 @@
 //! Schiffsansicht und Karte. Nur Eingabe und Zeichnen; die Logik liegt in
 //! `mission` und `sim`.
 
+mod blast;
 mod environment;
 mod input;
 mod map;
@@ -79,7 +80,7 @@ fn main() {
         .resource_mut::<Assets<Font>>()
         .insert(AssetId::default(), Font::from_bytes(FONT.to_vec()))
         .expect("die Standardschrift ist kein Asset mit Generation");
-    app.add_plugins(planets::PlanetPlugin);
+    app.add_plugins((planets::PlanetPlugin, blast::BlastPlugin));
     app.insert_resource(ClearColor(Color::BLACK))
         .insert_resource(Game(Mutex::new(voyage)))
         .insert_resource(View { map, focus: Some(Focus::Body(Body::Sun)), drag: None })
@@ -91,7 +92,7 @@ fn main() {
         .insert_resource(ship_view::shadow_map())
         .add_systems(
             Startup,
-            (map::setup, ship_view::setup, planets::setup, ui::setup, perf::setup),
+            (map::setup, ship_view::setup, planets::setup, blast::setup, ui::setup, perf::setup),
         )
         .add_systems(Update, perf::update.after(ui::cameras))
         .add_systems(PostStartup, screenshot::setup)
@@ -118,6 +119,14 @@ fn main() {
                 ui::hud,
             )
                 .chain(),
+        )
+        .add_systems(Update, blast::systems().after(ship_view::engine))
+        .add_systems(
+            Update,
+            (blast::crash, screenshot::explosion)
+                .chain()
+                .after(input::advance)
+                .before(ship_view::camera),
         )
         .add_systems(
             Update,

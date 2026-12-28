@@ -122,6 +122,7 @@ misst.
 | M | Handsteuerung an / aus (aus: antriebslos) |
 | P | Autopilot; passt der Plan nicht mehr, wird neu geplant |
 | N | antriebslos |
+| 4 | in den Orbit einschwenken und ihn halten |
 | A / D | Gieren links / rechts |
 | W / S | Nase runter / hoch |
 | Q / E | Rollen links / rechts |
@@ -131,6 +132,20 @@ misst.
 | I / K | Steuerdüsen vor / zurück |
 | J / L | Steuerdüsen links / rechts |
 | U / O | Steuerdüsen hoch / runter |
+
+## Orbit und Absturz
+
+Im Textblock stehen Höhe, Umlaufzeit sowie
+tiefster und höchster Bahnpunkt um den Körper, in dessen Einflusssphäre das
+Schiff ist. Führt die Bahn in einen Körper, wird gewarnt und der Zeitraffer
+gebremst, so dass bis zum Aufschlag mindestens 10 s Echtzeit bleiben. Jede
+Berührung des mittleren Radius zerstört das Schiff: Es glüht auf und explodiert
+(`mission::blast`). R oder Enter beginnen neu.
+
+Taste 4 schwenkt in eine Kreisbahn in der jetzigen Bahnebene ein, mindestens
+2 % des Körperradius (nie unter 30 km) hoch, und hält sie. Um die Sonne geht
+das nicht. Reicht der Schub nicht, sagt das eine Vorabrechnung sofort. P plant
+danach den Flug zum Ziel neu.
 
 Die Tasten meinen die Position auf einer US-Tastatur. Drehen und Schieben
 beziehen sich auf das Schiff: Liegt es in der Ekliptik mit der Oberseite nach
@@ -161,7 +176,8 @@ begrenzt. Nach der Ankunft hält das Schiff die Zielbahn; die Uhr läuft bis 205
 - Der Autopilot fand bei 0,15 g und 0,3 g für alle 261 geprüften Startdaten
   (alle 3 Tage, 2035 bis 2037) eine Bahn, bei 0,1 g für 255. Darunter scheitert
   er häufiger. Oberflächen müssen den Fehlerfall anzeigen.
-- Er weicht keinem Körper aus. Demo und Karte warnen bei zu geringem Abstand.
+- Er weicht keinem Körper aus. Demo und Karte warnen bei zu geringem Abstand,
+  ein Aufschlag zerstört das Schiff.
   Manche Bahnen führen bis auf 0,034 AE an die Sonne.
 - Bei 0,05 g scheitert die Planung öfter und kann einige Sekunden dauern. Die
   Karte plant im Hintergrund, das Bild bleibt dabei nicht stehen.

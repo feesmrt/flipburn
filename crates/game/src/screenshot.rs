@@ -23,10 +23,19 @@
 //! - `FLIPBURN_DUESEN=x,y,z,rx,ry,rz`: Steuerdüsen für Schub und Drehung im
 //!   Körpersystem, je -1 bis 1.
 //! - `FLIPBURN_OHNE=schiff,text`: blendet Schiff oder Schrift aus.
+//! - `FLIPBURN_EXPLOSION=<s>`: die Explosion so viele Sekunden nach der
+//!   Berührung, stehend; beim Messen läuft die Zeit von dort weiter. Mit
+//!   `FLIPBURN_ORT` gilt dessen Oberfläche (`FLIPBURN_RADIEN=1`), dann meint
+//!   `FLIPBURN_HOEHE` die Höhe der Kamera über dem Horizont und
+//!   `FLIPBURN_AZIMUT` die Richtung, 0 mit der Sonne im Rücken. Negativ: erst
+//!   so viele gemessene Sekunden später kommt die Berührung.
+//! - `FLIPBURN_ZOOM=<m>`: danach heranzoomen wie mit der Maus, auch während
+//!   der Explosion (`FLIPBURN_ABSTAND=640` lässt ihren Rückzug dann weg).
 //! - `FLIPBURN_MESSEN=<Bilder>`: Bildzeit messen und beenden, ohne Vsync.
 
 use crate::{
     Game, ScreenState, ShipView,
+    blast::Blast,
     environment::Surroundings,
     perf::Perf,
     planets::Maps,
@@ -82,14 +91,10 @@ fn place(game: &mut Game) -> Option<(State, Body)> {
     }
     let (ship, _) = game.voyage().render_state();
     let t = date.unwrap_or(ship.t) + 3600.0 * number("FLIPBURN_STUNDE").unwrap_or(0.0);
-    let Some(name) = spot else {
+    if spot.is_none() {
         return Some((State { t, ..ship }, Body::Sun));
-    };
-    let Some(body) = Body::ALL.into_iter().find(|&b| body_name(b).eq_ignore_ascii_case(&name))
-    else {
-        error!("Unbekannter Körper: {name}");
-        return None;
-    };
+    }
+    let body = body_at_spot()?;
     let angle = |name, default| number(name).unwrap_or(default).to_radians();
     let pos = globe::viewpoint(
         body,
@@ -99,6 +104,47 @@ fn place(game: &mut Game) -> Option<(State, Body)> {
         angle("FLIPBURN_BREITE", 0.0),
     );
     Some((State { t, pos, vel: body.state(t).vel + DVec3::Z }, body))
+}
+
+/// Der Körper aus `FLIPBURN_ORT`.
+fn body_at_spot() -> Option<Body> {
+    let name = std::env::var("FLIPBURN_ORT").ok()?;
+    let body = Body::ALL.into_iter().find(|&b| body_name(b).eq_ignore_ascii_case(&name));
+    if body.is_none() {
+        error!("Unbekannter Körper: {name}");
+    }
+    body
+}
+
+/// Die verlangte Explosion der Bildhilfe.
+#[derive(Resource)]
+pub struct Exploding(Blast);
+
+/// Setzt sie in jedem Bild; beim Messen läuft ihre Zeit.
+pub fn explosion(
+    mut commands: Commands,
+    test: Option<ResMut<Exploding>>,
+    shot: Option<Res<Shot>>,
+    time: Res<Time<Real>>,
+    mut view: ResMut<ShipView>,
+    mut frames: Local<u32>,
+) {
+    *frames += 1;
+    // Erst wenn die Kamera den Ausgangsabstand kennt.
+    if *frames == 5
+        && shot.is_some()
+        && let Some(distance) = number("FLIPBURN_ZOOM")
+    {
+        view.orbit.distance = distance.clamp(scene::MIN_DISTANCE, scene::MAX_DISTANCE);
+    }
+    let Some(mut test) = test else { return };
+    if shot.is_some_and(|s| s.measure > 0 && s.frame > SETTLE) {
+        test.0.since += time.delta_secs_f64();
+    }
+    // Vor der Berührung (negative Zeit) gibt es noch nichts.
+    if test.0.since >= 0.0 {
+        commands.insert_resource(test.0);
+    }
 }
 
 /// Richtung am Himmel in Szenenachsen.
@@ -178,7 +224,24 @@ pub fn setup(
         // Die Kamera steht gegenüber und blickt am Schiff vorbei dorthin.
         look = Some(-aside(direction));
     }
-    let toward = look.unwrap_or(toward);
+    let mut toward = look.unwrap_or(toward);
+    if let Some(since) = number("FLIPBURN_EXPLOSION") {
+        let mut normal = DVec3::ZERO;
+        if std::env::var_os("FLIPBURN_ORT").is_some()
+            && let Some(body) = body_at_spot()
+        {
+            normal = (ship.pos - body.position(ship.t)).normalize();
+            let up = to_scene(normal);
+            let sun = to_scene(-ship.pos).normalize();
+            let back = (sun - up * sun.dot(up)).normalize();
+            let angle = number("FLIPBURN_AZIMUT").unwrap_or(30.0).to_radians();
+            let flat = DQuat::from_axis_angle(up, angle).rotate(back);
+            let rise = number("FLIPBURN_HOEHE").unwrap_or(20.0).to_radians();
+            toward = flat * rise.cos() + up * rise.sin();
+            view.orbit.distance = scene::OrbitCamera::default().distance;
+        }
+        commands.insert_resource(Exploding(Blast { since, normal, velocity: DVec3::ZERO }));
+    }
     screen.0.help = number("FLIPBURN_HILFE").is_some_and(|x| x > 0.0);
     perf.visible = number("FLIPBURN_LEISTUNG").is_some_and(|x| x > 0.0);
     if std::env::var("FLIPBURN_ANSICHT").as_deref() == Ok("karte") {
@@ -243,10 +306,12 @@ pub fn take(
             sorted.sort_by(f64::total_cmp);
             let mean = sorted.iter().sum::<f64>() / sorted.len() as f64;
             info!(
-                "Bildzeit über {} Bilder: Mittel {mean:.3} ms, Median {:.3} ms, 95 % {:.3} ms",
+                "Bildzeit über {} Bilder: Mittel {mean:.3} ms, Median {:.3} ms, 95 % {:.3} ms, \
+                 größte {:.3} ms",
                 sorted.len(),
                 sorted[sorted.len() / 2],
-                sorted[sorted.len() * 95 / 100]
+                sorted[sorted.len() * 95 / 100],
+                sorted[sorted.len() - 1]
             );
         }
     }

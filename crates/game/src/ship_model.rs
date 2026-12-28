@@ -52,6 +52,11 @@ impl ShipModel {
     pub fn settled(&self) -> bool {
         matches!(self.stage, Stage::Ready | Stage::Failed)
     }
+
+    /// Die Materialien der Außenhaut.
+    pub fn materials(&self) -> &[AssetId<StandardMaterial>] {
+        &self.materials
+    }
 }
 
 /// Die Wurzel des Modells; unsichtbar, bis alles bereit ist.

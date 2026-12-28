@@ -105,9 +105,18 @@ impl Body {
 /// Der Ursprung (Sonne) wird selbst von den Planeten beschleunigt. Der
 /// indirekte Term `-mu·r/|r|³` gleicht das aus.
 pub fn gravity(t: f64, pos: Vec3) -> Vec3 {
+    gravity_from(&positions(t), pos)
+}
+
+/// Orte aller Körper zur Zeit `t`, in der Reihenfolge von [`Body::ALL`].
+pub fn positions(t: f64) -> [Vec3; Body::ALL.len()] {
+    Body::ALL.map(|body| body.position(t))
+}
+
+/// [`gravity`] aus schon berechneten [`positions`].
+pub fn gravity_from(bodies: &[Vec3; Body::ALL.len()], pos: Vec3) -> Vec3 {
     let mut acc = Vec3::ZERO;
-    for body in Body::ALL {
-        let b = body.position(t);
+    for (body, b) in Body::ALL.into_iter().zip(*bodies) {
         acc += attraction(body.mu(), b - pos);
         if body != Body::Sun {
             acc += -attraction(body.mu(), b);

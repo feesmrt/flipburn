@@ -17,6 +17,9 @@ struct Planet {
     aureole: vec4<f32>,
     params: vec4<f32>,
     extra: vec4<f32>,
+    eye: vec4<f32>,
+    axis_x: vec4<f32>,
+    axis_z: vec4<f32>,
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> planet: Planet;
@@ -272,41 +275,96 @@ fn ring_shadow(p: vec3<f32>, s: vec3<f32>) -> f32 {
     return 1.0 - select(0.0, 0.88 * alpha, hit) * planet.pole.w;
 }
 
+// Der Sehstrahl gegen die Kugel mit Radius 1, das Auge in der Höhe `eye.w`
+// über ihr. `disc` > 0: Treffer nach `t` Radien, sonst ist `t` der nächste
+// Punkt. So ohne Auslöschung auch 100 m über dem Boden.
+struct Ground {
+    disc: f32,
+    t: f32,
+}
+
+fn ground_hit(d: vec3<f32>) -> Ground {
+    let h = planet.eye.w;
+    let b = (1.0 + h) * dot(planet.eye.xyz, d);
+    let c = h * (2.0 + h);
+    let disc = b * b - c;
+    if b >= 0.0 {
+        // Vom Körper weg: kein Treffer, stetig zum Rand.
+        return Ground(min(disc, -c), 0.0);
+    }
+    return Ground(disc, select(-b, c / (sqrt(max(disc, 0.0)) - b), disc > 0.0));
+}
+
+// Das Auge vom Mittelpunkt aus in Körperradien.
+fn eye_position() -> vec3<f32> {
+    return planet.eye.xyz * (1.0 + planet.eye.w);
+}
+
 #ifdef SURFACE
+struct Surface {
+    @location(0) color: vec4<f32>,
+    @builtin(frag_depth) depth: f32,
+}
+
+// Ableitung der Länge ohne den Sprung am Rand der Karte.
+fn wrapped(a: f32, b: f32) -> f32 {
+    return select(a, b, abs(b) < abs(a));
+}
+
 @fragment
-fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+fn fragment(in: VertexOutput) -> Surface {
     let kind = planet.extra.x;
     let fade = planet.pole.w;
-    let normal = normalize(in.world_normal);
     let s = planet.sun.xyz;
-    let v = normalize(view.world_position - in.world_position.xyz);
+    let d = normalize(in.world_position.xyz - view.world_position);
+    let v = -d;
     let night = planet.sun.w;
 
+    // Ort, Normale und Kartenkoordinate aus dem Schnittpunkt.
+    let ground = ground_hit(d);
+    let normal = normalize(eye_position() + d * ground.t);
+    let coverage = clamp(0.5 + ground.disc / max(fwidth(ground.disc), 1e-20), 0.0, 1.0);
+    let clip = view.clip_from_world
+        * vec4(view.world_position + d * ground.t * planet.center.w, 1.0);
+    let depth = clip.z / clip.w;
+
     let pole = planet.pole.xyz;
+    let local = vec3(dot(normal, planet.axis_x.xyz), dot(normal, pole), dot(normal, planet.axis_z.xyz));
+    let uv = vec2(
+        0.5 + atan2(-local.z, local.x) / (2.0 * PI),
+        0.5 - asin(clamp(local.y, -1.0, 1.0)) / PI,
+    );
+    let turned = fract(uv.x + 0.5);
+    let ddx = vec2(wrapped(dpdx(uv.x), dpdx(turned)), dpdx(uv.y));
+    let ddy = vec2(wrapped(dpdy(uv.x), dpdy(turned)), dpdy(uv.y));
     let east_raw = cross(pole, normal);
     let east = east_raw / max(length(east_raw), 1e-4);
     let north = cross(normal, east);
 
-    let base = textureSample(map, map_sampler, in.uv).rgb;
-    let night_texel = textureSample(night_map, map_sampler, in.uv).rgb;
-    let water = textureSample(water_map, map_sampler, in.uv).r;
-    let relief = textureSample(normal_map, map_sampler, in.uv).xy * 2.0 - 1.0;
-    let cloud = textureSample(cloud_map, map_sampler, in.uv).r;
+    let base = textureSampleGrad(map, map_sampler, uv, ddx, ddy).rgb;
+    let night_texel = textureSampleGrad(night_map, map_sampler, uv, ddx, ddy).rgb;
+    let water = textureSampleGrad(water_map, map_sampler, uv, ddx, ddy).r;
+    let relief = textureSampleGrad(normal_map, map_sampler, uv, ddx, ddy).xy * 2.0 - 1.0;
+    let cloud = textureSampleGrad(cloud_map, map_sampler, uv, ddx, ddy).r;
     // Wolken 0,3 % über dem Boden werfen ihren Schatten sonnenabgewandt.
     let mu_flat = dot(normal, s);
     let lift = 0.003 / max(mu_flat, 0.15);
     let cos_lat = max(length(east_raw), 0.05);
     let offset = vec2(dot(s, east) / (2.0 * PI * cos_lat), -dot(s, north) / PI) * lift;
-    let above = textureSample(cloud_map, map_sampler, in.uv + offset).r;
+    let above = textureSampleGrad(cloud_map, map_sampler, uv + offset, ddx, ddy).r;
     let ring_light = ring_shadow(normal, s);
-    let footprint = fwidth(in.uv);
+    // Erst nach allen Ableitungen: Neben der Kugel ist nichts.
+    if coverage <= 0.0 {
+        discard;
+    }
+    let footprint = abs(ddx) + abs(ddy);
     let width = max(2.0 * footprint.x, footprint.y);
 
     if kind == SUN {
         // Nur ein Hauch Struktur, die Scheibe bleibt gleißend.
         let grain = dot(base, vec3(0.333));
         let texture = mix(1.0, 0.55 + 1.3 * grain, fade);
-        return vec4(planet.flat_color.rgb * texture, 1.0);
+        return Surface(vec4(planet.flat_color.rgb * texture, coverage), depth);
     }
 
     var color = planet.flat_color.rgb * (night + (1.0 - night) * daylight(mu_flat, 0.08));
@@ -335,7 +393,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             mapped *= 1.0 - 0.4 * above * smoothstep(0.0, 0.3, mu_flat);
             // Glanz nur auf freiem Wasser.
             let open = 1.0 - smoothstep(0.02, 0.35, cloud);
-            mapped += sea_glint(in.uv, width, normal, s, v)
+            mapped += sea_glint(uv, width, normal, s, v)
                 * warm * water * open * smoothstep(0.0, 0.15, mu_flat);
             let cloud_color = vec3(0.82, 0.83, 0.85);
             let white = cloud_color
@@ -349,10 +407,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     // Die Luft davor, auch über den Wolken.
-    let eye = (view.world_position - planet.center.xyz) / planet.center.w;
-    let air = atmosphere(eye, -v, true);
+    let air = atmosphere(eye_position(), d, true);
     color = color * pow(air.through, vec3(RELIEF)) + air.light;
-    return vec4(dither(in.position.xy, color), 1.0);
+    return Surface(vec4(dither(in.position.xy, color), coverage), depth);
 }
 #endif
 
@@ -361,10 +418,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 // um den mittleren Durchlass geschwächt.
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    let eye = (view.world_position - planet.center.xyz) / planet.center.w;
     let d = normalize(in.world_position.xyz - view.world_position);
-    let closest = eye - d * dot(eye, d);
-    let air = atmosphere(eye, d, dot(closest, closest) < 1.0 && dot(eye, d) < 0.0);
+    // Ob der Strahl am Boden endet, entscheidet dieselbe Rechnung wie dort.
+    let air = atmosphere(eye_position(), d, ground_hit(d).disc > 0.0);
     let hidden = 1.0 - dot(air.through, vec3(0.2126, 0.7152, 0.0722));
     return vec4(dither(in.position.xy, air.light), hidden);
 }

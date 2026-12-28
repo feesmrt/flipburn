@@ -58,6 +58,13 @@ Aufbau und Tasten stehen in `README.md`, die nächsten Schritte in `PLAN.md`.
   Nur gemeinsam ändern, `kestrel_glb.rs` prüft sie am Modell.
 - `RenderDiagnosticsPlugin` lässt das Spiel auf Metal abstürzen,
   `SystemInformationDiagnosticsPlugin` meldet auf dem Mac nur Nullen.
+- Der Boden der Planeten wird in `planet.wgsl` analytisch geschnitten, das Netz
+  ist nur die Hülle. Die Facetten lagen sonst über 1 km unter dem Radius, dicht
+  über dem Boden klaffte ein Streifen.
+- Die Explosionswolke wird in einem kleineren Bild gerechnet
+  (`blast_show.wgsl` setzt es ein), sonst kostet sie nah bis 39 ms.
+- Nicht dasselbe `target` für mehrere Arbeitskopien: Danach baute das
+  Hauptverzeichnis mit veralteten Teilen.
 - `scene::apparent` holt ferne Körper heran und gilt nur für das aktuelle Auge.
 
 ## Stand
@@ -77,7 +84,11 @@ Aufbau und Tasten stehen in `README.md`, die nächsten Schritte in `PLAN.md`.
   Bevys `ContactShadows` (Punktraster) sind geprüft und bewusst nicht drin.
 - Startkamera auf der Sonnenseite (`OrbitCamera::sunlit`), Lack mit
   Gebrauchsspuren aus `tools/ship/surface.py`: an Screenshots geprüft.
+- Orbit und Absturz (Aufschlag in `sim::impact`, Taste 4, Explosion): gegen
+  Kepler nachgerechnet und an Screenshots geprüft. Bewegung der Explosion ist
+  noch zu beurteilen.
 - Später: Ego-Perspektive im Cockpit, die in die Schiffsansicht umschaltet
   (`CameraMode::Cockpit` ist vorbereitet).
-- Bekannte Lücken: keine Kollisionen, der Autopilot weicht der Sonne nicht aus,
-  die Neuplanung prüft den Treibstoff nicht, Bahndaten nur bis 2050.
+- Bekannte Lücken: kein Luftwiderstand, kein Landen, der Autopilot weicht der
+  Sonne nicht aus, die Neuplanung prüft den Treibstoff nicht, Bahndaten nur bis
+  2050.

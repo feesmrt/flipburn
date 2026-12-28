@@ -329,6 +329,58 @@ pub fn target_direction(ship: State, target: Body, eye: Vec3) -> Vec3 {
     (to_scene(target.position(ship.t) - ship.pos) - eye).normalize()
 }
 
+/// Körper, dessen Oberfläche `pos` (Ekliptik) zur Zeit `t` am nächsten ist.
+pub fn nearest_body(pos: Vec3, t: f64) -> Body {
+    let height = |b: Body| (pos - b.position(t)).length() - b.radius();
+    Body::ALL.into_iter().min_by(|&a, &b| height(a).total_cmp(&height(b))).unwrap_or(Body::Sun)
+}
+
+/// Hält die Kamera mindestens `margin` m über der Kugel mit Mitte `center`
+/// (Szene, vom Schiff aus) und Radius `radius`. Sie schwenkt dafür um das Schiff
+/// nach oben: Abstand und Blick auf das Schiff bleiben.
+pub fn above_ground(pose: (Vec3, Quat), center: Vec3, radius: f64, margin: f64) -> (Vec3, Quat) {
+    let (eye, rotation) = pose;
+    let distance = eye.length();
+    let ship = center.length();
+    if distance <= 0.0 || ship <= 0.0 || (eye - center).length() >= radius + margin {
+        return pose;
+    }
+    let up = center * (-1.0 / ship);
+    let toward = eye * (1.0 / distance);
+    // |Schiff + Abstand * Richtung| = Radius + Rand, nach dem Kosinus zur
+    // Senkrechten aufgelöst; so ohne Auslöschung bei großen Radien.
+    let height = ship - radius;
+    let cos = (((margin - height) * (2.0 * radius + margin + height) - distance * distance)
+        / (2.0 * distance * ship))
+        .clamp(-1.0, 1.0);
+    let mut flat = toward - up * toward.dot(up);
+    if flat.length() < 1e-9 {
+        // Genau von unten: zur Unterkante des Bildes hin ausweichen.
+        let back = rotation.rotate(Vec3::new(0.0, -1.0, 0.0));
+        flat = back - up * back.dot(up);
+    }
+    let new = up * cos + flat.normalize() * (1.0 - cos * cos).sqrt();
+    let axis = toward.cross(new);
+    if axis.length() < 1e-12 {
+        return (new * distance, rotation);
+    }
+    let turn = Quat::from_axis_angle(axis, axis.length().atan2(toward.dot(new)));
+    (new * distance, turn * rotation)
+}
+
+/// Rollt die Kamera um ihre Blickrichtung, bis `up` im Bild nach oben zeigt,
+/// zum Anteil `amount`. Blickt sie fast entlang `up`, bleibt sie, wie sie ist.
+pub fn level(rotation: Quat, up: Vec3, amount: f64) -> Quat {
+    let seen = rotation.inverse().rotate(up.normalize());
+    let tilt = seen.x.hypot(seen.y);
+    if tilt.is_nan() || tilt < 1e-9 {
+        return rotation;
+    }
+    // Stetig auch senkrecht von oben: Dort wirkt das Rollen immer weniger.
+    let weight = amount * ((tilt - 0.05) / 0.25).clamp(0.0, 1.0);
+    rotation * Quat::from_axis_angle(Vec3::Z, (-seen.x).atan2(seen.y) * weight)
+}
+
 /// Beleuchtungsstärke der Sonne, 1 bei 1 AE.
 pub fn sun_light(pos: Vec3) -> f64 {
     (AU * AU) / pos.dot(pos)
@@ -607,6 +659,62 @@ mod tests {
         for m in [3.5, 4.5, 5.5] {
             let ratio = brighter(m + 1.0) / brighter(m);
             assert!((2.6..3.8).contains(&ratio), "{m}: {ratio}");
+        }
+    }
+
+    #[test]
+    fn camera_stays_above_the_ground() {
+        for radius in [1.7e6, 6.4e6, 7e8] {
+            for height in [0.0, 12.0, 80.0] {
+                let center = Vec3::new(0.3, -1.0, 0.2).normalize() * (radius + height);
+                let up = -center.normalize();
+                for (yaw, pitch, distance) in
+                    [(0.0, -1.5, 60.0), (2.0, -0.4, 640.0), (4.0, 0.9, 300.0), (1.0, 0.0, 2e3)]
+                {
+                    let orbit = OrbitCamera { yaw, pitch, distance };
+                    let pose = (orbit.eye(), orbit.rotation());
+                    let (eye, q) = above_ground(pose, center, radius, 30.0);
+                    let above = (eye - center).length() - radius;
+                    assert!(above >= 30.0 - 1e-3, "{radius} {height} {distance}: {above}");
+                    assert!((eye.length() - distance).abs() < 1e-6);
+                    assert!(close(q.rotate(-Z), -eye.normalize()));
+                    // Nur angehoben, wenn nötig, und dann nur bis zum Rand.
+                    if (pose.0 - center).length() - radius >= 30.0 {
+                        assert_eq!((eye, q), pose);
+                    } else {
+                        assert!(above < 30.0 + 1e-3 && eye.dot(up) > pose.0.dot(up));
+                    }
+                }
+            }
+        }
+        // Genau von unten und weit weg.
+        let center = Vec3::new(0.0, -6.4e6, 0.0);
+        let below = (Y * -100.0, Quat::from_axis_angle(X, FRAC_PI_2));
+        let (eye, _) = above_ground(below, center, 6.4e6, 30.0);
+        assert!((eye - center).length() - 6.4e6 >= 30.0 - 1e-3);
+        let far = (Z * 300.0, Quat::identity());
+        assert_eq!(above_ground(far, center * 2.0, 6.4e6, 30.0), far);
+    }
+
+    #[test]
+    fn horizon_can_be_levelled() {
+        let pose = OrbitCamera { yaw: 1.0, pitch: -0.3, distance: 100.0 }.rotation();
+        let up = Vec3::new(1.0, 0.2, -0.4).normalize();
+        let level_pose = level(pose, up, 1.0);
+        let seen = level_pose.inverse().rotate(up);
+        assert!(seen.x.abs() < 1e-9 && seen.y > 0.0, "{seen:?}");
+        // Die Blickrichtung bleibt.
+        assert!(close(level_pose.rotate(-Z), pose.rotate(-Z)));
+        assert_eq!(level(pose, up, 0.0), pose);
+        assert_eq!(level(pose, pose.rotate(Z), 1.0), pose);
+    }
+
+    #[test]
+    fn nearest_surface() {
+        let t = from_date(2035, 9, 10);
+        for body in Body::ALL {
+            let pos = body.position(t) + Vec3::Z * (body.radius() + 100.0);
+            assert_eq!(nearest_body(pos, t), body);
         }
     }
 

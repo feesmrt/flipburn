@@ -37,6 +37,9 @@ const SHADER: &str = "embedded://game/planet.wgsl";
 const SECTORS: u32 = 192;
 const STACKS: u32 = 128;
 const RING_SEGMENTS: u32 = 512;
+/// So viel größer ist das Netz der Oberfläche als der Körper: Seine Facetten
+/// liegen um bis zu 2·10⁻⁴ innen. Den Boden schneidet der Shader selbst.
+const HULL: f64 = 1.0005;
 /// Sekunden, in denen eine geladene Karte einblendet.
 const FADE: f32 = 0.6;
 /// Unter diesem Bildradius in Pixeln lohnt kein Saum.
@@ -76,6 +79,11 @@ struct Uniforms {
     params: Vec4,
     /// Art (0 Planet, 1 Erde, 2 Sonne, 3 Saturn), Ringradien, `Air::fill`.
     extra: Vec4,
+    /// Auge vom Mittelpunkt aus: Richtung und Höhe in Körperradien.
+    eye: Vec4,
+    /// Körperfeste x- und z-Achse der Karte in der Szene (y ist `pole`).
+    axis_x: Vec4,
+    axis_z: Vec4,
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
@@ -113,7 +121,8 @@ impl Material for PlanetMaterial {
 
     fn alpha_mode(&self) -> AlphaMode {
         match self.part {
-            Part::Surface => AlphaMode::Opaque,
+            // Der Rand entsteht erst im Shader und wird so geglättet.
+            Part::Surface => AlphaMode::AlphaToCoverage,
             Part::Air => AlphaMode::Add,
             Part::Ring => AlphaMode::Premultiplied,
         }
@@ -139,7 +148,8 @@ impl Material for PlanetMaterial {
         key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         let (def, cull) = match key.bind_group_data {
-            Part::Surface => ("SURFACE", Some(Face::Back)),
+            // Die Rückseite der Hülle: auch knapp über dem Boden zu sehen.
+            Part::Surface => ("SURFACE", Some(Face::Front)),
             // Nur die Rückseite: Vor dem Planeten verdeckt er sie, übrig bleibt
             // der Saum, auch von innen.
             Part::Air => ("AIR", Some(Face::Front)),
@@ -420,7 +430,8 @@ pub fn update(
                 // Etwas größer als die Oberkante, das Netz liegt innen an.
                 radius * (1.002 + f64::from(globe::air(body).map_or(0.0, |a| a.top())))
             }
-            _ => radius,
+            Part::Surface => radius * HULL,
+            Part::Ring => radius,
         };
         *transform = Transform {
             translation: vec3(placed.position),
@@ -444,6 +455,11 @@ pub fn update(
         material.data.center = vec3(placed.position).extend(radius as f32);
         material.data.sun = vec3(sun).extend(NIGHT);
         material.data.pole = pole.extend(map.fade);
+        // In `f64`: In `f32` ginge eine Höhe von 100 m über 6400 km verloren.
+        let (up, height) = globe::eye_above(eye - placed.position, radius);
+        material.data.eye = vec3(up).extend(height as f32);
+        material.data.axis_x = (rotation * Vec3::X).extend(0.0);
+        material.data.axis_z = (rotation * Vec3::Z).extend(0.0);
         let images: [Option<Handle<Image>>; 6] = match &map.stage {
             Stage::Ready(set) => set.images.clone(),
             _ => Default::default(),

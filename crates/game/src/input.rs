@@ -55,6 +55,9 @@ pub fn keys(
     if keys.just_pressed(KeyCode::KeyN) {
         voyage.coast();
     }
+    if keys.just_pressed(KeyCode::Digit4) {
+        voyage.orbit();
+    }
     if keys.just_pressed(KeyCode::KeyH) {
         voyage.toggle_hold();
     }

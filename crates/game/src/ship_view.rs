@@ -1,7 +1,7 @@
 //! Außenansicht des Schiffs. Das Schiff steht im Ursprung; alle Rechnungen
 //! liegen in `mission`, hier wird nur nach `f32` gewandelt.
 
-use crate::{Game, ShipView, environment, ship_model};
+use crate::{Game, ShipView, blast::Blast, environment, ship_model};
 use bevy::{
     asset::RenderAssetUsages,
     core_pipeline::tonemapping::Tonemapping,
@@ -14,9 +14,9 @@ use bevy::{
     prelude::*,
 };
 use mission::{
-    light,
+    blast, light,
     model::{self, MeshData},
-    scene::{self, quat_to_scene, to_scene},
+    scene::{self, CameraMode, quat_to_scene, to_scene},
     screen::pixel_angle,
     thrusters,
 };
@@ -39,6 +39,11 @@ const AMBIENT: f32 = 6.0;
 /// Fenster, Strahl, Sonne und helle Sterne, nicht aber der Lack in der Sonne.
 const BLOOM_THRESHOLD: f32 = 1.6;
 const BLOOM_INTENSITY: f32 = 0.10;
+
+/// So hoch bleibt die Kamera mindestens über einer Oberfläche, in m; bei einer
+/// Explosion höher, damit man von oben in sie hineinsieht.
+const CLEARANCE: f64 = 30.0;
+const BLAST_CLEARANCE: f64 = 110.0;
 
 /// Kamera und Schiff dieses Bildes, von [`camera`] berechnet.
 #[derive(Resource)]
@@ -242,14 +247,44 @@ pub fn camera(
     mut game: ResMut<Game>,
     view: Res<ShipView>,
     place: Option<Res<Place>>,
+    explosion: Option<Res<Blast>>,
     mut frame: ResMut<Frame>,
     mut camera: Single<&mut Transform, With<ShipCamera>>,
+    // Kameraabstand beim Aufschlag.
+    mut start: Local<Option<f64>>,
 ) {
     let (mut ship, attitude) = game.voyage().render_state();
     if let Some(place) = place {
         ship = place.0;
     }
-    let pose = view.mode.pose(&view.orbit, attitude);
+    let since = explosion.as_ref().map(|b| b.since).filter(|s| s.is_finite());
+    let mut orbit = view.orbit;
+    let (mut eased, mut shake) = (0.0, [0.0; 2]);
+    match since {
+        Some(t) => {
+            // Zurück als Faktor, so zoomt die Maus weiter.
+            let back = (blast::PULL_DISTANCE / *start.get_or_insert(orbit.distance)).max(1.0);
+            eased = blast::pull(t);
+            orbit.distance *= 1.0 + (back - 1.0) * eased;
+            shake = blast::shake(t);
+        }
+        None => *start = None,
+    }
+    let mut pose = view.mode.pose(&orbit, attitude);
+    if view.mode == CameraMode::Orbit {
+        let body = scene::nearest_body(ship.pos, ship.t);
+        let center = to_scene(body.position(ship.t) - ship.pos);
+        let margin = CLEARANCE + (BLAST_CLEARANCE - CLEARANCE) * eased;
+        pose = scene::above_ground(pose, center, body.radius(), margin);
+        // Am Boden liegt beim Aufschlag der Horizont waagrecht.
+        if explosion.is_some_and(|b| b.normal.length() > 0.0) {
+            pose.1 = scene::level(pose.1, -center, eased);
+        }
+    }
+    let [yaw, pitch] = shake;
+    pose.1 = pose.1
+        * DQuat::from_axis_angle(DVec3::new(0.0, 1.0, 0.0), yaw)
+        * DQuat::from_axis_angle(DVec3::new(1.0, 0.0, 0.0), pitch);
     *frame = Frame { ship, attitude, pose };
     camera.translation = vec3(pose.0);
     camera.rotation = quat(pose.1);

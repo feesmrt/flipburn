@@ -80,6 +80,14 @@ impl SimClock {
         *self = Self { level: self.level, paused: self.paused, ..Self::new(epoch) };
     }
 
+    /// Stellt die Uhr auf `ticks` zurück und hält sie dort an, bis
+    /// [`SimClock::reset`] oder ein neues Limit kommt.
+    pub fn stop_at(&mut self, ticks: u64) {
+        self.ticks = self.ticks.min(ticks);
+        self.remainder = 0.0;
+        self.limit = Some(self.ticks);
+    }
+
     /// Größte verstrichene Zeit in s, aufgerundet auf einen Takt. `None` oder
     /// ein nicht endlicher Wert hebt das Limit auf. Die Uhr springt nie zurück.
     pub fn set_limit(&mut self, limit: Option<f64>) {

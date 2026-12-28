@@ -5,11 +5,12 @@
 //! von [`Vessel::advance_to`] die Zeit aufteilen.
 
 use crate::{
-    State, Track, Vec3,
+    Body, State, Track, Vec3,
     attitude::{self, Limits, NOSE, Quat, angle_between},
     autopilot::{PLAN_MARGIN, Plan, Target},
     clock::TICKS_PER_SECOND,
-    ephemeris::gravity,
+    ephemeris::{gravity, gravity_from, positions},
+    impact::{self, Impact},
     integrator::{Tolerance, dopri5, leapfrog},
     ship::Ship,
 };
@@ -34,6 +35,22 @@ const THRUST_CONE: f64 = 5.0 * std::f64::consts::PI / 180.0;
 /// Grenzen für [`Vessel::arrived`] in m und m/s.
 const ARRIVED_POS: f64 = 1e3;
 const ARRIVED_VEL: f64 = 1.0;
+/// Zeitkonstante, mit der beim Einschwenken der Geschwindigkeitsfehler
+/// abgebaut wird, in s.
+const ORBIT_TAU: f64 = 10.0;
+/// Rückführung beim Halten der Kreisbahn, 1/s.
+const ORBIT_KD: f64 = 0.05;
+const ORBIT_KR: f64 = 0.005;
+/// Ab so kleinem Fehler (m/s) gilt die Kreisbahn als erreicht.
+const ORBIT_DONE: f64 = 1.0;
+/// Höchster Anteil des Schubs für die Höhe, der Rest gewinnt Bahntempo.
+const ORBIT_RADIAL_SHARE: f64 = 0.9;
+
+/// Kleinster Radius, auf dem [`Mode::Orbit`] eine Bahn anlegt: 2 % des
+/// Körperradius, mindestens 30 km über der Oberfläche.
+pub fn orbit_floor(body: Body) -> f64 {
+    body.radius() + (0.02 * body.radius()).max(30e3)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
@@ -42,6 +59,9 @@ pub enum Mode {
     Coast,
     Manual,
     Autopilot,
+    /// In eine Kreisbahn einschwenken und sie halten, siehe
+    /// [`Vessel::enter_orbit`].
+    Orbit,
 }
 
 /// Eingaben der Handsteuerung.
@@ -65,6 +85,23 @@ struct Route {
     end: f64,
 }
 
+/// Ziel von [`Mode::Orbit`].
+#[derive(Clone, Copy, Debug)]
+struct Insertion {
+    body: Body,
+    /// Normale der Bahnebene, in Flugrichtung.
+    normal: Vec3,
+    /// Radius der erreichten Kreisbahn.
+    radius: Option<f64>,
+}
+
+/// Lage zum Körper beim Einschwenken.
+struct Around {
+    up: Vec3,
+    distance: f64,
+    vel: Vec3,
+}
+
 /// Alles, was sich von Schritt zu Schritt ändert.
 #[derive(Clone, Copy, Debug)]
 struct Core {
@@ -77,6 +114,11 @@ struct Core {
     ship: Ship,
     /// Zielbahn ab dem Ende des Plans.
     hold: Option<State>,
+    /// Orte der Körper zu `state.t`, für die Berührung im nächsten Schritt.
+    bodies: [Vec3; Body::ALL.len()],
+    orbit: Option<Insertion>,
+    /// Gesetzt, sobald das Schiff einen Körper berührt hat.
+    impact: Option<Impact>,
 }
 
 /// Was die Triebwerke im nächsten Regelschritt tun.
@@ -119,14 +161,18 @@ impl Vessel {
     /// `state.t` wird zur Epoche, `max_accel` in m/s². Die Nase zeigt anfangs
     /// in Flugrichtung.
     pub fn new(state: State, ship: Ship, max_accel: f64) -> Self {
+        let bodies = positions(state.t);
         let core = Core {
             ticks: 0,
             state,
-            gravity: gravity(state.t, state.pos),
+            gravity: gravity_from(&bodies, state.pos),
             attitude: Quat::look_along(state.vel, Vec3::Z),
             rates: Vec3::ZERO,
             ship,
             hold: None,
+            bodies,
+            orbit: None,
+            impact: None,
         };
         Self {
             core,
@@ -180,6 +226,44 @@ impl Vessel {
         self.route.as_ref().map(|r| &r.target)
     }
 
+    /// Die Berührung, die das Schiff zerstört hat. Danach ruht es relativ
+    /// zum Körper und alle Triebwerke sind aus.
+    pub fn impact(&self) -> Option<Impact> {
+        self.core.impact
+    }
+    /// Körper, um den [`Mode::Orbit`] einschwenkt.
+    pub fn orbit_body(&self) -> Option<Body> {
+        self.core.orbit.map(|o| o.body)
+    }
+    /// Radius der erreichten Kreisbahn, die jetzt gehalten wird.
+    pub fn orbit_radius(&self) -> Option<f64> {
+        self.core.orbit.and_then(|o| o.radius)
+    }
+
+    /// Schwenkt ab dem nächsten Regelschritt in eine Kreisbahn um `body` ein,
+    /// in der jetzigen Bahnebene. `false` um die Sonne und nach dem Aufschlag.
+    pub fn enter_orbit(&mut self, body: Body) -> bool {
+        if body == Body::Sun || self.core.impact.is_some() {
+            return false;
+        }
+        let now = self.core.state;
+        let center = body.state(now.t);
+        let (r, v) = (now.pos - center.pos, now.vel - center.vel);
+        let up = r.normalize();
+        let momentum = up.cross(v);
+        let circular = (body.mu() / r.length()).sqrt();
+        let normal = if momentum.length() > 0.02 * circular {
+            momentum.normalize()
+        } else {
+            // Fast senkrechter Fall: ohne Bahnebene rechtläufig zur Ekliptik.
+            let north = if up.z.abs() < 0.99 { Vec3::Z } else { NOSE };
+            (north - up * north.dot(up)).normalize()
+        };
+        self.core.orbit = Some(Insertion { body, normal, radius: None });
+        self.mode = Mode::Orbit;
+        true
+    }
+
     /// Setzt die Lage direkt und ohne Drehung, z. B. beim Aufbau einer Szene.
     pub fn set_attitude(&mut self, attitude: Quat) {
         self.core.attitude = attitude.normalize();
@@ -211,37 +295,62 @@ impl Vessel {
         self.epoch + ticks as f64 / f64::from(TICKS_PER_SECOND)
     }
 
-    /// Rechnet alle vollen Schritte, die bis `ticks` enden.
+    /// Rechnet alle vollen Schritte, die bis `ticks` enden, und eine
+    /// Berührung bis `ticks`.
     pub fn advance_to(&mut self, ticks: u64) {
-        let step = self.step_ticks();
         let mut core = self.core;
-        while core.ticks.saturating_add(step) <= ticks {
-            self.step(&mut core, step, step);
-        }
+        self.run(&mut core, ticks);
         self.core = core;
     }
 
     /// Zustand und Lage zur Anzeige bei `ticks`, mit angebrochenem Schritt und
     /// ohne das Schiff zu verändern.
     pub fn render_state(&self, ticks: u64) -> (State, Quat) {
-        let step = self.step_ticks();
         let mut core = self.core;
-        while core.ticks < ticks {
-            let part = step.min(ticks - core.ticks);
-            self.step(&mut core, step, part);
+        self.run(&mut core, ticks);
+        if core.impact.is_none() && core.ticks < ticks {
+            let part = ticks - core.ticks;
+            self.step(&mut core, self.step_ticks(), part);
         }
         (core.state, core.attitude)
+    }
+
+    /// Volle Schritte bis `ticks`. Liegt die erste Berührung im angebrochenen
+    /// Schritt, aber vor `ticks`, zählt sie schon jetzt: So hängt ihr
+    /// Zeitpunkt nicht von der Aufteilung der Zeit ab.
+    fn run(&self, core: &mut Core, ticks: u64) {
+        let step = self.step_ticks();
+        while core.impact.is_none() && core.ticks.saturating_add(step) <= ticks {
+            self.step(core, step, step);
+        }
+        if core.impact.is_none() && core.ticks < ticks {
+            let mut next = *core;
+            self.step(&mut next, step, step);
+            if next.impact.is_some_and(|i| i.t <= self.time(ticks)) {
+                *core = next;
+            }
+        }
+        if let Some(hit) = core.impact {
+            // Ruht relativ zum Körper, frühestens ab dem Takt der Berührung.
+            let contact = ((hit.t - self.epoch) * f64::from(TICKS_PER_SECOND)).ceil() as u64;
+            core.ticks = ticks.max(contact);
+            let body = hit.body.state(self.time(core.ticks));
+            core.state = State { pos: body.pos + hit.normal * hit.body.radius(), ..body };
+        }
     }
 
     /// Antriebslose Bahn ab dem letzten Regelschritt, `duration` in s.
     pub fn predict_coast(&self, duration: f64) -> Vec<State> {
         let start = self.core.state;
         let mut states = vec![start];
-        dopri5(start, start.t + duration, Tolerance::default(), gravity, |s| states.push(*s));
+        dopri5(start, start.t + duration, Tolerance::default(), impact::coast_gravity, |s| {
+            states.push(*s)
+        });
         states
     }
 
     /// Regelschritt der Länge `control`, davon werden `part` Takte geflogen.
+    /// Eine Berührung wird nur in vollen Schritten gesucht.
     fn step(&self, core: &mut Core, control: u64, part: u64) {
         let seconds = |n: u64| n as f64 / f64::from(TICKS_PER_SECOND);
         let (h, dt) = (seconds(control), seconds(part));
@@ -257,7 +366,8 @@ impl Vessel {
         let (s, t) = (core.state, self.time(ticks));
         let half = s.vel + (core.gravity + thrust) * (0.5 * dt);
         let pos = s.pos + half * dt;
-        let g = gravity(t, pos);
+        let bodies = positions(t);
+        let g = gravity_from(&bodies, pos);
         let state = State { t, pos, vel: half + (g + thrust) * (0.5 * dt) };
 
         core.attitude = attitude::integrate(core.attitude, core.rates, rates, dt);
@@ -265,6 +375,14 @@ impl Vessel {
         core.ticks = ticks;
         core.state = state;
         core.gravity = g;
+        if part == control {
+            core.impact = impact::contact((s, &core.bodies), (state, &bodies));
+            if core.impact.is_some() {
+                core.rates = Vec3::ZERO;
+            }
+        }
+        core.bodies = bodies;
+        self.check_orbit(core);
         if let Some(route) = self.route.as_ref().filter(|r| t >= r.end) {
             let (from, span) = match core.hold {
                 Some(hold) => (hold, t - hold.t),
@@ -320,15 +438,22 @@ impl Vessel {
             rates: core.rates,
             action: Action::Direct { main: 0.0, rcs_body: Vec3::ZERO },
         };
+        if core.impact.is_some() {
+            return coast;
+        }
         match self.mode {
             Mode::Coast => coast,
             Mode::Manual => self.manual(core, h),
             Mode::Autopilot => self.route.as_ref().map_or(coast, |r| self.guide(r, core, h)),
+            Mode::Orbit => core.orbit.map_or(coast, |o| self.insert(o, core, h)),
         }
     }
 
     fn manual(&self, core: &Core, h: f64) -> Command {
         let input = &self.input;
+        let main = input.throttle.clamp(0.0, 1.0) * self.max_accel;
+        let rcs_body = clamp_length(input.translate, 1.0) * RCS_MANUAL;
+        let action = Action::Direct { main, rcs_body };
         let max = self.limits.accel * h;
         let axis = |rate: f64, stick: f64| {
             if stick != 0.0 {
@@ -341,13 +466,7 @@ impl Vessel {
         };
         let (w, r) = (core.rates, input.rotate);
         let rates = Vec3::new(axis(w.x, r.x), axis(w.y, r.y), axis(w.z, r.z));
-        Command {
-            rates: clamp_length(rates, self.limits.rate),
-            action: Action::Direct {
-                main: input.throttle.clamp(0.0, 1.0) * self.max_accel,
-                rcs_body: clamp_length(input.translate, 1.0) * RCS_MANUAL,
-            },
-        }
+        Command { rates: clamp_length(rates, self.limits.rate), action }
     }
 
     /// Vorsteuerung aus dem Plan plus PD-Rückführung auf die Referenzbahn.
@@ -386,6 +505,87 @@ impl Vessel {
         Command {
             rates: attitude::steer(core.attitude, core.rates, aim, self.limits, h),
             action: Action::Track { accel, main: burning || correcting },
+        }
+    }
+
+    fn around(&self, body: Body, core: &Core) -> Around {
+        let center = body.state(core.state.t);
+        let r = core.state.pos - center.pos;
+        Around { up: r.normalize(), distance: r.length(), vel: core.state.vel - center.vel }
+    }
+
+    /// Fehler zur Kreisbahn: Kreisbahngeschwindigkeit beim jetzigen Radius
+    /// quer zu `up`. Unter [`orbit_floor`] dazu Steigen, beim Halten die
+    /// Rückkehr zum gemerkten Radius.
+    fn orbit_error(&self, goal: Insertion, at: &Around) -> Vec3 {
+        let climb = match goal.radius {
+            Some(radius) => (ORBIT_KR * (radius - at.distance)).clamp(-20.0, 20.0),
+            None => (0.01 * (orbit_floor(goal.body) - at.distance)).clamp(0.0, 50.0),
+        };
+        let speed = (goal.body.mu() / goal.radius.unwrap_or(at.distance)).sqrt();
+        goal.normal.cross(at.up).normalize() * speed + at.up * climb - at.vel
+    }
+
+    /// Regelgesetz von [`Mode::Orbit`]: Geschwindigkeitsfehler über
+    /// [`ORBIT_TAU`] abbauen und dabei tragen, was die Fliehkraft von der
+    /// Schwere nicht aufhebt.
+    fn insert(&self, goal: Insertion, core: &Core, h: f64) -> Command {
+        let at = self.around(goal.body, core);
+        let (up, d, mu) = (at.up, at.distance, goal.body.mu());
+        let error = self.orbit_error(goal, &at);
+        let sink = at.vel.dot(up);
+        let across = at.vel - up * sink;
+        let weight = mu / (d * d) - across.dot(across) / d;
+
+        if goal.radius.is_some() {
+            let accel = clamp_length(error * ORBIT_KD + up * weight, RCS_ACCEL);
+            return Command {
+                rates: attitude::steer(core.attitude, core.rates, Vec3::ZERO, self.limits, h),
+                action: Action::Track { accel, main: false },
+            };
+        }
+
+        let mut radial = error.dot(up) / ORBIT_TAU + weight;
+        // Beim Sinken: rechtzeitig vor der Oberfläche abfangen.
+        if sink < 0.0 {
+            let room = (d - goal.body.radius() - 5e3).max(1e3);
+            radial = radial.max(weight + sink * sink / (2.0 * room));
+        }
+        // Droht der Aufschlag, nie nach unten schieben. Nur das Steigen über
+        // dem Mindestradius darf gebremst werden, sonst schießt es weit hinaus.
+        let floor = orbit_floor(goal.body);
+        if (sink <= 0.0 || d < floor)
+            && d < 3.0 * goal.body.radius()
+            && periapsis(up * d, at.vel, mu) < floor
+        {
+            radial = radial.max(0.0);
+        }
+        let limit = self.max_accel;
+        let mut tangential = (error - up * error.dot(up)) * (1.0 / ORBIT_TAU);
+        if (up * radial + tangential).length() > limit {
+            radial = radial.clamp(-ORBIT_RADIAL_SHARE * limit, ORBIT_RADIAL_SHARE * limit);
+            tangential = clamp_length(tangential, (limit * limit - radial * radial).sqrt());
+        }
+        let accel = up * radial + tangential;
+        let main = accel.length() > RCS_ACCEL;
+        let aim = if main { accel } else { Vec3::ZERO };
+        Command {
+            rates: attitude::steer(core.attitude, core.rates, aim, self.limits, h),
+            action: Action::Track { accel, main },
+        }
+    }
+
+    /// Merkt den Radius, sobald die Kreisbahn erreicht ist.
+    fn check_orbit(&self, core: &mut Core) {
+        let (Mode::Orbit, Some(goal @ Insertion { radius: None, .. })) = (self.mode, core.orbit)
+        else {
+            return;
+        };
+        let at = self.around(goal.body, core);
+        if at.distance > orbit_floor(goal.body) - 1e3
+            && self.orbit_error(goal, &at).length() < ORBIT_DONE
+        {
+            core.orbit = Some(Insertion { radius: Some(at.distance), ..goal });
         }
     }
 
@@ -432,6 +632,13 @@ fn burn(ship: &mut Ship, accel: Vec3, dv: f64) -> Vec3 {
     let rest = ship.delta_v();
     ship.propellant = 0.0;
     accel * (rest / dv)
+}
+
+/// Tiefster Abstand zum Mittelpunkt auf der jetzigen Keplerbahn.
+fn periapsis(r: Vec3, v: Vec3, mu: f64) -> f64 {
+    let e = (r * (v.dot(v) - mu / r.length()) - v * r.dot(v)) * (1.0 / mu);
+    let h = r.cross(v);
+    h.dot(h) / mu / (1.0 + e.length())
 }
 
 fn clamp_length(v: Vec3, max: f64) -> Vec3 {

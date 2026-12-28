@@ -1,11 +1,13 @@
 //! Eine laufende Reise: Schiff, Uhr, Flug und Planung. `game` reicht nur
 //! Eingaben herein und zeichnet.
 
-use crate::{Flight, FlightConfig, Planner, thrusters, trail::Trail};
+use crate::{Flight, FlightConfig, Planner, scene::reference_body, thrusters, trail::Trail};
 use sim::{
-    AU, Body, G0, ManualInput, Mode, Quat, SimClock, State, Vec3, Vessel,
+    AU, Body, G0, Impact, ManualInput, Mode, Quat, SimClock, State, Vec3, Vessel,
     attitude::NOSE,
     autopilot::{Target, replan},
+    clock::TICKS_PER_SECOND,
+    impact::find_impact,
     ship::Ship,
     time::{DAY, from_date},
     vessel::Activity,
@@ -26,7 +28,29 @@ const THROTTLE_TIME: f64 = 2.0;
 /// Anzeigedauer des Hinweises in s.
 const HINT_TIME: f64 = 3.0;
 
+/// Zum Aufschlag bleiben bei gebremstem Zeitraffer mindestens so viele
+/// Sekunden Echtzeit.
+const REACTION_TIME: f64 = 10.0;
+/// Die Vorschau reicht so viele Sekunden Echtzeit voraus, mehr als ein Bild
+/// und ihr Alter zusammen.
+const LOOKAHEAD: f64 = 1.0;
+/// So weit fliegt die Probe des Orbit-Autopiloten auf einmal voraus, in s.
+const PROBE_CHUNK: u64 = 40_000;
+
 pub const HINT: &str = "Zum Steuern erst M drücken";
+pub const SUN_HINT: &str = "Um die Sonne ist kein Orbit möglich";
+
+/// Das Schiff ist zerstört.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Crash {
+    pub body: Body,
+    /// Geschwindigkeit relativ zum Körper in m/s.
+    pub velocity: Vec3,
+    /// Vom Körpermittelpunkt zum Aufschlagpunkt, Einheitsvektor (Welt).
+    pub normal: Vec3,
+    /// Echtzeit seit der Berührung in s; läuft, obwohl die Uhr steht.
+    pub since: f64,
+}
 
 /// Gehaltene Tasten der Handsteuerung.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -59,8 +83,20 @@ pub struct Voyage {
     prediction: Vec<State>,
     /// Alter der Vorschau in s Echtzeit; `None` heißt neu rechnen.
     prediction_age: Option<f64>,
+    /// Ende der Vorschau und ihr erster Aufschlag.
+    prediction_end: f64,
+    coast_hit: Option<Impact>,
+    /// Erster Aufschlag auf der geplanten Bahn.
+    plan_hit: Option<Impact>,
+    /// Fliegt den Orbit-Autopiloten voraus: Er hängt von keiner Eingabe ab,
+    /// die Probe ist also die Zukunft.
+    probe: Option<Vessel>,
+    /// Das Schiff hat den Plan für einen Orbit verlassen.
+    left_plan: bool,
+    crash: Option<Crash>,
     activity: Activity,
     hint: f64,
+    hint_text: &'static str,
     /// Vor Planbeginn von Hand geflogen: der Plan passt nicht mehr, auch wenn
     /// das Schiff das erst nach dessen Beginn merken könnte.
     disturbed: bool,
@@ -79,6 +115,7 @@ impl Voyage {
             error: None,
             plan_path: plan_path(&flight),
             origin: flight.clone(),
+            plan_hit: hit_on(&flight),
             flight,
             vessel,
             clock,
@@ -89,8 +126,14 @@ impl Voyage {
             next_trail: TRAIL_TICKS,
             prediction: Vec::new(),
             prediction_age: None,
+            prediction_end: start.t,
+            coast_hit: None,
+            probe: None,
+            left_plan: false,
+            crash: None,
             activity: Activity::default(),
             hint: 0.0,
+            hint_text: HINT,
             disturbed: false,
         }
     }
@@ -118,7 +161,20 @@ impl Voyage {
         self.error.as_deref()
     }
     pub fn hint(&self) -> Option<&'static str> {
-        (self.hint > 0.0).then_some(HINT)
+        (self.hint > 0.0).then_some(self.hint_text)
+    }
+    pub fn crash(&self) -> Option<Crash> {
+        self.crash
+    }
+    /// Körper und Restzeit in s, wenn das Schiff so wie jetzt geflogen
+    /// aufschlägt.
+    pub fn collision(&self) -> Option<(Body, f64)> {
+        let hit = self.expected_hit()?;
+        Some((hit.body, (hit.t - self.clock.time()).max(0.0)))
+    }
+    /// Der Orbit-Autopilot wird den Aufschlag nicht verhindern.
+    pub fn orbit_doomed(&self) -> bool {
+        self.mode() == Mode::Orbit && self.expected_hit().is_some()
     }
     /// Ein neuer Flug wird geplant; der laufende geht weiter.
     pub fn is_planning(&self) -> bool {
@@ -129,7 +185,7 @@ impl Voyage {
         self.replanning.is_planning()
     }
     pub fn at_end_of_data(&self) -> bool {
-        self.clock.at_limit()
+        self.crash.is_none() && self.clock.at_limit()
     }
 
     /// Zustand und Lage zur Anzeige.
@@ -176,17 +232,26 @@ impl Voyage {
         (plan.delta_v() - plan.delta_v_used(self.vessel.state().t)).max(0.0)
     }
 
-    /// Ein Bild: Planung abholen, Uhr stellen, Schiff nachführen.
+    /// Ein Bild: Planung abholen, Vorschau und Zeitraffer, Uhr stellen,
+    /// Schiff nachführen.
     pub fn advance(&mut self, real_dt: f64) {
         let dt = if real_dt.is_finite() { real_dt.clamp(0.0, MAX_FRAME) } else { 0.0 };
         self.hint = (self.hint - dt).max(0.0);
         self.poll();
+        if let Some(crash) = &mut self.crash {
+            crash.since += dt;
+            return;
+        }
+        // Vor der Uhr: Auch ein großer Sprung bremst vor dem Aufschlag.
+        self.update_prediction(dt);
+        self.update_probe();
+        self.brake_warp();
         if !self.is_replanning() {
             self.clock.advance(dt);
             self.fly();
+            self.check_crash(dt);
         }
         self.activity = self.vessel.activity();
-        self.update_prediction(dt);
     }
 
     fn fly(&mut self) {
@@ -195,10 +260,82 @@ impl Voyage {
         // abhängt. Das Schiff selbst hängt ohnehin nicht davon ab.
         while self.next_trail <= target {
             self.vessel.advance_to(self.next_trail);
+            if self.vessel.impact().is_some() {
+                break;
+            }
             self.trail.push(self.vessel.state().pos);
             self.next_trail += TRAIL_TICKS;
         }
         self.vessel.advance_to(target);
+    }
+
+    /// Stellt Uhr und Schiff auf den Takt der Berührung.
+    fn check_crash(&mut self, dt: f64) {
+        let Some(hit) = self.vessel.impact() else { return };
+        let epoch = self.clock.time() - self.clock.elapsed();
+        let contact = ((hit.t - epoch) * f64::from(TICKS_PER_SECOND)).ceil() as u64;
+        let over = self.clock.ticks().saturating_sub(contact) as f64;
+        let since = over / f64::from(TICKS_PER_SECOND * self.clock.warp());
+        self.clock.stop_at(contact);
+        self.vessel.advance_to(contact);
+        self.replanning.cancel();
+        self.probe = None;
+        self.crash = Some(Crash {
+            body: hit.body,
+            velocity: hit.velocity,
+            normal: hit.normal,
+            since: since.min(dt),
+        });
+    }
+
+    /// Im Autopiloten auf dem Plan zählt dessen Bahn, nicht die antriebslose.
+    fn on_plan(&self) -> bool {
+        let now = self.vessel.state().t;
+        self.mode() == Mode::Autopilot
+            && self.vessel.ship().propellant > 0.0
+            && (self.flight.plan.start.t..self.flight.track.end().t).contains(&now)
+    }
+
+    fn expected_hit(&self) -> Option<Impact> {
+        if self.crash.is_some() {
+            return None;
+        }
+        let now = self.vessel.state().t;
+        let planned = self.plan_hit.filter(|h| h.t >= now);
+        match self.mode() {
+            Mode::Orbit => self.probe.as_ref().and_then(Vessel::impact),
+            Mode::Autopilot if self.on_plan() => planned,
+            // Vor dem Planbeginn antriebslos, danach der Plan.
+            Mode::Autopilot if now < self.flight.plan.start.t => {
+                self.coast_hit.filter(|h| h.t < self.flight.plan.start.t).or(planned)
+            }
+            _ => self.coast_hit,
+        }
+    }
+
+    /// Höchste Zeitrafferstufe, bei der bis zum Aufschlag
+    /// [`REACTION_TIME`] bleibt, sonst 1x.
+    fn brake_warp(&mut self) {
+        let Some((_, left)) = self.collision() else { return };
+        while self.clock.warp() > 1 && left / f64::from(self.clock.warp()) < REACTION_TIME {
+            self.clock.slower();
+        }
+    }
+
+    fn update_probe(&mut self) {
+        if self.mode() != Mode::Orbit {
+            self.probe = None;
+            return;
+        }
+        let ahead = f64::from(self.clock.warp()) * LOOKAHEAD;
+        let need = self.clock.ticks() + (ahead * f64::from(TICKS_PER_SECOND)) as u64;
+        if let Some(probe) = &mut self.probe
+            && probe.impact().is_none()
+            && probe.orbit_radius().is_none()
+            && probe.ticks() < need
+        {
+            probe.advance_to(probe.ticks() + PROBE_CHUNK * u64::from(TICKS_PER_SECOND));
+        }
     }
 
     fn poll(&mut self) {
@@ -211,8 +348,10 @@ impl Voyage {
             Some(Ok(flight)) => {
                 self.vessel.engage(flight.plan, flight.target());
                 self.plan_path = plan_path(&flight);
+                self.plan_hit = hit_on(&flight);
                 self.flight = flight;
                 self.disturbed = false;
+                self.left_plan = false;
                 self.prediction_age = None;
             }
             // Das Schiff bleibt antriebslos, die Uhr läuft weiter.
@@ -248,19 +387,29 @@ impl Voyage {
     }
 
     pub fn toggle_pause(&mut self) {
-        self.clock.toggle_pause();
+        if self.crash.is_none() {
+            self.clock.toggle_pause();
+        }
     }
     pub fn faster(&mut self) {
-        if self.mode() != Mode::Manual || self.clock.warp() < MANUAL_WARP {
+        if self.crash.is_none() && (self.mode() != Mode::Manual || self.clock.warp() < MANUAL_WARP)
+        {
             self.clock.faster();
+            // Die Vorschau muss nun weiter reichen.
+            self.prediction_age = None;
         }
     }
     pub fn slower(&mut self) {
-        self.clock.slower();
+        if self.crash.is_none() {
+            self.clock.slower();
+        }
     }
 
     /// Von Hand steuern bzw. zurück zum antriebslosen Flug.
     pub fn toggle_manual(&mut self) {
+        if self.crash.is_some() {
+            return;
+        }
         if self.mode() == Mode::Manual {
             self.coast();
             return;
@@ -280,17 +429,21 @@ impl Voyage {
 
     /// Alle Triebwerke aus.
     pub fn coast(&mut self) {
+        if self.crash.is_some() {
+            return;
+        }
         self.replanning.cancel();
         self.set_mode(Mode::Coast);
     }
 
     /// Fliegt den Plan weiter, wenn er noch passt, sonst wird neu geplant.
     pub fn autopilot(&mut self) {
-        if self.mode() == Mode::Autopilot || self.is_replanning() {
+        if self.crash.is_some() || self.mode() == Mode::Autopilot || self.is_replanning() {
             return;
         }
         self.error = None;
-        let stale = self.disturbed && self.vessel.state().t < self.flight.plan.start.t;
+        let early = self.disturbed && self.vessel.state().t < self.flight.plan.start.t;
+        let stale = early || self.left_plan;
         if self.vessel.plan().is_some() && !self.vessel.needs_replan() && !stale {
             self.set_mode(Mode::Autopilot);
             return;
@@ -303,6 +456,33 @@ impl Voyage {
         });
     }
 
+    /// In eine Kreisbahn um den Körper einschwenken, in dessen Einflusssphäre
+    /// das Schiff ist, und sie halten.
+    pub fn orbit(&mut self) {
+        if self.crash.is_some() || self.mode() == Mode::Orbit {
+            return;
+        }
+        let ship = self.vessel.state();
+        let body = reference_body(ship.pos, ship.t);
+        if !self.vessel.enter_orbit(body) {
+            self.show_hint(SUN_HINT);
+            return;
+        }
+        self.replanning.cancel();
+        self.error = None;
+        self.left_plan = true;
+        self.prediction_age = None;
+        // Vorab an einer Kopie: Reicht der Schub?
+        let mut probe = self.vessel.clone();
+        probe.advance_to(probe.ticks() + PROBE_CHUNK * u64::from(TICKS_PER_SECOND));
+        self.probe = Some(probe);
+    }
+
+    fn show_hint(&mut self, text: &'static str) {
+        self.hint = HINT_TIME;
+        self.hint_text = text;
+    }
+
     fn set_mode(&mut self, mode: Mode) {
         self.vessel.set_input(self.input);
         self.vessel.set_mode(mode);
@@ -310,26 +490,35 @@ impl Voyage {
     }
 
     pub fn toggle_hold(&mut self) {
+        if self.crash.is_some() {
+            return;
+        }
         self.input.hold = !self.input.hold;
         self.vessel.set_input(self.input);
     }
 
     /// Schubregler direkt setzen; wirkt nur von Hand.
     pub fn set_throttle(&mut self, throttle: f64) {
+        if self.crash.is_some() {
+            return;
+        }
         if self.mode() == Mode::Manual {
             self.input.throttle = throttle.clamp(0.0, 1.0);
             self.vessel.set_input(self.input);
         } else {
-            self.hint = HINT_TIME;
+            self.show_hint(HINT);
         }
     }
 
     /// Einmal je Bild mit den gehaltenen Tasten, vor [`Voyage::advance`].
     pub fn control(&mut self, controls: Controls, real_dt: f64) {
+        if self.crash.is_some() {
+            return;
+        }
         if self.mode() != Mode::Manual {
             // Der Autopilot wird nie nebenbei verlassen.
             if controls != Controls::default() {
-                self.hint = HINT_TIME;
+                self.show_hint(HINT);
             }
             return;
         }
@@ -342,13 +531,20 @@ impl Voyage {
     }
 
     fn update_prediction(&mut self, dt: f64) {
-        if self.mode() == Mode::Autopilot {
+        if self.on_plan() {
             self.prediction_age = None;
+            self.coast_hit = None;
             return;
         }
         let age = self.prediction_age.map(|a| a + dt);
-        if age.is_none_or(|a| a >= PREDICTION_PERIOD) {
-            self.prediction = self.vessel.predict_coast(horizon(self.vessel.state()));
+        let ahead = f64::from(self.clock.warp()) * LOOKAHEAD;
+        let short = self.prediction_end < self.clock.time() + 0.5 * ahead;
+        if short || age.is_none_or(|a| a >= PREDICTION_PERIOD) {
+            let state = self.vessel.state();
+            let duration = horizon(state).max(ahead);
+            self.prediction = self.vessel.predict_coast(duration);
+            self.prediction_end = state.t + duration;
+            self.coast_hit = find_impact(&self.prediction, |_| Vec3::ZERO);
             self.prediction_age = Some(0.0);
         } else {
             self.prediction_age = age;
@@ -365,12 +561,24 @@ impl Voyage {
     pub fn prediction(&self) -> Vec<Vec3> {
         let (ship, _) = self.render_state();
         let mut points = vec![ship.pos];
+        if self.crash.is_some() {
+            return points;
+        }
         if self.mode() == Mode::Autopilot {
             if ship.t < self.flight.track.end().t {
                 points.extend(self.flight.path(ship.t, 8).1.into_iter().skip(1));
             }
         } else {
-            points.extend(self.prediction.iter().filter(|s| s.t > ship.t).map(|s| s.pos));
+            // Nur bis zum Aufschlag; die weiter reichende Vorschau des hohen
+            // Zeitraffers wird nicht gezeichnet.
+            let end = ship.t + horizon(ship);
+            let end = self.coast_hit.map_or(end, |h| h.t.min(end));
+            points.extend(
+                self.prediction.iter().filter(|s| s.t > ship.t && s.t <= end).map(|s| s.pos),
+            );
+            if let Some(hit) = self.coast_hit.filter(|h| h.t == end) {
+                points.push(hit.body.position(hit.t) + hit.normal * hit.body.radius());
+            }
         }
         points
     }
@@ -381,6 +589,10 @@ impl Voyage {
         points.push(self.render_state().0.pos);
         points
     }
+}
+
+fn hit_on(flight: &Flight) -> Option<Impact> {
+    find_impact(flight.track.states(), |t| flight.plan.thrust(t))
 }
 
 fn plan_path(flight: &Flight) -> Vec<Vec3> {
@@ -801,6 +1013,236 @@ mod tests {
         assert!(points.len() > 2);
     }
 
+    /// Setzt das Schiff antriebslos an eine Stelle relativ zu `body`, mit
+    /// Geschwindigkeiten in Vielfachen der Kreisbahngeschwindigkeit.
+    fn stage(v: &mut Voyage, body: Body, radius: f64, radial: f64, across: f64) {
+        let b = body.state(v.flight.plan.start.t);
+        let speed = (body.mu() / radius).sqrt();
+        let state = State {
+            t: b.t,
+            pos: b.pos + Vec3::new(radius, 0.0, 0.0),
+            vel: b.vel + Vec3::new(radial, across, 0.0) * speed,
+        };
+        v.vessel = Vessel::new(state, Ship::default(), v.vessel.max_accel());
+        v.vessel.engage(v.flight.plan, v.flight.target());
+        v.vessel.set_mode(Mode::Coast);
+        v.prediction_age = None;
+    }
+
+    /// Bilder gleicher Dauer bis zum Aufschlag. Liefert die Echtzeit seit
+    /// der ersten Warnung.
+    fn until_crash(v: &mut Voyage, frame: f64) -> f64 {
+        let mut warned = 0.0;
+        for _ in 0..2_000_000 {
+            v.advance(frame);
+            if v.crash().is_some() {
+                return warned;
+            }
+            if v.collision().is_some() {
+                warned += frame;
+                let (_, left) = v.collision().unwrap();
+                let warp = f64::from(v.clock.warp());
+                assert!(warp == 1.0 || left / warp >= REACTION_TIME - frame, "{left} {warp}");
+            }
+        }
+        panic!("kein Aufschlag");
+    }
+
+    fn crash_bits(v: &Voyage) -> Vec<u64> {
+        let c = v.crash().unwrap();
+        let mut out = bits(v);
+        out.extend([c.normal.x, c.normal.y, c.velocity.x, c.velocity.z].map(f64::to_bits));
+        out.push(v.clock.ticks());
+        out
+    }
+
+    #[test]
+    fn warp_brakes_before_a_crash_and_the_result_does_not_depend_on_it() {
+        let run = |level, frame| {
+            let mut v = voyage();
+            stage(&mut v, Body::Earth, 42_164e3, 0.0, 0.3);
+            warp(&mut v, level);
+            // Ein Bild bei 100.000x spränge sonst über den Aufschlag hinweg.
+            v.advance(MAX_FRAME);
+            assert!(v.crash().is_none() && v.clock.warp() <= 1000, "{}", v.clock.warp());
+            assert_eq!(v.collision().unwrap().0, Body::Earth);
+            let warned = until_crash(&mut v, frame);
+            assert!(warned > 60.0, "{warned}");
+            assert_eq!(v.clock.warp(), 1);
+            crash_bits(&v)
+        };
+        let reference = run(100_000, 1.0 / 60.0);
+        for (level, frame) in [(1, 0.25), (1_000, 0.05), (100_000, 0.25)] {
+            // Bei 1x dauert es Stunden, dort genügen große Bilder.
+            assert_eq!(run(level.max(100), frame), reference, "{level}x");
+        }
+    }
+
+    #[test]
+    fn crash_ends_the_flight_until_restart() {
+        let mut v = voyage();
+        stage(&mut v, Body::Earth, Body::Earth.radius() + 20e3, -0.1, 0.0);
+        until_crash(&mut v, 0.1);
+        let crash = v.crash().unwrap();
+        assert_eq!(crash.body, Body::Earth);
+        assert!(crash.velocity.length() > 500.0 && crash.since <= 0.1);
+        assert_eq!((v.collision(), v.exhaust(), v.at_end_of_data()), (None, 0.0, false));
+        assert_eq!(v.prediction(), [v.render_state().0.pos]);
+        let frozen = (v.clock.ticks(), bits(&v));
+        v.faster();
+        v.toggle_pause();
+        v.toggle_manual();
+        v.set_throttle(1.0);
+        v.toggle_hold();
+        v.autopilot();
+        v.orbit();
+        v.coast();
+        v.control(Controls { throttle: 1.0, ..Default::default() }, 0.1);
+        for _ in 0..20 {
+            v.advance(0.1);
+        }
+        assert_eq!((v.clock.ticks(), bits(&v)), frozen);
+        assert_eq!((v.mode(), v.clock.warp(), v.clock.is_paused()), (Mode::Coast, 1, false));
+        assert!(!v.is_replanning() && v.hold() && v.hint().is_none());
+        assert!((v.crash().unwrap().since - crash.since - 2.0).abs() < 1e-9);
+        let text = crate::hud::text(&v);
+        assert!(text.contains("Zerstört: Aufschlag auf der Erde mit 1,"), "{text}");
+        assert!(text.contains("R: Neustart") && !text.contains("Umlauf"), "{text}");
+        assert!(text.contains("Modus: zerstört\n"), "{text}");
+        v.plan_new();
+        wait(&mut v);
+        assert!(v.crash().is_none() && v.mode() == Mode::Autopilot);
+        stage(&mut v, Body::Earth, Body::Earth.radius() + 1e3, 0.0, 0.0);
+        until_crash(&mut v, 0.1);
+        v.restart();
+        assert!(v.crash().is_none() && v.clock.ticks() == 0);
+        v.advance(0.1);
+        assert!(v.clock.ticks() > 0);
+    }
+
+    /// Fliegt ab der jetzigen Stelle mit einem Schubstoß `boost` und gilt
+    /// als Plan.
+    fn fly_plan(v: &mut Voyage, boost: Vec3) {
+        let plan = sim::autopilot::Plan {
+            start: v.vessel.state(),
+            accel: v.vessel.plan_accel(),
+            flip_time: 1e7,
+            boost,
+            brake: Vec3::new(1.0, 0.0, 0.0),
+        };
+        v.vessel.engage(plan, v.flight.target());
+        v.flight = Flight::from_plan(config(), plan).unwrap();
+        v.plan_hit = hit_on(&v.flight);
+    }
+
+    /// Antriebslos eine Kreisbahn, der Plan führt in den Mars: gewarnt wird
+    /// nach dem Plan, auch bei 100.000x bleibt Zeit.
+    #[test]
+    fn autopilot_plan_into_a_planet_is_braked() {
+        let mut v = voyage();
+        let radius = 3e8;
+        stage(&mut v, Body::Mars, radius, 0.0, 1.0);
+        v.advance(0.0);
+        assert_eq!(v.collision(), None);
+        let speed = (Body::Mars.mu() / radius).sqrt();
+        fly_plan(&mut v, Vec3::new(-800.0, -speed, 0.0));
+        assert_eq!(v.collision().unwrap().0, Body::Mars);
+        warp(&mut v, 100_000);
+        let warned = until_crash(&mut v, MAX_FRAME);
+        assert!(warned > 30.0 && v.clock.warp() == 1, "{warned}");
+        assert_eq!(v.crash().unwrap().body, Body::Mars);
+    }
+
+    /// Antriebslos ein Sturz, der Plan fängt ihn ab: keine Warnung.
+    #[test]
+    fn autopilot_plan_that_saves_is_not_warned() {
+        let mut v = voyage();
+        let radius = 3e7;
+        stage(&mut v, Body::Mars, radius, 0.0, 0.0);
+        v.advance(0.0);
+        assert_eq!(v.collision().unwrap().0, Body::Mars);
+        let speed = (Body::Mars.mu() / radius).sqrt();
+        fly_plan(&mut v, Vec3::new(0.0, speed, 0.0));
+        warp(&mut v, 10_000);
+        for _ in 0..40 {
+            v.advance(MAX_FRAME);
+            assert_eq!((v.collision(), v.clock.warp()), (None, 10_000));
+        }
+    }
+
+    #[test]
+    fn no_false_alarm_on_a_planned_flight_or_a_stable_orbit() {
+        let mut v = voyage();
+        warp(&mut v, 100_000);
+        for _ in 0..200 {
+            v.advance(MAX_FRAME);
+            assert_eq!(v.collision(), None);
+        }
+        assert_eq!(v.clock.warp(), 100_000);
+        stage(&mut v, Body::Earth, Body::Earth.radius() + 400e3, 0.0, 1.0);
+        for _ in 0..10 {
+            v.advance(MAX_FRAME);
+            assert_eq!((v.collision(), v.clock.warp()), (None, 100_000));
+        }
+        // Gezeichnet wird nur der übliche Ausschnitt.
+        assert!(v.prediction().len() < v.prediction.len() / 4);
+    }
+
+    #[test]
+    fn orbit_autopilot_inserts_and_keeps_the_plan() {
+        let run = |level, frame| {
+            let mut v = voyage();
+            stage(&mut v, Body::Earth, 20_000e3, 0.1, 1.2);
+            v.orbit();
+            assert_eq!((v.mode(), v.orbit_doomed(), v.collision()), (Mode::Orbit, false, None));
+            let text = crate::hud::text(&v);
+            for part in
+                ["Modus: Orbit einschwenken\n", "Höhe: 13629 km    Umlauf: ", "Bahn (Erde): "]
+            {
+                assert!(text.contains(part), "{text}");
+            }
+            assert!(text.contains(", höchster "), "{text}");
+            warp(&mut v, level);
+            let mut seed = 3;
+            run_to(&mut v, 64 * 20_000, frame, &mut seed);
+            assert!(v.vessel.orbit_radius().is_some() && v.crash().is_none());
+            let text = crate::hud::text(&v);
+            assert!(text.contains("Modus: im Orbit\n"), "{text}");
+            let out = bits(&v);
+            assert!(v.flight.plan.start == v.origin.plan.start && v.vessel.plan().is_some());
+            v.autopilot();
+            assert!(v.is_replanning());
+            out
+        };
+        assert_eq!(run(100, 0.2), run(10_000, 0.03));
+    }
+
+    #[test]
+    fn orbit_too_late_is_warned_and_braked() {
+        let mut v = voyage();
+        stage(&mut v, Body::Earth, 1.15 * Body::Earth.radius(), -0.5, 0.2);
+        warp(&mut v, 100_000);
+        v.orbit();
+        assert!(v.orbit_doomed());
+        v.advance(MAX_FRAME);
+        assert!(v.clock.warp() <= 100 && v.crash().is_none());
+        let text = crate::hud::text(&v);
+        assert!(text.contains("Schub reicht nicht, Aufschlag droht"), "{text}");
+        assert!(text.contains("Kollisionskurs Erde, Aufschlag in "), "{text}");
+        let expected = v.probe.as_ref().unwrap().impact().unwrap();
+        until_crash(&mut v, 0.1);
+        assert_eq!(v.vessel.impact(), Some(expected));
+    }
+
+    #[test]
+    fn no_orbit_around_the_sun() {
+        let mut v = voyage();
+        stage(&mut v, Body::Sun, AU, 0.0, 1.0);
+        v.orbit();
+        assert_eq!((v.mode(), v.hint()), (Mode::Coast, Some(SUN_HINT)));
+        assert!(!crate::hud::text(&v).contains("Umlauf"));
+    }
+
     /// Nur eine Messung: `cargo test --release -p mission frame_cost -- --ignored --nocapture`.
     #[test]
     #[ignore = "Zeitmessung"]
@@ -824,6 +1266,18 @@ mod tests {
         v.prediction_age = None;
         v.update_prediction(0.0);
         println!("Vorschau: {:?}", clock.elapsed());
+        let mut low = voyage();
+        stage(&mut low, Body::Earth, Body::Earth.radius() + 400e3, 0.0, 1.0);
+        warp(&mut low, 100_000);
+        time("niedrige Erdbahn", &mut low, 120);
+        low.prediction_age = None;
+        let clock = Instant::now();
+        low.update_prediction(0.0);
+        println!("Vorschau niedrige Erdbahn: {:?}", clock.elapsed());
+        let clock = Instant::now();
+        low.orbit();
+        println!("Orbit-Probe: {:?}", clock.elapsed());
+        time("im Orbit", &mut low, 120);
         let clock = Instant::now();
         let _ = (v.trail(), v.prediction(), v.render_state());
         println!("Zeichendaten: {:?}", clock.elapsed());

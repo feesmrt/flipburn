@@ -50,7 +50,7 @@ impl Track {
     }
 }
 
-fn hermite(a: State, b: State, t: f64) -> State {
+pub(crate) fn hermite(a: State, b: State, t: f64) -> State {
     let h = b.t - a.t;
     let u = (t - a.t) / h;
     let d = b.pos - a.pos;
