@@ -1,14 +1,16 @@
-//! Zustandswechsel der Bedienung: Fokus, Ziel, Schub.
+//! Changes of state made by the controls: the focus of the map, the destination and the thrust.
 
 use crate::DESTINATIONS;
 use sim::Body;
 
-/// Worauf die Karte zentriert bleibt.
+/// What the map stays centred on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Focus {
+    /// The player's ship.
     Ship,
-    /// Hafen 1.
+    /// Harbor 1, the station orbiting the Earth.
     Station,
+    /// A celestial body.
     Body(Body),
 }
 
@@ -27,8 +29,8 @@ const CYCLE: [Focus; 12] = [
     Focus::Body(Body::Neptune),
 ];
 
-/// Nächster oder voriger Fokus; aus der freien Ansicht an den Anfang bzw. das
-/// Ende der Reihe.
+/// The next or previous focus. From the free view (`None`) this is the start or the end of the
+/// series.
 pub fn cycle_focus(focus: Option<Focus>, back: bool) -> Focus {
     let len = CYCLE.len();
     let next = match focus.and_then(|f| CYCLE.iter().position(|c| *c == f)) {
@@ -40,12 +42,15 @@ pub fn cycle_focus(focus: Option<Focus>, back: bool) -> Focus {
     CYCLE[next % len]
 }
 
-/// Schub in Stufen von 0,05 g zwischen 0,05 g und 1 g.
+/// Raises or lowers the thrust by `steps` steps of 0.05 g, kept between 0.05 g and 1 g. `g` and the
+/// result are in units of g.
 pub fn step_g(g: f64, steps: i32) -> f64 {
-    // Über ganze Stufen, damit sich keine Rundungsfehler aufsummieren.
+    // Counted in whole steps so that rounding errors cannot accumulate.
     f64::from(((g * 20.0).round() as i32 + steps).clamp(1, 20)) / 20.0
 }
 
+/// The destination after `body` in [`DESTINATIONS`], wrapping around. A body that is no destination
+/// gives the first one.
 pub fn next_destination(body: Body) -> Body {
     let next = DESTINATIONS.iter().position(|b| *b == body).map_or(0, |i| i + 1);
     DESTINATIONS[next % DESTINATIONS.len()]

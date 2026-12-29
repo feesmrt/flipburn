@@ -1,19 +1,24 @@
-//! Himmelskörper der Schiffsansicht: Netze mit Kartenkoordinaten, Aussehen je
-//! Körper und Ladeschwellen; `game` zeichnet nur.
+//! Celestial bodies of the ship view: meshes with texture coordinates, the look of each body, its
+//! atmosphere parameters and the thresholds for loading maps; `game` only draws.
+//!
+//! Two frames occur: the body-fixed frame of a surface (x through longitude 0 on the equator, y
+//! through 90 degrees east, z through the north pole) and the axes of the 3D scene
+//! ([`crate::scene::to_scene`]), in which the meshes are built, with the pole on +Y. Lengths of the
+//! unit meshes are in body radii.
 
 use crate::{model::MeshData, scene::to_scene};
 use sim::{Body, Vec3};
 use std::f64::consts::{PI, TAU};
 
-/// Richtung im körperfesten System zu Länge (nach Osten) und Breite in rad.
+/// Unit vector in the body-fixed frame for a longitude (east) and latitude in radians.
 pub fn surface_direction(lon: f64, lat: f64) -> Vec3 {
     Vec3::new(lat.cos() * lon.cos(), lat.cos() * lon.sin(), lat.sin())
 }
 
-/// Einheitskugel für plattkarten: Länge 0 in der Bildmitte, Osten nach rechts,
-/// Norden oben. Die Ecken liegen in Szenenachsen, `quat_to_scene(orientation)`
-/// dreht die Kugel also richtig. Der 180. Meridian ist doppelt (u = 0 und 1),
-/// jede Spalte hat ihre eigene Polecke in der Mitte ihres Dreiecks.
+/// Unit sphere for equirectangular maps: longitude 0 in the middle of the picture, east to the
+/// right, north up. The vertices are in scene axes, so `quat_to_scene(orientation)` turns the
+/// sphere correctly. The 180th meridian is doubled (u = 0 and 1), each column has its own pole
+/// vertex in the middle of its triangle.
 pub fn globe(sectors: u32, stacks: u32) -> MeshData {
     let mut mesh = MeshData::default();
     let n = f64::from(sectors);
@@ -21,7 +26,7 @@ pub fn globe(sectors: u32, stacks: u32) -> MeshData {
         let v = f64::from(i) / f64::from(stacks);
         let lat = PI * (0.5 - v);
         for j in 0..=sectors {
-            // Modulo: beide Ränder der Naht sind bitgleich derselbe Ort.
+            // Modulo: both edges of the seam are bit for bit the same place.
             let lon = TAU * f64::from(j % sectors) / n - PI;
             let p = to_scene(surface_direction(lon, lat));
             mesh.vertex(p, p);
@@ -39,7 +44,7 @@ pub fn globe(sectors: u32, stacks: u32) -> MeshData {
     for i in 0..stacks {
         for j in 0..sectors {
             let a = i * row + j;
-            // Am Pol ist eines der beiden Dreiecke entartet.
+            // At a pole one of the two triangles is degenerate.
             if i > 0 {
                 mesh.indices.extend([a, a + row, a + 1]);
             }
@@ -51,18 +56,19 @@ pub fn globe(sectors: u32, stacks: u32) -> MeshData {
     mesh
 }
 
-/// Kartenkoordinaten zu einer Richtung vom Mittelpunkt (körperfest, in
-/// Szenenachsen), passend zu [`globe`]. Referenz zu `planet.wgsl`.
+/// Texture coordinates for a direction from the centre (body-fixed, in scene axes), matching
+/// [`globe`]. Reference for `planet.wgsl`.
 pub fn map_uv(local: Vec3) -> [f64; 2] {
     let d = local.normalize();
     [0.5 + (-d.z).atan2(d.x) / TAU, 0.5 - d.y.clamp(-1.0, 1.0).asin() / PI]
 }
 
-/// Mindesthöhe des Auges in Körperradien (bei der Erde gut 1 m), damit der
-/// Boden auch dann bleibt, wenn die Kamera in ihm steckt.
+/// Lowest height of the eye in body radii (a good 1 m for the Earth), so that the ground stays even
+/// when the camera is inside it.
 const LOWEST_EYE: f64 = 2e-7;
 
-/// Richtung und Höhe in Körperradien eines Auges am Ort `from_center`.
+/// Direction and height in body radii of an eye at `from_center` (relative to the centre of the
+/// body, same unit as `radius`).
 pub fn eye_above(from_center: Vec3, radius: f64) -> (Vec3, f64) {
     let distance = from_center.length();
     if distance > 0.0 {
@@ -73,20 +79,21 @@ pub fn eye_above(from_center: Vec3, radius: f64) -> (Vec3, f64) {
     }
 }
 
-/// Radien in m am linken und rechten Rand von `saturn_ring.png`. An den Kanten
-/// der Karte abgemessen: Außenrand des B-Rings (117.580 km), Enckelücke
-/// (133.590 km), Außenrand des A-Rings (136.775 km); Fehler einige 100 km.
+/// Radii in m at the left and right edge of `saturn_ring.png`. Measured from the edges in the map:
+/// outer edge of the B ring (117,580 km), Encke gap (133,590 km), outer edge of the A ring (136,775
+/// km); error a few 100 km.
 pub const RING_INNER: f64 = 69_430e3;
+/// Radius in m at the right edge of the ring map, see [`RING_INNER`].
 pub const RING_OUTER: f64 = 141_170e3;
 
-/// Ringradien in Saturnradien.
+/// Ring radii in Saturn radii.
 pub fn ring_radii() -> (f64, f64) {
     let r = Body::Saturn.radius();
     (RING_INNER / r, RING_OUTER / r)
 }
 
-/// Flacher Ring in der Äquatorebene (Szene: XZ), Norden +Y. `u` läuft von innen
-/// (0) nach außen (1).
+/// Flat ring in the equatorial plane (scene: XZ), north +Y. `u` runs from the inside (0) to the
+/// outside (1).
 pub fn ring(inner: f64, outer: f64, segments: u32) -> MeshData {
     let mut mesh = MeshData::default();
     let up = Vec3::new(0.0, 1.0, 0.0);
@@ -104,54 +111,56 @@ pub fn ring(inner: f64, outer: f64, segments: u32) -> MeshData {
     mesh
 }
 
-/// Lufthülle für die Einfachstreuung (`air` und `game/src/planet.wgsl`).
+/// Atmosphere for the single scattering ([`crate::air`] and `game/src/planet.wgsl`).
 ///
-/// Die Stärken sind optische Tiefen senkrecht durch die ganze Lufthülle, je
-/// Farbe (R, G, B). Längen zählen in Körperradien.
+/// The strengths are optical depths vertically through the whole atmosphere, per colour (R, G, B).
+/// Lengths are counted in body radii.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Air {
-    /// Rayleigh-Streuung der Gasmoleküle.
+    /// Rayleigh scattering of the gas molecules.
     pub rayleigh: [f32; 3],
-    /// Streuung am Dunst oder Staub (Mie).
+    /// Scattering by haze or dust (Mie).
     pub haze: [f32; 3],
-    /// Was der Dunst verschluckt.
+    /// What the haze absorbs.
     pub absorb: [f32; 3],
-    /// Vorwärtsstreuung des Dunstes (Henyey-Greenstein), je Farbe. Die andere
-    /// Hälfte streut er gleichmäßig.
+    /// Forward scattering of the haze (Henyey-Greenstein), per colour. The other half it scatters
+    /// uniformly.
     pub g: [f32; 3],
-    /// Skalenhöhen von Gas und Dunst, schon überhöht.
+    /// Scale height of the gas, already exaggerated.
     pub scale: f32,
+    /// Scale height of the haze, already exaggerated.
     pub haze_scale: f32,
-    /// Ozon: senkrechte optische Tiefe je Farbe und seine Schicht (Unter- und
-    /// Oberkante über dem Boden). Es verschluckt nur und hält die Dämmerung blau.
+    /// Ozone: vertical optical depth per colour. It only absorbs and keeps the twilight blue.
     pub ozone: [f32; 3],
+    /// Lower and upper edge of the ozone layer above the ground.
     pub ozone_layer: [f32; 2],
-    /// Aufhellung des Dunststreulichts für sehr dichte, helle Wolkenluft, deren
-    /// Mehrfachstreuung sonst fehlt; 1 keine.
+    /// Brightening of the light scattered by the haze for very dense, bright cloudy air, whose
+    /// multiple scattering is otherwise missing; 1 is none.
     pub fill: f32,
-    /// Zusätzlicher Hof dicht um die Sonne, je Farbe (Vorwärtskeule des
-    /// feinen Staubs); mit der Sonne im Rücken fast unsichtbar.
+    /// Additional halo close around the Sun, per colour (forward lobe of the fine dust); almost
+    /// invisible with the Sun behind the viewer.
     pub aureole: [f32; 3],
 }
 
 impl Air {
-    /// Oberkante über dem Boden; dort ist die Dichte auf 0,25 % gefallen.
+    /// Upper edge above the ground; there the density has fallen to 0.25 %.
     pub fn top(&self) -> f32 {
         6.0 * self.scale.max(self.haze_scale)
     }
 }
 
-/// Skalenhöhe in Körperradien: echter Wert in km mal gewählter Überhöhung,
-/// damit die Lufthülle im Bild zu sehen ist.
+/// Scale height in body radii: the real value in km times a chosen exaggeration, so that the
+/// atmosphere can be seen in the picture.
 fn scale_height(body: Body, km: f64, exaggeration: f64) -> f32 {
     (km * 1e3 * exaggeration / body.radius()) as f32
 }
 
-/// Skalenhöhen nach den NASA Planetary Fact Sheets (Venus 15,9, Erde 8,5,
-/// Mars 11,0, Jupiter 27, Saturn 59,5, Uranus 27,7, Neptun 19,1 bis 20,3 km). Die
-/// Rayleigh-Tiefen der Erde bei 680/550/440 nm nach Bruneton und Neyret (2008).
-/// Alle übrigen Stärken sind nach dem Bild gewählt, nur an Größenordnungen
-/// angelehnt (Marsstaub: senkrecht 0,3 bis 1 in klaren bis staubigen Zeiten).
+/// The atmosphere of a body; `None` for the airless ones.
+///
+/// Scale heights from the NASA Planetary Fact Sheets (Venus 15.9, Earth 8.5, Mars 11.0, Jupiter 27,
+/// Saturn 59.5, Uranus 27.7, Neptune 19.1 to 20.3 km). The Rayleigh depths of the Earth at
+/// 680/550/440 nm after Bruneton and Neyret (2008). All other strengths are chosen by eye, only
+/// guided by orders of magnitude (Martian dust: vertically 0.3 to 1 in clear to dusty times).
 pub fn air(body: Body) -> Option<Air> {
     let of = |rayleigh, haze, absorb, g, km, exaggeration, haze_part: f32| {
         let scale = scale_height(body, km, exaggeration);
@@ -191,10 +200,9 @@ pub fn air(body: Body) -> Option<Air> {
                 7.0,
                 0.5,
             )?;
-            // Chappuis-Bande: Absorption 0,650/1,881/0,085e-6 je m in einem
-            // Dreieck von 10 bis 40 km (Hillaire 2020, nach Bruneton 2017).
-            // Rot von 0,650 auf 1,2 angehoben (gewählt, zum Orange hin, wo die
-            // Bande am stärksten ist), sonst wird die Dämmerung violett.
+            // Chappuis band: absorption 0.650/1.881/0.085e-6 per m in a triangle from 10 to 40 km
+            // (Hillaire 2020, after Bruneton 2017). Red raised from 0.650 to 1.2 (chosen, towards
+            // orange where the band is strongest), otherwise the twilight turns violet.
             let ozone = [1.2, 1.881, 0.085].map(|k: f32| k * 1e-6 * 15e3);
             let ozone_layer = [10.0, 40.0].map(|km| scale_height(body, km, 7.0));
             Some(Air { ozone, ozone_layer, ..a })
@@ -203,13 +211,13 @@ pub fn air(body: Body) -> Option<Air> {
             [0.001, 0.002, 0.004],
             [0.14, 0.085, 0.042],
             [0.004, 0.058, 0.10],
-            // Feiner Staub beugt Blau enger nach vorn: bläuliche Dämmerung.
+            // Fine dust bends blue more tightly forwards: bluish twilight.
             [0.62, 0.70, 0.82],
             11.0,
             3.0,
             1.0,
         )
-        // Gewählt: blauer Hof wie in den Dämmerungsbildern der Marsrover.
+        // Chosen: blue halo as in the twilight pictures of the Mars rovers.
         .map(|a| Air { aureole: [0.0, 0.012, 0.05], ..a }),
         Body::Jupiter => of(
             [0.005, 0.01, 0.022],
@@ -250,22 +258,24 @@ pub fn air(body: Body) -> Option<Air> {
     }
 }
 
-/// Aussehen eines Körpers.
+/// The look of a body.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
-    /// Karte der Oberfläche in `assets/planets`.
+    /// Surface map in `assets/planets`.
     pub map: &'static str,
-    /// Die Karten sind übersättigt: 1 unverändert, 0 grau.
+    /// The maps are oversaturated: 1 unchanged, 0 grey.
     pub saturation: f32,
+    /// Factor on the colour of the map.
     pub brightness: f32,
-    /// Randverdunklung der Wolkendecke als Exponent des Blickkosinus, 0 keine:
-    /// Gas über den Wolken verschluckt schräg mehr Licht.
+    /// Limb darkening of the cloud deck as an exponent of the view cosine, 0 none: gas above the
+    /// clouds absorbs more light at a slant.
     pub limb: f32,
 }
 
-/// Leuchtdichte der Sonnenscheibe, linear und weit über 1 für den Bloom.
+/// Luminance of the Sun's disc, linear and far above 1 for the bloom.
 pub const SUN_GLOW: [f32; 3] = [20.0, 19.0, 17.0];
 
+/// The look of a body.
 pub fn look(body: Body) -> Look {
     let of = |map, saturation, brightness, limb| Look { map, saturation, brightness, limb };
     match body {
@@ -282,15 +292,14 @@ pub fn look(body: Body) -> Look {
     }
 }
 
-/// Ab diesem Bildradius in Pixeln lädt die Karte.
+/// From this radius in the picture in pixels on, the map is loaded.
 const LOAD_PIXELS: f64 = 8.0;
-/// Darunter gilt der Körper als klein; die Lücke verhindert ein Flattern.
+/// Below this the body counts as small; the gap prevents flickering.
 const SMALL_PIXELS: f64 = 5.0;
-/// So lange klein, dann wird die Karte freigegeben (Sekunden, Echtzeit).
+/// Small for this long, then the map is freed (seconds, real time).
 const KEEP_SECONDS: f64 = 30.0;
 
-/// Ob die Karte eines Körpers gebraucht wird. Hängt nur vom Bild ab, nicht vom
-/// Zeitraffer.
+/// Whether the map of a body is needed. Depends only on the picture, not on the time warp.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Demand {
     wanted: bool,
@@ -298,7 +307,7 @@ pub struct Demand {
 }
 
 impl Demand {
-    /// `radius`: Bildradius in Pixeln, `dt`: Dauer des Bildes in s.
+    /// `radius`: radius in the picture in pixels, `dt`: duration of the frame in s.
     pub fn update(&mut self, radius: f64, dt: f64) -> bool {
         if radius > LOAD_PIXELS {
             *self = Self { wanted: true, small: 0.0 };
@@ -312,9 +321,9 @@ impl Demand {
     }
 }
 
-/// Standort in `radii` Körperradien vom Mittelpunkt von `body` (Ekliptik, m),
-/// für die Bildhilfe. `phase` ist der Winkel Sonne–Körper–Standort (0: volle
-/// Scheibe), `elevation` die Höhe über der Ekliptik, beide im Bogenmaß.
+/// A position `radii` body radii from the centre of `body` (ecliptic, m), for framing screenshots.
+/// `phase` is the angle Sun–body–position (0: full disc), `elevation` the height above the
+/// ecliptic, both in radians.
 pub fn viewpoint(body: Body, t: f64, radii: f64, phase: f64, elevation: f64) -> Vec3 {
     let center = body.position(t);
     let sun = if body == Body::Sun { Vec3::new(1.0, 0.0, 0.0) } else { (-center).normalize() };
@@ -337,8 +346,8 @@ mod tests {
         Vec3::new(p[0].into(), p[1].into(), p[2].into())
     }
 
-    /// Kartenkoordinaten, die das Netz in Richtung `dir` (Szene) zeigt: der
-    /// Sehstrahl aus der Mitte trifft ein Dreieck, darin wird interpoliert.
+    /// Texture coordinates that the mesh shows in direction `dir` (scene): the view ray from the
+    /// centre hits a triangle, in which it is interpolated.
     fn uv_toward(mesh: &MeshData, dir: Vec3) -> [f64; 2] {
         for t in mesh.indices.chunks(3) {
             let [a, b, c] = [t[0], t[1], t[2]].map(|i| v(mesh.positions[i as usize]));
@@ -356,19 +365,19 @@ mod tests {
                 });
             }
         }
-        panic!("kein Dreieck in Richtung {dir:?}")
+        panic!("no triangle in direction {dir:?}")
     }
 
     #[test]
     fn cities_sit_where_the_map_shows_them() {
         let mesh = globe(128, 96);
-        // Länge und Breite in Grad.
+        // Longitude and latitude in degrees.
         for (name, lon, lat) in [
             ("Greenwich", 0.0, 51.48),
-            ("Tokio", 139.69, 35.68),
+            ("Tokyo", 139.69, 35.68),
             ("New York", -74.0, 40.71),
             ("Sydney", 151.21, -33.87),
-            ("Nullpunkt", 0.0, 0.0),
+            ("Null Island", 0.0, 0.0),
         ] {
             let dir = to_scene(surface_direction(lon * DEG, lat * DEG));
             let [u, w] = uv_toward(&mesh, dir);
@@ -388,7 +397,7 @@ mod tests {
         }
     }
 
-    /// Dieselbe Rechnung wie im Shader, in `f32`: Weg zum Boden in Radien.
+    /// The same computation as in the shader, in `f32`: path to the ground in radii.
     fn ground(up_dot_ray: f32, height: f32) -> Option<f32> {
         let b = (1.0 + height) * up_dot_ray;
         let c = height * (2.0 + height);
@@ -401,10 +410,10 @@ mod tests {
         let radius = 6_371e3;
         for metres in [2.0, 100.0, 5e3, 400e3] {
             let (_, height) = eye_above(Vec3::Z * (radius + metres), radius);
-            // Senkrecht nach unten trifft man nach genau der Höhe.
+            // Straight down one hits after exactly the height.
             let down = f64::from(ground(-1.0, height as f32).unwrap()) * radius;
             assert!((down - metres).abs() < 1e-4 * metres, "{metres}: {down}");
-            // Der Horizont liegt bei der wahren Kimmtiefe.
+            // The horizon lies at the true dip angle.
             let dip = (radius / (radius + metres)).acos();
             let at = |angle: f64| ground(-(angle.sin()) as f32, height as f32);
             assert!(at(dip * 1.001).is_some() && at(dip * 0.999).is_none(), "{metres}");
@@ -413,7 +422,7 @@ mod tests {
 
     #[test]
     fn map_is_not_mirrored() {
-        // Von außen auf Länge 0 gesehen, Norden oben: u wächst nach rechts.
+        // Seen from outside at longitude 0, north up: u grows to the right.
         let mesh = globe(128, 96);
         let out = to_scene(surface_direction(0.0, 0.0));
         let up = to_scene(Vec3::Z);
@@ -421,7 +430,7 @@ mod tests {
         let at = |d: Vec3| uv_toward(&mesh, (out + d * 0.2).normalize());
         assert!(at(right)[0] > at(-right)[0] + 0.05);
         assert!(at(up)[1] < at(-up)[1] - 0.1);
-        // Und die Drehlage aus `sim` setzt Greenwich dorthin, wo es hingehört.
+        // And the orientation from `sim` puts Greenwich where it belongs.
         let q = Body::Earth.orientation(0.0);
         let world = quat_to_scene(q).rotate(to_scene(surface_direction(1.0, 0.5)));
         assert!((from_scene(world) - q.rotate(surface_direction(1.0, 0.5))).length() < 1e-12);
@@ -435,7 +444,7 @@ mod tests {
         assert_eq!(mesh.indices.len() as u32, 6 * sectors * (stacks - 1));
         for t in mesh.indices.chunks(3) {
             let [a, b, c] = [t[0], t[1], t[2]].map(|i| v(mesh.positions[i as usize]));
-            // Keine entarteten Dreiecke, alle nach außen.
+            // No degenerate triangles, all facing outwards.
             assert!((b - a).cross(c - a).dot(a + b + c) > 1e-6);
             let u = t.iter().map(|&i| mesh.uvs[i as usize][0]);
             let span = u.clone().fold(f32::MIN, f32::max) - u.fold(f32::MAX, f32::min);
@@ -451,8 +460,7 @@ mod tests {
     fn ring_runs_outwards_from_inner_to_outer_edge() {
         let (inner, outer) = ring_radii();
         assert!(inner > 1.1 && outer > 2.3 && outer < 2.5, "{inner} {outer}");
-        // Die Cassinische Teilung (117.580 bis 122.170 km) liegt in der Karte
-        // zwischen 67 % und 74 %.
+        // The Cassini Division (117,580 to 122,170 km) lies between 67 % and 74 % of the map.
         let u = |km: f64| (km * 1e3 - RING_INNER) / (RING_OUTER - RING_INNER);
         assert!((u(117_580.0) - 0.671).abs() < 0.003 && (u(122_170.0) - 0.735).abs() < 0.003);
         let mesh = ring(inner, outer, 90);
@@ -479,7 +487,7 @@ mod tests {
         let mut demand = Demand::default();
         assert!(!demand.update(7.9, 1.0));
         assert!(demand.update(8.1, 1.0));
-        // Zwischen den Schwellen bleibt sie beliebig lange.
+        // Between the thresholds it stays as long as you like.
         assert!(demand.update(6.0, 1e6));
         assert!(demand.update(1.0, 20.0));
         assert!(demand.update(9.0, 0.0) && demand.update(1.0, 20.0));

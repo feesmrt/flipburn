@@ -1,4 +1,5 @@
-//! Planung in einem eigenen Thread, damit das Bild nicht stehen bleibt.
+//! Flight planning in a thread of its own, so that the picture does not freeze. [`Planner`] runs
+//! [`Flight::new`] in the background and is polled once per frame.
 
 use crate::{
     Flight, FlightConfig,
@@ -10,20 +11,20 @@ use std::{
     thread,
 };
 
-/// Hält höchstens einen Auftrag. Jeder hat seinen eigenen Kanal: Ein neuer
-/// verwirft den alten Empfänger, veraltete Ergebnisse kommen so nie an.
+/// Holds at most one job. Each has its own channel: a new one drops the old receiver, so outdated
+/// results never arrive.
 #[derive(Default)]
 pub struct Planner {
     job: Option<(FlightConfig, Receiver<Result<Flight, PlanError>>)>,
 }
 
 impl Planner {
-    /// Ersetzt einen laufenden Auftrag. Dessen Thread rechnet noch zu Ende.
+    /// Replaces a running job. Its thread still computes to the end.
     pub fn request(&mut self, config: FlightConfig) {
         self.spawn(config, move || Flight::new(config));
     }
 
-    /// Verwirft den laufenden Auftrag.
+    /// Discards the running job.
     pub fn cancel(&mut self) {
         self.job = None;
     }
@@ -34,23 +35,23 @@ impl Planner {
         work: impl FnOnce() -> Result<Flight, PlanError> + Send + 'static,
     ) {
         let (sender, receiver) = channel();
-        // Ein Sendefehler heißt nur, dass der Auftrag ersetzt wurde.
+        // A send error only means that the job was replaced.
         thread::spawn(move || drop(sender.send(work())));
         self.job = Some((config, receiver));
     }
 
+    /// Whether a job is waiting for its result.
     pub fn is_planning(&self) -> bool {
         self.job.is_some()
     }
 
-    /// Blockiert nicht. Liefert jedes Ergebnis genau einmal, als Fehler den
-    /// Grund.
+    /// Does not block. Delivers each result exactly once, the reason in case of an error.
     pub fn poll(&mut self) -> Option<Result<Flight, PlanFailure>> {
         let (config, receiver) = self.job.as_ref()?;
         let result = match receiver.try_recv() {
             Ok(result) => result.map_err(|e| PlanFailure::new(*config, e)),
             Err(TryRecvError::Empty) => return None,
-            // Der Thread ist abgestürzt.
+            // The thread panicked.
             Err(TryRecvError::Disconnected) => {
                 Err(PlanFailure { cause: Cause::Aborted, replanning: false })
             }
@@ -77,7 +78,7 @@ mod tests {
             }
             thread::sleep(Duration::from_millis(10));
         }
-        panic!("kein Ergebnis");
+        panic!("no result");
     }
 
     #[test]
@@ -93,7 +94,7 @@ mod tests {
     #[test]
     fn newer_job_wins() {
         let mut planner = Planner::default();
-        // Der alte Auftrag wird erst nach dem neuen fertig.
+        // The old job finishes only after the new one.
         let (go, gate) = mpsc::channel::<()>();
         planner.spawn(config(Body::Venus), move || {
             gate.recv().ok();
@@ -111,7 +112,7 @@ mod tests {
         let mut planner = Planner::default();
         planner.request(FlightConfig { date: f64::NAN, ..config(Body::Mars) });
         assert_eq!(wait(&mut planner).unwrap_err(), "Startdatum außerhalb 1800 bis 2050");
-        planner.spawn(config(Body::Mars), || panic!("Absicht"));
+        planner.spawn(config(Body::Mars), || panic!("on purpose"));
         assert_eq!(wait(&mut planner).unwrap_err(), "Planung abgebrochen");
         assert!(!planner.is_planning());
     }

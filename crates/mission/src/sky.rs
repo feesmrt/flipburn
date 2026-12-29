@@ -1,5 +1,9 @@
-//! Himmel hinter den Sternen: Milchstraße mit Staubwolken und einige erfundene
-//! Farbnebel, als reine Funktion der Richtung. Er steht fest zur Ekliptik.
+//! The sky behind the stars: the Milky Way with dust clouds and a few invented colour nebulae, as a
+//! pure function of the direction. It is fixed relative to the ecliptic.
+//!
+//! Directions are in the axes of the 3D scene, the band is computed in galactic coordinates
+//! ([`crate::galaxy::Frame`]). [`Sky::cubemap`] renders it once into a cube map. The results do not
+//! depend on time or on the number of threads.
 
 use crate::{
     galaxy::Frame,
@@ -9,45 +13,49 @@ use crate::{
 use sim::Vec3;
 use std::sync::{Mutex, PoisonError};
 
-/// Startwert des Spiels.
+/// Seed of the game.
 pub const SEED: u64 = 7;
 
-/// Erfundener Farbnebel; Radius ist die äußerste Grenze in Grad.
+/// Invented colour nebula; the radius is the outermost limit in degrees.
 #[derive(Clone, Copy, Debug)]
 pub struct Nebula {
-    /// Mitte in Szenenachsen.
+    /// Centre in scene axes.
     pub direction: Vec3,
+    /// Radius in degrees.
     pub radius: f64,
     color: [f64; 3],
 }
 
+/// The sky of one seed.
 #[derive(Clone, Debug)]
 pub struct Sky {
+    /// Axes of the galaxy in the scene.
     pub frame: Frame,
+    /// The colour nebulae.
     pub nebulae: [Nebula; 4],
     seed: u64,
 }
 
-/// Nebel: Länge, Breite (galaktisch), Radius in Grad, lineare Farbe.
+/// Nebulae: galactic longitude, latitude, radius in degrees, linear colour.
 const NEBULAE: [(f64, f64, f64, [f64; 3]); 4] = [
-    // Rötlich, seitlich in der Standardansicht.
+    // Reddish, to the side in the default view.
     (-153.0, 7.0, 5.5, [0.215, 0.043, 0.060]),
-    // Blaugrün, über dem Band.
+    // Blue-green, above the band.
     (60.0, 38.0, 4.5, [0.020, 0.125, 0.135]),
-    // Violett, darunter.
+    // Violet, below it.
     (-60.0, -34.0, 6.0, [0.095, 0.045, 0.190]),
-    // Matt kupferrot unterhalb des Zentrums.
+    // Dull copper red below the centre.
     (22.0, -22.0, 3.5, [0.180, 0.062, 0.034]),
 ];
 
-/// Helligkeit der zentralen Verdickung.
+/// Brightness of the central bulge.
 const BULGE: f64 = 0.14;
-/// Farbe des Bandes: außen kühl, zum Zentrum und in der Verdickung warm.
+/// Colour of the band: cool outside, warm towards the centre and in the bulge.
 const COOL: [f64; 3] = [0.76, 0.86, 1.05];
 const WARM: [f64; 3] = [1.0, 0.85, 0.64];
-/// Staub schluckt Blau stärker als Rot.
+/// Dust absorbs blue more strongly than red.
 const REDDENING: [f64; 3] = [0.82, 1.0, 1.22];
-/// Zellen je Radiant für die einzelnen fernen Sterne.
+/// Cells per radian for the single distant stars.
 const GRAIN_CELLS: f64 = 420.0;
 
 fn smooth(from: f64, to: f64, x: f64) -> f64 {
@@ -56,6 +64,7 @@ fn smooth(from: f64, to: f64, x: f64) -> f64 {
 }
 
 impl Sky {
+    /// The sky with the fixed nebulae and noise from `seed`.
     pub fn new(seed: u64) -> Self {
         let frame = Frame::new();
         let nebulae = NEBULAE.map(|(l, b, radius, color)| Nebula {
@@ -66,7 +75,7 @@ impl Sky {
         Self { frame, nebulae, seed }
     }
 
-    /// Lineare RGB-Helligkeit in Richtung `direction` (Szenenachsen).
+    /// Linear RGB brightness in direction `direction` (scene axes).
     pub fn radiance(&self, direction: Vec3) -> [f64; 3] {
         let d = direction.normalize();
         let mut light = self.milky_way(self.frame.local(d));
@@ -79,17 +88,17 @@ impl Sky {
         light
     }
 
-    /// Das Band in galaktischen Koordinaten.
+    /// The band in galactic coordinates.
     fn milky_way(&self, g: Vec3) -> [f64; 3] {
         let b = g.z.clamp(-1.0, 1.0).asin().to_degrees();
-        // Weit ab vom Band bleibt es schwarz.
+        // Far from the band it stays black.
         let fade = smooth(42.0, 24.0, b.abs());
         if fade == 0.0 {
             return [0.0; 3];
         }
         let l = g.y.atan2(g.x).to_degrees();
         let seed = self.seed;
-        // Verzerrung, damit nichts gleichmäßig oder gerade aussieht.
+        // Distortion, so that nothing looks uniform or straight.
         let warp = Vec3::new(
             fbm(g * 4.0, 3, seed),
             fbm(g * 4.0, 3, seed.wrapping_add(11)),
@@ -98,30 +107,30 @@ impl Sky {
         let w = g + warp * 0.07;
 
         let toward_center = (-(l / 65.0).powi(2)).exp();
-        // Die Ränder sind nicht glatt: die Breite schwankt.
+        // The edges are not smooth: the width varies.
         let width = (4.6 + 3.4 * toward_center) * (1.0 + 0.3 * fbm(w * 5.0, 3, seed + 31));
         let height = b + 1.6 * fbm(w * 3.0, 3, seed + 37);
         let profile = 0.9 * (-0.5 * (height / width).powi(2)).exp()
             + 0.1 * (-b.abs() / (9.0 + 5.0 * toward_center)).exp();
         let disk = (0.022 + 0.040 * toward_center) * profile;
         let bulge = BULGE * (-((l / 18.0).powi(2) + (height / 10.0).powi(2))).exp();
-        // Sternwolken: helle Ballen und dünnere Stellen, nur im Band selbst.
+        // Star clouds: bright clumps and thinner places, only within the band itself.
         let near = (-(height / (1.7 * width)).powi(2)).exp();
         let clouds = (1.0 + 1.6 * near * fbm(w * 13.0, 5, seed + 41)).clamp(0.3, 1.9);
         let mut glow = (disk * clouds + bulge * (0.7 + 0.3 * clouds)) * fade;
 
-        // Körnung ferner Sterne, nur wo das Band zu sehen ist.
+        // Grain of distant stars, only where the band can be seen.
         let mut points = 0.0;
         if glow > 0.001 {
             let fine = noise(g * 260.0, seed + 43);
             let finer = noise(g * 640.0, seed + 47);
             glow *= (1.0 + 0.24 * fine + 0.28 * finer).max(0.2);
-            // Weiche Schulter, damit die Verdickung nirgends grell wird.
+            // Soft shoulder, so that the bulge does not become glaring anywhere.
             glow /= 1.0 + 0.9 * glow;
             points = self.distant_star(g) * smooth(0.002, 0.05, glow) * (0.03 + 0.6 * glow);
         }
 
-        // Staub: Grate ergeben verästelte Bahnen, entlang der Ebene gestreckt.
+        // Dust: ridges give branching lanes, stretched along the plane.
         let wave = 2.6 * fbm(g * 3.5, 3, seed + 53);
         let lane = (-((b - wave) / (3.4 + 1.8 * toward_center)).powi(2)).exp();
         let patches = 0.3 * (-((b - wave) / 11.0).powi(2)).exp();
@@ -135,8 +144,8 @@ impl Sky {
             let large = smooth(-0.05, 0.5, fbm(q * 4.0, 4, seed + 79));
             let mix = (0.7 * dense + 0.9 * large * smooth(-0.35, 0.4, clumps)).min(1.3);
             tau = 2.3 * mix * strength * (0.55 + 0.45 * (-(l / 90.0).powi(2)).exp());
-            // Fein zerfranst, damit die Ränder nicht wie gemalt wirken; wo kaum
-            // Staub ist, lohnt die Rechnung nicht.
+            // Finely frayed, so that the edges do not look painted; where there is hardly any dust
+            // the computation is not worth it.
             if tau > 0.03 {
                 tau *= (1.0 + 1.1 * fbm(q * 45.0, 3, seed + 89)).max(0.0);
             }
@@ -149,7 +158,7 @@ impl Sky {
         })
     }
 
-    /// Höchstens ein Lichtpunkt je Gitterzelle, 0 bis 1.
+    /// At most one point of light per lattice cell, 0 to 1.
     fn distant_star(&self, g: Vec3) -> f64 {
         let p = g * GRAIN_CELLS;
         let cell = [p.x.floor(), p.y.floor(), p.z.floor()];
@@ -170,8 +179,8 @@ impl Sky {
         }
         let p = d * (2.2 / radius);
         let warp = Vec3::new(fbm(p, 4, seed), fbm(p, 4, seed + 7), fbm(p, 4, seed + 13));
-        // Gestreckt und verbeult, damit keine Kreise entstehen; jeder Nebel in
-        // eine eigene Richtung am Himmel.
+        // Stretched and dented, so that no circles appear; each nebula in its own direction on the
+        // sky.
         let mut q = offset * (1.0 / radius);
         q += warp * 1.1;
         let across = fbm(nebula.direction * 3.0, 2, seed + 3).atan2(fbm(
@@ -191,7 +200,7 @@ impl Sky {
         let puffs = (0.55 + 1.3 * fbm(p * 2.2 + warp, 5, seed + 29)).max(0.0);
         let lanes = 1.0 - 0.75 * smooth(0.02, 0.35, fbm(p * 1.7 - warp * 1.5, 5, seed + 37));
         let density = body * (0.15 + 1.5 * wisps * wisps) * puffs * lanes;
-        // Zweiter Farbton in Teilen, damit es nicht einfarbig wirkt.
+        // A second hue in places, so that it does not look monochrome.
         let shift = smooth(-0.25, 0.3, fbm(p * 1.1, 3, seed + 41));
         let other = [nebula.color[1], nebula.color[2], nebula.color[0]];
         std::array::from_fn(|c| {
@@ -200,13 +209,13 @@ impl Sky {
         })
     }
 
-    /// Sechs Flächen mit `size` x `size` Texeln als Rgb9e5, für Bevys
-    /// linkshändige Würfelkarten, auf `threads` Fäden gerechnet.
+    /// Six faces of `size` x `size` texels as Rgb9e5, for Bevy's left-handed cube maps, computed on
+    /// `threads` threads.
     pub fn cubemap(&self, size: u32, threads: usize) -> Vec<u8> {
         let size = size as usize;
         let at = |i: usize| 2.0 * (i as f64 + 0.5) / size as f64 - 1.0;
         let mut data = vec![0; 6 * size * size * 4];
-        // Zeilen einzeln verteilen: Ihre Kosten sind sehr verschieden.
+        // Hand out rows one by one: their costs differ a lot.
         let rows = Mutex::new(data.chunks_mut(size * 4).enumerate());
         std::thread::scope(|scope| {
             for _ in 0..threads.max(1) {
@@ -227,9 +236,9 @@ impl Sky {
     }
 }
 
-/// Drei Kanäle mit gemeinsamem Exponenten (`Rgb9e5Ufloat`).
+/// Three channels with a shared exponent (`Rgb9e5Ufloat`).
 pub fn rgb9e5(color: [f64; 3]) -> u32 {
-    // Größter darstellbarer Wert: 511/512 · 2^16.
+    // Largest representable value: 511/512 · 2^16.
     let c = color.map(|x| x.clamp(0.0, 65408.0));
     let max = c.into_iter().fold(0.0, f64::max);
     let mut exponent = (max.log2().floor().max(-16.0) as i32) + 16;
@@ -257,7 +266,7 @@ mod tests {
         c.iter().sum()
     }
 
-    /// Gleichmäßig über die Kugel verteilte Richtungen.
+    /// Directions spread evenly over the sphere.
     fn sphere(n: u32) -> impl Iterator<Item = Vec3> {
         (0..n).map(move |i| {
             let z = 1.0 - 2.0 * (f64::from(i) + 0.5) / f64::from(n);
@@ -267,7 +276,7 @@ mod tests {
         })
     }
 
-    /// Mittel über eine Scheibe von `radius` Grad um (l, b).
+    /// Mean over a disc of `radius` degrees around (l, b).
     fn mean(sky: &Sky, l: f64, b: f64, radius: f64) -> f64 {
         let mut total = 0.0;
         let mut count = 0.0;
@@ -295,7 +304,7 @@ mod tests {
     #[test]
     fn band_is_perpendicular_to_the_galactic_pole() {
         let sky = Sky::new(SEED);
-        // Zweite Momente der Helligkeit: entlang des Pols am kleinsten.
+        // Second moments of the brightness: smallest along the pole.
         let mut moment = [0.0; 3];
         for d in sphere(20_000) {
             let g = sky.frame.local(d);
@@ -346,7 +355,7 @@ mod tests {
             for other in &sky.nebulae[i + 1..] {
                 assert!(n.direction.dot(other.direction) < 0.5, "{n:?} {other:?}");
             }
-            // Außerhalb des Radius trägt er nichts bei.
+            // Outside its radius it contributes nothing.
             let mut without = sky.clone();
             without.nebulae[i].color = [0.0; 3];
             let mut inside = 0.0;
@@ -371,7 +380,7 @@ mod tests {
         let seen = sky.nebulae.iter().any(|n| {
             let v = q.rotate(n.direction);
             let (x, y) = (v.x / -v.z / (tan * 16.0 / 9.0), v.y / -v.z / tan);
-            // Im Bild und nicht hinter dem Schiff in der Mitte.
+            // In the picture and not behind the ship in the middle.
             v.z < 0.0 && x.abs() < 0.85 && y.abs() < 0.85 && x.hypot(y) > 0.3
         });
         assert!(seen);
@@ -392,7 +401,7 @@ mod tests {
                 assert!((back[i] - c[i]).abs() <= max / 500.0, "{c:?} {back:?}");
             }
         }
-        // Der Übertrag der Mantisse erhöht den Exponenten.
+        // The carry of the mantissa raises the exponent.
         assert!((unpack(rgb9e5([0.999_999, 0.0, 0.0]))[0] - 1.0).abs() < 1e-9);
     }
 
@@ -403,7 +412,7 @@ mod tests {
         let data = sky.cubemap(size, 1);
         assert_eq!(data.len(), 6 * 12 * 12 * 4);
         assert!(data == sky.cubemap(size, 5));
-        // Texel (3, 7) der Fläche +Y.
+        // Texel (3, 7) of face +Y.
         let at = |i: u32| 2.0 * (f64::from(i) + 0.5) / f64::from(size) - 1.0;
         let d = mirrored(face_direction(2, at(3), at(7)));
         let i = (2 * 12 * 12 + 7 * 12 + 3) * 4;

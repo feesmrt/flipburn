@@ -1,5 +1,4 @@
-//! Spielstände: Geladen fliegt die Reise bitgleich weiter, kaputte Dateien
-//! sind nur ein Fehler.
+//! Saves: once loaded, the journey flies on bit for bit; broken files are only an error.
 
 use mission::{Controls, Flight, FlightConfig, Systems, Voyage, burn::Program};
 use serde_json::{Value, json};
@@ -35,7 +34,7 @@ impl Program for Steady {
     }
 }
 
-/// Was das Spiel nach dem Laden neu setzt.
+/// What the game sets anew after loading.
 fn programs(v: &mut Voyage) {
     v.set_pilot(Some(Arc::new(Steady)));
     v.set_helm(Some(Arc::new(Steady)));
@@ -43,9 +42,9 @@ fn programs(v: &mut Voyage) {
     v.set_engine_program(Some(Arc::new(Steady)), long);
 }
 
-/// Über einen Text, wie in der Datei.
+/// By way of a text, as in the file.
 fn reload(v: &Voyage) -> Voyage {
-    let text = v.to_json().expect("kein Absturz").to_string();
+    let text = v.to_json().expect("no crash").to_string();
     let mut copy = Voyage::from_json(&serde_json::from_str(&text).unwrap()).unwrap();
     if v.systems().is_some() {
         programs(&mut copy);
@@ -53,8 +52,8 @@ fn reload(v: &Voyage) -> Voyage {
     copy
 }
 
-/// Alles Sichtbare und Gespeicherte. `Debug` und JSON schreiben jedes `f64`
-/// eindeutig, auch -0.0: Gleicher Text heißt gleiche Bits.
+/// Everything visible and saved. `Debug` and JSON write every `f64` unambiguously, -0.0 too: equal
+/// text means equal bits.
 fn print(v: &Voyage) -> String {
     let s = v.vessel();
     let mut out = String::new();
@@ -90,7 +89,7 @@ fn wait(v: &mut Voyage) {
         thread::sleep(Duration::from_millis(5));
         v.advance(0.0);
     }
-    panic!("Neuplanung endet nicht");
+    panic!("replanning does not end");
 }
 
 fn warp(v: &mut Voyage, level: u32) {
@@ -106,7 +105,7 @@ fn warp(v: &mut Voyage, level: u32) {
     }
 }
 
-/// Bis mindestens zur Zeit `t`, zum Ende hin langsamer.
+/// Up to at least the time `t`, slower towards the end.
 fn fly_to(v: &mut Voyage, t: f64) {
     while v.clock().time() < t {
         let left = t - v.clock().time();
@@ -125,7 +124,7 @@ fn frames(v: &mut Voyage, count: usize) {
     }
 }
 
-/// Beide gleich lang mit denselben ungleichmäßigen Bildern und Tasten.
+/// Both equally long with the same irregular frames and keys.
 fn alike(a: &mut Voyage, b: &mut Voyage, count: u64, controls: Controls) {
     let mut seed = 7_u64;
     for i in 0..count {
@@ -136,16 +135,16 @@ fn alike(a: &mut Voyage, b: &mut Voyage, count: u64, controls: Controls) {
             v.advance(dt);
             wait(v);
         }
-        assert_eq!(a.take_readings(), b.take_readings(), "Bild {i}");
-        assert_eq!(a.take_burns(), b.take_burns(), "Bild {i}");
-        assert_eq!(print(a), print(b), "Bild {i}");
+        assert_eq!(a.take_readings(), b.take_readings(), "frame {i}");
+        assert_eq!(a.take_burns(), b.take_burns(), "frame {i}");
+        assert_eq!(print(a), print(b), "frame {i}");
     }
 }
 
-/// Speichert, lädt und vergleicht, auch nach einem Neustart.
+/// Saves, loads and compares, also after a restart.
 fn same(v: &mut Voyage, count: u64, controls: Controls) {
     let mut copy = reload(v);
-    assert_eq!(print(v), print(&copy), "gleich nach dem Laden");
+    assert_eq!(print(v), print(&copy), "right after loading");
     alike(v, &mut copy, count, controls);
     v.restart();
     copy.restart();
@@ -165,13 +164,13 @@ fn autopilot_in_every_phase() {
         let mut v = voyage();
         fly_to(&mut v, t);
         warp(&mut v, level);
-        v.advance(0.0137); // angebrochener Takt
+        v.advance(0.0137); // a tick under way
         assert_eq!(v.mode(), Mode::Autopilot);
         same(&mut v, count, Controls::default());
     }
 }
 
-/// Aus der Startbahn heraus beschleunigt, dann eingeschwenkt.
+/// Accelerated out of the initial orbit, then swung into orbit.
 fn inserting() -> Voyage {
     let mut v = voyage();
     v.coast();
@@ -214,7 +213,7 @@ fn manual_flight_with_rotation_and_assist() {
     assert!(v.vessel().rates() != Vec3::ZERO);
     let input = &v.to_json().unwrap()["input"];
     let zero = input["rotate"][0].as_f64().unwrap();
-    assert_eq!(zero.to_bits(), (-0.0_f64).to_bits(), "-0.0 bleibt");
+    assert_eq!(zero.to_bits(), (-0.0_f64).to_bits(), "-0.0 stays");
     same(&mut v, 40, turn);
 
     let mut v = voyage();
@@ -227,7 +226,7 @@ fn manual_flight_with_rotation_and_assist() {
     same(&mut v, 60, Controls::default());
 }
 
-/// Systemausfall mit laufendem Triebwerksprogramm, Ausrichthilfe und Hebel.
+/// System outage with a running engine program, aiming aid and lever.
 fn outage() -> Voyage {
     let mut v = voyage();
     v.set_systems(Some(Systems {
@@ -243,7 +242,7 @@ fn outage() -> Voyage {
     programs(&mut v);
     v.aim(Aim::Prograde);
     frames(&mut v, 30);
-    // Ein beendeter Lauf bleibt liegen.
+    // A finished run stays in place.
     v.ignite();
     frames(&mut v, 3);
     v.ignite();
@@ -295,7 +294,7 @@ fn replanning_starts_again_after_loading() {
     assert_eq!((copy.mode(), copy.error()), (Mode::Autopilot, None));
     assert_eq!(v.plan_path(), copy.plan_path());
     alike(&mut v, &mut copy, 40, Controls::default());
-    // Der neue Plan übersteht das Speichern, auch als geflogener.
+    // The new plan survives saving, also once flown.
     same(&mut v, 20, Controls::default());
 }
 
@@ -307,7 +306,7 @@ fn nothing_is_saved_after_a_crash() {
     frames(&mut v, 300);
     v.set_throttle(1.0);
     warp(&mut v, 100);
-    // Lange genug bremsen, dann fallen.
+    // Brake long enough, then fall.
     for _ in 0..40 {
         v.advance(0.2);
     }
@@ -322,7 +321,7 @@ fn nothing_is_saved_after_a_crash() {
     assert!(v.crash().is_some() && v.to_json().is_none());
 }
 
-/// Wege zu allen Werten; von Listen nur der erste Eintrag.
+/// Paths to all values; of lists only the first entry.
 fn paths(v: &Value, at: String, out: &mut Vec<String>) {
     let children: Vec<(String, &Value)> = match v {
         Value::Object(map) => map.iter().map(|(k, v)| (k.clone(), v)).collect(),
@@ -336,7 +335,7 @@ fn paths(v: &Value, at: String, out: &mut Vec<String>) {
     }
 }
 
-/// Lädt, und wenn das geht, fliegt es ein Stück. Panik und Hängen fielen auf.
+/// Loads, and if that works flies a stretch. Panics and hangs would show.
 fn survive(v: &Value) -> bool {
     let Ok(mut copy) = Voyage::from_json(v) else { return false };
     programs(&mut copy);
@@ -360,7 +359,7 @@ fn broken_files_are_only_an_error() {
             let mut gone = good.clone();
             if let Some(map) = gone.pointer_mut(parent).unwrap().as_object_mut() {
                 map.remove(key);
-                assert!(!survive(&gone), "ohne {path}");
+                assert!(!survive(&gone), "without {path}");
             }
             for bad in [json!(null), json!(-1), json!(1e308), json!("x"), json!([])] {
                 let mut broken = good.clone();
@@ -374,7 +373,7 @@ fn broken_files_are_only_an_error() {
     }
 }
 
-/// Werte, mit denen der nächste Schritt endlos rechnen oder überlaufen würde.
+/// Values with which the next step would compute endlessly or overflow.
 #[test]
 fn hostile_values_are_rejected() {
     let good = voyage().to_json().unwrap();
@@ -406,8 +405,7 @@ fn hostile_values_are_rejected() {
         *broken.pointer_mut(path).unwrap() = value;
         assert!(Voyage::from_json(&broken).is_err(), "{path}");
     }
-    // Ein Plan durch die Sonne oder mit riesigen Schüben darf scheitern, aber
-    // nicht hängen.
+    // A plan through the Sun or with huge thrusts may fail, but must not hang.
     for (path, value) in [
         ("/flight/plan/start/pos", json!([0.0, 0.0, 0.0])),
         ("/flight/plan/boost", json!([9e7, 9e7, 9e7])),
@@ -422,8 +420,8 @@ fn hostile_values_are_rejected() {
     }
 }
 
-/// Hafen 1 hängt am Flugstart: Neuplanung, Neustart und Laden verschieben sie
-/// nicht, ein neuer Flug beginnt wieder bei ihr.
+/// Hafen 1 is tied to the start of the flight: replanning, restart and loading do not move it, a
+/// new flight begins next to it again.
 #[test]
 fn the_harbor_stays_where_the_journey_began() {
     let mut v = voyage();

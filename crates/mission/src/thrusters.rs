@@ -1,39 +1,41 @@
-//! Steuerdüsen: wo sie sitzen, welche zünden und wie ihr Strahl aussieht.
+//! Control thrusters (RCS): where they sit, which of them fire and what their puffs look like.
 //!
-//! Alle Orte und Richtungen im Körpersystem von `sim` (Nase +X, oben +Z,
-//! Steuerbord -Y), der Schwerpunkt im Ursprung. Für die Szene bzw. das Modell
-//! gilt [`crate::scene::to_scene`].
+//! All positions and directions are in the body frame of `sim` (nose +X, up +Z, starboard -Y), with
+//! the centre of mass at the origin. For the scene and the model [`crate::scene::to_scene`]
+//! applies.
 
 use sim::{Vec3, attitude::Limits, vessel::RCS_MANUAL};
 use std::f64::consts::SQRT_2;
 
+/// One nozzle of the control thrusters.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Thruster {
-    /// Düsenmund in m.
+    /// Nozzle mouth in m.
     pub pos: Vec3,
-    /// Richtung des Strahls, normiert; die Kraft wirkt entgegen.
+    /// Direction of the jet, a unit vector; the force acts the opposite way.
     pub exhaust: Vec3,
 }
 
+/// Number of nozzles: eight blocks of four.
 pub const COUNT: usize = 32;
 
-/// sin und cos von 45°.
+/// sin and cos of 45°.
 const D: f64 = std::f64::consts::FRAC_1_SQRT_2;
 
-/// Lage der Blöcke und ihrer Düsenmünder in m, wie in `tools/ship/duesen.py`.
-/// `kestrel_glb.rs` prüft sie am Modell.
+/// Position of the blocks and their nozzle mouths in m, as in `tools/ship/thrusters.py`.
+/// `kestrel_glb.rs` checks them on the model.
 const STATION: f64 = 36.0;
 const RADIUS: f64 = 10.0;
-/// Abstand des Munds von der Blockmitte: seitlich, nach außen, längs.
+/// Distance of the mouth from the middle of the block: sideways, outwards, lengthwise.
 const SIDE: f64 = 2.2;
 const OUT: f64 = 2.2;
 const END: f64 = 2.8;
 
-/// Vier Düsen eines Blocks in der Richtung e = (0, `c`, `s`) von der Achse:
-/// tangential in beide Umlaufrichtungen, radial nach außen, längs zum Ende hin.
-/// `end` ist 1 am Bug und -1 am Heck.
+/// The four nozzles of a block in the direction e = (0, `c`, `s`) from the axis: tangential in both
+/// directions of rotation, radially outwards, lengthwise towards the end. `end` is 1 at the bow and
+/// -1 at the stern.
 const fn block(end: f64, c: f64, s: f64) -> [Thruster; 4] {
-    // Ort und Richtung aus den Anteilen längs, entlang e und quer dazu.
+    // Position and direction from the components along the axis, along e and across it.
     const fn at(x: f64, e: f64, q: f64, c: f64, s: f64) -> Vec3 {
         Vec3::new(x, e * c - q * s, e * s + q * c)
     }
@@ -46,7 +48,7 @@ const fn block(end: f64, c: f64, s: f64) -> [Thruster; 4] {
     ]
 }
 
-/// Je vier Blöcke am Bug und am Heck bei 45, 135, 225 und 315°.
+/// Four blocks each at bow and stern at 45, 135, 225 and 315°.
 pub const THRUSTERS: [Thruster; COUNT] = {
     let angles = [(D, D), (-D, D), (-D, -D), (D, -D)];
     let none = Thruster { pos: Vec3::ZERO, exhaust: Vec3::ZERO };
@@ -60,19 +62,18 @@ pub const THRUSTERS: [Thruster; COUNT] = {
     all
 };
 
-/// Düsen mit mehr Längsanteil schieben nur vor und zurück, die übrigen quer.
+/// Nozzles with a larger lengthwise share only push forwards and backwards, the others sideways.
 const AXIAL: f64 = 0.9;
-/// Schwächere Düsen bleiben aus, sonst flackern sie bei jeder winzigen
-/// Korrektur des Autopiloten.
+/// Weaker nozzles stay off, otherwise they flicker at every tiny correction of the autopilot.
 pub const DEAD_ZONE: f64 = 0.02;
 
-/// Stärke jeder Düse, 0 bis 1, für die Beschleunigung `rcs` (m/s²) und die
-/// Winkelbeschleunigung `turn` (rad/s²), beide im Körpersystem. Voll sind sie
-/// bei [`RCS_MANUAL`] bzw. `limits.accel` je Achse.
+/// Strength of each nozzle, 0 to 1, for the acceleration `rcs` (m/s²) and the angular acceleration
+/// `turn` (rad/s²), both in the body frame. They are at full strength at [`RCS_MANUAL`] and
+/// `limits.accel` per axis.
 ///
-/// Querschub und Nicken/Gieren werden je Ende zu einer Richtung verrechnet, es
-/// feuern also nie zwei Düsen eines Endes gegeneinander. Beim Querschub drosselt
-/// das Ende mit dem längeren Hebel, damit kein Moment bleibt.
+/// Sideways thrust and pitch/yaw are combined into one direction per end, so two nozzles of one end
+/// never fire against each other. For sideways thrust the end with the longer lever is throttled,
+/// so that no torque remains.
 pub fn levels(rcs: Vec3, turn: Vec3, limits: Limits) -> [f64; COUNT] {
     let share = |x: f64, full: f64| if x.is_finite() { (x / full).clamp(-1.0, 1.0) } else { 0.0 };
     let part = |v: Vec3, full| Vec3::new(share(v.x, full), share(v.y, full), share(v.z, full));
@@ -83,27 +84,27 @@ pub fn levels(rcs: Vec3, turn: Vec3, limits: Limits) -> [f64; COUNT] {
         let level = if force.x.abs() > AXIAL {
             force.x.signum() * push.x
         } else {
-            // Querkraft, die dieses Ende liefern soll: Am Bug dreht +Y um +Z
-            // und +Z um -Y, am Heck umgekehrt.
+            // Sideways force that this end has to deliver: at the bow +Y turns about +Z and +Z
+            // about -Y, at the stern the other way round.
             let (side, weight) = (t.pos.x.signum(), lever / t.pos.x.abs());
             let want =
                 Vec3::new(0.0, push.y * weight + side * spin.z, push.z * weight - side * spin.y);
-            // Rollen: nur die tangentialen Düsen haben ein Moment um die Nase.
+            // Roll: only the tangential nozzles have a torque about the nose.
             let roll = t.pos.cross(force).x / t.pos.y.hypot(t.pos.z);
             let roll = if roll.abs() > 0.5 { roll.signum() * spin.x } else { 0.0 };
-            // Bei 45° liefert eine Düse 1/√2 entlang einer Querachse.
+            // At 45° a nozzle delivers 1/√2 along a transverse axis.
             force.dot(want) * SQRT_2 + roll
         };
         if level < DEAD_ZONE { 0.0 } else { level.min(1.0) }
     })
 }
 
-/// Zeitkonstanten der Anzeige in s Echtzeit: schnell an, in gut 0,1 s aus.
+/// Time constants of the display in s of real time: quickly on, off in a good 0.1 s.
 const RISE_TIME: f64 = 0.01;
 const FALL_TIME: f64 = 0.03;
 
-/// Führt die gezeigten Stärken `shown` nach `real_dt` Sekunden an `target`
-/// heran. Exponentiell, daher unabhängig von der Aufteilung in Bilder.
+/// Moves the shown strengths `shown` towards `target` after `real_dt` seconds. Exponential, hence
+/// independent of the division into frames.
 pub fn smooth(shown: &mut [f64; COUNT], target: &[f64; COUNT], real_dt: f64) {
     let dt = if real_dt.is_finite() { real_dt.max(0.0) } else { 0.0 };
     let clean = |x: f64| if x.is_finite() { x.clamp(0.0, 1.0) } else { 0.0 };
@@ -111,15 +112,14 @@ pub fn smooth(shown: &mut [f64; COUNT], target: &[f64; COUNT], real_dt: f64) {
         let (from, to) = (clean(*now), clean(goal));
         let time = if to > from { RISE_TIME } else { FALL_TIME };
         let next = to + (from - to) * (-dt / time).exp();
-        // Der Ausklang endet, statt ewig kleiner zu werden.
+        // The tail ends instead of getting smaller for ever.
         *now = if to == 0.0 && next < 1e-3 { 0.0 } else { next };
     }
 }
 
-/// Maße (Länge, Radius am Ende) des Strahls einer Düse in m, voll rund 12°
-/// halber Öffnungswinkel wie in `tools/ship/check.py`. `None`: kein Strahl.
-/// Die Länge wächst mit der Wurzel, damit auch die schwachen Stöße des
-/// Autopiloten sichtbar sind.
+/// Size (length, radius at the end) of the puff of a nozzle in m, at full strength about 12° half
+/// opening angle as in `tools/ship/check.py`. `None`: no puff. The length grows with the square
+/// root, so that the weak pulses of the autopilot are visible too.
 pub fn puff_shape(level: f64) -> Option<(f64, f64)> {
     let e = level.clamp(0.0, 1.0);
     (e > 0.0).then(|| (7.0 * e.sqrt(), 0.5 + e.sqrt()))
@@ -139,7 +139,7 @@ mod tests {
         Limits::default()
     }
 
-    /// Summe aus Kraft und Moment aller Düsen.
+    /// Sum of force and torque of all nozzles.
     fn total(levels: &[f64; COUNT]) -> (Vec3, Vec3) {
         let mut sum = (Vec3::ZERO, Vec3::ZERO);
         for (t, &l) in THRUSTERS.iter().zip(levels) {
@@ -153,7 +153,7 @@ mod tests {
         THRUSTERS.into_iter().zip(*levels).filter(|p| p.1 > 0.0)
     }
 
-    /// `v` zeigt entlang `dir`, ohne merkliche Querteile.
+    /// `v` points along `dir`, without noticeable transverse parts.
     fn along(v: Vec3, dir: Vec3) -> bool {
         v.dot(dir) > 1.0 && (v - dir * v.dot(dir)).length() < 1e-9
     }
@@ -162,7 +162,7 @@ mod tests {
     fn table_is_symmetric_and_unit_length() {
         for t in THRUSTERS {
             assert!((t.exhaust.length() - 1.0).abs() < 1e-12);
-            // Zu jeder Düse gibt es die gespiegelte.
+            // Every nozzle has its mirror image.
             for m in [Vec3::new(1.0, -1.0, 1.0), Vec3::new(1.0, 1.0, -1.0)] {
                 let flip = |v: Vec3| Vec3::new(v.x * m.x, v.y * m.y, v.z * m.z);
                 assert!(THRUSTERS.iter().any(|o| {
@@ -175,12 +175,12 @@ mod tests {
         assert_eq!(bow, COUNT / 2);
     }
 
-    /// Das Modell hat oben +Y und Steuerbord +Z, `sim` oben +Z und Steuerbord -Y.
+    /// The model has up +Y and starboard +Z, `sim` up +Z and starboard -Y.
     #[test]
     fn axes_match_the_model() {
         assert_eq!(to_scene(Z), Vec3::new(0.0, 1.0, 0.0));
         assert_eq!(to_scene(-Y), Vec3::new(0.0, 0.0, 1.0));
-        // Schub nach oben: Gefeuert wird nach unten, in der Szene nach -Y.
+        // Thrust upwards: the firing is downwards, -Y in the scene.
         let up = levels(Z * RCS_MANUAL, Vec3::ZERO, limits());
         assert!(fired(&up).all(|(t, _)| to_scene(t.exhaust).y < -0.7));
     }
@@ -211,7 +211,7 @@ mod tests {
 
     #[test]
     fn yaw_fires_bow_and_stern_on_opposite_sides() {
-        // Gieren nach links (+Z): Bug nach links (+Y), Heck nach rechts.
+        // Yaw to the left (+Z): bow to the left (+Y), stern to the right.
         let l = levels(Vec3::ZERO, Z * limits().accel, limits());
         let ends = [1.0, -1.0].map(|end| {
             let mut sum = Vec3::ZERO;
@@ -275,7 +275,7 @@ mod tests {
                 assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-12));
             }
         }
-        // Schnell an, nach 0,15 s ganz aus.
+        // On quickly, fully off after 0.15 s.
         let mut shown = off;
         smooth(&mut shown, &on, 0.03);
         assert!(shown.iter().zip(on).all(|(a, b)| (a - b).abs() < 0.06));

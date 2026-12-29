@@ -1,23 +1,28 @@
-//! Einfachstreuung in der Lufthülle: Referenz in `f64` für die Rechnung in
-//! `game/src/planet.wgsl`, damit sie ohne Grafik geprüft werden kann. Alles in
-//! Körperradien um den Mittelpunkt.
+//! Single scattering in the atmosphere: reference in `f64` for the computation in
+//! `game/src/planet.wgsl`, so that it can be checked without graphics. Everything is measured in
+//! body radii around the body's centre; directions may be given in any frame as long as eye, view
+//! and Sun use the same one.
+//!
+//! [`column()`] approximates the air along a ray in closed form, [`scatter`] integrates the light
+//! along a view ray with a few steps. Multiple scattering is not computed, only imitated
+//! ([`RELIEF`], `Air::fill`). Change this module and the shader only together.
 
 use crate::globe::Air;
 use sim::Vec3;
 use std::f64::consts::PI;
 
-/// Sonnenlicht vor der Lufthülle, in den Helligkeiten der Szene (gewählt).
+/// Sunlight before the atmosphere, in the brightnesses of the scene (chosen).
 pub const SUNLIGHT: f64 = 6.0;
-/// Mehrfachstreuung wird nicht gerechnet. Ersatzweise zehrt die Luft vom
-/// Sonnenlicht und vom Licht des Bodens nur diesen Teil der optischen Tiefe,
-/// sonst werden Horizont und Wolken am Rand gelb (gewählt).
+/// Multiple scattering is not computed. As a substitute the air consumes only this share of the
+/// optical depth from the sunlight and from the light of the ground, otherwise horizon and clouds
+/// at the limb turn yellow (chosen).
 pub const RELIEF: f64 = 0.45;
-/// Derselbe Anteil für die Luft bei hoch stehender Sonne; sonst wird der
-/// Horizont olivgrün statt blass blau.
+/// The same share for the air when the Sun is high; otherwise the horizon turns olive green instead
+/// of pale blue.
 pub const RELIEF_HIGH: f64 = 0.15;
-/// Vorwärtsstreuung des Hofs um die Sonne (`Air::aureole`).
+/// Forward scattering of the halo around the Sun (`Air::aureole`).
 const AUREOLE: f64 = 0.82;
-/// Schritte je Hälfte des Sehstrahls, wie im Shader.
+/// Steps per half of the view ray, as in the shader.
 pub const STEPS: u32 = 8;
 
 fn rgb(v: [f32; 3]) -> Vec3 {
@@ -32,19 +37,19 @@ fn mul(a: Vec3, b: Vec3) -> Vec3 {
     Vec3::new(a.x * b.x, a.y * b.y, a.z * b.z)
 }
 
-/// `exp(y²) erfc(y)` für `y >= 0`, auf rund 1 %: Die untere und obere Schranke
-/// `2 / (√π (y + √(y² + a)))` mit `a` von 4/π (bei 0) nach 2 (weit draußen),
-/// der Übergang ist angepasst. Auch für große `y` relativ genau.
+/// `exp(y²) erfc(y)` for `y >= 0`, to about 1 %: the lower and upper bound `2 / (√π (y + √(y² +
+/// a)))` with `a` from 4/π (at 0) towards 2 (far out), the transition is fitted. Relatively
+/// accurate for large `y` too.
 fn erfcx(y: f64) -> f64 {
     let a = 2.0 - (2.0 - 4.0 / PI) / (1.0 + 1.5 * y);
     2.0 / (PI.sqrt() * (y + (y * y + a).sqrt()))
 }
 
-/// Luftsäule vom Abstand `r` in Richtung `mu` (Kosinus zum Zenit) bis ins All,
-/// in senkrechten Säulen ab dem Boden; `h` ist die Skalenhöhe. Näherung der
-/// Chapman-Funktion für flache Lufthüllen (`h` klein gegen den Radius).
+/// Air column from distance `r` in direction `mu` (cosine to the zenith) out into space, in
+/// vertical columns above the ground; `h` is the scale height. Approximation of the Chapman
+/// function for thin atmospheres (`h` small against the radius).
 pub fn column(r: f64, mu: f64, h: f64) -> f64 {
-    // Waagrecht ab dem Abstand `at`.
+    // Horizontally from distance `at` on.
     let level = |at: f64| (0.5 * PI * at / h).sqrt();
     let here = (-(r - 1.0) / h).exp() * level(r) * erfcx((0.5 * r / h).sqrt() * mu.abs());
     if mu >= 0.0 {
@@ -54,14 +59,14 @@ pub fn column(r: f64, mu: f64, h: f64) -> f64 {
     2.0 * (-(low - 1.0) / h).exp() * level(low) - here
 }
 
-/// Weg in der Kugel mit Radius `outer` vom Abstand `r` in Richtung `mu`.
+/// Path inside the sphere of radius `outer` from distance `r` in direction `mu`.
 fn chord(r: f64, mu: f64, outer: f64) -> f64 {
     let half = (outer * outer - r * r * (1.0 - mu * mu)).max(0.0).sqrt();
     (half - r * mu).max(0.0) - (-half - r * mu).max(0.0)
 }
 
-/// Ozonsäule wie `column`, in senkrechten Säulen: die Schicht für den Lichtweg
-/// gleichmäßig dicht, so ist die Weglänge geschlossen zu rechnen.
+/// Ozone column like [`column()`], in vertical columns: for the light path the layer is uniformly
+/// dense, so that the path length can be computed in closed form.
 pub fn ozone_column(air: &Air, r: f64, mu: f64) -> f64 {
     let [base, top] = air.ozone_layer.map(f64::from);
     if top <= base {
@@ -70,7 +75,7 @@ pub fn ozone_column(air: &Air, r: f64, mu: f64) -> f64 {
     (chord(r, mu, 1.0 + top) - chord(r, mu, 1.0 + base)) / (top - base)
 }
 
-/// Ozondichte für den Sehstrahl: Dreieck über der Schicht mit Integral 1.
+/// Ozone density for the view ray: a triangle over the layer with integral 1.
 fn ozone_density(air: &Air, z: f64) -> f64 {
     let [base, top] = air.ozone_layer.map(f64::from);
     let half = 0.5 * (top - base);
@@ -80,18 +85,19 @@ fn ozone_density(air: &Air, z: f64) -> f64 {
     (1.0 - (z - base - half).abs() / half).max(0.0) / half
 }
 
-/// Optische Tiefe von Gas und Dunst je Farbe vom Abstand `r` in Richtung `mu`
-/// bis ins All.
+/// Optical depth of gas and haze per colour from distance `r` in direction `mu` out into space.
 pub fn depth(air: &Air, r: f64, mu: f64) -> Vec3 {
     let dust = rgb(air.haze) + rgb(air.absorb);
     rgb(air.rayleigh) * column(r, mu, air.scale.into())
         + dust * column(r, mu, air.haze_scale.into())
 }
 
-/// Streulicht und Durchlass entlang eines Sehstrahls.
+/// Scattered light and transmission along a view ray.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Scatter {
+    /// Light scattered into the ray, linear RGB as x, y, z.
     pub light: Vec3,
+    /// Share of the light from behind that passes, per colour, 0 to 1.
     pub through: Vec3,
 }
 
@@ -100,8 +106,8 @@ fn smoothstep(a: f64, b: f64, x: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Sehstrahl vom Auge `eye` in Richtung `dir`, Sonne in Richtung `sun`
-/// (Einheitsvektoren). Er endet am Boden, wenn er ihn trifft.
+/// View ray from the eye `eye` in direction `dir`, Sun in direction `sun` (unit vectors). It ends
+/// on the ground if it hits it.
 pub fn scatter(air: &Air, eye: Vec3, dir: Vec3, sun: Vec3, steps: u32) -> Scatter {
     let (hr, hm) = (f64::from(air.scale), f64::from(air.haze_scale));
     let along = eye.dot(dir);
@@ -115,7 +121,7 @@ pub fn scatter(air: &Air, eye: Vec3, dir: Vec3, sun: Vec3, steps: u32) -> Scatte
 
     let c = dir.dot(sun);
     let pr = 3.0 / (16.0 * PI) * (1.0 + c * c);
-    // Halb Keule nach vorn, halb gleichmäßig.
+    // Half a lobe forwards, half uniform.
     let pm = each(rgb(air.g), |g| {
         let lobe = (1.0 - g * g) / (1.0 + g * g - 2.0 * g * c).powf(1.5);
         (0.5 + 0.5 * lobe) / (4.0 * PI)
@@ -137,7 +143,7 @@ pub fn scatter(air: &Air, eye: Vec3, dir: Vec3, sun: Vec3, steps: u32) -> Scatte
         let low = r * (1.0 - mu * mu).max(0.0).sqrt();
         let visible = if mu >= 0.0 { 1.0 } else { smoothstep(1.0 - 2.0 * hr, 1.0, low) };
         let share = RELIEF + (RELIEF_HIGH - RELIEF) * smoothstep(0.0, 0.4, mu);
-        // Verschlucktes füllt keine Mehrfachstreuung auf: Ozon zählt ganz.
+        // Multiple scattering does not replenish what is absorbed: ozone counts fully.
         let way = depth(air, r, mu) * share + rgb(air.ozone) * ozone_column(air, r, mu);
         let lit = each(way, |t| (-t).exp() * visible * SUNLIGHT);
         let glow = (mul(rgb(air.haze), pm) * f64::from(air.fill) + rgb(air.aureole) * halo) * dust;
@@ -177,7 +183,7 @@ mod tests {
         Body::ALL.into_iter().filter_map(|b| air(b).map(|a| (b, a)))
     }
 
-    /// Sehstrahl von weit weg, der im Abstand `b` an der Mitte vorbeigeht.
+    /// View ray from far away that passes the centre at distance `b`.
     fn look(a: &Air, b: f64, sun: Vec3, steps: u32) -> Scatter {
         scatter(a, Vec3::new(-4.0, b, 0.0), Vec3::new(1.0, 0.0, 0.0), sun, steps)
     }
@@ -188,7 +194,7 @@ mod tests {
         for r in [1.0, 1.01, 1.03] {
             for mu in [1.0, 0.5, 0.1, 0.0, -0.05, -0.1_f64] {
                 let sin = (1.0 - mu * mu).sqrt();
-                // Unter dem Boden gilt die Näherung nicht.
+                // Below the ground the approximation does not apply.
                 if mu < 0.0 && r * sin < 1.0 {
                     continue;
                 }
@@ -213,13 +219,13 @@ mod tests {
             let up = depth(&a, 1.0, 1.0);
             let level = depth(&a, 1.0, 0.0);
             for (v, l) in [(up.x, level.x), (up.y, level.y), (up.z, level.z)] {
-                // Senkrecht durchsichtig, streifend viel dichter.
+                // Transparent vertically, much denser at grazing incidence.
                 assert!(v > 0.005 && v < 0.8, "{body:?}: {v}");
                 assert!(l > 8.0 * v && l < 40.0 * v, "{body:?}: {l} {v}");
             }
             assert!(a.top() < 0.07 && a.top() > 0.02, "{body:?}: {}", a.top());
         }
-        // Die Erde verschluckt Blau stärker als Rot: Abendrot.
+        // The Earth absorbs blue more strongly than red: sunset.
         let level = depth(&air(Body::Earth).unwrap(), 1.0, 0.0);
         assert!(level.z > 3.0 && level.z > 3.0 * level.x, "{level:?}");
     }
@@ -227,11 +233,11 @@ mod tests {
     #[test]
     fn ozone_keeps_twilight_blue() {
         let a = air(Body::Earth).unwrap();
-        // Senkrecht eine Säule, streifend ein Mehrfaches, vor allem in Grün.
+        // Vertically one column, at grazing incidence several, mostly in green.
         assert!((ozone_column(&a, 1.0, 1.0) - 1.0).abs() < 1e-5);
         assert!(ozone_column(&a, 1.0, 0.0) > 3.0);
         assert!(a.ozone[1] > a.ozone[0] && a.ozone[0] > a.ozone[2]);
-        // Tief stehende Sonne: Die Luft über der Grenze ist blau, nicht grün.
+        // Low Sun: the air above the terminator is blue, not green.
         let light = look(&a, 1.0 + f64::from(a.scale), Vec3::new(0.0, 1.0, 0.0), 200).light;
         let dusk = scatter(
             &a,
@@ -249,7 +255,7 @@ mod tests {
         let a = air(Body::Mars).unwrap();
         let b = 1.0 + f64::from(a.scale);
         let day = look(&a, b, Vec3::new(-1.0, 0.0, 0.0), STEPS).light;
-        // Sonne 20 Grad neben der Blickrichtung, hinter dem Rand.
+        // Sun 20 degrees beside the view direction, behind the limb.
         let (sin, cos) = 20f64.to_radians().sin_cos();
         let near = look(&a, b, Vec3::new(cos, sin, 0.0), STEPS).light;
         assert!(day.x > 1.3 * day.z && near.z > near.x, "{day:?} {near:?}");
@@ -257,13 +263,13 @@ mod tests {
 
     #[test]
     fn night_side_scatters_nothing() {
-        // Sonne im Rücken des Körpers, Blick mitten auf die Nachtseite.
+        // Sun behind the body, looking at the middle of the night side.
         let sun = Vec3::new(1.0, 0.0, 0.0);
         for (body, a) in airs() {
             for b in [0.0, 0.5, 0.8] {
                 assert_eq!(look(&a, b, sun, STEPS).light, Vec3::ZERO, "{body:?} {b}");
             }
-            // Gegen die Sonne leuchtet der Rand heller als mit ihr seitlich.
+            // Against the Sun the limb shines brighter than with the Sun to the side.
             let back = look(&a, 1.0 + f64::from(a.scale), sun, STEPS).light;
             let side = look(&a, 1.0 + f64::from(a.scale), Vec3::Z, STEPS).light;
             assert!(back.x > side.x, "{body:?}: {back:?} {side:?}");

@@ -1,143 +1,169 @@
-//! Aufteilung des HUD der Schiffsansicht in logischen Pixeln. Die Maße sind
-//! Entwurfspunkte bei 1280×720 und wachsen mit [`Layout::scale`].
+//! Division of the HUD of the ship view: where the lens, the columns, the buttons, the board
+//! computer's panel, the terminal, the conversation and the pause menu go.
+//!
+//! All rectangles are screen coordinates in logical pixels, origin top left, y down. The constants
+//! are design points at 1280×720 and grow with [`Layout::scale`]. Text widths are estimated as 0.6
+//! times the font size per character (monospace font). Only rectangles are computed; drawing is
+//! left to `game`.
 
 use crate::screen::Rect;
 
-/// Radius der Kurslinse.
+/// Radius of the course lens.
 pub const LENS: f64 = 100.0;
-/// Halbe Kante der Zeichenfläche mit Bögen.
+/// Half the edge of the drawing area with the arcs.
 pub const HALF: f64 = 124.0;
-/// Abstand der Bögen von der Mitte.
+/// Distance of the arcs from the middle.
 pub const ARC: f64 = LENS + 14.0;
-/// Die Spalten neben der Linse beginnen so weit von ihrer Mitte.
+/// The columns beside the lens start this far from its middle.
 pub const COLUMN: f64 = LENS + 34.0;
-/// Breite einer Spalte.
+/// Width of a column.
 pub const COLUMN_WIDTH: f64 = 230.0;
-/// Ausrichtleiste: Taste, Abstand und Höhe.
+/// Button of the aiming bar: width and height (design points).
 pub const BUTTON: [f64; 2] = [106.0, 30.0];
 const GAP: f64 = 6.0;
+/// Number of buttons in the aiming bar.
 pub const BUTTONS: usize = 5;
-/// Rand zum Fenster.
+/// Margin to the window.
 pub const MARGIN: f64 = 12.0;
-/// Höhe einer Zeile über der Linse.
+/// Height of one line above the lens.
 const ALERT_LINE: f64 = 34.0;
-/// Breite der Tafel des Bordcomputers, wenn Platz ist.
+/// Width of the board computer's panel when there is room.
 const BOARD_WIDTH: f64 = 470.0;
 const BOARD_GAP: f64 = 6.0;
-/// Breite des Terminals höchstens, und so schmal darf es im kleinen Fenster
-/// auch über die Linse reichen.
+/// Largest width of the terminal, and how narrow it may be in a small window even if it then
+/// reaches over the lens.
 const DESK_WIDTH: f64 = 560.0;
 const DESK_MIN_WIDTH: f64 = 250.0;
-/// Breite des Gesprächsfelds höchstens, und so viele Zeichen und Verlaufszeilen
-/// braucht es neben der Linse mindestens.
+/// Largest width of the conversation panel, and how many characters and lines of history it needs
+/// beside the lens at least.
 const TALK_WIDTH: f64 = 560.0;
-/// So weit bleibt die Bildmitte mit dem Schiff auch bei großen Anzeigen frei.
+/// The middle of the picture with the ship stays this far free even with large displays.
 const SHIP_CLEAR: f64 = 40.0;
-/// Unter diesem Maßstab schrumpfen die Kästen schneller als ihre Schrift, die
-/// eine Mindestgröße hat.
+/// Below this scale the boxes shrink faster than their text, which has a minimum size.
 const SMALLEST: f64 = 0.85;
+/// Fewest characters per line with which the conversation still goes beside the lens.
 pub const TALK_CHARS: f64 = 30.0;
+/// Lines of history that the conversation shows at least.
 pub const TALK_LINES: f64 = 5.0;
 
-/// Aufteilung des Bordterminals.
+/// Division of the on-board terminal.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Desk {
+    /// The whole terminal.
     pub panel: Rect,
-    /// Die Reiter, einer je verlangter Länge.
+    /// The tabs, one per requested length.
     pub tabs: Vec<Rect>,
-    /// Dateiname und Zustand.
+    /// File name and state.
     pub head: Rect,
-    /// Der Code mit Zeilennummern.
+    /// The code with line numbers.
     pub editor: Rect,
-    /// Aufgabe, Erklärung und Tipps, auch die Rückfragen.
+    /// Task, explanation and hints, also the confirmation questions.
     pub info: Rect,
-    /// Die Knöpfe am Fuß in der verlangten Reihenfolge.
+    /// The buttons at the foot in the requested order.
     pub buttons: Vec<Rect>,
-    /// Schrift des Codes und der Knöpfe.
+    /// Font size of the code.
     pub font: f64,
+    /// Font size of buttons and tabs.
     pub button_font: f64,
-    /// So viel größer als üblich ist die Schrift des Terminals.
+    /// How much larger than usual the font of the terminal is, as a factor.
     pub text: f64,
 }
 
 impl Desk {
-    /// Kopf, Code und Erklärung zusammen: Hier liegt das Gespräch, wenn neben
-    /// der Linse kein Platz ist.
+    /// Head, code and explanation together: the conversation goes here when there is no room beside
+    /// the lens.
     pub fn over(&self) -> Rect {
         let bottom = self.info.min[1] + self.info.size[1];
         Rect { min: self.head.min, size: [self.head.size[0], bottom - self.head.min[1]] }
     }
 }
 
-/// Was oben rechts unter dem Ziel zu sehen sein kann.
+/// What can be seen at the top right below the destination.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Readouts {
+    /// Nothing.
     None,
+    /// The battery display.
     Battery,
-    /// Batterie und Anzeige des Triebwerks.
+    /// Battery and engine display.
     Engine,
 }
 
-/// Knöpfe, die Zeile um Zeile füllen; Lage relativ zum Anfang.
+/// Buttons that fill line after line; positions relative to the start.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Flow {
+    /// One rectangle per button, in the order given.
     pub places: Vec<Rect>,
-    /// Alle Zeilen samt dem Abstand danach.
+    /// All lines including the gap after them.
     pub height: f64,
 }
 
-/// Aufteilung des Gesprächsfelds.
+/// Division of the conversation panel.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Talk {
+    /// The heading line.
     pub head: Rect,
-    /// Der rollbare Verlauf.
+    /// The scrollable history.
     pub view: Rect,
-    /// „Du brauchst:“ und die Bausteine. `needs_top` ist ihre Oberkante, wenn
-    /// sie fest über dem Verlauf stehen; sonst rollen sie mit ihm.
+    /// "Du brauchst:" ("You need:") and the building blocks. `needs_top` is their upper edge if
+    /// they stand fixed above the history; otherwise they scroll with it.
     pub needs: Flow,
+    /// Upper edge of `needs` if fixed.
     pub needs_top: Option<f64>,
-    /// Ebenso die Vorschläge unter dem Verlauf.
+    /// Likewise the suggestions below the history.
     pub suggestions: Flow,
+    /// Upper edge of the suggestions if fixed.
     pub suggestions_top: Option<f64>,
+    /// The buttons at the foot.
     pub actions: Vec<Rect>,
-    /// Die Eingabezeile.
+    /// The input line.
     pub input: Rect,
+    /// Left edge of the content.
     pub left: f64,
+    /// Font size of the history and the input.
     pub font: f64,
+    /// Font size of the buttons.
     pub button_font: f64,
-    /// Zeilenhöhe des Verlaufs.
+    /// Line height of the history.
     pub line: f64,
 }
 
+/// The scale and anchor of the HUD for one window.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Layout {
+    /// Window size in logical pixels.
     pub window: [f64; 2],
+    /// Logical pixels per design point.
     pub scale: f64,
-    /// Mitte der Kurslinse.
+    /// Middle of the course lens.
     pub center: [f64; 2],
-    /// Schriftgröße im Terminal gegenüber der üblichen.
+    /// Font size in the terminal relative to the usual one.
     pub code: f64,
 }
 
-/// Aufteilung des Pausenmenüs.
+/// Division of the pause menu.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MenuBox {
+    /// The whole menu.
     pub panel: Rect,
+    /// The heading.
     pub title: Rect,
-    /// Erklärung unter dem Titel.
+    /// Explanation below the title.
     pub body: Rect,
-    /// Je Zeile der breite Knopf und die schmalen daneben.
+    /// Per row the wide button and the narrow ones beside it.
     pub rows: Vec<Vec<Rect>>,
-    /// Meldung am Fuß.
+    /// Message at the foot.
     pub message: Rect,
+    /// Font size of the menu.
     pub font: f64,
+    /// Font size of the title.
     pub title_font: f64,
 }
 
-/// Zeilen der Meldung am Fuß; ihr Platz bleibt immer frei, damit nichts springt.
+/// Lines of the message at the foot; their room always stays free, so that nothing jumps.
 pub const MENU_MESSAGE_LINES: usize = 3;
 
-/// Maße des Menüs in Entwurfspunkten.
+/// Dimensions of the menu in design points.
 const MENU_WIDTH: f64 = 580.0;
 const MENU_PAD: f64 = 18.0;
 const MENU_TITLE: f64 = 34.0;
@@ -145,15 +171,14 @@ const MENU_LINE: f64 = 19.0;
 const MENU_ROW: f64 = 30.0;
 const MENU_FONT: f64 = 14.0;
 
-/// Der Maßstab, den das Fenster allein verlangt.
+/// The scale that the window alone asks for.
 pub(crate) fn wanted([w, h]: [f64; 2]) -> f64 {
     let base = (w / 1280.0).min(h / 720.0);
     if base > 1.0 { 1.0 + 0.6 * (base - 1.0) } else { base.max(0.85) }
 }
 
-/// Das Pausenmenü, mittig. `rows` nennt je Zeile die Längen der schmalen Knöpfe
-/// in Zeichen, `body` die Zeilen der Erklärung, `size` den eingestellten
-/// Maßstab. Es ist immer als Ganzes zu sehen.
+/// The pause menu, centred. `rows` names per row the lengths of the narrow buttons in characters,
+/// `body` the lines of the explanation, `size` the chosen scale. It is always visible as a whole.
 pub fn menu(window: [f64; 2], size: f64, rows: &[Vec<usize>], body: usize) -> MenuBox {
     let [w, h] = window;
     let body_height = if body > 0 { body as f64 * MENU_LINE + 8.0 } else { 0.0 };
@@ -198,23 +223,22 @@ pub fn menu(window: [f64; 2], size: f64, rows: &[Vec<usize>], body: usize) -> Me
 }
 
 impl Layout {
-    /// Große Fenster wachsen gedämpft, kleine behalten lesbare Schrift, solange
-    /// die Spalten hineinpassen.
+    /// Large windows grow at a reduced rate, small ones keep readable text as long as the columns
+    /// fit.
     pub fn new(window: [f64; 2]) -> Self {
         Self::scaled(window, 1.0, 1.0)
     }
 
-    /// Ebenso mit den eingestellten Größen der Anzeigen (`size`) und der
-    /// Schrift im Terminal (`code`). Größer wird nur, was noch hineinpasst,
-    /// kleiner nichts unter die kleinste Schrift.
+    /// Likewise with the chosen sizes of the displays (`size`) and of the text in the terminal
+    /// (`code`). Only what still fits grows; shrinking never goes below the smallest font.
     pub fn scaled(window: [f64; 2], size: f64, code: f64) -> Self {
         let [w, h] = window;
         let fits = (w / (2.0 * (COLUMN + COLUMN_WIDTH) + 2.0 * MARGIN)).min(h / 620.0);
         let normal = wanted(window).min(fits).clamp(0.6, 2.0);
         let below = MARGIN + BUTTON[1] + 8.0 + HALF - 4.0;
         let scale = if size > 1.0 {
-            // Schmale und niedrige Fenster haben keine Luft nach oben: Terminal,
-            // Meldung und Anzeigen stießen sonst aneinander.
+            // Narrow and low windows have no room to spare: terminal, message and displays would
+            // otherwise collide.
             let mut limit = fits.min(2.0).min(w / 1100.0).min(h / 640.0);
             if h >= 720.0 {
                 limit = limit.min((0.5 * h - SHIP_CLEAR - 1.0) / (below + LENS + 8.0));
@@ -226,12 +250,12 @@ impl Layout {
         Self { window, scale, center: [0.5 * w, h - below * scale], code }
     }
 
-    /// Punkt mit dem Versatz in Entwurfspunkten von der Linsenmitte.
+    /// The point at an offset in design points from the middle of the lens.
     pub fn at(&self, x: f64, y: f64) -> [f64; 2] {
         [self.center[0] + x * self.scale, self.center[1] + y * self.scale]
     }
 
-    /// Schriftgröße; nie unlesbar klein.
+    /// Font size; never unreadably small.
     pub fn font(&self, size: f64) -> f64 {
         (size * self.scale).max(9.5)
     }
@@ -240,17 +264,18 @@ impl Layout {
         Rect { min: self.at(x, y), size: [w * self.scale, h * self.scale] }
     }
 
-    /// Linse samt Bögen.
+    /// Lens including the arcs.
     pub fn lens(&self) -> Rect {
         let r = LENS + 20.0;
         self.around(-r, -r, 2.0 * r, 2.0 * r)
     }
 
-    /// Spalte links bzw. rechts der Linse.
+    /// Column left and right of the lens.
     pub fn columns(&self) -> [Rect; 2] {
         [-COLUMN - COLUMN_WIDTH, COLUMN].map(|x| self.around(x, -80.0, COLUMN_WIDTH, 180.0))
     }
 
+    /// Button `index` of the aiming bar, centred at the bottom.
     pub fn button(&self, index: usize) -> Rect {
         let [w, h] = BUTTON.map(|v| v * self.scale);
         let gap = GAP * self.scale;
@@ -259,14 +284,14 @@ impl Layout {
         Rect { min: [x, self.window[1] - MARGIN * self.scale - h], size: [w, h] }
     }
 
-    /// Datum und Modus oben links.
+    /// Date and mode at the top left.
     pub fn top_left(&self) -> Rect {
         let s = self.scale;
         Rect { min: [MARGIN, MARGIN], size: [290.0 * s, 92.0 * s] }
     }
 
-    /// Tafel des Bordcomputers: links zwischen Datum und linker Spalte, so
-    /// schmal, dass sie neben der Linse bleibt.
+    /// The board computer's panel: on the left between date and left column, narrow enough to stay
+    /// beside the lens.
     pub fn board(&self) -> Rect {
         let top_left = self.top_left();
         let top = top_left.min[1] + top_left.size[1] + BOARD_GAP;
@@ -275,14 +300,14 @@ impl Layout {
         Rect { min: [MARGIN, top], size: [width, bottom - top] }
     }
 
-    /// Das Bordterminal links: unter dem Datum, über der Ausrichtleiste und
-    /// neben der Linse; die linke Spalte deckt es zu. `labels` und `tabs` sind
-    /// die Längen der Beschriftungen von Knöpfen und Reitern in Zeichen.
+    /// The on-board terminal on the left: below the date, above the aiming bar and beside the lens;
+    /// it covers the left column. `labels` and `tabs` are the lengths of the captions of buttons
+    /// and tabs in characters.
     pub fn desk(&self, labels: &[usize], tabs: &[usize]) -> Desk {
         let mut code = self.code;
         loop {
             let desk = self.desk_with(labels, tabs, code);
-            // Acht Zeilen mit 35 Spalten bleiben, sonst wird die Schrift kleiner.
+            // Eight lines of 35 columns remain, otherwise the font gets smaller.
             if code <= 1.0
                 || desk.editor.size[1] >= 8.0 * 1.35 * desk.font
                     && desk.editor.size[0] >= 35.0 * 0.6 * desk.font
@@ -298,7 +323,7 @@ impl Layout {
         beside.min(DESK_WIDTH * self.scale).max(DESK_MIN_WIDTH.min(0.44 * self.window[0]))
     }
 
-    /// Die Schrift des Codes bei `code`-facher Größe.
+    /// The font size of the code at `code` times the usual size.
     fn code_font(&self, code: f64) -> f64 {
         let usual = (12.5 * self.scale).max(11.0);
         if code == 1.0 { usual } else { (usual * code).max(9.5) }
@@ -341,12 +366,12 @@ impl Layout {
         Desk { panel, tabs, head, editor, info, buttons, font, button_font, text }
     }
 
-    /// Höhe eines Knopfs in Terminal und Gespräch.
+    /// Height of a button in terminal and conversation.
     fn knob_height(&self, font: f64) -> f64 {
         1.25 * font + 7.0 * self.scale
     }
 
-    /// Knöpfe mit so langen Beschriftungen füllen Zeile um Zeile.
+    /// Buttons with captions of these lengths fill line after line.
     fn flow(&self, lengths: &[usize], inner: f64, font: f64) -> Flow {
         let (gap, height) = (5.0 * self.scale, self.knob_height(font));
         let (mut x, mut y) = (0.0, 0.0);
@@ -363,14 +388,16 @@ impl Layout {
         Flow { places, height }
     }
 
-    /// Das Gesprächsfeld rechts neben der Kurslinse: unter dem Ziel und dem, was
-    /// dort angezeigt wird, über den Messwerten. `None`: dafür ist das Fenster
-    /// zu klein, das Gespräch liegt dann über dem Code ([`Desk::over`]).
+    /// The conversation panel right of the course lens: below the destination and what is shown
+    /// there, above the readings. `None`: the window is too small for it, and the conversation then
+    /// lies over the code ([`Desk::over`]).
+    ///
+    /// `below` is the lower edge of anything above the destination panel (0 for nothing).
     pub fn talk(&self, below: f64, shown: Readouts) -> Option<Rect> {
         let s = self.scale;
         let lens = self.lens();
-        // Bei kleinen Anzeigen reicht das Terminal mit seiner Mindestbreite
-        // weiter nach rechts als die Linse.
+        // With small displays the terminal with its minimum width reaches further to the right than
+        // the lens.
         let desk = MARGIN + self.desk_width();
         let left = (lens.min[0] + lens.size[0]).max(desk) + BOARD_GAP;
         let width = (self.window[0] - MARGIN - left).min(TALK_WIDTH * s);
@@ -392,11 +419,11 @@ impl Layout {
             top = top.max(bottom_of(story));
         }
         let height = self.columns()[1].min[1] - BOARD_GAP - top;
-        // Eine kleinere Schrift macht nirgends Platz, wo vorher keiner war: Dann
-        // passte die verschobene Anzeige des Triebwerks nicht mehr.
+        // A smaller font creates room nowhere there was none before: the moved engine display would
+        // then no longer fit.
         let (font, button_font) = (self.code_font(self.code.max(1.0)), self.font(11.0));
         let pad = 8.0 * s;
-        // Kopf, zwei Zeilen Knöpfe, Eingabe und der Verlauf.
+        // Heading, two lines of buttons, input and the history.
         let needed = 2.0 * pad
             + 1.5 * font
             + 2.0 * (self.knob_height(button_font) + 5.0 * s)
@@ -407,10 +434,10 @@ impl Layout {
         fits.then_some(Rect { min: [left, top], size: [width, height] })
     }
 
-    /// Das Innere des Gesprächsfelds. Die Längen der Beschriftungen in Zeichen:
-    /// „Du brauchst:“ samt Bausteinen, Vorschläge und die Knöpfe am Fuß. Reicht
-    /// die Höhe nicht für den Verlauf, rollen erst die Vorschläge, dann die
-    /// Bausteine mit ihm.
+    /// The inside of the conversation panel. The lengths of the captions in characters: "Du
+    /// brauchst:" with the building blocks, the suggestions and the buttons at the foot. If the
+    /// height is not enough for the history, first the suggestions and then the building blocks
+    /// scroll with it.
     pub fn talk_parts(
         &self,
         area: Rect,
@@ -478,29 +505,28 @@ impl Layout {
         }
     }
 
-    /// Ziel oben rechts, unter allem, was bis `below` reicht.
+    /// Destination at the top right, below everything that reaches down to `below`.
     pub fn target(&self, below: f64) -> Rect {
         let size = [230.0 * self.scale, 82.0 * self.scale];
         let top = if below > 0.0 { below + 8.0 } else { MARGIN };
         Rect { min: [self.window[0] - MARGIN - size[0], top], size }
     }
 
-    /// Batterie oben rechts unter dem Ziel.
+    /// Battery at the top right below the destination.
     pub fn battery(&self, below: f64) -> Rect {
         let target = self.target(below);
         let top = target.min[1] + target.size[1] + BOARD_GAP;
         Rect { min: [target.min[0], top], size: [target.size[0], 76.0 * self.scale] }
     }
 
-    /// Knopf „Zünden“ rechts neben der Ausrichtleiste.
+    /// The "ignite" button right of the aiming bar.
     pub fn ignition(&self) -> Rect {
         let last = self.button(BUTTONS - 1);
         let x = last.min[0] + last.size[0] + 2.0 * GAP * self.scale;
         Rect { min: [x, last.min[1]], size: last.size }
     }
 
-    /// Anzeige des Triebwerks: rechts unter der Batterie, über der rechten
-    /// Spalte.
+    /// Engine display: on the right below the battery, above the right column.
     pub fn engine(&self, below: f64) -> Rect {
         let battery = self.battery(below);
         let height = 86.0 * self.scale;
@@ -509,8 +535,8 @@ impl Layout {
         Rect { min: [battery.min[0], top], size: [battery.size[0], height] }
     }
 
-    /// Dieselbe Anzeige links neben der Batterie, wenn das Gesprächsfeld ihren
-    /// Platz braucht; unter der Meldung, wenn die bis hierher reicht.
+    /// The same display left of the battery when the conversation panel needs its place; below the
+    /// message if that reaches this far.
     pub fn engine_beside(&self, below: f64) -> Rect {
         let battery = self.battery(below);
         let x = battery.min[0] - BOARD_GAP - battery.size[0];
@@ -524,7 +550,7 @@ impl Layout {
         Rect { min: [x, top], size: self.engine(below).size }
     }
 
-    /// Wo die Anzeige des Triebwerks steht, neben einem Gesprächsfeld `talk`.
+    /// Where the engine display goes, next to a conversation panel `talk`.
     pub fn gauge(&self, below: f64, talk: Option<Rect>) -> Rect {
         let usual = self.engine(below);
         match talk {
@@ -533,24 +559,24 @@ impl Layout {
         }
     }
 
-    /// Platz für die Meldung des Bordcomputers: oben, zwischen Datum und Ziel.
-    /// Die Höhe ist die höchste, die sie braucht.
+    /// Room for the board computer's message: at the top, between date and destination. The height
+    /// is the largest it needs.
     pub fn story(&self) -> Rect {
         let top_left = self.top_left();
         let from = top_left.min[0] + top_left.size[0] + BOARD_GAP;
         let to = self.target(0.0).min[0] - BOARD_GAP;
         let width = (to - from).min(520.0 * self.scale);
-        // Mittig, soweit es der Platz erlaubt.
+        // Centred, as far as the room allows.
         let x = (0.5 * (self.window[0] - width)).clamp(from, (to - width).max(from));
         Rect { min: [x, MARGIN], size: [width, 92.0 * self.scale] }
     }
 
-    /// Unterkante der Meldungen.
+    /// Lower edge of the messages.
     pub fn alerts_bottom(&self) -> f64 {
         self.at(0.0, -(LENS + 8.0))[1]
     }
 
-    /// Alles Belegte, damit Marken und Namen ausweichen.
+    /// Everything occupied, so that marks and names can give way.
     pub fn blocked(&self, below: f64, alerts: usize) -> Vec<Rect> {
         let mut out = vec![self.lens(), self.top_left(), self.target(below)];
         out.extend(self.columns());
@@ -578,7 +604,7 @@ mod tests {
         [700.0, 520.0],
     ];
 
-    /// Die einstellbaren Größen der Anzeigen und der Schrift im Terminal.
+    /// The adjustable sizes of the displays and of the text in the terminal.
     const SIZES: [f64; 7] = [0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4];
     const CODES: [f64; 4] = [0.8, 1.0, 1.3, 1.6];
 
@@ -595,7 +621,7 @@ mod tests {
         assert!((Layout::scaled(window, 1.2, 1.0).scale - 1.2 * usual).abs() < 1e-12);
         assert!(Layout::scaled([1280.0, 720.0], 1.4, 1.0).scale > 1.1);
         assert!((Layout::scaled([1280.0, 720.0], 0.8, 1.0).scale - 0.85).abs() < 1e-12);
-        // Im kleinsten Fenster ist in beide Richtungen Schluss.
+        // In the smallest window it stops in both directions.
         for size in SIZES {
             assert_eq!(Layout::scaled([640.0, 360.0], size, 1.0).scale, 0.6, "{size}");
         }
@@ -650,7 +676,7 @@ mod tests {
             for (i, a) in rects.iter().enumerate() {
                 assert!(rects[i + 1..].iter().all(|b| !a.overlaps(b)), "{window:?} {a:?}");
             }
-            // Die Bildmitte mit dem Schiff bleibt frei.
+            // The middle of the picture with the ship stays free.
             if window[1] >= 720.0 {
                 assert!(l.alerts_bottom() > 0.5 * window[1] + 40.0, "{window:?}");
             }
@@ -697,19 +723,19 @@ mod tests {
                     assert!(inside(a, &d.panel), "{window:?} {a:?}");
                     assert!(parts[i + 1..].iter().all(|b| !a.overlaps(b)), "{window:?} {a:?}");
                 }
-                // Mindestens acht Zeilen mit 35 Spalten samt Zeilennummern.
+                // At least eight lines of 35 columns including line numbers.
                 assert!(d.editor.size[1] >= 8.0 * 1.3 * d.font, "{window:?} {d:?}");
                 assert!(d.editor.size[0] >= 35.0 * 0.6 * d.font, "{window:?} {d:?}");
                 for r in (0..BUTTONS).map(|i| l.button(i)).chain([l.top_left(), l.target(0.0)]) {
                     assert!(!d.panel.overlaps(&r), "{window:?} {r:?}");
                 }
                 let right = d.panel.min[0] + d.panel.size[0];
-                // Ab 1024 Pixeln Breite bleibt die Linse ganz frei.
+                // From 1024 pixels of width on the lens stays completely free.
                 if window[0] >= 1024.0 {
                     assert!(!d.panel.overlaps(&l.lens()), "{window:?}");
                     assert!(!d.panel.overlaps(&l.columns()[1]), "{window:?}");
                 }
-                // Das Schiff in der Mitte bleibt sichtbar.
+                // The ship in the middle stays visible.
                 assert!(right <= 0.5 * window[0] - 0.05 * window[1], "{window:?} {right}");
             }
         }
@@ -725,7 +751,7 @@ mod tests {
                     fixed.into_iter().chain(l.columns()).chain((0..BUTTONS).map(|i| l.button(i)))
                 {
                     assert!(!battery.overlaps(&r), "{window:?} {battery:?} {r:?}");
-                    // Im schmalen Fenster bleibt für die Meldung kaum Platz.
+                    // In the narrow window there is hardly room for the message.
                     if window[0] >= 1024.0 {
                         assert!(!story.overlaps(&r), "{window:?} {story:?} {r:?}");
                     }
@@ -765,7 +791,7 @@ mod tests {
         }
     }
 
-    /// Fenster von 640×480 bis 3840×2160, auch sehr breite und sehr schmale.
+    /// Windows from 640×480 to 3840×2160, also very wide and very narrow ones.
     fn many_windows() -> impl Iterator<Item = [f64; 2]> {
         let widths = (640..=3840).step_by(40);
         widths.flat_map(|w| (480..=2160).step_by(40).map(move |h| [f64::from(w), f64::from(h)]))
@@ -807,8 +833,8 @@ mod tests {
                         if shown == Readouts::Engine {
                             others.push(gauge);
                             assert!(inside(&gauge, &all), "{window:?} {gauge:?}");
-                            // Nur die verschobene: An ihrem Platz drängt sie mit
-                            // Leistungsanzeige in niedrigen Fenstern an die Batterie.
+                            // Only the moved one: in its usual place it crowds the battery in low
+                            // windows with the performance display.
                             if gauge != l.engine(below) {
                                 for r in [l.lens(), l.desk(&labels, &tabs).panel, l.battery(below)]
                                 {
@@ -842,7 +868,7 @@ mod tests {
 
     #[test]
     fn talk_keeps_room_for_the_history() {
-        // „Du brauchst:“ mit sieben Bausteinen, fünf Vorschläge, drei Knöpfe.
+        // "Du brauchst:" with seven building blocks, five suggestions, three buttons.
         let needs = [12, 24, 9, 7, 16, 14, 9, 9];
         let suggestions = [22, 9, 8, 19, 12];
         let actions = [16, 17, 6];

@@ -1,10 +1,10 @@
-//! Liest den JSON-Kopf einer `.glb` aus den Assets des Spiels, ohne Engine.
+//! Reads the JSON header of a `.glb` from the assets of the game, without the engine.
 
 use std::{fs::File, io::Read};
 
 pub struct Glb {
     pub json: Json,
-    /// Beginn des Binärblocks in der Datei.
+    /// Start of the binary block in the file.
     pub binary: u64,
     pub file: File,
 }
@@ -19,12 +19,12 @@ pub fn open(name: &str) -> Glb {
     let mut text = vec![0; length as usize];
     file.read_exact(&mut text).unwrap();
     let json = Json::parse(&mut text.as_slice());
-    // Hinter dem JSON folgen Länge und Art des Binärblocks.
+    // Length and type of the binary block follow the JSON.
     let binary = 20 + u64::from(length) + 8;
     Glb { json, binary, file }
 }
 
-/// Nur so viel JSON, wie glTF braucht.
+/// Only as much JSON as glTF needs.
 #[derive(Debug)]
 pub enum Json {
     Object(Vec<(String, Json)>),
@@ -40,7 +40,7 @@ impl Json {
             while matches!(s.first(), Some(b' ' | b'\n' | b'\r' | b'\t' | b',' | b':')) {
                 *s = &s[1..];
             }
-            s.first().copied().expect("JSON bricht ab")
+            s.first().copied().expect("JSON ends early")
         };
         match next() {
             open @ (b'{' | b'[') => {
@@ -93,20 +93,20 @@ impl Json {
     }
 
     pub fn at(&self, key: &str) -> &Json {
-        self.get(key).unwrap_or_else(|| panic!("{key} fehlt"))
+        self.get(key).unwrap_or_else(|| panic!("{key} is missing"))
     }
 
     pub fn list(&self) -> &[Json] {
         match self {
             Json::Array(items) => items,
-            _ => panic!("keine Liste: {self:?}"),
+            _ => panic!("not a list: {self:?}"),
         }
     }
 
     pub fn number(&self) -> f64 {
         match self {
             Json::Number(x) => *x,
-            _ => panic!("keine Zahl: {self:?}"),
+            _ => panic!("not a number: {self:?}"),
         }
     }
 

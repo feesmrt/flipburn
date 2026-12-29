@@ -1,19 +1,20 @@
-//! Mipmaps der Schiffstexturen als reine Rechnung. Ohne sie flimmern die
-//! feinen Fugen; Bevy legt für PNG und JPEG keine an.
+//! Mipmaps of the ship textures as pure computation. Without them the fine seams flicker; Bevy
+//! creates none for PNG and JPEG. Also the small edits of texture data before upload. Data is
+//! RGBA8, row by row.
 
-/// Inhalt einer RGBA8-Textur; er bestimmt, wie gemittelt wird.
+/// Content of an RGBA8 texture; it determines how to average.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextureKind {
-    /// sRGB-kodiert (Farbe und Leuchten): in linearem Licht mitteln.
+    /// sRGB-encoded (colour and emission): average in linear light.
     Color,
-    /// Tangentenraum-Normalen: Vektoren mitteln und neu normieren.
+    /// Tangent-space normals: average the vectors and renormalise.
     Normal,
-    /// Lineare Werte (Verdeckung, Rauheit, Metall).
+    /// Linear values (occlusion, roughness, metal).
     Linear,
 }
 
-/// Alle Stufen hintereinander, die größte zuerst, und ihre Anzahl. `None`, wenn
-/// die Daten nicht zu den Maßen passen.
+/// All levels one after the other, the largest first, and their number. `None` if the data does not
+/// fit the dimensions.
 pub fn mip_chain(
     level0: &[u8],
     width: u32,
@@ -34,7 +35,7 @@ pub fn mip_chain(
         let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
         for y in 0..nh {
             for x in 0..nw {
-                // Bei ungeraden Maßen fällt die letzte Zeile oder Spalte weg.
+                // With odd dimensions the last row or column is dropped.
                 let (x0, x1) = (2 * x, (2 * x + 1).min(w - 1));
                 let (y0, y1) = (2 * y, (2 * y + 1).min(h - 1));
                 let four = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].map(|(x, y)| {
@@ -49,7 +50,7 @@ pub fn mip_chain(
     Some((chain, levels))
 }
 
-/// Tabellen zum Umrechnen, ohne sie wären es 100 Millionen Potenzen.
+/// Tables for the conversion; without them it would be 100 million powers.
 struct Srgb {
     linear: [f32; 256],
     encoded: Vec<u8>,
@@ -69,13 +70,14 @@ impl Srgb {
     }
 }
 
-/// Linearer Wert von 0 bis 1 als sRGB-Byte.
+/// Linear value from 0 to 1 as an sRGB byte.
 pub fn encode_srgb(linear: f32) -> u8 {
     let x = linear.clamp(0.0, 1.0);
     let c = if x <= 0.003_130_8 { 12.92 * x } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 };
     (c * 255.0).round() as u8
 }
 
+/// The mean of four pixels according to the kind of texture.
 fn average(four: &[[u8; 4]; 4], kind: TextureKind, srgb: &Srgb) -> [u8; 4] {
     let mean = |c: usize| ((four.iter().map(|p| u32::from(p[c])).sum::<u32>() + 2) / 4) as u8;
     let mut out = [mean(0), mean(1), mean(2), mean(3)];
@@ -101,8 +103,8 @@ fn average(four: &[[u8; 4]; 4], kind: TextureKind, srgb: &Srgb) -> [u8; 4] {
     out
 }
 
-/// Behält je Pixel einer RGBA8-Kette nur die ersten `channels` Kanäle und gibt
-/// den Rest des Speichers frei. Für Karten, von denen der Shader nur diese liest.
+/// Keeps only the first `channels` channels of each pixel of an RGBA8 chain and frees the rest of
+/// the memory. For maps of which the shader reads only these.
 pub fn keep_channels(data: &mut Vec<u8>, channels: usize) {
     let channels = channels.clamp(1, 4);
     let pixels = data.len() / 4;
@@ -113,12 +115,11 @@ pub fn keep_channels(data: &mut Vec<u8>, channels: usize) {
     data.shrink_to_fit();
 }
 
-/// Um diesen Anteil ist blankes Metall glatter als in der Datei.
+/// Bare metal is smoother than in the file by this share.
 const POLISH: f64 = 0.35;
 
-/// Trennt Metall und Lack deutlicher: In einer ORM-Karte (Blau Metall, Grün
-/// Rauheit, RGBA8) wird die Rauheit mit dem Metallanteil gesenkt. Lack
-/// (Metall nahe 0) bleibt matt.
+/// Separates metal and paint more clearly: in an ORM map (blue metal, green roughness, RGBA8) the
+/// roughness is lowered with the metal share. Paint (metal near 0) stays matt.
 pub fn polish_metal(orm: &mut [u8]) {
     for pixel in orm.as_chunks_mut::<4>().0 {
         let metal = f64::from(pixel[2]) / 255.0;
@@ -139,7 +140,7 @@ mod tests {
     #[test]
     fn color_is_averaged_in_linear_light() {
         let [black, white] = [[0, 0, 0, 0], [255, 255, 255, 255]];
-        // Halbe Lichtmenge ist sRGB 188, nicht 128; Alpha bleibt linear.
+        // Half the amount of light is sRGB 188, not 128; alpha stays linear.
         let p = last(TextureKind::Color, [black, white, white, black]);
         assert_eq!(p, [188, 188, 188, 128]);
         assert_eq!(last(TextureKind::Linear, [black, white, white, black]), [128; 4]);
@@ -155,12 +156,12 @@ mod tests {
 
     #[test]
     fn normals_stay_unit_vectors() {
-        // Zwei um je 45° nach links und rechts geneigte Flächen: geradeaus,
-        // und zwar mit voller Länge (B = 255 statt 218).
+        // Two surfaces tilted 45° to the left and right: straight ahead, and with full length (B =
+        // 255 instead of 218).
         let [left, right] = [[37, 128, 218, 255], [218, 128, 218, 255]];
         let p = last(TextureKind::Normal, [left, right, left, right]);
         assert!(p[0].abs_diff(128) <= 1 && p[1].abs_diff(128) <= 1 && p[2] >= 254, "{p:?}");
-        // Heben sich die Vektoren auf, bleibt die Fläche glatt.
+        // If the vectors cancel, the surface stays smooth.
         let p = last(
             TextureKind::Normal,
             [[255, 128, 128, 255], [0, 127, 127, 255]].repeat(2).try_into().unwrap(),
@@ -175,7 +176,7 @@ mod tests {
         let (chain, levels) = mip_chain(&data, 5, 2, TextureKind::Linear).unwrap();
         assert_eq!((levels, chain.len()), (3, 40 + 8 + 4));
         assert_eq!(chain[..40], data);
-        // Erstes Pixel der zweiten Stufe: Mittel aus 0, 4, 20 und 24.
+        // First pixel of the second level: mean of 0, 4, 20 and 24.
         assert_eq!(chain[40], 12);
         assert_eq!(mip_chain(&data, 4, 2, TextureKind::Linear), None);
         assert_eq!(mip_chain(&[], 0, 0, TextureKind::Linear), None);

@@ -1,14 +1,17 @@
-//! Die Texte der Kartenfelder, erst beim Anzeigen erzeugt.
+//! The texts of the map panels, produced only when they are shown, so that they always have the
+//! current language. Values are taken from the voyage in world axes.
 
 use super::chart::{bound, en_route};
 use crate::{DESTINATIONS, Focus, Voyage, hud, orbit, station};
 use lang::t;
 use sim::{Body, C};
 
-/// Ein Feld: Überschrift und Zeilen aus Name und Wert.
+/// A panel: heading and rows of name and value.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Panel {
+    /// The heading.
     pub title: String,
+    /// Name and value per row.
     pub rows: Vec<(String, String)>,
 }
 
@@ -16,6 +19,7 @@ fn row(label: &str, value: impl Into<String>) -> (String, String) {
     (label.into(), value.into())
 }
 
+/// The displayed name of a focus.
 pub fn name(focus: Focus) -> &'static str {
     match focus {
         Focus::Ship => t!("Schiff", "Ship"),
@@ -24,7 +28,7 @@ pub fn name(focus: Focus) -> &'static str {
     }
 }
 
-/// Der Flugplan; `None` im Lernmodus, nach Ankunft und Aufschlag.
+/// The flight plan; `None` in learning mode, after arrival and after an impact.
 pub fn flight(voyage: &Voyage, lesson: bool) -> Option<Panel> {
     let now = voyage.clock().time();
     let flight = voyage.flight();
@@ -50,7 +54,7 @@ pub fn flight(voyage: &Voyage, lesson: bool) -> Option<Panel> {
     Some(Panel { title, rows })
 }
 
-/// Die Bahn um den nahen Körper.
+/// The orbit around the nearby body.
 pub fn orbit_panel(voyage: &Voyage) -> Option<Panel> {
     let body = bound(voyage)?;
     let o = orbit::around(body, voyage.render_state().0);
@@ -70,7 +74,7 @@ pub fn orbit_panel(voyage: &Voyage) -> Option<Panel> {
     Some(Panel { title: t!(format!("BAHN · {name}"), format!("ORBIT · {name}")), rows })
 }
 
-/// Der angeklickte Körper. Ohne `scan` sind Messwerte noch gesperrt.
+/// The clicked body. Without `scan` the measurements are still locked.
 pub fn body(voyage: &Voyage, body: Body, scan: bool) -> Panel {
     let (ship, _) = voyage.render_state();
     let state = body.state(ship.t);
@@ -90,7 +94,7 @@ pub fn body(voyage: &Voyage, body: Body, scan: bool) -> Panel {
     }
 }
 
-/// Die angeklickte Station. Ohne `scan` sind Messwerte noch gesperrt.
+/// The clicked station. Without `scan` the measurements are still locked.
 pub fn harbor(voyage: &Voyage, scan: bool) -> Panel {
     let (ship, _) = voyage.render_state();
     let state = voyage.station().state(ship.t);
@@ -106,16 +110,18 @@ pub fn harbor(voyage: &Voyage, scan: bool) -> Panel {
     }
 }
 
-/// Der Knopf „Als Ziel wählen“.
+/// The button "Als Ziel wählen" ("choose as target").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
-    /// Kein mögliches Ziel oder Lernmodus.
+    /// Not a possible destination, or learning mode.
     Hidden,
+    /// Can be chosen.
     Open,
-    /// Schon das Ziel des nächsten Flugs.
+    /// Already the destination of the next flight.
     Chosen,
 }
 
+/// The state of the button for this focus.
 pub fn choice(voyage: &Voyage, focus: Focus, lesson: bool) -> Choice {
     let Focus::Body(body) = focus else { return Choice::Hidden };
     if lesson || voyage.crash().is_some() || !DESTINATIONS.contains(&body) {
@@ -127,7 +133,7 @@ pub fn choice(voyage: &Voyage, focus: Focus, lesson: bool) -> Choice {
     }
 }
 
-/// Die Zeile unten: Fokus und Bedienung.
+/// The line at the bottom: focus and controls.
 pub fn footer(focus: Option<Focus>) -> String {
     let what = focus.map_or_else(|| t!("frei", "free"), name);
     t!(
@@ -155,7 +161,7 @@ mod tests {
         assert_eq!(plan.rows.len(), 3);
         assert_eq!(flight(&voyage, true), None);
         assert_eq!(orbit_panel(&voyage), None);
-        // Zur Erde in 42.164 km: 0,14 s Funklaufzeit.
+        // From Earth at 42,164 km: 0.14 s signal delay.
         let earth = body(&voyage, Body::Earth, true);
         assert_eq!(earth.rows[0].1, "42.164 km");
         assert_eq!(earth.rows[2].1, "0,14 s");
@@ -168,8 +174,8 @@ mod tests {
         let panel = harbor(&voyage, true);
         assert_eq!(panel.title, "HAFEN 1");
         assert_eq!(panel.rows[0].1, "1,0 km");
-        // Von Hand: Auf Kreisbahnen dreht der Versatz entlang der Bahn die
-        // Geschwindigkeit um n·s, der Versatz r nach außen ändert sie um n·r/2.
+        // By hand: on circular orbits, the offset along the orbit turns the velocity by n·s, the
+        // offset r outwards changes it by n·r/2.
         let (ship, _) = voyage.render_state();
         let earth = Body::Earth.state(ship.t);
         let (up, along) = ((ship.pos - earth.pos).normalize(), (ship.vel - earth.vel).normalize());

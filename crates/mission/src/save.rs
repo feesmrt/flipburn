@@ -1,13 +1,13 @@
-//! Eine Reise verlustfrei speichern und laden.
+//! Saving and loading a voyage without loss, as JSON.
 //!
-//! Geladen fliegt sie bitgleich weiter. Gespeichert wird, was sich nicht neu
-//! berechnen lässt. Nicht dabei: die Programme (Pilot, Helm, Triebwerk; die
-//! setzt das Spiel neu), ein neuer Flug in Planung, die Probe des
-//! Orbit-Autopiloten und [`Voyage::journey`]. Eine laufende Neuplanung startet
-//! beim Laden wieder.
+//! Once loaded it flies on bit for bit the same. What cannot be computed again is saved. Not
+//! included: the programs (pilot, helm, engine; the game sets them anew), a new flight being
+//! planned, the probe of the orbit autopilot and [`Voyage::journey`]. A running replanning starts
+//! again when loading. Quantities are stored in the SI units and ecliptic frame they have in
+//! memory; `f64` values round-trip exactly (`serde_json` with `float_roundtrip`).
 //!
-//! Beim Schreiben wird ohne `..` zerlegt, so meldet der Compiler neue Felder.
-//! Die Datei ist fremde Eingabe: Jeder Wert wird geprüft.
+//! Writing takes the structures apart without `..`, so the compiler reports new fields. The file is
+//! foreign input: every value is checked. Error messages are game texts in the current language.
 
 use crate::{
     Flight, FlightConfig, Planner, Systems, Voyage,
@@ -33,16 +33,15 @@ use sim::{
     vessel::{Activity, STEP_AUTO, coast_path},
 };
 
-/// Schrittversuche je Rechnung aus der Datei; ein echter Flug braucht wenige
-/// Tausend.
+/// Step attempts per computation from the file; a real flight needs a few thousand.
 const ATTEMPTS: u64 = 100_000;
-/// Längste Dauer eines Plans in s (10 Jahre).
+/// Longest duration of a plan in s (10 years).
 const MAX_PLAN: f64 = 3.2e8;
-/// Weiter reicht keine Vorschau, in s.
+/// No prediction reaches further, in s.
 const MAX_PREDICTION: f64 = 1.1e6;
-/// Takte, die `f64` noch exakt zählt.
+/// Ticks that `f64` still counts exactly.
 const MAX_TICKS: u64 = 1 << 53;
-/// Grenzen weit jenseits dessen, was ein Schiff erreicht.
+/// Limits far beyond anything a ship reaches.
 const MAX_POS: f64 = 1e17;
 const MAX_VEL: f64 = 1e8;
 const MAX_ACCEL: f64 = 1e3;
@@ -55,14 +54,14 @@ const CAUSES: [Cause; 5] =
     [Cause::StartDate, Cause::ArrivalDate, Cause::Invalid, Cause::NoConvergence, Cause::Aborted];
 
 impl Voyage {
-    /// Alles zum Weiterfliegen; `None` nach einem Absturz.
+    /// Everything needed to fly on; `None` after a crash.
     pub fn to_json(&self) -> Option<Value> {
         let Voyage {
             pending,
             error,
             flight,
             origin,
-            plan_path: _, // aus dem Plan
+            plan_path: _, // from the plan
             vessel,
             clock,
             input,
@@ -73,9 +72,9 @@ impl Voyage {
             prediction,
             prediction_age,
             prediction_end,
-            coast_hit: _, // aus der Vorschau
-            plan_hit: _,  // aus dem Plan
-            probe: _,     // fliegt neu voraus
+            coast_hit: _, // from the prediction
+            plan_hit: _,  // from the plan
+            probe: _,     // flies ahead anew
             left_plan,
             crash,
             activity,
@@ -95,7 +94,7 @@ impl Voyage {
         if crash.is_some() || vessel.impact().is_some() {
             return None;
         }
-        // Von der Vorschau genügt der Anfang, der Rest rechnet sich gleich.
+        // Of the prediction the start is enough, the rest computes the same.
         let coast = prediction_age.and_then(|age| {
             let start = prediction.first()?;
             Some(json!({ "age": age, "start": state(*start), "end": prediction_end }))
@@ -127,7 +126,7 @@ impl Voyage {
         }))
     }
 
-    /// Die gespeicherte Reise, ohne Programme.
+    /// The saved voyage, without programs.
     pub fn from_json(v: &Value) -> Result<Voyage, String> {
         let pending = read_config(field(v, "pending")?)?;
         let flight = read_flight(field(v, "flight")?)?;
@@ -135,8 +134,7 @@ impl Voyage {
         let ship = read_vessel(field(v, "vessel")?)?;
         let clock = read_clock(field(v, "clock")?)?;
 
-        // Uhr und Schiff gehören zusammen: Sonst rechnet der nächste Schritt
-        // endlos nach.
+        // Clock and ship belong together: otherwise the next step would catch up endlessly.
         let epoch = origin.plan.start.t;
         if ship.epoch.to_bits() != epoch.to_bits() || clock.epoch.to_bits() != epoch.to_bits() {
             return Err(t!(
@@ -176,14 +174,14 @@ impl Voyage {
             let start = read_state(field(p, "start")?)?;
             let end = num(p, "end", start.t, start.t + MAX_PREDICTION)?;
             let age = num(p, "age", 0.0, 1e9)?;
-            // Zu aufwendig: beim nächsten Bild neu.
+            // Too expensive: anew at the next frame.
             if let Some(path) = coast_path(start, end, ATTEMPTS) {
                 (prediction, prediction_age, prediction_end) = (path, Some(age), end);
             }
         }
         let coast_hit = find_impact(&prediction, |_| Vec3::ZERO);
 
-        // Die Probe hängt von keiner Eingabe ab.
+        // The probe depends on no input.
         let probe = (vessel.mode() == Mode::Orbit).then(|| {
             let mut probe = vessel.clone();
             probe.advance_to(probe.ticks() + PROBE_CHUNK * u64::from(TICKS_PER_SECOND));
@@ -239,7 +237,7 @@ impl Voyage {
     }
 }
 
-// Schreiben
+// Writing
 
 fn vec3(v: Vec3) -> Value {
     let Vec3 { x, y, z } = v;
@@ -267,7 +265,7 @@ fn plan(p: Plan) -> Value {
     })
 }
 
-/// Bahn und Warnungen rechnen sich aus dem Plan.
+/// Trajectory and warnings are computed from the plan.
 fn flown(f: &Flight) -> Value {
     let Flight { config: c, plan: p, track: _, warnings: _ } = f;
     json!({ "config": config(*c), "plan": plan(*p) })
@@ -405,7 +403,7 @@ fn failure(f: PlanFailure) -> Value {
     json!({ "cause": name(cause), "replanning": replanning })
 }
 
-// Lesen
+// Reading
 
 fn bad(key: &str) -> String {
     t!(format!("Spielstand: {key} ungültig"), format!("Save: {key} is invalid"))
@@ -416,7 +414,7 @@ fn field<'a>(v: &'a Value, key: &str) -> Result<&'a Value, String> {
         .ok_or_else(|| t!(format!("Spielstand: {key} fehlt"), format!("Save: {key} is missing")))
 }
 
-/// Das Feld muss da sein, darf aber `null` sein.
+/// The field must be there, but may be `null`.
 fn optional<'a>(v: &'a Value, key: &str) -> Result<Option<&'a Value>, String> {
     field(v, key).map(|x| (!x.is_null()).then_some(x))
 }
@@ -446,7 +444,7 @@ fn list<'a>(v: &'a Value, key: &str, max: usize) -> Result<&'a [Value], String> 
     items.map(Vec::as_slice).ok_or_else(|| bad(key))
 }
 
-/// Der Wert aus `all`, der so heißt.
+/// The value from `all` that has this name.
 fn named<T: Copy + std::fmt::Debug>(v: &Value, key: &str, all: &[T]) -> Result<T, String> {
     let text = field(v, key)?.as_str();
     all.iter().copied().find(|x| Some(name(x).as_str()) == text).ok_or_else(|| bad(key))
@@ -468,7 +466,7 @@ fn vector(v: &Value, key: &str, max: f64) -> Result<Vec3, String> {
 }
 
 fn date(v: &Value, key: &str) -> Result<f64, String> {
-    // Die Uhr rundet ihre Grenze auf einen ganzen Takt auf.
+    // The clock rounds its limit up to a whole tick.
     num(v, key, from_date(1800, 1, 1), from_date(2050, 1, 1) + 1.0)
 }
 
@@ -528,7 +526,7 @@ fn read_vessel(v: &Value) -> Result<VesselSnapshot, String> {
         return Err(bad("ticks"));
     }
     let pos = vector(v, "pos", MAX_POS)?;
-    // In einem Körper gibt es kein Schiff, und im Mittelpunkt keine Schwere.
+    // Inside a body there is no ship, and at its centre no gravity.
     if Body::ALL.into_iter().any(|b| (pos - b.position(t)).length() < 0.99 * b.radius()) {
         return Err(bad("pos"));
     }
@@ -600,7 +598,7 @@ fn read_vessel(v: &Value) -> Result<VesselSnapshot, String> {
 
 fn read_clock(v: &Value) -> Result<ClockSnapshot, String> {
     let epoch = date(v, "epoch")?;
-    // Die Uhr hat in einer Reise immer eine Grenze: das Ende der Bahndaten.
+    // In a voyage the clock always has a limit: the end of the orbit data.
     let limit = int(v, "limit", MAX_TICKS)?;
     if epoch + limit as f64 / f64::from(TICKS_PER_SECOND) > from_date(2050, 1, 1) + 1.0 {
         return Err(bad("limit"));

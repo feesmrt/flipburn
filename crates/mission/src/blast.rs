@@ -1,32 +1,35 @@
-//! Explosion des Schiffs: Verlauf, Bahnen, Größen und Farben als reine
-//! Funktionen der Zeit seit der Berührung (Echtzeit in s). Fester Seed, also auf
-//! jedem Rechner und bei jeder Bildrate gleich; `game` zeichnet nur.
+//! Explosion of the ship: course, paths, sizes and colours as pure functions of the time since the
+//! touch (real time in s). Fixed seed, so it is the same on every machine and at every frame rate;
+//! `game` only draws.
 //!
-//! Alle Orte in Szenenachsen und m, der Ursprung ist die Schiffsmitte.
+//! All positions are in the axes of the 3D scene in m, the origin is the middle of the ship. The
+//! sequence: the hull glows up to [`FLASH_AT`], then the main flash, fragments, sparks and clouds
+//! ([`lobes`]), followed by secondary explosions. The motion is prescribed, not simulated: drag is
+//! imitated by an exponential slow-down and only the ground and gravity of [`Site`] are considered.
 
 use crate::{model::MeshData, noise::hash};
 use sim::{Quat, Vec3};
 use std::f64::consts::TAU;
 
-/// Ab hier der Blitz; davor glüht das Schiff auf.
+/// From here on the flash; before it the ship glows up.
 pub const FLASH_AT: f64 = 1.0;
-/// Ab hier ist das Schiff fort (im hellsten Moment des Blitzes).
+/// From here on the ship is gone (at the brightest moment of the flash).
 pub const GONE_AT: f64 = 1.05;
-/// Halbe Länge und halbe Dicke des Schiffs in m, siehe [`lift`].
+/// Half length and half thickness of the ship in m, see [`lift`].
 const HALF_LENGTH: f64 = 50.0;
 const HALF_WIDTH: f64 = 18.0;
 
-/// So weit hebt sich das Schiff nach der Berührung, damit es auf dem Boden
-/// liegt statt halb darin; `axis` ist die Längsachse, `up` die Normale.
+/// How far the ship rises after the touch, so that it lies on the ground instead of half inside it;
+/// `axis` is its long axis, `up` the normal.
 pub fn lift(axis: Vec3, up: Vec3) -> Vec3 {
     let along = axis.dot(up).abs().min(1.0);
     up * (HALF_LENGTH * along + HALF_WIDTH * (1.0 - along * along).sqrt())
 }
-/// Dorthin geht die Kamera zurück, in m.
+/// The camera pulls back to this distance, in m.
 pub const PULL_DISTANCE: f64 = 640.0;
 const SEED: u64 = 0x426c_6173;
 
-/// Zufallszahl 0 bis 1 für das Teil `i`, Eigenschaft `k`.
+/// Random number 0 to 1 for part `i`, property `k`.
 fn rnd(i: usize, k: u32) -> f64 {
     (hash(i as i64, i64::from(k), 0, SEED) >> 11) as f64 / (1_u64 << 53) as f64
 }
@@ -35,7 +38,7 @@ fn between(i: usize, k: u32, from: f64, to: f64) -> f64 {
     from + (to - from) * rnd(i, k)
 }
 
-/// Gleichverteilte Richtung.
+/// Uniformly distributed direction.
 fn sphere(i: usize, k: u32) -> Vec3 {
     let z = 2.0 * rnd(i, k) - 1.0;
     let (s, c) = (TAU * rnd(i, k + 1)).sin_cos();
@@ -48,33 +51,32 @@ fn smooth(from: f64, to: f64, x: f64) -> f64 {
     u * u * (3.0 - 2.0 * u)
 }
 
-/// Zeit, auf die alles rechnet: endlich und nicht negativ.
+/// The time everything computes with: finite and not negative.
 fn clean(t: f64) -> f64 {
     if t.is_nan() { 0.0 } else { t.clamp(0.0, 1e5) }
 }
 
-/// Weg bei Anfangstempo 1, wenn es mit der Zeitkonstante `tau` abklingt.
+/// Distance covered at initial speed 1 when it decays with the time constant `tau`.
 fn travel(t: f64, tau: f64) -> f64 {
     tau * (1.0 - (-t / tau).exp())
 }
 
-/// Umstände des Aufschlags in Szenenachsen.
+/// Circumstances of the impact in scene axes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Site {
-    /// Normale der Oberfläche; `None`: frei im Raum.
+    /// Normal of the surface; `None`: free in space.
     pub up: Option<Vec3>,
-    /// Längsachse des Schiffs (zur Nase).
+    /// Long axis of the ship (towards the nose).
     pub axis: Vec3,
-    /// Fallbeschleunigung in m/s².
+    /// Gravitational acceleration in m/s².
     pub gravity: f64,
-    /// Zusätzliches Tempo der Trümmer in m/s aus dem Aufschlag entlang der
-    /// Oberfläche.
+    /// Additional speed of the debris in m/s from the impact, along the surface.
     pub drift: Vec3,
 }
 
 impl Site {
-    /// `normal` und `velocity` (relativ zum Körper) in Szenenachsen; eine
-    /// Normale der Länge 0 heißt frei im Raum.
+    /// `normal` and `velocity` (relative to the body) in scene axes; a normal of length 0 means
+    /// free in space.
     pub fn new(normal: Vec3, velocity: Vec3, axis: Vec3, gravity: f64) -> Self {
         let finite = |v: Vec3| v.length().is_finite();
         let up = (finite(normal) && normal.length() > 1e-9).then(|| normal.normalize());
@@ -88,8 +90,7 @@ impl Site {
             && finite(velocity)
         {
             let along = velocity - up * velocity.dot(up);
-            // Ein streifender Aufschlag wirft alles nach vorn, begrenzt, damit
-            // es im Bild bleibt.
+            // A grazing impact throws everything forwards, limited so that it stays in the picture.
             let speed = along.length();
             if speed > 1.0 {
                 drift = along * (25.0 * (speed / 8e3).min(1.0) / speed);
@@ -99,7 +100,7 @@ impl Site {
         Self { up, axis, gravity, drift }
     }
 
-    /// Spiegelt eine Richtung aus dem Boden heraus und hebt sie etwas an.
+    /// Mirrors a direction out of the ground and raises it a little.
     fn out(&self, dir: Vec3, lift: f64) -> Vec3 {
         match self.up {
             Some(up) => {
@@ -110,7 +111,7 @@ impl Site {
         }
     }
 
-    /// Hebt einen Ort mindestens `min` über den Boden.
+    /// Raises a position to at least `min` above the ground.
     fn lift(&self, pos: Vec3, min: f64) -> Vec3 {
         match self.up {
             Some(up) => pos + up * (min - pos.dot(up)).max(0.0),
@@ -118,7 +119,7 @@ impl Site {
         }
     }
 
-    /// Zwei Einheitsvektoren quer zur Normalen (bzw. zur Achse).
+    /// Two unit vectors across the normal (or the axis).
     pub fn plane(&self) -> (Vec3, Vec3) {
         let n = self.up.unwrap_or(self.axis);
         let other =
@@ -127,8 +128,8 @@ impl Site {
         (a, n.cross(a))
     }
 
-    /// Wurf vom Ort `from` mit Tempo `v` und Luftwiderstandsersatz `tau`: Ort
-    /// nach `t` Sekunden und ob er am Boden liegt. Dort bleibt er liegen.
+    /// Throw from `from` with velocity `v` and the drag substitute `tau`: position after `t`
+    /// seconds, and the time flown until it lies on the ground. There it stays.
     fn throw(&self, from: Vec3, v: Vec3, tau: f64, t: f64) -> (Vec3, f64) {
         let at = |t: f64| {
             let p = from + v * travel(t, tau);
@@ -141,8 +142,8 @@ impl Site {
         if at(t).dot(up) >= 0.0 {
             return (at(t), t);
         }
-        // Zeitpunkt des Auftreffens durch Halbieren, in festen Grenzen, damit
-        // das Stück danach genau liegen bleibt.
+        // Time of impact by bisection, within fixed bounds, so that the piece stays exactly where
+        // it is afterwards.
         let (mut low, mut high) = (0.0, t.max(1e3));
         for _ in 0..26 {
             let mid = 0.5 * (low + high);
@@ -156,16 +157,16 @@ impl Site {
     }
 }
 
-/// Anteil der Eigenfarbe, den die verrußende Außenhaut noch zeigt.
+/// Share of its own colour that the sooting hull still shows.
 pub fn hull_char(t: f64) -> f32 {
     (1.0 - 0.97 * smooth(0.0, 0.45 * FLASH_AT, clean(t))) as f32
 }
 
-/// Glühen der Außenhaut vor dem Blitz: lineare Farbe mit Stärke, auch über 1.
+/// Glow of the hull before the flash: linear colour with strength, also above 1.
 pub fn hull_glow(t: f64) -> [f32; 3] {
     let t = clean(t);
     let heat = smooth(0.0, FLASH_AT, t);
-    // Flackern, zum Ende hin schneller.
+    // Flicker, faster towards the end.
     let flicker = 1.0 + 0.25 * heat * ((34.0 * t * (1.0 + t)).sin() + (71.0 * t).sin()) * 0.5;
     let strength = (0.03 + 12.0 * heat.powi(5) + 3.0 * heat * heat) * flicker;
     let green = 0.06 + 0.7 * heat.powi(6);
@@ -173,7 +174,7 @@ pub fn hull_glow(t: f64) -> [f32; 3] {
     [strength as f32, (strength * green) as f32, (strength * blue) as f32]
 }
 
-/// Zittern des Schiffs vor dem Blitz in m.
+/// Trembling of the ship before the flash in m.
 pub fn jitter(t: f64) -> Vec3 {
     let t = clean(t);
     if t >= GONE_AT {
@@ -183,7 +184,7 @@ pub fn jitter(t: f64) -> Vec3 {
     Vec3::new((97.0 * t).sin(), (131.0 * t + 1.0).sin(), (113.0 * t + 2.0).sin()) * a
 }
 
-/// Wackeln der Kamera: Drehung um die eigene Hoch- und Querachse im Bogenmaß.
+/// Shaking of the camera: rotation about its own vertical and transverse axis in radians.
 pub fn shake(t: f64) -> [f64; 2] {
     let t = clean(t);
     let before = 0.002 * smooth(0.3, FLASH_AT, t);
@@ -197,22 +198,25 @@ pub fn shake(t: f64) -> [f64; 2] {
     [a * ((47.0 * t).sin() + 0.5 * (83.0 * t).sin()), a * ((59.0 * t + 1.0).sin())]
 }
 
-/// Anteil 0 bis 1, zu dem die Kamera zurückgegangen ist.
+/// Share 0 to 1 by which the camera has pulled back.
 pub fn pull(t: f64) -> f64 {
     smooth(0.3, 2.6, clean(t))
 }
 
-/// Ein Schein: Mitte, Radius in m und Stärke (linear, über 1 für Bloom).
+/// A glow: centre, radius in m and strength (linear, above 1 for bloom).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Glow {
+    /// Middle of the glow, m from the middle of the ship.
     pub center: Vec3,
+    /// Radius in m.
     pub radius: f64,
+    /// Brightness; 0 while the flash is not happening.
     pub strength: f64,
 }
 
-/// Zahl der Blitze: der große und die Nachexplosionen.
+/// Number of flashes: the big one and the secondary explosions.
 pub const FLASHES: usize = 6;
-/// Zeitpunkte der Nachexplosionen.
+/// Times of the secondary explosions.
 const SECONDARY: [f64; FLASHES - 1] = [1.45, 1.9, 2.5, 3.3, 4.6];
 
 fn secondary_center(site: &Site, i: usize) -> Vec3 {
@@ -220,11 +224,12 @@ fn secondary_center(site: &Site, i: usize) -> Vec3 {
     site.lift(dir * between(i, 92, 55.0, 120.0), 15.0)
 }
 
-/// Helligkeit eines Blitzes `s` Sekunden nach seinem Beginn.
+/// Brightness of a flash `s` seconds after its start.
 fn burst(s: f64, decay: f64) -> f64 {
     if s < 0.0 { 0.0 } else { smooth(-0.02, 0.03, s) * (-s / decay).exp() }
 }
 
+/// All flashes at time `t`; the first is the big one.
 pub fn flashes(site: &Site, t: f64) -> [Glow; FLASHES] {
     let t = clean(t);
     std::array::from_fn(|i| {
@@ -246,39 +251,41 @@ pub fn flashes(site: &Site, t: f64) -> [Glow; FLASHES] {
     })
 }
 
-/// Zahl der Ballen der Wolke, wie in `blast.wgsl`.
+/// Number of lobes of the cloud, as in `blast.wgsl`.
 pub const LOBES: usize = 24;
 const JETS: usize = 4;
 const CORE: usize = 9;
 const DUST: usize = 6;
 
-/// Ein Ballen aus Feuer, Rauch oder Staub.
+/// A lobe of fire, smoke or dust.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Lobe {
+    /// Middle of the lobe, m from the middle of the ship.
     pub center: Vec3,
+    /// Radius in m.
     pub radius: f64,
-    /// 1: weiß, 0: kalter Rauch.
+    /// 1: white, 0: cold smoke.
     pub heat: f64,
-    /// Dichte 0 bis 1; 0: nicht da.
+    /// Density 0 to 1; 0: not there.
     pub density: f64,
-    /// 0: Feuer und Rauch, 1: aufgewirbelter Boden.
+    /// 0: fire and smoke, 1: stirred-up ground.
     pub dust: f64,
-    /// Sekunden seit seinem Entstehen; ältere zerfransen.
+    /// Seconds since it came into being; older ones fray.
     pub age: f64,
 }
 
-/// Die Ballen: zuerst Stichflammen aus der Hülle, dann Feuerball,
-/// Nachexplosionen und am Boden ein Staubring.
+/// The lobes: first jets of flame out of the hull, then the fireball, the secondary explosions and,
+/// on the ground, a ring of dust.
 pub fn lobes(site: &Site, t: f64) -> [Lobe; LOBES] {
     let t = clean(t);
     let (e1, e2) = site.plane();
-    // Alles verweht zum Schluss.
+    // Everything drifts away at the end.
     let fade = 1.0 - smooth(5.0, 11.5, t);
-    // Im Raum dehnt sich die Wolke weiter, am Boden steigt sie auf.
+    // In space the cloud keeps expanding, on the ground it rises.
     let rise = |s: f64| site.up.map_or(Vec3::ZERO, |up| up * (6.0 * s));
     std::array::from_fn(|i| {
         if i < JETS {
-            // Stichflammen: kurz, vom Rumpf weg.
+            // Jets of flame: short, away from the hull.
             let start = 0.2 + 0.2 * i as f64;
             let s = t - start;
             if s < 0.0 || t > GONE_AT {
@@ -302,7 +309,7 @@ pub fn lobes(site: &Site, t: f64) -> [Lobe; LOBES] {
             if s < 0.0 {
                 return Lobe::default();
             }
-            // Zuerst entlang des Rumpfs, dann nach allen Seiten.
+            // First along the hull, then in all directions.
             let along = site.axis * (90.0 * (k as f64 / (CORE - 1) as f64 - 0.5));
             let dir = site.out(sphere(i, 4), 0.25);
             let (reach, size) = if k == 0 { (10.0, 80.0) } else { (95.0, 58.0) };
@@ -314,7 +321,7 @@ pub fn lobes(site: &Site, t: f64) -> [Lobe; LOBES] {
             let radius = 14.0
                 + size * between(i, 8, 0.65, 1.15) * travel(s, 0.35) / 0.35
                 + 4.0 * s * between(i, 9, 0.5, 1.5);
-            // Manche Ballen verrußen schnell, andere glühen lange nach.
+            // Some lobes turn sooty quickly, others keep glowing.
             let cool = between(i, 10, 0.9, 3.2);
             Lobe {
                 center: site.lift(center, 0.25 * radius),
@@ -325,7 +332,7 @@ pub fn lobes(site: &Site, t: f64) -> [Lobe; LOBES] {
                 age: s,
             }
         } else if i < LOBES - DUST {
-            // Nachexplosionen.
+            // Secondary explosions.
             let k = i - JETS - CORE;
             let which = k % (FLASHES - 1);
             let s = t - SECONDARY[which] - 0.03 * (k / (FLASHES - 1)) as f64;
@@ -369,7 +376,7 @@ pub fn lobes(site: &Site, t: f64) -> [Lobe; LOBES] {
     })
 }
 
-/// Druckwelle: Radius in m und Stärke. `None` davor und danach.
+/// Shock wave: radius in m and strength. `None` before and after.
 pub fn shock(t: f64) -> Option<(f64, f64)> {
     let s = clean(t) - FLASH_AT;
     if !(0.0..1.2).contains(&s) {
@@ -379,8 +386,8 @@ pub fn shock(t: f64) -> Option<(f64, f64)> {
     Some((radius, (1.0 - s / 1.2).powi(5)))
 }
 
-/// Licht der Explosion auf den Trümmern: Ort und Beleuchtungsstärke in 100 m als
-/// Faktor auf die Sonne bei 1 AE.
+/// Light of the explosion on the debris: position and illuminance at 100 m as a factor of the Sun
+/// at 1 AU.
 pub fn light(site: &Site, t: f64) -> (Vec3, f64) {
     let t = clean(t);
     let s = t - FLASH_AT;
@@ -394,7 +401,7 @@ pub fn light(site: &Site, t: f64) -> (Vec3, f64) {
     (site.lift(Vec3::ZERO, 25.0), strength * (1.0 - smooth(9.0, 12.0, t)))
 }
 
-/// Widerschein auf dem Boden: Radius und Stärke.
+/// Reflection on the ground: radius and strength.
 pub fn ground_glow(t: f64) -> (f64, f64) {
     let t = clean(t);
     let s = t - FLASH_AT;
@@ -407,22 +414,25 @@ pub fn ground_glow(t: f64) -> (f64, f64) {
     (radius, strength)
 }
 
-/// Zahl der Trümmerstücke.
+/// Number of fragments.
 pub const FRAGMENTS: usize = 60;
-/// Verschiedene Netze dafür ([`fragment_mesh`]).
+/// Different meshes for them ([`fragment_mesh`]).
 pub const SHAPES: usize = 4;
 
+/// A piece of wreckage at one moment.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Fragment {
+    /// Position in m from the middle of the ship.
     pub position: Vec3,
+    /// Orientation in the scene.
     pub rotation: Quat,
-    /// Halbe Größe in m je Achse.
+    /// Half size in m per axis.
     pub size: Vec3,
-    /// Glut 1 bis 0.
+    /// Embers 1 to 0.
     pub heat: f64,
 }
 
-/// Bruchstück `i` zur Zeit `t`; `None` vor dem Blitz.
+/// Fragment `i` at time `t`; `None` before the flash.
 pub fn fragment(site: &Site, i: usize, t: f64) -> Option<Fragment> {
     let s = clean(t) - GONE_AT;
     if s < 0.0 {
@@ -430,7 +440,7 @@ pub fn fragment(site: &Site, i: usize, t: f64) -> Option<Fragment> {
     }
     let from = site.axis * between(i, 20, -45.0, 45.0) + sphere(i, 21) * 8.0;
     let from = site.lift(from, 2.0);
-    // Wenige große, langsame Brocken, viele kleine, schnelle.
+    // A few large, slow chunks, many small, fast ones.
     let small = rnd(i, 23);
     let speed = between(i, 24, 25.0, 60.0) + 90.0 * small * small;
     let v = site.out(sphere(i, 25), 0.35) * speed + site.drift;
@@ -443,25 +453,25 @@ pub fn fragment(site: &Site, i: usize, t: f64) -> Option<Fragment> {
     );
     let spin = between(i, 30, 1.0, 6.0) * (1.0 - 0.5 * small);
     let rotation = Quat::from_axis_angle(sphere(i, 31), spin * flown + TAU * rnd(i, 33));
-    // Jedes dritte Stück glimmt noch lange nach.
+    // Every third piece goes on smouldering for a long time.
     let embers = if i.is_multiple_of(3) { between(i, 36, 0.3, 0.52) } else { 0.0 };
     let heat = (between(i, 34, 0.45, 1.0) * (-s / between(i, 35, 1.5, 6.0)).exp())
         .max(embers * (1.0 - smooth(9.0, 25.0, s)));
     Some(Fragment { position, rotation, size: shape, heat })
 }
 
-/// Ein Bruchstück mit flachen Flächen, etwa im Würfel von -1 bis 1:
-/// zerrissene, gebogene Bleche und Träger. Der Umriss liegt in der x-z-Ebene.
+/// A fragment with flat faces, about within the cube from -1 to 1: torn, bent sheets and girders.
+/// The outline lies in the x-z plane.
 pub fn fragment_mesh(shape: usize) -> MeshData {
     const CORNERS: usize = 9;
-    // Halbe Breite, Dicke und Biegung je Form.
+    // Half width, thickness and bend per shape.
     let (width, thick, bend) =
         [(1.0, 0.35, 0.5), (0.8, 0.9, -0.2), (0.22, 0.6, 0.35), (0.65, 0.3, -0.8)][shape % SHAPES];
     let point = |x: f64, y: f64, z: f64| Vec3::new(x, y + bend * (x * x - 0.4), z);
     let outline: [(f64, f64, f64); CORNERS] = std::array::from_fn(|k| {
         let i = 100 + shape * 16 + k;
         let angle = TAU * (k as f64 + between(i, 40, -0.35, 0.35)) / CORNERS as f64;
-        // Zacken und Kerben.
+        // Spikes and notches.
         let r = between(i, 41, 0.45, 1.25);
         (r * angle.cos(), r * angle.sin() * width, thick * between(i, 42, 0.3, 1.0))
     });
@@ -486,18 +496,18 @@ pub fn fragment_mesh(shape: usize) -> MeshData {
     mesh
 }
 
-/// Zahl der freien Funken.
+/// Number of free sparks.
 pub const SPARKS: usize = 900;
-/// Glieder der Funkenspur je Bruchstück.
+/// Segments of the spark trail per fragment.
 const TRAIL: usize = 12;
 
-/// Farbe einer Glut, `age` von 0 (weiß) bis 1 (verloschen).
+/// Colour of an ember, `age` from 0 (white) to 1 (gone out).
 fn ember(age: f64) -> [f64; 3] {
     let left = (1.0 - age).clamp(0.0, 1.0);
     [left.sqrt(), 0.75 * left * left, 0.55 * left.powi(5)]
 }
 
-/// Ein Strich von `tail` nach `head`, zur Kamera gedreht; hinten dunkel.
+/// A stroke from `tail` to `head`, turned towards the camera; dark at the back.
 fn streak(
     mesh: &mut MeshData,
     eye: Vec3,
@@ -506,7 +516,7 @@ fn streak(
     color: [f64; 3],
     fade_tail: f64,
 ) {
-    // Auch in der Ferne mindestens etwa ein Pixel breit.
+    // At least about one pixel wide even far away.
     let width = width.max(4e-4 * (head - eye).length());
     let along = head - tail;
     let long = along.length();
@@ -519,7 +529,7 @@ fn streak(
         view.cross(Vec3::new(0.0, 1.0, 0.0)).normalize() * width
     };
     let base = mesh.positions.len() as u32;
-    // Kopf und Schwanz spitz, damit auch kurze Striche rund wirken.
+    // Head and tail pointed, so that short strokes look round too.
     for (p, level) in [
         (tail - along * width, 0.0),
         (tail + side, fade_tail),
@@ -537,8 +547,8 @@ fn streak(
     }
 }
 
-/// Alle Funken und die Spuren der Bruchstücke als ein Netz für die Kamera in
-/// `eye`. Vor dem Blitz und wenn alles verloschen ist, ist es leer.
+/// All sparks and the trails of the fragments as one mesh for the camera at `eye`. It is empty
+/// before the flash and once everything has gone out.
 pub fn sparks(site: &Site, eye: Vec3, t: f64) -> MeshData {
     let t = clean(t);
     let mut mesh = MeshData::default();
@@ -547,7 +557,7 @@ pub fn sparks(site: &Site, eye: Vec3, t: f64) -> MeshData {
         return mesh;
     }
     for i in 0..SPARKS {
-        // Ein Teil kommt erst mit den Nachexplosionen.
+        // Some only come with the secondary explosions.
         let (start, from) = match i % 9 {
             0 => {
                 let k = (i / 9) % (FLASHES - 1);
@@ -556,7 +566,7 @@ pub fn sparks(site: &Site, eye: Vec3, t: f64) -> MeshData {
             _ => (GONE_AT + 0.1 * rnd(i, 50), site.axis * between(i, 51, -45.0, 45.0)),
         };
         let age = t - start;
-        // Die meisten verlöschen rasch, einige fliegen lange.
+        // Most go out quickly, some fly for long.
         let life = 0.5 + 7.5 * rnd(i, 52).powi(3);
         if !(0.0..life).contains(&age) {
             continue;
@@ -572,7 +582,7 @@ pub fn sparks(site: &Site, eye: Vec3, t: f64) -> MeshData {
         let color = ember(age / life).map(|x| x * glow);
         streak(&mut mesh, eye, [tail, head], between(i, 61, 0.25, 0.7), color, 0.0);
     }
-    // Spuren: Glut, die hinter jedem Stück zurückbleibt und dort verlischt.
+    // Trails: embers that stay behind each piece and go out there.
     for i in 0..FRAGMENTS {
         if i % 3 == 2 {
             continue;
@@ -597,20 +607,19 @@ pub fn sparks(site: &Site, eye: Vec3, t: f64) -> MeshData {
     mesh
 }
 
-/// Scheibe mit Radius 1 in der x-z-Ebene: in der Mitte Weiß, nach außen weich
-/// bis Schwarz. Für die Nachexplosionen und den Widerschein am Boden, additiv
-/// gezeichnet.
+/// Disc of radius 1 in the x-z plane: white in the middle, softly down to black outwards. For the
+/// secondary explosions and the reflection on the ground, drawn additively.
 pub fn glow_disc() -> MeshData {
     disc(&fine_radii(), 96, |_, r| halo(r))
 }
 
-/// Der große Blitz: heller Kern, weicher Abfall und feine, ungleiche Strahlen.
+/// The big flash: bright core, soft fall-off and fine, unequal rays.
 pub fn flash_disc() -> MeshData {
     const RAYS: u64 = 22;
     let rays: Vec<[f64; 3]> = (0..RAYS)
         .map(|i| {
             let random = |n| (hash(i as i64, n, 0, SEED + 31) >> 40) as f64 / (1_u64 << 24) as f64;
-            // Richtung, Länge, Helligkeit.
+            // Direction, length, brightness.
             [(i as f64 + 0.8 * random(0)) / RAYS as f64, 0.35 + 0.65 * random(1), random(2)]
         })
         .collect();
@@ -619,29 +628,29 @@ pub fn flash_disc() -> MeshData {
             .iter()
             .map(|&[at, length, bright]| {
                 let turn = (side - at + 0.5).rem_euclid(1.0) - 0.5;
-                // Gleich breit bis außen: quer in Scheibenradien gemessen.
+                // Equally wide all the way out: measured across in disc radii.
                 let across = TAU * turn * r / 0.011;
                 let along = (1.0 - r / length).max(0.0);
                 (0.015 + 0.05 * bright) * along * along * (-across * across).exp()
             })
             .sum();
-        // In der Mitte liefen die Strahlen zu einem Fleck zusammen.
+        // In the middle the rays would run together into one blot.
         halo(r) + ray * smooth(0.04, 0.16, r)
     })
 }
 
-/// Helligkeit eines Scheins beim Radius `r`.
+/// Brightness of a glow at radius `r`.
 fn halo(r: f64) -> f64 {
     let edge = (1.0 - r * r).max(0.0);
     edge * edge * (0.006 / (0.006 + r * r)) * 0.8 + 0.2 * edge.powi(6) * (-r * r / 0.02).exp()
 }
 
-/// Dicht in der Mitte; so fein, dass keine Stufen entstehen.
+/// Dense in the middle; fine enough that no steps appear.
 fn fine_radii() -> [f64; 48] {
     std::array::from_fn(|i| (i as f64 / 47.0).powf(1.6))
 }
 
-/// Dünner Ring mit Außenradius 1, ungleichmäßig hell; davor ein Hauch.
+/// Thin ring with outer radius 1, unevenly bright; a breath of it in front.
 pub fn ring_mesh() -> MeshData {
     const PROFILE: [(f64, f64); 8] = [
         (0.8, 0.0),
@@ -664,7 +673,7 @@ pub fn ring_mesh() -> MeshData {
     })
 }
 
-/// Ringe um die Mitte; `level` bekommt den Umlaufanteil und den Radius.
+/// Rings around the centre; `level` receives the share of the way round and the radius.
 fn disc(radii: &[f64], sides: u32, level: impl Fn(f64, f64) -> f64) -> MeshData {
     let mut mesh = MeshData::default();
     let up = Vec3::new(0.0, 1.0, 0.0);
@@ -686,7 +695,7 @@ fn disc(radii: &[f64], sides: u32, level: impl Fn(f64, f64) -> f64) -> MeshData 
     mesh
 }
 
-/// Gitterrauschen 0 bis 1, das sich nach `period` Zellen wiederholt.
+/// Lattice noise 0 to 1 that repeats after `period` cells.
 fn tiled(p: [f64; 3], period: i64, seed: u64) -> f64 {
     let q = p.map(|x| x * period as f64);
     let base = q.map(|x| x.floor() as i64);
@@ -709,8 +718,8 @@ fn tiled(p: [f64; 3], period: i64, seed: u64) -> f64 {
     mix(plane(0), plane(1), f[2])
 }
 
-/// Wiederholbares Rauschen im Würfel 0 bis 1: weiche Wolken, Blumenkohl
-/// (gefaltetes Rauschen) und feine Körnung, je etwa 0 bis 1.
+/// Repeatable noise in the cube 0 to 1: soft clouds, cauliflower (folded noise) and fine grain,
+/// each about 0 to 1.
 fn turbulence(p: [f64; 3]) -> [f64; 3] {
     let (mut soft, mut billow, mut weight, mut total) = (0.0, 0.0, 1.0, 0.0);
     for (octave, period) in [4, 8, 16].into_iter().enumerate() {
@@ -721,12 +730,12 @@ fn turbulence(p: [f64; 3]) -> [f64; 3] {
         weight *= 0.55;
     }
     let fine = 0.65 * tiled(p, 16, SEED + 20) + 0.35 * tiled(p, 32, SEED + 21);
-    // Gespreizt, sonst liegt alles nahe der Mitte.
+    // Spread, otherwise everything lies near the middle.
     let spread = |x: f64, mid: f64| (0.5 + 1.7 * (x - mid)).clamp(0.0, 1.0);
     [spread(soft / total, 0.5), spread(billow / total, 0.4), spread(fine, 0.5)]
 }
 
-/// Das Rauschen als Raumbild mit `size`³ RGBA-Punkten, x läuft am schnellsten.
+/// The noise as a volume image with `size`³ RGBA points, x running fastest.
 pub fn noise_volume(size: u32) -> Vec<u8> {
     let at = |i: u32| (f64::from(i) + 0.5) / f64::from(size);
     let byte = |x: f64| (255.0 * x).round() as u8;
@@ -742,14 +751,14 @@ pub fn noise_volume(size: u32) -> Vec<u8> {
     data
 }
 
-/// Fleckige Glut als wiederholbares Bild der Außenhaut, `size`² RGBA (sRGB).
+/// Blotchy embers as a repeatable picture of the hull, `size`² RGBA (sRGB).
 pub fn hull_pattern(size: u32) -> Vec<u8> {
     let at = |i: u32| (f64::from(i) + 0.5) / f64::from(size);
     let mut data = Vec::with_capacity(4 * (size as usize).pow(2));
     for y in 0..size {
         for x in 0..size {
             let [soft, billow, fine] = turbulence([at(x), at(y), 0.37]);
-            // Harte Gegensätze: fast dunkle Platten zwischen glühenden Rissen.
+            // Hard contrasts: almost dark plates between glowing cracks.
             let level =
                 (0.22 + 1.8 * soft.powi(3) + 1.4 * (1.0 - billow).powi(8)) * (0.6 + 0.8 * fine);
             let v = (255.0 * level.clamp(0.0, 1.0)) as u8;
@@ -836,24 +845,24 @@ mod tests {
     #[test]
     fn course_of_events() {
         let [space, ground] = sites();
-        // Vor dem Blitz nur Stichflammen am Schiff, keine Trümmer.
+        // Before the flash only jets of flame at the ship, no debris.
         assert!(fragment(&ground, 0, 0.9).is_none());
         assert!(sparks(&ground, Vec3::Z, 0.9).positions.is_empty());
         assert!(lobes(&ground, 0.7).iter().skip(JETS).all(|l| l.density == 0.0));
         assert!(lobes(&ground, 0.7).iter().any(|l| l.density > 0.0));
         assert!(hull_glow(0.95)[0] > 10.0 * hull_glow(0.2)[0]);
         assert!(hull_char(0.0) == 1.0 && hull_char(0.8) < 0.05);
-        // Der Blitz ist kurz.
+        // The flash is short.
         let flash = |t| flashes(&ground, t)[0].strength;
         assert!(flash(0.9) == 0.0 && flash(1.04) > 6.0 && flash(1.4) < 1.0);
-        // Der Feuerball wächst, kühlt ab und verweht.
+        // The fireball grows, cools and drifts away.
         let core = |t| lobes(&ground, t)[JETS];
         assert!(core(1.1).radius < core(1.5).radius && core(1.5).radius < core(4.0).radius);
         assert!(core(1.1).heat > core(2.5).heat && core(2.5).heat > core(7.0).heat);
         assert!(lobes(&ground, 13.0).iter().all(|l| l.density == 0.0));
         assert!(sparks(&ground, Vec3::Z, 20.0).positions.is_empty());
         assert!(light(&ground, 12.0).1 == 0.0 && shock(3.0).is_none());
-        // Staub gibt es nur am Boden.
+        // There is dust on the ground only.
         assert!(lobes(&space, 2.0).iter().all(|l| l.dust == 0.0 || l.density == 0.0));
         assert!(lobes(&ground, 2.0).iter().any(|l| l.dust > 0.0 && l.density > 0.0));
     }
@@ -861,7 +870,7 @@ mod tests {
     #[test]
     fn nothing_goes_into_the_ground() {
         for up in [Y, Vec3::new(-0.3, 0.2, 0.9)] {
-            // Auch wenn das Schiff mit der Nase voran einschlägt.
+            // Even when the ship strikes nose first.
             let site = Site::new(up, Vec3::new(3e3, 1e3, -2e3), -up, 9.8);
             let up = site.up.unwrap();
             for t in [0.5, 1.2, 2.0, 5.0, 10.0, 60.0] {
@@ -889,7 +898,7 @@ mod tests {
                 }
             }
         }
-        // In der Schwerkraft landen sie und bleiben liegen.
+        // Under gravity they land and stay.
         let [_, ground] = sites();
         let at = |t| fragment(&ground, 0, t).unwrap();
         assert_eq!(at(80.0).position, at(90.0).position);
@@ -903,8 +912,8 @@ mod tests {
             assert!(mesh.indices.iter().all(|&i| (i as usize) < mesh.positions.len()));
             assert!(!mesh.indices.is_empty() && mesh.indices.len().is_multiple_of(3));
         }
-        // Die Bruchstücke sind dicht und zeigen nach außen: Jede Kante kommt
-        // einmal je Richtung vor, der umschlossene Raum ist positiv.
+        // The fragments are watertight and face outwards: every edge occurs once per direction, the
+        // enclosed volume is positive.
         for mesh in (0..SHAPES).map(fragment_mesh) {
             let key = |i: u32| mesh.positions[i as usize].map(f32::to_bits);
             let mut edges = Vec::new();

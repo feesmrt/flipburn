@@ -1,8 +1,10 @@
-//! Die Hilfe (Taste 0): Reiter, Zeilen, Tasten und Texte als Daten samt
-//! Aufteilung. `game` zeichnet nur.
+//! The help (key 0): tabs, rows, keys and texts as data together with their layout. `game` only
+//! draws.
 //!
-//! Alles liegt in Entwurfspunkten auf einer Tafel fester Größe, die als Ganzes
-//! ins Fenster skaliert wird; so wird nirgends etwas abgeschnitten.
+//! Everything lies in design points (x right, y down, origin top left) on a panel of fixed size
+//! that is scaled into the window as a whole; so nothing is cut off anywhere. [`page`] builds the
+//! elements of one tab, [`place`] says where the panel goes. In learning mode, keys whose system is
+//! not repaired yet are dimmed and name what is missing.
 
 use crate::{
     Systems,
@@ -12,17 +14,17 @@ use crate::{
 use lang::{Text, t};
 use sim::Aim;
 
-/// Größe der Tafel in Entwurfspunkten.
+/// Size of the panel in design points.
 pub const SIZE: [f64; 2] = [880.0, 470.0];
 const PAD: f64 = 22.0;
 const INNER: f64 = SIZE[0] - 2.0 * PAD;
-/// Zwischen diesen Höhen steht der Inhalt eines Reiters.
+/// The content of a tab stands between these heights.
 const TOP: f64 = 92.0;
 const BOTTOM: f64 = 422.0;
 const COLUMN_GAP: f64 = 26.0;
-/// Zeichenbreite je Punkt Schriftgröße; Fira Mono hat feste Breite.
+/// Character width per point of font size; Fira Mono has a fixed width.
 const CHAR: f64 = 0.6;
-/// Schriftgrößen.
+/// Font sizes.
 const BODY: f64 = 13.0;
 const SMALL: f64 = 11.5;
 const KEY: f64 = 12.0;
@@ -30,24 +32,31 @@ const CAP: f64 = 20.0;
 const ROW: f64 = 23.0;
 const HEADING: f64 = 22.0;
 
+/// A tab of the help.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
+    /// First steps.
     Start,
+    /// Flying by hand.
     Fly,
+    /// The aiming aids.
     Aim,
+    /// The map.
     Map,
+    /// Planning a flight.
     Plan,
-    /// Nur im Lernmodus.
+    /// Only in learning mode.
     Terminal,
 }
 
-/// Die Reiter in ihrer Reihenfolge.
+/// The tabs in their order.
 pub fn tabs(outage: bool) -> &'static [Tab] {
     const ALL: [Tab; 6] = [Tab::Start, Tab::Fly, Tab::Aim, Tab::Map, Tab::Plan, Tab::Terminal];
     if outage { &ALL } else { &ALL[..5] }
 }
 
 impl Tab {
+    /// The caption of the tab.
     pub fn title(self) -> Text {
         match self {
             Self::Start => Text::new("Erste Schritte", "First steps"),
@@ -59,7 +68,7 @@ impl Tab {
         }
     }
 
-    /// Womit die Hilfe öffnet.
+    /// The tab the help opens with.
     pub fn first(view: ViewKind, manual: bool, outage: bool) -> Self {
         match view {
             ViewKind::Map => Self::Map,
@@ -69,7 +78,7 @@ impl Tab {
         }
     }
 
-    /// Der Nachbar, ringsum.
+    /// The neighbour, going round.
     pub fn step(self, forward: bool, outage: bool) -> Self {
         let tabs = tabs(outage);
         let i = tabs.iter().position(|&t| t == self).unwrap_or(0);
@@ -78,34 +87,53 @@ impl Tab {
     }
 }
 
-/// Eine Taste oder eine Geste der Maus.
+/// A key or a gesture of the mouse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Input {
+    /// The space bar.
     Space,
+    /// Enter.
     Enter,
+    /// Escape.
     Escape,
+    /// The tabulator key.
     Tab,
+    /// The delete key.
     Delete,
+    /// The shift key.
     Shift,
-    /// Cmd bzw. Strg.
+    /// Cmd or Ctrl.
     Command,
+    /// Cursor up.
     Up,
+    /// Cursor down.
     Down,
+    /// Cursor left.
     Left,
+    /// Cursor right.
     Right,
+    /// The comma key.
     Comma,
+    /// The period key.
     Period,
+    /// F1.
     F1,
+    /// F3.
     F3,
+    /// A digit of the number row, 0 to 9.
     Digit(u8),
+    /// A letter key, as an upper-case letter.
     Letter(char),
+    /// The mouse wheel.
     Wheel,
+    /// Dragging with the mouse.
     Drag,
+    /// A mouse click.
     Click,
 }
 
 impl Input {
-    /// Name des `KeyCode` in Bevy; die Maus und Cmd haben keinen.
+    /// Name of the `KeyCode` in Bevy; the mouse and Cmd have none.
     pub fn code(self) -> Option<String> {
         let fixed = match self {
             Self::Space => "Space",
@@ -129,7 +157,7 @@ impl Input {
         Some(fixed.into())
     }
 
-    /// Aufschrift der Kappe.
+    /// Caption of the key cap.
     pub fn label(self) -> String {
         match self {
             Self::Space => t!("Leertaste", "Space").into(),
@@ -156,30 +184,39 @@ impl Input {
         }
     }
 
+    /// Whether it is a gesture of the mouse rather than a key.
     pub fn mouse(self) -> bool {
         matches!(self, Self::Wheel | Self::Drag | Self::Click)
     }
 }
 
-/// Was im Lernmodus erst repariert sein muss.
+/// What has to be repaired first in learning mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Need {
+    /// Always available.
     Nothing,
-    /// Irgendein Teil der Handsteuerung.
+    /// Any part of the manual control.
     Manual,
+    /// The yaw thrusters.
     Yaw,
+    /// The other control thrusters.
     Thrusters,
+    /// Holding the attitude.
     Hold,
+    /// The throttle.
     Throttle,
+    /// Full throttle.
     Boost,
+    /// The aiming aids.
     Aim,
+    /// The engine program.
     Engine,
-    /// Autopilot und Orbit kommen nicht zurück.
+    /// Autopilot and orbit do not come back.
     Autopilot,
 }
 
 impl Need {
-    /// Fehlt das gerade? `None` im normalen Spiel.
+    /// Is this missing right now? `None` in the normal game.
     fn missing(self, systems: Option<Systems>) -> bool {
         let Some(s) = systems else { return false };
         !match self {
@@ -196,7 +233,7 @@ impl Need {
         }
     }
 
-    /// Der Name des fehlenden Systems.
+    /// The name of the missing system.
     pub fn system(self) -> &'static str {
         match self {
             Self::Aim => t!("Lageregelung", "Attitude control"),
@@ -211,73 +248,103 @@ impl Need {
     }
 }
 
-/// Was die Hilfe vom Spiel wissen muss.
+/// What the help has to know about the game.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Context {
-    /// Lernmodus.
+    /// Learning mode.
     pub outage: bool,
+    /// The systems repaired so far; `None` in the normal game.
     pub systems: Option<Systems>,
-    /// Aus dem Pausenmenü geöffnet.
+    /// Opened from the pause menu.
     pub from_menu: bool,
 }
 
+/// The role of a text, from which `game` chooses its colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
+    /// The title.
     Title,
+    /// A heading.
     Heading,
+    /// Ordinary text.
     Text,
+    /// Secondary text.
     Dim,
+    /// Barely visible text.
     Faint,
-    /// Gedämpft, weil gesperrt.
+    /// Dimmed because locked.
     Off,
-    /// „gesperrt: …“.
+    /// "gesperrt: …" ("locked: …").
     Lock,
-    /// Name einer Ausrichthilfe in ihrer Farbe.
+    /// Name of an aiming aid in its colour.
     Aim(Aim),
 }
 
-/// Was ein Klick tut.
+/// What a click does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Click {
+    /// Show this tab.
     Tab(Tab),
+    /// Close the help.
     Close,
 }
 
+/// One thing to draw, in design points.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Element {
+    /// A line of text.
     Text {
+        /// Its box.
         rect: Rect,
+        /// The words.
         text: String,
+        /// Font size.
         size: f64,
+        /// Colour role.
         tone: Tone,
+        /// Centred instead of left-aligned.
         center: bool,
     },
-    /// Kasten einer Taste; die Aufschrift ist ein eigener Text darauf.
+    /// Box of a key; the caption is a text of its own on top.
     Cap {
+        /// Its box.
         rect: Rect,
+        /// Drawn as a mouse gesture rather than a key.
         mouse: bool,
+        /// Dimmed because locked.
         locked: bool,
     },
+    /// The symbol of an aiming aid.
     Symbol {
+        /// Its box.
         rect: Rect,
+        /// Which direction.
         aim: Aim,
+        /// Dimmed because locked.
         locked: bool,
     },
-    /// Trennlinie.
+    /// Dividing line.
     Rule(Rect),
+    /// Something to click.
     Button {
+        /// Its box.
         rect: Rect,
+        /// Its caption.
         label: String,
+        /// Font size.
         size: f64,
+        /// What a click does.
         click: Click,
+        /// Whether it is the one selected.
         chosen: bool,
     },
 }
 
-/// Eine ganze Seite der Hilfe.
+/// A whole page of the help.
 pub struct Page {
+    /// What to draw.
     pub elements: Vec<Element>,
-    /// Alle genannten Tasten, für den Vollständigkeitstest.
+    /// All keys named, for the completeness test.
     pub inputs: Vec<Input>,
 }
 
@@ -298,11 +365,11 @@ struct Sheet {
     context: Context,
 }
 
-/// Eine Spalte, die von oben nach unten gefüllt wird.
+/// A column that is filled from top to bottom.
 struct Column {
     x: f64,
     w: f64,
-    /// Platz für die Kappen vor dem Text.
+    /// Room for the key caps before the text.
     keys: f64,
     y: f64,
 }
@@ -319,7 +386,7 @@ impl Sheet {
         self.page.elements.push(Element::Text { rect: r, text, size, tone, center });
     }
 
-    /// Umbrochener Text ab `(x, y)`; liefert seine Höhe.
+    /// Wrapped text from `(x, y)`; returns its height.
     fn lines(&mut self, x: f64, y: f64, w: f64, text: &str, size: f64, tone: Tone) -> f64 {
         let line = (1.35 * size).ceil();
         let lines = wrap(text, (w / (CHAR * size)) as usize);
@@ -352,7 +419,7 @@ impl Sheet {
         w
     }
 
-    /// Tasten nebeneinander; nach Shift und Cmd steht ein Plus.
+    /// Keys side by side; a plus stands after Shift and Cmd.
     fn caps(&mut self, x: f64, y: f64, keys: &[Input], locked: bool) {
         let mut x = x;
         for (i, &key) in keys.iter().enumerate() {
@@ -364,7 +431,7 @@ impl Sheet {
         }
     }
 
-    /// Tasten und was sie tun; gesperrt steht rechts, welches System fehlt.
+    /// Keys and what they do; if locked, the missing system is named on the right.
     fn row(&mut self, c: &mut Column, keys: &[Input], text: &str, need: Need) {
         let locked = need.missing(self.context.systems);
         self.caps(c.x, c.y, keys, locked);
@@ -372,7 +439,7 @@ impl Sheet {
         let tag_width = if locked { width(&tag, SMALL) + 8.0 } else { 0.0 };
         let (x, w) = (c.x + c.keys, c.w - c.keys - tag_width);
         let tone = if locked { Tone::Off } else { Tone::Text };
-        // Einzeilig mittig zur Kappe.
+        // One line is centred on the cap.
         let h = self.lines(x, c.y + 1.0, w, text, BODY, tone);
         if locked {
             let r = rect(c.x + c.w - tag_width + 8.0, c.y + 1.0, tag_width - 8.0, CAP - 2.0);
@@ -381,20 +448,20 @@ impl Sheet {
         c.y += ROW.max(h + 5.0);
     }
 
-    /// Ein Satz je Zeile, mit viel Luft: „Erste Schritte“.
+    /// One sentence per row, with plenty of air: "First steps".
     fn step(&mut self, c: &mut Column, keys: &[Input], text: &str) {
         self.caps(c.x, c.y, keys, false);
         let h = self.lines(c.x + c.keys, c.y + 1.0, c.w - c.keys, text, 14.0, Tone::Text);
         c.y += h.max(CAP) + 22.0;
     }
 
-    /// Tasten in ihrer Anordnung auf der Tastatur, mit der Bewegung darunter.
+    /// Keys arranged as on the keyboard, with the movement below.
     fn pad(&mut self, c: &mut Column, keys: [[(char, Text, Need); 3]; 2]) {
         const SIZE: [f64; 2] = [94.0, 46.0];
         for (line, row) in keys.into_iter().enumerate() {
             for (i, (letter, name, need)) in row.into_iter().enumerate() {
                 let locked = need.missing(self.context.systems);
-                // Die untere Reihe ist wie auf der Tastatur versetzt.
+                // The lower row is offset as on the keyboard.
                 let x = c.x + i as f64 * (SIZE[0] + 4.0) + line as f64 * 12.0;
                 let y = c.y + line as f64 * (SIZE[1] + 4.0);
                 let r = rect(x, y, SIZE[0], SIZE[1]);
@@ -714,7 +781,7 @@ impl Sheet {
             free,
         );
         self.row(&mut r, &[I::Digit(0), I::F1], t!("diese Hilfe", "this help"), free);
-        // Im Lernmodus deckt die 3 einen Tipp auf.
+        // In learning mode 3 uncovers a hint.
         let speed: &[I] = if self.context.outage { &[I::F3] } else { &[I::Digit(3), I::F3] };
         let show = t!("Bildrate anzeigen an / aus", "show frame rate on / off");
         self.row(&mut r, speed, show, free);
@@ -727,7 +794,7 @@ impl Sheet {
         use Input as I;
         use Need::Nothing as free;
         let [mut l, mut r] = Self::columns(124.0);
-        // Rechts stehen nur einzelne Tasten.
+        // On the right there are only single keys.
         r.keys = 44.0;
         self.heading(&mut l, t!("Neuen Flug wählen", "Choose a new flight"));
         self.paragraph(
@@ -814,7 +881,7 @@ impl Sheet {
     }
 }
 
-/// Die Seite zum Reiter.
+/// The page for the tab.
 pub fn page(tab: Tab, context: Context) -> Page {
     let mut s = Sheet { page: Page { elements: Vec::new(), inputs: Vec::new() }, context };
     s.text(rect(PAD, 12.0, 200.0, 28.0), t!("HILFE", "HELP"), 20.0, Tone::Title, false);
@@ -870,8 +937,8 @@ pub fn page(tab: Tab, context: Context) -> Page {
     s.page
 }
 
-/// Maßstab und linke obere Ecke der Tafel im Fenster. `size` ist die
-/// eingestellte Größe der Anzeigen.
+/// Scale and top left corner of the panel in the window (logical pixels). `size` is the chosen size
+/// of the displays.
 pub fn place(window: [f64; 2], size: f64) -> (f64, [f64; 2]) {
     let fits = ((window[0] - 16.0) / SIZE[0]).min((window[1] - 16.0) / SIZE[1]);
     let scale = (crate::layout::wanted(window) * size).min(fits).max(0.1);

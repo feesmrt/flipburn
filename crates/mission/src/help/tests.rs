@@ -1,7 +1,7 @@
 use super::*;
 use lang::Lang;
 
-/// Alles gesperrt, halb frei, alles frei und das normale Spiel.
+/// Everything locked, half free, everything free and the normal game.
 fn contexts() -> Vec<Context> {
     let locked = Systems::default();
     let part = Systems { yaw: true, ..locked };
@@ -59,8 +59,8 @@ fn everything_fits_and_nothing_overlaps() {
         let content = rect(0.0, TOP, SIZE[0], BOTTOM - TOP);
         let texts = texts(&page);
         for &(r, text, size) in &texts {
-            assert!(width(text, size) <= r.size[0] + 0.5, "{what}: zu breit: {text}");
-            assert!(inside(r, panel), "{what}: außerhalb: {text}");
+            assert!(width(text, size) <= r.size[0] + 0.5, "{what}: too wide: {text}");
+            assert!(inside(r, panel), "{what}: outside: {text}");
         }
         for (i, &(a, x, _)) in texts.iter().enumerate() {
             for &(b, y, _) in &texts[i + 1..] {
@@ -76,10 +76,10 @@ fn everything_fits_and_nothing_overlaps() {
             })
             .collect();
         for (i, &a) in caps.iter().enumerate() {
-            assert!(inside(a, content), "{what}: Kappe außerhalb {a:?}");
-            assert!(caps[i + 1..].iter().all(|b| !a.overlaps(b)), "{what}: Kappen {a:?}");
+            assert!(inside(a, content), "{what}: cap outside {a:?}");
+            assert!(caps[i + 1..].iter().all(|b| !a.overlaps(b)), "{what}: caps {a:?}");
             for &(b, text, _) in &texts {
-                assert!(!a.overlaps(&b) || inside(b, a), "{what}: {text} über {a:?}");
+                assert!(!a.overlaps(&b) || inside(b, a), "{what}: {text} over {a:?}");
             }
         }
     });
@@ -125,7 +125,7 @@ fn first_steps_are_at_most_six_sentences() {
             })
             .collect();
         rows.dedup();
-        // Dazu der Satz zur Einleitung.
+        // Plus the sentence of the introduction.
         assert!(rows.len() < 6, "{rows:?}");
     }
 }
@@ -183,7 +183,7 @@ fn the_panel_is_whole_in_every_window() {
             let (scale, [x, y]) = place(window, size);
             assert!(x >= 0.0 && y >= 0.0, "{window:?} {size}");
             assert!(x + scale * SIZE[0] <= window[0] && y + scale * SIZE[1] <= window[1]);
-            // Auch im kleinsten Fenster bleibt die Schrift lesbar.
+            // The text stays readable even in the smallest window.
             assert!(scale * BODY >= 8.5, "{window:?} {size} {scale}");
         }
     }

@@ -1,7 +1,10 @@
-//! Die Kurslinse: eine Scheibe mit der Nase in der Mitte. Der Abstand von der
-//! Mitte wächst mit dem Winkel zur Nase, der Rand ist genau hinter dem Schiff.
-//! Koordinaten im Einheitskreis, x nach rechts (Steuerbord, -Y), y nach oben
-//! (+Z). Rollen dreht die Scheibe.
+//! The course lens: a disc with the nose in the middle. The distance from the middle grows with the
+//! angle to the nose, the rim is exactly behind the ship. Coordinates are in the unit disc, x to
+//! the right (starboard, -Y of the body frame), y up (+Z); in the body frame the nose is +X.
+//! Rolling turns the disc.
+//!
+//! [`marks`] gives the marks of all directions of [`sim::Aim`] for one frame; drawing them is left
+//! to `game`.
 
 use sim::{
     Aim, Body, Quat, State, Vec3,
@@ -9,27 +12,28 @@ use sim::{
 };
 use std::f64::consts::PI;
 
-/// Winkel der Hilfsringe in Grad.
+/// Angles of the guide rings in degrees.
 pub const RINGS: [f64; 3] = [10.0, 30.0, 90.0];
-/// Unter 1 staucht den Rand und spreizt die Mitte.
+/// Below 1 it compresses the rim and spreads the middle.
 const EXPONENT: f64 = 0.55;
-/// So nah an genau hinten liegt eine Marke fest unten am Rand, statt mit
-/// jedem Rest um die Scheibe zu springen.
+/// A mark this close to exactly behind sits firmly at the bottom of the rim, instead of jumping
+/// around the disc with every remainder.
 const BEHIND: f64 = 0.1 * PI / 180.0;
-/// Näher beieinander überdecken sich zwei Marken.
+/// Two marks closer than this cover each other.
 pub const MARK_SIZE: f64 = 0.14;
 
-/// Radius in der Scheibe zum Winkel zur Nase.
+/// Radius in the disc for an angle to the nose (radians).
 pub fn radius(angle: f64) -> f64 {
     (angle.clamp(0.0, PI) / PI).powf(EXPONENT)
 }
 
-/// Winkel zwischen Nase und `dir` (Welt).
+/// Angle between the nose and `dir` (ecliptic frame), in radians.
 pub fn angle_to_nose(dir: Vec3, attitude: Quat) -> f64 {
     angle_between(attitude.rotate(NOSE), dir)
 }
 
-/// Ort der Weltrichtung `dir` in der Scheibe.
+/// Position of the direction `dir` (ecliptic frame) in the disc; `attitude` turns body axes into
+/// ecliptic ones.
 pub fn project(dir: Vec3, attitude: Quat) -> [f64; 2] {
     let d = attitude.inverse().rotate(dir);
     let side = d.y.hypot(d.z);
@@ -44,27 +48,27 @@ pub fn project(dir: Vec3, attitude: Quat) -> [f64; 2] {
     [-d.y / side * r, d.z / side * r]
 }
 
-/// Eine Marke. Zeichen und Farbe folgen aus `aim`.
+/// A mark. Symbol and colour follow from `aim`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Marker {
+    /// Which direction the mark stands for.
     pub aim: Aim,
-    /// Einheitsvektor in der Welt; null, wenn unsichtbar.
+    /// Unit vector in the ecliptic frame; zero if invisible.
     pub direction: Vec3,
-    /// Falsch, wenn es die Richtung nicht gibt, und für „vom Ziel weg“,
-    /// solange die Hilfe dafür aus ist.
+    /// False if the direction does not exist, and for "away from the target" as long as the aid for
+    /// it is off.
     pub visible: bool,
-    /// Ort in der Scheibe.
+    /// Position in the disc.
     pub pos: [f64; 2],
-    /// Winkel zur Nase im Bogenmaß.
+    /// Angle to the nose in radians.
     pub angle: f64,
-    /// Die Ausrichthilfe dieser Richtung ist eingeschaltet.
+    /// The aiming aid of this direction is switched on.
     pub active: bool,
-    /// Eine weiter oben liegende Marke überdeckt diese. Verschoben wird nie,
-    /// der Ort ist die Richtung.
+    /// A mark further up covers this one. Marks are never shifted: the position is the direction.
     pub covered: bool,
 }
 
-/// Von unten nach oben, die aktive Marke kommt noch darüber.
+/// From bottom to top; the active mark comes above even these.
 const ORDER: [Aim; 8] = [
     Aim::RadialIn,
     Aim::RadialOut,
@@ -76,8 +80,7 @@ const ORDER: [Aim; 8] = [
     Aim::Target,
 ];
 
-/// Alle Marken in Zeichenreihenfolge. `reference` ist der Bezugskörper,
-/// `target` das Ziel.
+/// All marks in drawing order. `reference` is the reference body, `target` the destination.
 pub fn marks(
     ship: State,
     attitude: Quat,
@@ -133,15 +136,15 @@ mod tests {
         let r = radius(90.0 * DEG);
         assert!((r - 0.5_f64.powf(0.55)).abs() < 1e-12);
         assert!(close(at(q, NOSE), [0.0, 0.0]));
-        assert!(close(at(q, Vec3::new(0.0, -1.0, 0.0)), [r, 0.0]), "Steuerbord rechts");
-        assert!(close(at(q, Vec3::Z), [0.0, r]), "oben oben");
-        // Rollen um 90° nach rechts (E, +X): Was oben war, steht links.
+        assert!(close(at(q, Vec3::new(0.0, -1.0, 0.0)), [r, 0.0]), "starboard is on the right");
+        assert!(close(at(q, Vec3::Z), [0.0, r]), "up is up");
+        // Roll 90 degrees to the right (E, +X): what was above is now on the left.
         let rolled = q * Quat::from_axis_angle(NOSE, 90.0 * DEG);
         assert!(close(project(q.rotate(Vec3::Z), rolled), [-r, 0.0]));
-        // Nase hoch (S, -Y): Die Marke voraus wandert nach unten.
+        // Nose up (S, -Y): the mark ahead moves down.
         let up = q * Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), -10.0 * DEG);
         assert!(project(q.rotate(NOSE), up)[1] < -0.1);
-        // Nase nach links (A, +Z): Die Marke wandert nach rechts.
+        // Nose to the left (A, +Z): the mark moves to the right.
         let left = q * Quat::from_axis_angle(Vec3::Z, 10.0 * DEG);
         assert!(project(q.rotate(NOSE), left)[0] > 0.1);
     }
@@ -177,7 +180,7 @@ mod tests {
         let get = |m: &[Marker; 8], aim| *m.iter().find(|x| x.aim == aim).unwrap();
         let m = marks(ship, q, Body::Earth, Body::Mars, None);
         assert_eq!(m.map(|x| x.aim), ORDER);
-        // Nahe der Mitte ist die Skala steil, Rundungsreste zählen dort mit.
+        // Near the middle the scale is steep, rounding remainders count there.
         let [x, y] = get(&m, Aim::Prograde).pos;
         assert!(x.hypot(y) < 1e-6);
         assert!(close(get(&m, Aim::Retrograde).pos, [0.0, -1.0]));
@@ -185,11 +188,11 @@ mod tests {
         assert!(m.iter().all(|x| !x.active) && !get(&m, Aim::Retrograde).covered);
         let m = marks(ship, q, Body::Earth, Body::Mars, Some(Aim::AntiTarget));
         assert!(m[7].aim == Aim::AntiTarget && m[7].active && m[7].visible);
-        // Ziel und prograd decken sich: Das Ziel liegt oben.
+        // Target and prograde coincide: the target lies on top.
         let toward = State { vel: earth.vel + (Body::Mars.position(t) - ship.pos) * 1e-7, ..ship };
         let m = marks(toward, q, Body::Earth, Body::Mars, None);
         assert!(get(&m, Aim::Prograde).covered && !get(&m, Aim::Target).covered);
-        // Ohne Relativtempo bleiben das Ziel und die Senkrechte.
+        // Without relative speed the target and the vertical directions remain.
         let rest = State { vel: earth.vel, ..ship };
         let m = marks(rest, q, Body::Earth, Body::Mars, None);
         let shown: Vec<_> = m.iter().filter(|x| x.visible).map(|x| x.aim).collect();

@@ -1,22 +1,29 @@
-//! Bedienung und Bildschirmgeometrie beider Ansichten.
+//! Controls and screen geometry of the two views, ship and map: which one is shown, where marks and
+//! names go, and how small bodies stay visible. Screen coordinates are logical pixels from the top
+//! left corner with y down; NDC (normalised device coordinates) run from -1 to 1 with y up.
 
 use crate::scene::Marker;
 use sim::{Body, Vec3};
 
+/// Which of the two views.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ViewKind {
+    /// The 3D view of the ship, shown at the start.
     #[default]
     Ship,
+    /// The map.
     Map,
 }
 
-/// Welche Ansicht zu sehen ist.
+/// Which view is shown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Screen {
+    /// The view currently shown.
     pub view: ViewKind,
 }
 
 impl Screen {
+    /// Switches between ship view and map.
     pub fn toggle_view(&mut self) {
         self.view = match self.view {
             ViewKind::Ship => ViewKind::Map,
@@ -25,28 +32,30 @@ impl Screen {
     }
 }
 
-/// Zoomschritte aus dem Mausrad: eine Raste ist ein Schritt, Touchpads liefern
-/// Pixel.
+/// Zoom steps from the mouse wheel: one notch is one step, touchpads deliver pixels (90 pixels are
+/// one step).
 pub fn zoom_steps(delta: f64, pixels: bool) -> f64 {
     if pixels { delta / 90.0 } else { delta }
 }
 
-/// Abstand der Marken vom Fensterrand in logischen Pixeln.
+/// Distance of the marks from the edge of the window in logical pixels.
 const MARGIN: f64 = 8.0;
-/// Abstand einer ausweichenden Marke zum Hindernis.
+/// Distance between a mark that gives way and the obstacle.
 const GAP: f64 = 4.0;
-/// Ab diesem Pixelradius trägt eine Scheibe ihren Namen in der Mitte.
+/// From this pixel radius on a disc carries its name in the middle.
 pub const LARGE_DISC: f64 = 40.0;
 
-/// Rechteck in logischen Pixeln, y nach unten.
+/// Rectangle in logical pixels, y down.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
+    /// Top left corner.
     pub min: [f64; 2],
+    /// Width and height.
     pub size: [f64; 2],
 }
 
 impl Rect {
-    /// Berührende Kanten zählen nicht.
+    /// Touching edges do not count.
     pub fn overlaps(&self, other: &Rect) -> bool {
         (0..2).all(|i| {
             self.min[i] < other.min[i] + other.size[i] && other.min[i] < self.min[i] + self.size[i]
@@ -58,13 +67,13 @@ fn free(min: [f64; 2], size: [f64; 2], blocked: &[Rect]) -> bool {
     !blocked.iter().any(|b| b.overlaps(&Rect { min, size }))
 }
 
-/// Normierte Gerätekoordinaten (y nach oben) in logische Pixel (y nach unten).
+/// Normalised device coordinates (y up) to logical pixels (y down).
 pub fn ndc_to_pixel(ndc: [f64; 2], window: [f64; 2]) -> [f64; 2] {
     [(ndc[0] + 1.0) * 0.5 * window[0], (1.0 - ndc[1]) * 0.5 * window[1]]
 }
 
-/// Linke obere Ecke einer Richtungsmarke: möglichst nah an `wanted`, im Fenster
-/// und neben allen Hindernissen. Ist nirgends Platz, gilt nur das Fenster.
+/// Top left corner of a direction mark: as close to `wanted` as possible, inside the window and
+/// clear of all obstacles. If there is no room anywhere, only the window counts.
 pub fn place_mark(
     wanted: [f64; 2],
     size: [f64; 2],
@@ -76,7 +85,7 @@ pub fn place_mark(
     if free(start, size, blocked) {
         return start;
     }
-    // Je Achse: unverschoben oder knapp vor bzw. hinter einem Hindernis.
+    // Per axis: unmoved, or just before or just after an obstacle.
     let [xs, ys]: [Vec<f64>; 2] = std::array::from_fn(|i| {
         let beside =
             blocked.iter().flat_map(|b| [b.min[i] - GAP - size[i], b.min[i] + b.size[i] + GAP]);
@@ -93,8 +102,9 @@ pub fn place_mark(
         .unwrap_or(start)
 }
 
-/// Linke obere Ecke für den Namen eines Körpers neben dessen Punkt; `None`,
-/// wenn kein Platz ist.
+/// Top left corner for the name of a body next to its dot; `None` if there is no room. A large disc
+/// (radius above [`LARGE_DISC`]) takes the name in the middle only, otherwise right, left, above
+/// and below are tried in this order.
 pub fn place_name(
     center: [f64; 2],
     radius: f64,
@@ -114,12 +124,12 @@ pub fn place_name(
     })
 }
 
-/// Kleinster Pixelradius, damit kein Körper verschwindet.
+/// Smallest pixel radius, so that no body disappears.
 pub fn min_pixels(body: Body) -> f64 {
     if body == Body::Sun { 3.0 } else { 1.0 }
 }
 
-/// Zeigt am Rand, wohin man drehen muss.
+/// An arrow that shows at the edge which way to turn; empty if the marker is on screen.
 pub fn edge_arrow(marker: Marker) -> &'static str {
     let [x, y] = marker.ndc;
     match (marker.on_screen, x.abs() >= y.abs()) {
@@ -131,7 +141,8 @@ pub fn edge_arrow(marker: Marker) -> &'static str {
     }
 }
 
-/// Ob `body` von `eye` aus (Ekliptik) hinter einem anderen Körper liegt.
+/// Whether `body` lies behind another body as seen from `eye` (heliocentric ecliptic, m) at time
+/// `t`.
 pub fn hidden(body: Body, eye: Vec3, t: f64) -> bool {
     let to = body.position(t) - eye;
     Body::ALL.into_iter().filter(|&b| b != body).any(|b| {
@@ -141,13 +152,14 @@ pub fn hidden(body: Body, eye: Vec3, t: f64) -> bool {
     })
 }
 
-/// Zeichenradius, damit ein Körper mindestens `min_pixels` Radius hat. Nur der
-/// Radius wächst, der Ort bleibt.
+/// Drawing radius that gives a body at least `min_pixels` of radius. Only the radius grows, the
+/// position stays.
 pub fn min_radius(radius: f64, distance: f64, pixel_angle: f64, min_pixels: f64) -> f64 {
     radius.max(distance * pixel_angle * min_pixels)
 }
 
-/// Sehwinkel eines Pixels in der Bildmitte.
+/// Visual angle of one pixel in the middle of the picture, in radians; `fov_y` is the vertical
+/// field of view in radians.
 pub fn pixel_angle(fov_y: f64, height_px: f64) -> f64 {
     2.0 * (0.5 * fov_y).tan() / height_px.max(1.0)
 }
@@ -186,7 +198,7 @@ mod tests {
         let edge = |ndc| place_mark(ndc_to_pixel(ndc, WINDOW), SIZE, WINDOW, &[]);
         assert_eq!(edge([-1.0, 1.0]), [8.0, 8.0]);
         assert_eq!(edge([1.0, -1.0]), [692.0, 572.0]);
-        // Winziges Fenster: keine freie Stelle, aber auch keine Panik.
+        // Tiny window: no free spot, but no panic either.
         assert_eq!(place_mark([5.0, 5.0], SIZE, [10.0, 10.0], &hud), [8.0, 8.0]);
         assert_eq!(place_name([5.0, 5.0], 1.0, SIZE, [10.0, 10.0], &[]), None);
     }
@@ -201,7 +213,7 @@ mod tests {
         blocked.push(rect(first, SIZE));
         let second = place_name(center, 1.0, SIZE, WINDOW, &blocked).unwrap();
         assert!(blocked.iter().all(|b| !b.overlaps(&rect(second, SIZE))));
-        // Am rechten Rand nach links.
+        // At the right edge it moves to the left.
         let p = place_name([780.0, 300.0], 1.0, SIZE, WINDOW, &[]).unwrap();
         assert_eq!(p, [675.0, 290.0]);
         let all = [rect([0.0, 0.0], WINDOW)];
@@ -223,7 +235,7 @@ mod tests {
     fn bodies_behind_others_are_hidden() {
         let t = from_date(2035, 9, 10);
         let earth = Body::Earth.position(t);
-        // Die Erde steht zwischen Auge und Sonne.
+        // The Earth is between the eye and the Sun.
         let eye = earth + earth.normalize() * 1e7;
         assert!(hidden(Body::Sun, eye, t));
         assert!(!hidden(Body::Earth, eye, t));

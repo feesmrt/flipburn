@@ -1,5 +1,5 @@
-//! Zustandsautomat des Pausenmenüs: Seiten, Auswahl, Rückfragen und welche
-//! Zeilen es gibt. `game` zeichnet sie und führt die Aktionen aus.
+//! State machine of the pause menu: pages, cursor, confirmation questions and which lines there
+//! are. `game` draws them and carries out the actions; the texts are in [`text`].
 
 pub mod text;
 
@@ -9,95 +9,129 @@ use crate::{
 };
 use sim::Mode;
 
-/// Nummerierte Plätze; der Platz 0 ist „Automatisch“.
+/// Numbered save slots; slot 0 is "Automatic".
 pub const PLACES: u8 = 5;
-/// So viele Zeichen hat eine Zeile der Erklärungen höchstens.
+/// Largest number of characters in a line of the explanations.
 pub const COLUMNS: usize = 52;
-/// So lange nach dem Start gilt ein unveränderter Flug als Ausgangszustand, in s
-/// Flugzeit.
+/// This long after the start an unchanged flight counts as the initial state, in s of flight time.
 const FRESH: f64 = 60.0;
 
+/// A page of the menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
+    /// The first page.
     Main,
+    /// Choosing a slot to save to.
     Save,
+    /// Choosing a slot to load from.
     Load,
+    /// The settings.
     Settings,
+    /// Confirmation before overwriting a slot.
     Overwrite(u8),
+    /// Confirmation before loading a slot.
     AskLoad(u8),
+    /// Confirmation before deleting a slot.
     Delete(u8),
+    /// Confirmation before the complete restart.
     Restart,
+    /// Saving on quit failed: quit anyway?
     QuitFailed,
 }
 
+/// What a button does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    /// Close the menu and fly on.
     Resume,
+    /// Turn to another page.
     Open(Page),
+    /// Go to the page before.
     Back,
+    /// Save to this slot.
     Save(u8),
+    /// Load this slot.
     Load(u8),
+    /// Delete this slot.
     Delete(u8),
+    /// Change a setting, forwards (`true`) or back.
     Step(Entry, bool),
-    /// Die Hilfe über dem Menü.
+    /// The help above the menu.
     Help,
-    /// Kompletter Neustart, bestätigt.
+    /// Complete restart, confirmed.
     Restart,
+    /// Quit the game, saving first.
     Quit,
+    /// Quit although saving failed.
     ForceQuit,
 }
 
+/// A key the menu understands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
+    /// Cursor up.
     Up,
+    /// Cursor down.
     Down,
+    /// Cursor left, or the previous value of a setting.
     Left,
+    /// Cursor right, or the next value of a setting.
     Right,
+    /// Press the selected button.
     Enter,
     /// Esc.
     Back,
+    /// The delete key: deletes the slot under the cursor.
     Delete,
 }
 
-/// Was in einem Platz liegt.
+/// What a slot holds.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Place {
+    /// Nothing.
     Empty,
+    /// A file that cannot be read.
     Unreadable,
-    /// Mit der Beschreibung.
+    /// With the description.
     Used(String),
 }
 
-/// Was das Menü vom Spiel wissen muss.
+/// What the menu has to know about the game.
 #[derive(Clone, Copy, Debug)]
 pub struct Context<'a> {
-    /// Lernmodus.
+    /// Learning mode.
     pub outage: bool,
+    /// The ship has crashed, there is no flight to save.
     pub crashed: bool,
-    /// Nach dem Laden: Programme werden noch übersetzt.
+    /// After loading: programs are still being compiled.
     pub waiting: bool,
-    /// „Automatisch“ und die Plätze 1 bis [`PLACES`].
+    /// "Automatic" and the slots 1 to [`PLACES`].
     pub places: &'a [Place],
+    /// The current settings.
     pub settings: &'a Settings,
 }
 
+/// One button.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
+    /// Its caption.
     pub label: String,
-    /// `None`: gedämpft, tut nichts.
+    /// `None`: dimmed, does nothing.
     pub action: Option<Action>,
 }
 
+/// The contents of a page, ready to draw.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Screen {
+    /// Heading.
     pub title: &'static str,
-    /// Umbrochene Zeilen unter dem Titel.
+    /// Wrapped lines below the title.
     pub body: Vec<String>,
-    /// Je Zeile ein breiter Knopf und höchstens zwei schmale daneben.
+    /// Per row one wide button and at most two narrow ones beside it.
     pub rows: Vec<Vec<Item>>,
 }
 
-/// Seite samt Auswahl; darunter die, zu denen „Zurück“ führt.
+/// Page and cursor; below it those that "back" leads to.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Menu {
     stack: Vec<(Page, usize, usize)>,
@@ -117,7 +151,7 @@ fn maybe(label: impl Into<String>, action: Option<Action>) -> Item {
     Item { label: label.into(), action }
 }
 
-/// Umbruch an Leerzeichen.
+/// Breaks the text at spaces into lines of at most `columns` characters.
 pub fn wrap(text: &str, columns: usize) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     let mut line = String::new();
@@ -130,7 +164,7 @@ pub fn wrap(text: &str, columns: usize) -> Vec<String> {
             line.push(' ');
         }
         line.push_str(word);
-        // Ein Pfad ohne Leerzeichen wird geteilt.
+        // A path without spaces is split.
         while line.chars().count() > columns {
             let rest = line.chars().skip(columns).collect();
             lines.push(line.chars().take(columns).collect());
@@ -156,7 +190,7 @@ fn occupied(places: &[Place], number: u8) -> bool {
     places.get(usize::from(number)).is_some_and(|p| *p != Place::Empty)
 }
 
-/// Die Zeile eines Platzes mit dem Knopf zum Löschen.
+/// The row of a slot with its delete button.
 fn place_row(context: &Context, number: u8, action: Option<Action>) -> Vec<Item> {
     let name = if number == 0 { text::AUTO.get().to_string() } else { number.to_string() };
     let label = format!("{name}  {}", describe(context.places, number));
@@ -164,28 +198,31 @@ fn place_row(context: &Context, number: u8, action: Option<Action>) -> Vec<Item>
     vec![maybe(label, action), maybe(text::DELETE.get(), delete)]
 }
 
-/// Ja oder Abbrechen; das zweite ist vorausgewählt.
+/// Yes or cancel; the second is preselected.
 fn confirm(yes: &str, action: Action) -> Vec<Vec<Item>> {
     vec![vec![item(yes, action)], vec![item(text::CANCEL.get(), Action::Back)]]
 }
 
 impl Menu {
+    /// The page shown.
     pub fn page(&self) -> Page {
         self.stack.last().map_or(Page::Main, |s| s.0)
     }
 
-    /// Zeile und Spalte der Auswahl.
+    /// Row and column of the cursor.
     pub fn cursor(&self) -> (usize, usize) {
         self.stack.last().map_or((0, 0), |s| (s.1, s.2))
     }
 
-    /// Die Maus zeigt auf einen Knopf.
+    /// The mouse points at a button.
     pub fn select(&mut self, row: usize, column: usize) {
         if let Some(top) = self.stack.last_mut() {
             (top.1, top.2) = (row, column);
         }
     }
 
+    /// Turns to `page` and places the cursor: on "cancel" for confirmations, on the first usable
+    /// slot when loading.
     pub fn open(&mut self, page: Page, context: &Context) {
         self.stack.push((page, 0, 0));
         let rows = self.screen(context).rows;
@@ -201,19 +238,19 @@ impl Menu {
         self.select(row, 0);
     }
 
+    /// Returns to the page before; on the first page nothing happens.
     pub fn back(&mut self) {
         if self.stack.len() > 1 {
             self.stack.pop();
         }
     }
 
-    /// Zur Hauptseite.
+    /// To the main page.
     pub fn home(&mut self) {
         *self = Self::default();
     }
 
-    /// Nach dem Speichern: die Rückfrage schließen, und wer vom Neustart kam,
-    /// steht wieder dort.
+    /// After saving: closes the confirmation, and whoever came from the restart page is back there.
     pub fn after_save(&mut self, saved: bool) {
         if matches!(self.page(), Page::Overwrite(_)) {
             self.back();
@@ -224,7 +261,7 @@ impl Menu {
         }
     }
 
-    /// Blättern erledigt das Menü selbst; alles andere führt das Spiel aus.
+    /// The menu turns pages by itself; everything else is carried out by the game.
     pub fn choose(&mut self, action: Action, context: &Context) -> Option<Action> {
         match action {
             Action::Open(page) => self.open(page, context),
@@ -234,7 +271,7 @@ impl Menu {
         None
     }
 
-    /// Ein Tastendruck; liefert, was dadurch gewählt ist.
+    /// A key press; returns what it chose.
     pub fn press(&mut self, key: Key, context: &Context) -> Option<Action> {
         let rows = self.screen(context).rows;
         let (row, column) = self.cursor();
@@ -275,6 +312,7 @@ impl Menu {
         None
     }
 
+    /// Title, explanation and buttons of the current page.
     pub fn screen(&self, context: &Context) -> Screen {
         let back = || vec![item(text::BACK.get(), Action::Back)];
         let (title, body, rows) = match self.page() {
@@ -372,9 +410,8 @@ impl Menu {
     }
 }
 
-/// Lohnt es, den Flug nach „Automatisch“ zu sichern? Nicht, solange er noch so
-/// ist wie beim Start mit `initial`: Sonst überschriebe ein Start und Beenden
-/// den alten Stand.
+/// Is it worth saving the flight to "Automatic"? Not as long as it is still as at the start with
+/// `initial`: otherwise starting and quitting would overwrite the old save.
 pub fn worth_keeping(voyage: &Voyage, initial: FlightConfig) -> bool {
     voyage.clock().elapsed() >= FRESH
         || voyage.mode() != Mode::Autopilot

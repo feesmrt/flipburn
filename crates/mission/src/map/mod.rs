@@ -1,7 +1,10 @@
-//! Die 3D-Karte ohne Engine: Kamera, Projektion, Linien, Inhalt und Texte.
+//! The 3D map without the engine: camera, projection, lines, content and texts. [`MapCam`] orbits a
+//! focus point, [`Eye`] is the pinhole camera of one frame, [`chart`] turns a voyage into triangles
+//! and labels, [`lines`] traces curves, [`info`] writes the panels.
 //!
-//! Gerechnet wird in `f64` in Weltachsen (Ekliptik) relativ zur Kamera; erst
-//! fertige Bildpunkte und Szenenorte werden in `game` zu `f32`.
+//! All computation is in `f64` in world axes (heliocentric ecliptic J2000, metres, z = ecliptic
+//! north), relative to the camera; only finished pixels and scene positions become `f32` in `game`.
+//! Screen coordinates are pixels with the origin top left and y down.
 
 pub mod chart;
 pub mod info;
@@ -11,38 +14,43 @@ use crate::{Focus, scene::to_scene};
 use sim::{AU, Body, Quat, Vec3};
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-/// Senkrechter Öffnungswinkel, wie in der Schiffsansicht.
+/// Vertical field of view in radians, as in the ship view.
 pub const FOV_Y: f64 = 0.9;
-/// Abstand der Kamera vom Fokus in m. Außen passt die Neptunbahn ins Bild.
+/// Smallest and largest distance of the camera from the focus in m. At the far end the orbit of
+/// Neptune fits into the picture.
 pub const MIN_DISTANCE: f64 = 1e5;
+/// Largest distance of the camera from the focus in m.
 pub const MAX_DISTANCE: f64 = 2e13;
-/// Beim Öffnen: schräg von oben, das innere System bis zum Mars im Bild.
+/// When opening: the pitch in radians, obliquely from above, with the inner system out to Mars in
+/// the picture.
 pub const DEFAULT_PITCH: f64 = 0.95;
+/// When opening: the distance from the focus in m.
 pub const DEFAULT_DISTANCE: f64 = 3.6 * AU;
-/// Knapp unter 90°, damit Norden oben eindeutig bleibt.
+/// Just below 90°, so that north stays unambiguously up.
 pub const MAX_PITCH: f64 = FRAC_PI_2 - 0.01;
 const RAD_PER_PIXEL: f64 = 0.005;
 const ZOOM_STEP: f64 = 1.25;
-/// Dauer der weichen Fahrt zu einem neuen Fokus in s.
+/// Duration of the smooth travel to a new focus in s.
 pub const TRAVEL_TIME: f64 = 1.0;
-/// So rasch folgt der Abstand dem Mausrad, je s.
+/// How quickly the distance follows the mouse wheel, per second.
 const ZOOM_RATE: f64 = 14.0;
-/// Näher an eine Oberfläche kommt die Kamera nicht, in Körperradien.
+/// The camera comes no closer to a surface than this, in body radii.
 const CLEARANCE: f64 = 1.05;
-/// Nächster Abstand zum Mittelpunkt eines Körpers, in Radien.
+/// Smallest distance from the centre of a body, in radii.
 const CLOSEST: f64 = 1.5;
 const SUN_CLOSEST: f64 = 5.0;
 
-/// Was von der Kamera in den Spielstand kommt.
+/// What of the camera goes into the save.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pose {
-    /// Drehung um die Hochachse; 0 heißt, x der Ekliptik zeigt nach rechts.
+    /// Rotation about the vertical axis in radians; 0 means the x axis of the ecliptic points to
+    /// the right.
     pub yaw: f64,
-    /// Höhe über der Ekliptik.
+    /// Height above the ecliptic in radians.
     pub pitch: f64,
-    /// Gewünschter Abstand zum Fokus in m.
+    /// Wanted distance from the focus in m.
     pub distance: f64,
-    /// Fokuspunkt, wenn kein Körper gewählt ist (alte Spielstände).
+    /// Focus point when nothing is chosen (old saves).
     pub point: Vec3,
 }
 
@@ -53,15 +61,14 @@ impl Default for Pose {
 }
 
 impl Pose {
-    /// Aus dem Ausschnitt der alten flachen Karte: `metres_per_pixel` galt für
-    /// ein 720 Pixel hohes Fenster.
+    /// From the view of the old flat map: `metres_per_pixel` applied to a window 720 pixels high.
     pub fn from_flat(center: Vec3, metres_per_pixel: f64) -> Self {
         let distance = metres_per_pixel * 360.0 / (0.5 * FOV_Y).tan();
         let distance = distance.clamp(MIN_DISTANCE, MAX_DISTANCE);
         Self { distance, point: center, ..Self::default() }
     }
 
-    /// Alle Werte in ihren Grenzen.
+    /// All values within their limits.
     pub fn limited(self) -> Self {
         let finite = |x: f64, or: f64| if x.is_finite() { x } else { or };
         Self {
@@ -72,11 +79,11 @@ impl Pose {
         }
     }
 
-    /// Von der Kamera zum Fokus zurück: Richtung Fokus → Auge in Weltachsen.
+    /// From the camera back: direction focus → eye in world axes.
     fn back(&self) -> Vec3 {
         let (sy, cy) = self.yaw.sin_cos();
         let (sp, cp) = self.pitch.sin_cos();
-        // Bei Gierwinkel 0 steht die Kamera auf -y.
+        // At yaw 0 the camera stands on -y.
         Vec3::new(sy * cp, -cy * cp, sp)
     }
 }
@@ -87,27 +94,29 @@ struct Travel {
     progress: f64,
 }
 
-/// Kamera der Karte.
+/// Camera of the map.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MapCam {
+    /// Where the user left the camera; this is what gets saved.
     pub pose: Pose,
-    /// `None`: fester Punkt [`Pose::point`].
+    /// `None`: fixed point [`Pose::point`].
     pub focus: Option<Focus>,
-    /// Gezeigter Abstand; folgt `pose.distance` weich.
+    /// Distance shown; follows `pose.distance` smoothly.
     shown: f64,
     travel: Option<Travel>,
-    /// Zuletzt gezeigter Fokuspunkt.
+    /// Focus point shown last.
     center: Vec3,
 }
 
 impl MapCam {
+    /// A camera that is at rest at `pose`.
     pub fn new(pose: Pose, focus: Option<Focus>) -> Self {
         let mut pose = pose.limited();
         pose.distance = pose.distance.max(min_distance(focus));
         Self { pose, focus, shown: pose.distance, travel: None, center: pose.point }
     }
 
-    /// Fährt weich zum neuen Fokus.
+    /// Travels smoothly to the new focus.
     pub fn set_focus(&mut self, focus: Focus) {
         if self.focus == Some(focus) {
             return;
@@ -117,7 +126,7 @@ impl MapCam {
         self.pose.distance = self.pose.distance.max(min_distance(self.focus));
     }
 
-    /// Mausweg in Pixeln, x nach rechts, y nach unten.
+    /// Mouse movement in pixels, x to the right, y down.
     pub fn drag(&mut self, dx: f64, dy: f64) {
         if dx.is_finite() && dy.is_finite() {
             self.pose.yaw = (self.pose.yaw - dx * RAD_PER_PIXEL).rem_euclid(TAU);
@@ -125,7 +134,7 @@ impl MapCam {
         }
     }
 
-    /// Positive Schritte gehen näher heran.
+    /// Positive steps move closer.
     pub fn zoom(&mut self, steps: f64) {
         if steps.is_finite() {
             let d = self.pose.distance * ZOOM_STEP.powf(-steps);
@@ -133,8 +142,7 @@ impl MapCam {
         }
     }
 
-    /// Ein Bild: Fahrt und Zoom nachführen. `target` ist der Ort des Fokus in
-    /// diesem Augenblick.
+    /// One frame: advance travel and zoom. `target` is the position of the focus at this moment.
     pub fn advance(&mut self, dt: f64, target: Option<Vec3>) {
         let dt = if dt.is_finite() { dt.clamp(0.0, 0.25) } else { 0.0 };
         let target = target.unwrap_or(self.pose.point);
@@ -156,27 +164,29 @@ impl MapCam {
         }
     }
 
-    /// Ohne Fahrt und Nachlauf; nach dem Laden und für Bilder.
+    /// Without travel and lag; after loading and for still pictures.
     pub fn settle(&mut self, target: Option<Vec3>) {
         self.travel = None;
         self.shown = self.pose.distance;
         self.center = target.unwrap_or(self.pose.point);
     }
 
-    /// Nichts fährt mehr.
+    /// Nothing is moving any more.
     pub fn settled(&self) -> bool {
         self.travel.is_none() && self.shown == self.pose.distance
     }
 
+    /// The distance shown in this frame in m.
     pub fn distance(&self) -> f64 {
         self.shown
     }
 
+    /// The focus point shown in this frame, in world axes.
     pub fn center(&self) -> Vec3 {
         self.center
     }
 
-    /// Das Auge in diesem Bild. Es bleibt außerhalb aller Körper.
+    /// The eye of this frame. It stays outside all bodies.
     pub fn eye(&self, window: [f64; 2], t: f64) -> Eye {
         let mut pos = self.center + self.pose.back() * self.shown;
         for body in Body::ALL {
@@ -193,8 +203,7 @@ impl MapCam {
         } else {
             -self.pose.back()
         };
-        // Rechts bleibt waagrecht; senkrecht von oben bestimmt es der
-        // Gierwinkel.
+        // Right stays level; looking straight down, the yaw decides it.
         let flat = Vec3::new(self.pose.yaw.cos(), self.pose.yaw.sin(), 0.0);
         let mut right = forward.cross(Vec3::Z);
         right = if right.length() > 1e-6 { right.normalize() } else { flat };
@@ -214,10 +223,10 @@ impl MapCam {
     }
 }
 
-/// Kleinster Abstand der Kamera zum Fokus.
+/// Smallest distance of the camera from the focus.
 pub fn min_distance(focus: Option<Focus>) -> f64 {
     match focus {
-        // Näher an der Sonne wäre das Bild nur noch weiß.
+        // Any closer to the Sun the picture would be nothing but white.
         Some(Focus::Body(Body::Sun)) => SUN_CLOSEST * Body::Sun.radius(),
         Some(Focus::Body(body)) => (CLOSEST * body.radius()).max(MIN_DISTANCE),
         Some(Focus::Ship | Focus::Station) => MIN_DISTANCE,
@@ -225,48 +234,55 @@ pub fn min_distance(focus: Option<Focus>) -> f64 {
     }
 }
 
-/// S-Kurve von 0 nach 1.
+/// S curve from 0 to 1.
 pub fn smooth(x: f64) -> f64 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
 }
 
-/// Lochkamera: Bildpunkte mit Ursprung links oben, y nach unten.
+/// Pinhole camera: pixels with the origin top left, y down.
 #[derive(Clone, Copy, Debug)]
 pub struct Eye {
+    /// Position of the camera in world axes.
     pub pos: Vec3,
+    /// The focus point it looks at.
     pub center: Vec3,
-    /// Abstand zum Fokus in m.
+    /// Distance from the focus in m.
     pub distance: f64,
+    /// Unit vector to the right in the picture, in world axes.
     pub right: Vec3,
+    /// Unit vector up in the picture.
     pub up: Vec3,
+    /// Unit vector of the line of sight.
     pub forward: Vec3,
-    /// Brennweite in Pixeln.
+    /// Focal length in pixels.
     pub focal: f64,
-    /// Näher wird nichts gezeichnet, in m.
+    /// Nothing nearer is drawn, in m.
     pub near: f64,
+    /// Window size in pixels.
     pub window: [f64; 2],
 }
 
 impl Eye {
-    /// Kamerakoordinaten: x rechts, y oben, z nach vorn.
+    /// Camera coordinates: x right, y up, z forward.
     pub fn view(&self, p: Vec3) -> Vec3 {
         let d = p - self.pos;
         Vec3::new(d.dot(self.right), d.dot(self.up), d.dot(self.forward))
     }
 
-    /// Nur für `v.z > 0`.
+    /// Only for `v.z > 0`.
     pub fn screen(&self, v: Vec3) -> [f64; 2] {
         let k = self.focal / v.z;
         [0.5 * self.window[0] + v.x * k, 0.5 * self.window[1] - v.y * k]
     }
 
+    /// The pixel of a world position; `None` if it is nearer than [`Eye::near`] or behind.
     pub fn project(&self, p: Vec3) -> Option<[f64; 2]> {
         let v = self.view(p);
         (v.z > self.near).then(|| self.screen(v))
     }
 
-    /// Bildradius einer Kugel in Pixeln, so wie sie in der Bildmitte erschiene.
+    /// Radius on screen of a sphere in pixels, as it would appear in the middle of the picture.
     pub fn radius(&self, center: Vec3, radius: f64) -> f64 {
         let d = (center - self.pos).length();
         if d <= radius {
@@ -275,7 +291,7 @@ impl Eye {
         self.focal * radius / (d * d - radius * radius).sqrt()
     }
 
-    /// Drehung der Kamera in der Szene (Y nach oben, Blick entlang -Z).
+    /// Rotation of the camera in the scene (Y up, looking along -Z).
     pub fn rotation(&self) -> Quat {
         let x = to_scene(self.right);
         let y = to_scene(self.up);
@@ -284,8 +300,7 @@ impl Eye {
     }
 }
 
-/// Drehung, die die Achsen X, Y, Z auf die rechtshändige Basis `x`, `y`, `z`
-/// abbildet.
+/// The rotation that maps the axes X, Y, Z onto the right-handed basis `x`, `y`, `z`.
 fn from_axes(x: Vec3, y: Vec3, z: Vec3) -> Quat {
     let trace = x.x + y.y + z.z;
     if trace > 0.0 {
@@ -328,7 +343,7 @@ mod tests {
             assert!(eye.right.dot(eye.up).abs() < 1e-12);
             assert!(((eye.pos.z / 1e12) - pitch.sin()).abs() < 1e-12);
         }
-        // Gierwinkel 0: x nach rechts, y nach oben, wie auf der alten Karte.
+        // Yaw 0: x to the right, y up, as on the old map.
         let eye = cam(0.0, 0.95, 1e12).eye(WINDOW, t);
         let px = |p| eye.project(p).unwrap();
         assert!(px(Vec3::new(1e11, 0.0, 0.0))[0] > 640.0);
@@ -339,12 +354,12 @@ mod tests {
     fn projection_matches_a_pinhole_camera() {
         let t = from_date(2035, 9, 10);
         let eye = cam(0.0, 0.0, 1e12).eye(WINDOW, t);
-        // Von der Seite: z oben. Halbe Höhe entspricht tan(FOV/2) * Abstand.
+        // From the side: z up. Half the height corresponds to tan(FOV/2) * distance.
         let edge = Vec3::new(0.0, 0.0, 1e12 * (0.45_f64).tan());
         let px = eye.project(edge).unwrap();
         assert!((px[0] - 640.0).abs() < 1e-9 && px[1].abs() < 1e-9, "{px:?}");
         assert!(eye.project(eye.pos - eye.forward * 1e9).is_none());
-        // Kein Zittern: nah am Planeten in Neptunentfernung.
+        // No jitter: close to a planet at the distance of Neptune.
         let neptune = Body::Neptune.position(t);
         let mut near = MapCam::new(Pose { distance: 1e8, point: neptune, ..Pose::default() }, None);
         near.settle(None);
@@ -389,7 +404,7 @@ mod tests {
         map.advance(0.05, Some(goal));
         assert_eq!(map.center(), goal);
         assert!(map.settled());
-        // Der Abstand folgt dem Mausrad weich und kommt an.
+        // The distance follows the mouse wheel smoothly and arrives.
         map.zoom(4.0);
         map.advance(0.05, Some(goal));
         assert!(map.distance() < 1e12 && map.distance() > map.pose.distance);
@@ -397,7 +412,7 @@ mod tests {
             map.advance(0.05, Some(goal));
         }
         assert_eq!(map.distance(), map.pose.distance);
-        // Nie näher als anderthalb Radien.
+        // Never closer than one and a half radii.
         map.zoom(1e9);
         assert_eq!(map.pose.distance, 1.5 * Body::Mars.radius());
     }
@@ -409,7 +424,7 @@ mod tests {
         let near = earth + Vec3::new(0.0, -Body::Earth.radius() * 1.1, 0.0);
         let mut map =
             MapCam::new(Pose { distance: 1e6, pitch: 0.0, point: near, ..Pose::default() }, None);
-        // Ohne Abstand nach außen läge das Auge hier in der Erde.
+        // Without pushing it outwards, the eye would be inside the Earth here.
         map.pose.yaw = std::f64::consts::PI;
         map.settle(None);
         let eye = map.eye(WINDOW, t);

@@ -1,5 +1,12 @@
-//! Eine laufende Reise: Schiff, Uhr, Flug und Planung. `game` reicht nur
-//! Eingaben herein und zeichnet.
+//! A running journey: ship, clock, station, flight and planning. [`Voyage`] is the state of the
+//! game; `game` only passes inputs in and draws.
+//!
+//! Once per frame [`Voyage::control`] takes the held keys and [`Voyage::advance`] moves planning,
+//! time warp, clock and ship. The clock counts whole ticks of 1/64 s, so the result depends neither
+//! on frame rate nor on time warp. Positions and velocities are heliocentric ecliptic J2000 in SI
+//! units; rotations of [`Controls`] are about the body axes of the ship (nose +X, up +Z, starboard
+//! -Y). Besides the normal game it handles the learning mode, where keys are locked ([`Systems`])
+//! and programs of the player steer through [`Helm`], [`Pilot`] and [`burn::Program`].
 
 use crate::{
     Flight, FlightConfig, Planner,
@@ -24,97 +31,105 @@ use sim::{
 };
 use std::sync::Arc;
 
-/// Höchster Zeitraffer bei Handsteuerung.
+/// Highest time warp while flying by hand.
 pub const MANUAL_WARP: u32 = 100;
-/// Längere Bilder (z. B. nach einem Hänger) zählen nur so lang, in s.
+/// Longer frames (for instance after a stall) count only this long, in s.
 const MAX_FRAME: f64 = 0.25;
-/// Abstand der Spurpunkte in Takten (64 s).
+/// Distance between points of the trail in ticks (64 s).
 pub(crate) const TRAIL_TICKS: u64 = 4096;
-/// Die Vorschau wird höchstens so oft neu gerechnet, in s Echtzeit.
+/// The preview is recomputed at most this often, in s of real time.
 const PREDICTION_PERIOD: f64 = 0.25;
-/// Längste Vorschau ohne Antrieb in s.
+/// Longest preview without engine in s.
 const HORIZON: f64 = 10.0 * DAY;
-/// Voller Schubregler in so vielen Sekunden.
+/// The throttle goes from zero to full in this many seconds.
 const THROTTLE_TIME: f64 = 2.0;
-/// Anzeigedauer des Hinweises in s.
+/// How long the hint is shown, in s.
 pub(crate) const HINT_TIME: f64 = 3.0;
 
-/// Zum Aufschlag bleiben bei gebremstem Zeitraffer mindestens so viele
-/// Sekunden Echtzeit.
+/// While time warp is being braked, at least this many seconds of real time remain until the
+/// impact.
 const REACTION_TIME: f64 = 10.0;
-/// Die Vorschau reicht so viele Sekunden Echtzeit voraus, mehr als ein Bild
-/// und ihr Alter zusammen.
+/// The preview reaches this many seconds of real time ahead, more than one frame and its age
+/// together.
 const LOOKAHEAD: f64 = 1.0;
-/// So weit fliegt die Probe des Orbit-Autopiloten auf einmal voraus, in s.
+/// How far the probe of the orbit autopilot flies ahead at once, in s.
 pub(crate) const PROBE_CHUNK: u64 = 40_000;
 
-/// So viele Messwerte bleiben höchstens liegen, wenn niemand sie abholt.
+/// At most this many readings are kept if nobody collects them.
 pub(crate) const READINGS: usize = 4096;
 
+/// Hint: the ship is not flown by hand yet.
 pub const HINT: Text = Text::new("Zum Steuern erst M drücken", "Press M to take the controls");
+/// Hint: there is no orbit around the Sun.
 pub const SUN_HINT: Text =
     Text::new("Um die Sonne ist kein Orbit möglich", "No orbit possible around the Sun");
+/// Hint: attitude control is down.
 pub const OUTAGE_HINT: Text = Text::new("Lageregelung ausgefallen", "Attitude control is down");
+/// Hint: manual control is down.
 pub const HAND_HINT: Text = Text::new("Handsteuerung ausgefallen", "Manual control is down");
+/// Hint: the autopilot is down.
 pub const AUTOPILOT_HINT: Text = Text::new("Autopilot ausgefallen", "Autopilot is down");
+/// Hint: the engine is down.
 pub const ENGINE_HINT: Text = Text::new("Triebwerk ausgefallen", "Engine is down");
+/// Hint: the engine is too hot to be ignited.
 pub const HOT_HINT: Text = Text::new(
     "Triebwerk zu heiß: erst unter 600 °C wieder",
     "Engine too hot: wait until it is below 600 °C",
 );
-/// So weit reicht der Schubhebel über 0 und 1 hinaus, wenn ein Programm ihn
-/// begrenzt.
+/// How far the throttle lever reaches beyond 0 and 1 when a program limits it.
 pub(crate) const LEVER: (f64, f64) = (-0.5, 1.5);
-/// Neigung der Nase aus der Bahnebene am Anfang eines Systemausfalls.
+/// Tilt of the nose out of the orbital plane at the start of a system outage, in radians.
 const OUTAGE_TILT: f64 = std::f64::consts::FRAC_PI_3;
 
-/// Das Schiff ist zerstört.
+/// The ship is destroyed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Crash {
+    /// The body hit.
     pub body: Body,
-    /// Geschwindigkeit relativ zum Körper in m/s.
+    /// Velocity relative to the body in m/s.
     pub velocity: Vec3,
-    /// Vom Körpermittelpunkt zum Aufschlagpunkt, Einheitsvektor (Welt).
+    /// From the centre of the body to the point of impact, unit vector (world).
     pub normal: Vec3,
-    /// Echtzeit seit der Berührung in s; läuft, obwohl die Uhr steht.
+    /// Real time since the contact in s; runs although the clock stands.
     pub since: f64,
 }
 
-/// Messwert eines Regelschritts bei ausgefallener Lageregelung.
+/// Reading of one control step while attitude control is down.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Reading {
-    /// Flugzeit seit dem Start der Reise in s.
+    /// Flight time since the start of the journey in s.
     pub time: f64,
-    /// Winkel zum Ziel in Grad und Drehrate in °/s, ohne Ausrichthilfe 0.
+    /// Angle to the target in degrees; 0 without an aiming aid.
     pub angle: f64,
+    /// Rate of turn towards the target in °/s; 0 without an aiming aid.
     pub rate: f64,
-    /// Der Pilot ist gefragt.
+    /// The pilot program is being asked.
     pub aid: bool,
-    /// Drehrate um alle Achsen in °/s.
+    /// Rate of rotation about all axes in °/s.
     pub spin: f64,
-    /// Von Hand mit eingeschaltetem Halten.
+    /// Flying by hand with attitude hold switched on.
     pub hold: bool,
-    /// Eine Drehtaste dreht das Schiff.
+    /// A rotation key is turning the ship.
     pub stick: bool,
 }
 
-/// Was bei einem Systemausfall von Hand schon wieder geht. X (Schub aus) geht
-/// immer, Autopilot und Orbit nie.
+/// What already works by hand again during a system outage. X (engine off) always works, autopilot
+/// and orbit never.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Systems {
-    /// A und D, über [`Helm::turn`].
+    /// A and D, through [`Helm::turn`].
     pub yaw: bool,
-    /// W S Q E und die Steuerdüsen I J K L U O, eingebaut.
+    /// W S Q E and the control thrusters I J K L U O, built in.
     pub thrusters: bool,
-    /// H, über [`Helm::brake`].
+    /// H, through [`Helm::brake`].
     pub hold: bool,
-    /// V und C, über [`Helm::lever`].
+    /// V and C, through [`Helm::lever`].
     pub throttle: bool,
     /// B.
     pub boost: bool,
-    /// Die Ausrichthilfen, über den Piloten.
+    /// The aiming aids, through the pilot.
     pub aim: bool,
-    /// Das Triebwerksprogramm, siehe [`Voyage::ignite`].
+    /// The engine program, see [`Voyage::ignite`].
     pub engine: bool,
 }
 
@@ -130,29 +145,31 @@ impl Systems {
     }
 }
 
-/// Gehaltene Tasten der Handsteuerung.
+/// Held keys of the manual control.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Controls {
-    /// Um die Körperachsen: x Rollen, y Nicken, z Gieren, je -1 bis 1.
-    /// Positives z dreht bei +Z nach Norden auf der Karte gegen den Uhrzeiger.
+    /// About the body axes: x roll, y pitch, z yaw, each -1 to 1. With +Z towards ecliptic north,
+    /// positive z turns counter-clockwise on the map.
     pub rotate: Vec3,
-    /// Steuerdüsen: x vor, y links, z hoch.
+    /// Control thrusters: x forward, y left, z up.
     pub translate: Vec3,
-    /// -1 weniger, 1 mehr Schub.
+    /// -1 less, 1 more thrust.
     pub throttle: f64,
-    /// Die Tasten zum Gieren (A, D) einzeln; gebraucht nur bei einem
-    /// Systemausfall, wo ein Programm sie deutet.
+    /// The yaw keys (A, D) separately; only needed during a system outage, where a program
+    /// interprets them.
     pub left: bool,
+    /// The key D.
     pub right: bool,
 }
 
+/// The journey being played: ship, clock, flight plan and everything shown about them.
 pub struct Voyage {
-    /// Auswahl für den nächsten Flug.
+    /// Selection for the next flight.
     pub pending: FlightConfig,
     pub(crate) error: Option<PlanFailure>,
-    /// Der gezeigte Flug, nach einer Neuplanung der neue.
+    /// The flight shown; after replanning, the new one.
     pub(crate) flight: Flight,
-    /// Der Flug, mit dem die Reise begann; dorthin führt [`Voyage::restart`].
+    /// The flight the journey began with; [`Voyage::restart`] leads back there.
     pub(crate) origin: Flight,
     pub(crate) plan_path: Vec<Vec3>,
     pub(crate) vessel: Vessel,
@@ -163,45 +180,44 @@ pub struct Voyage {
     pub(crate) trail: Trail,
     pub(crate) next_trail: u64,
     pub(crate) prediction: Vec<State>,
-    /// Alter der Vorschau in s Echtzeit; `None` heißt neu rechnen.
+    /// Age of the preview in s of real time; `None` means recompute.
     pub(crate) prediction_age: Option<f64>,
-    /// Ende der Vorschau und ihr erster Aufschlag.
+    /// End of the preview and its first impact.
     pub(crate) prediction_end: f64,
     pub(crate) coast_hit: Option<Impact>,
-    /// Erster Aufschlag auf der geplanten Bahn.
+    /// First impact on the planned path.
     pub(crate) plan_hit: Option<Impact>,
-    /// Fliegt den Orbit-Autopiloten voraus: Er hängt von keiner Eingabe ab,
-    /// die Probe ist also die Zukunft.
+    /// Flies ahead of the orbit autopilot: it depends on no input, so the probe is the future.
     pub(crate) probe: Option<Vessel>,
-    /// Das Schiff hat den Plan für einen Orbit verlassen.
+    /// The ship has left the plan for an orbit.
     pub(crate) left_plan: bool,
     pub(crate) crash: Option<Crash>,
     pub(crate) activity: Activity,
     pub(crate) hint: f64,
     pub(crate) hint_text: Text,
-    /// Vor Planbeginn von Hand geflogen: der Plan passt nicht mehr, auch wenn
-    /// das Schiff das erst nach dessen Beginn merken könnte.
+    /// Flown by hand before the plan began: the plan no longer fits, even if the ship could only
+    /// notice after its start.
     pub(crate) disturbed: bool,
     pub(crate) readings: Vec<Reading>,
-    /// Die Reise hat mit [`Voyage::start_outage`] begonnen.
+    /// The journey began with [`Voyage::start_outage`].
     pub(crate) outage: bool,
-    /// Gesperrte und freie Tasten; `None`: alles eingebaut wie immer.
+    /// Locked and free keys; `None`: everything built in as usual.
     pub(crate) systems: Option<Systems>,
-    /// Stellung des Schubhebels, `None`: Schub aus.
+    /// Position of the throttle lever, `None`: engine off.
     pub(crate) lever: Option<f64>,
-    /// Zuletzt gedrückte Richtung von V und C.
+    /// Direction of V and C pressed last.
     pub(crate) lever_dir: f64,
-    /// Zählt Neustarts und neue Flüge.
+    /// Counts restarts and new flights.
     pub(crate) journey: u64,
-    /// Temperatur und Lauf des Triebwerksprogramms.
+    /// Temperature and run of the engine program.
     pub(crate) engine: Engine,
     pub(crate) program: Option<Arc<dyn burn::Program>>,
-    /// Die nächste Zündung bekommt das weite Ziel.
+    /// The next ignition gets the far target.
     pub(crate) long_burn: bool,
 }
 
 impl Voyage {
-    /// Das Schiff steht am Start des Plans, der Autopilot fliegt.
+    /// The ship is at the start of the plan, the autopilot flies.
     pub fn new(flight: Flight) -> Self {
         let start = flight.plan.start;
         let mut vessel = Vessel::new(start, Ship::default(), flight.config.g * G0);
@@ -245,10 +261,9 @@ impl Voyage {
         }
     }
 
-    /// Anfang des Modus „Systemausfall“: antriebslos in der Startbahn, die
-    /// Lageregelung ausgefallen. Prograd liegt +90°, radial außen +60° und
-    /// radial innen -120° neben der Nase. Neustart und neuer Flug stellen
-    /// diesen Anfang wieder her.
+    /// Start of the mode "Systemausfall" (system outage): coasting on the initial orbit with
+    /// attitude control down. Seen from the nose, prograde is at +90°, radial out at +60° and
+    /// radial in at -120°. Restart and new flight restore this start.
     pub fn start_outage(&mut self) {
         self.outage = true;
         self.set_attitude_failure(true);
@@ -262,8 +277,8 @@ impl Voyage {
         }
     }
 
-    /// Sperrt und öffnet die Tasten; das Halten beginnt dabei ausgeschaltet.
-    /// Bleibt über Neustart und neuen Flug bestehen.
+    /// Locks and unlocks the keys; attitude hold starts switched off. Stays across restart and new
+    /// flight.
     pub fn set_systems(&mut self, systems: Option<Systems>) {
         if self.systems.is_none() && systems.is_some() {
             self.input.hold = false;
@@ -272,33 +287,33 @@ impl Voyage {
         self.systems = systems;
     }
 
+    /// The locked and free keys; `None` in the normal game.
     pub fn systems(&self) -> Option<Systems> {
         self.systems
     }
 
-    /// Die Programme hinter den Tasten.
+    /// The programs behind the keys.
     pub fn set_helm(&mut self, helm: Option<Arc<dyn Helm>>) {
         self.vessel.set_helm(helm);
     }
 
-    /// Das Programm hinter dem Triebwerk und ob die nächste Zündung das weite
-    /// Ziel ([`burn::LONG`]) bekommt.
+    /// The program behind the engine, and whether the next ignition gets the far target
+    /// ([`burn::LONG`]).
     pub fn set_engine_program(&mut self, program: Option<Arc<dyn burn::Program>>, long: bool) {
         (self.program, self.long_burn) = (program, long);
     }
 
-    /// Temperatur und Lauf, für die Anzeige.
+    /// Temperature and run, for the display.
     pub fn engine(&self) -> &Engine {
         &self.engine
     }
 
-    /// Die seit dem letzten Aufruf beendeten Läufe.
+    /// The runs ended since the last call.
     pub fn take_burns(&mut self) -> Vec<Burn> {
         self.engine.take_finished()
     }
 
-    /// Zündet das Triebwerksprogramm bzw. bricht es ab. Ohne Systemausfall
-    /// passiert nichts.
+    /// Ignites the engine program or aborts it. Without a system outage nothing happens.
     pub fn ignite(&mut self) {
         let Some(systems) = self.systems else { return };
         if self.crash.is_some() {
@@ -326,113 +341,120 @@ impl Voyage {
         self.engine.start((seconds * self.vessel.max_accel()).round(), self.long_burn);
     }
 
-    /// Ein laufendes Programm ist abgebrochen.
+    /// A running program has been aborted.
     fn end_burn(&mut self) {
         self.engine.stop(End::Abort);
     }
 
-    /// Ändert sich mit jedem Neustart und neuen Flug.
+    /// Changes with every restart and new flight.
     pub fn journey(&self) -> u64 {
         self.journey
     }
 
+    /// The flight shown, with its plan and track.
     pub fn flight(&self) -> &Flight {
         &self.flight
     }
-    /// Hafen 1 hängt am Flugstart, mit dem die Reise begann: Neuplanung und
-    /// Spielstand ändern an ihm nichts.
+    /// Hafen 1 is tied to the start of the flight the journey began with: replanning and saves
+    /// change nothing about it.
     pub fn station(&self) -> Station {
         let plan = &self.origin.plan;
         Station::new(plan.start, station::start_offset(plan.start.pos, plan.phases()[0].1))
     }
 
+    /// The ship.
     pub fn vessel(&self) -> &Vessel {
         &self.vessel
     }
+    /// The simulation clock.
     pub fn clock(&self) -> &SimClock {
         &self.clock
     }
+    /// Who flies the ship: autopilot, coasting, by hand or orbit.
     pub fn mode(&self) -> Mode {
         self.vessel.mode()
     }
-    /// Schubregler, 0 bis 1.
+    /// Throttle, 0 to 1.
     pub fn throttle(&self) -> f64 {
         self.input.throttle
     }
+    /// Whether attitude hold is switched on.
     pub fn hold(&self) -> bool {
         self.input.hold
     }
-    /// Der letzte Planungsfehler in der aktuellen Sprache.
+    /// The last planning error in the current language.
     pub fn error(&self) -> Option<String> {
         self.error.map(PlanFailure::text)
     }
+    /// The hint to show at the moment, if any.
     pub fn hint(&self) -> Option<Text> {
         (self.hint > 0.0).then_some(self.hint_text)
     }
+    /// The impact that destroyed the ship, if it has happened.
     pub fn crash(&self) -> Option<Crash> {
         self.crash
     }
-    /// Die eingeschaltete Ausrichthilfe.
+    /// The aiming aid that is switched on.
     pub fn assist(&self) -> Option<Assist> {
         self.vessel.assist().filter(|_| self.crash.is_none())
     }
-    /// Bezugskörper für Tempo und Marken: der von der Ausrichthilfe gemerkte,
-    /// sonst der, in dessen Einflusssphäre das Schiff ist.
+    /// Reference body for speed and marks: the one remembered by the aiming aid, otherwise the one
+    /// in whose sphere of influence the ship is.
     pub fn reference(&self) -> Body {
         let ship = self.render_state().0;
         let kept = self.assist().filter(|a| !a.aim.is_target()).map(|a| a.body);
         kept.unwrap_or_else(|| reference_body(ship.pos, ship.t))
     }
-    /// Die Marken der Kurslinse in Zeichenreihenfolge.
+    /// The marks of the course lens in drawing order.
     pub fn marks(&self) -> [lens::Marker; 8] {
         let (ship, attitude) = self.render_state();
         let target = self.flight.config.destination;
         lens::marks(ship, attitude, self.reference(), target, self.assist().map(|a| a.aim))
     }
-    /// Körper und Restzeit in s, wenn das Schiff so wie jetzt geflogen
-    /// aufschlägt.
+    /// Body and time left in s if the ship, flown as it is now, hits something.
     pub fn collision(&self) -> Option<(Body, f64)> {
         let hit = self.expected_hit()?;
         Some((hit.body, (hit.t - self.clock.time()).max(0.0)))
     }
-    /// Der Orbit-Autopilot wird den Aufschlag nicht verhindern.
+    /// The orbit autopilot will not prevent the impact.
     pub fn orbit_doomed(&self) -> bool {
         self.mode() == Mode::Orbit && self.expected_hit().is_some()
     }
-    /// Ein neuer Flug wird geplant; der laufende geht weiter.
+    /// A new flight is being planned; the current one goes on.
     pub fn is_planning(&self) -> bool {
         self.new_flight.is_planning()
     }
-    /// Neuplanung des laufenden Flugs; die Zeit steht.
+    /// Replanning of the running flight; time stands still.
     pub fn is_replanning(&self) -> bool {
         self.replanning.is_planning()
     }
+    /// Whether the clock has reached the end of the orbital data (2050).
     pub fn at_end_of_data(&self) -> bool {
         self.crash.is_none() && self.clock.at_limit()
     }
 
-    /// Zustand und Lage zur Anzeige.
+    /// State and attitude for display.
     pub fn render_state(&self) -> (State, Quat) {
         self.vessel.render_state(self.clock.ticks())
     }
 
-    /// Richtung der Nase in der Welt.
+    /// Direction of the nose in the world.
     pub fn nose(&self) -> Vec3 {
         self.render_state().1.rotate(NOSE)
     }
 
-    /// Stärke des Haupttriebwerks, 0 bis 1; 0 heißt aus.
+    /// Strength of the main engine, 0 to 1; 0 means off.
     pub fn exhaust(&self) -> f64 {
         self.activity.main
     }
 
-    /// Triebwerke und Drehung im nächsten Regelschritt, Stand des letzten Bilds.
+    /// Engines and rotation in the next control step, as of the last frame.
     pub fn activity(&self) -> Activity {
         self.activity
     }
 
-    /// Ungeglättete Stärke jeder Düse aus [`thrusters::THRUSTERS`]. Ohne
-    /// Treibstoff bleiben alle dunkel, auch wenn das Schiff noch dreht.
+    /// Unsmoothed strength of each nozzle of [`thrusters::THRUSTERS`]. Without propellant all stay
+    /// dark, even if the ship is still turning.
     pub fn thruster_levels(&self) -> [f64; thrusters::COUNT] {
         if self.vessel.ship().propellant <= 0.0 {
             return [0.0; thrusters::COUNT];
@@ -440,7 +462,7 @@ impl Voyage {
         thrusters::levels(self.activity.rcs, self.activity.turn, self.vessel.limits())
     }
 
-    /// Drehung des Kurses auf der Karte in rad/s, gegen den Uhrzeiger positiv.
+    /// Rate of turn of the heading on the map in rad/s, counter-clockwise positive.
     pub fn heading_rate(&self) -> f64 {
         let attitude = self.vessel.attitude();
         let nose = attitude.rotate(NOSE);
@@ -449,19 +471,19 @@ impl Voyage {
         if flat < 1e-6 { 0.0 } else { (nose.x * turn.y - nose.y * turn.x) / flat }
     }
 
-    /// Δv, das der Plan noch braucht. 0 nach der Ankunft.
+    /// Δv the plan still needs. 0 after arrival.
     pub fn delta_v_needed(&self) -> f64 {
         let plan = &self.flight.plan;
         (plan.delta_v() - plan.delta_v_used(self.vessel.state().t)).max(0.0)
     }
 
-    /// Das Lageprogramm, das nach einem Ausfall ausrichtet.
+    /// The attitude program that aligns the ship after an outage.
     pub fn set_pilot(&mut self, pilot: Option<Arc<dyn Pilot>>) {
         self.vessel.set_pilot(pilot);
     }
 
-    /// Die eingebaute Lageregelung fällt aus, das Schiff treibt antriebslos.
-    /// Bleibt über Neustart und neuen Flug bestehen.
+    /// The built-in attitude control fails, the ship drifts without engine. Stays across restart
+    /// and new flight.
     pub fn set_attitude_failure(&mut self, failed: bool) {
         self.vessel.set_attitude_failure(failed);
         self.readings.clear();
@@ -470,23 +492,22 @@ impl Voyage {
         }
     }
 
+    /// Whether the built-in attitude control is down.
     pub fn attitude_failed(&self) -> bool {
         self.vessel.attitude_failed()
     }
 
-    /// Winkel zum Ziel in Grad und Drehrate in °/s, solange der Pilot gefragt
-    /// ist.
+    /// Angle to the target in degrees and rate of turn in °/s while the pilot is being asked.
     pub fn steering(&self) -> Option<(f64, f64)> {
         self.vessel.steering().filter(|_| self.crash.is_none())
     }
 
-    /// Die Messwerte seit dem letzten Aufruf, einer je Regelschritt.
+    /// The readings since the last call, one per control step.
     pub fn take_readings(&mut self) -> Vec<Reading> {
         std::mem::take(&mut self.readings)
     }
 
-    /// Ein Bild: Planung abholen, Vorschau und Zeitraffer, Uhr stellen,
-    /// Schiff nachführen.
+    /// One frame: collect planning, preview and time warp, set the clock, move the ship.
     pub fn advance(&mut self, real_dt: f64) {
         let dt = if real_dt.is_finite() { real_dt.clamp(0.0, MAX_FRAME) } else { 0.0 };
         self.hint = (self.hint - dt).max(0.0);
@@ -495,7 +516,7 @@ impl Voyage {
             crash.since += dt;
             return;
         }
-        // Vor der Uhr: Auch ein großer Sprung bremst vor dem Aufschlag.
+        // Before the clock: even a large jump brakes before the impact.
         self.update_prediction(dt);
         self.update_probe();
         self.brake_warp();
@@ -509,8 +530,8 @@ impl Voyage {
 
     fn fly(&mut self) {
         let target = self.clock.ticks();
-        // In festen Abständen anhalten, damit die Spur nicht von den Bildern
-        // abhängt. Das Schiff selbst hängt ohnehin nicht davon ab.
+        // Stop at fixed intervals so that the trail does not depend on the frames. The ship itself
+        // does not depend on them anyway.
         while self.next_trail <= target {
             self.advance_vessel(self.next_trail);
             if self.vessel.impact().is_some() {
@@ -522,8 +543,8 @@ impl Voyage {
         self.advance_vessel(target);
     }
 
-    /// Bei ausgefallener Lageregelung Schritt für Schritt, mit je einem
-    /// Messwert; am Flug ändert die Aufteilung nichts.
+    /// With attitude control down, step by step with one reading each; the splitting changes
+    /// nothing about the flight.
     fn advance_vessel(&mut self, ticks: u64) {
         while self.vessel.attitude_failed()
             && self.vessel.impact().is_none()
@@ -560,7 +581,7 @@ impl Voyage {
         self.vessel.advance_to(ticks);
     }
 
-    /// Stellt Uhr und Schiff auf den Takt der Berührung.
+    /// Sets clock and ship to the tick of the contact.
     fn check_crash(&mut self, dt: f64) {
         let Some(hit) = self.vessel.impact() else { return };
         let epoch = self.clock.time() - self.clock.elapsed();
@@ -580,7 +601,7 @@ impl Voyage {
         });
     }
 
-    /// Im Autopiloten auf dem Plan zählt dessen Bahn, nicht die antriebslose.
+    /// With the autopilot on the plan, the path of the plan counts, not the coasting one.
     fn on_plan(&self) -> bool {
         let now = self.vessel.state().t;
         self.mode() == Mode::Autopilot
@@ -597,7 +618,7 @@ impl Voyage {
         match self.mode() {
             Mode::Orbit => self.probe.as_ref().and_then(Vessel::impact),
             Mode::Autopilot if self.on_plan() => planned,
-            // Vor dem Planbeginn antriebslos, danach der Plan.
+            // Coasting before the plan begins, the plan afterwards.
             Mode::Autopilot if now < self.flight.plan.start.t => {
                 self.coast_hit.filter(|h| h.t < self.flight.plan.start.t).or(planned)
             }
@@ -605,8 +626,7 @@ impl Voyage {
         }
     }
 
-    /// Höchste Zeitrafferstufe, bei der bis zum Aufschlag
-    /// [`REACTION_TIME`] bleibt, sonst 1x.
+    /// Highest time warp step that leaves [`REACTION_TIME`] until the impact, otherwise 1x.
     fn brake_warp(&mut self) {
         let Some((_, left)) = self.collision() else { return };
         while self.clock.warp() > 1 && left / f64::from(self.clock.warp()) < REACTION_TIME {
@@ -646,13 +666,13 @@ impl Voyage {
                 self.left_plan = false;
                 self.prediction_age = None;
             }
-            // Das Schiff bleibt antriebslos, die Uhr läuft weiter.
+            // The ship stays without engine, the clock keeps running.
             Some(Err(error)) => self.error = Some(PlanFailure { replanning: true, ..error }),
             None => {}
         }
     }
 
-    /// Frische Reise mit `flight`; Zeitraffer und Pause bleiben.
+    /// A fresh journey with `flight`; time warp and pause stay.
     fn take_over(&mut self, flight: Flight) -> Self {
         let mut next = Self::new(flight);
         while next.clock.warp() < self.clock.warp() {
@@ -675,39 +695,42 @@ impl Voyage {
         next
     }
 
-    /// Plant den Flug aus [`Voyage::pending`].
+    /// Plans the flight from [`Voyage::pending`].
     pub fn plan_new(&mut self) {
         self.error = None;
         self.new_flight.request(self.pending);
     }
 
-    /// Derselbe Flug von vorn, mit vollem Tank.
+    /// The same flight from the start, with a full tank.
     pub fn restart(&mut self) {
         let new_flight = std::mem::take(&mut self.new_flight);
         let origin = self.origin.clone();
         *self = Self { pending: self.pending, new_flight, ..self.take_over(origin) };
     }
 
+    /// Pauses or resumes; nothing after an impact.
     pub fn toggle_pause(&mut self) {
         if self.crash.is_none() {
             self.clock.toggle_pause();
         }
     }
+    /// One time warp step up, limited to [`MANUAL_WARP`] when flying by hand.
     pub fn faster(&mut self) {
         if self.crash.is_none() && (self.mode() != Mode::Manual || self.clock.warp() < MANUAL_WARP)
         {
             self.clock.faster();
-            // Die Vorschau muss nun weiter reichen.
+            // The preview now has to reach further.
             self.prediction_age = None;
         }
     }
+    /// One time warp step down.
     pub fn slower(&mut self) {
         if self.crash.is_none() {
             self.clock.slower();
         }
     }
 
-    /// Von Hand steuern bzw. zurück zum antriebslosen Flug.
+    /// Take the controls, or go back to coasting.
     pub fn toggle_manual(&mut self) {
         if self.crash.is_some() {
             return;
@@ -736,8 +759,8 @@ impl Voyage {
         self.set_mode(Mode::Manual);
     }
 
-    /// Bei einem Systemausfall genügt eine freie Taste, um von Hand zu
-    /// steuern: Aus dem antriebslosen Flug gibt es dort nichts zu verlassen.
+    /// During a system outage one free key is enough to fly by hand: there is nothing to leave from
+    /// coasting there.
     fn take_over_by_hand(&mut self) -> bool {
         if self.mode() == Mode::Coast && !self.is_replanning() {
             self.enter_manual();
@@ -745,9 +768,8 @@ impl Voyage {
         self.mode() == Mode::Manual
     }
 
-    /// Ausrichthilfe ein- oder, mit derselben Richtung, ausschalten. Aus dem
-    /// antriebslosen Flug geht es dazu auf Handsteuerung mit Schub 0;
-    /// Autopilot und Orbit werden nie nebenbei verlassen.
+    /// Switches an aiming aid on or, with the same direction, off. From coasting this changes to
+    /// manual control with throttle 0; autopilot and orbit are never left on the side.
     pub fn aim(&mut self, aim: Aim) {
         if self.crash.is_some() {
             return;
@@ -770,7 +792,7 @@ impl Voyage {
         self.vessel.set_assist((!off).then_some(Assist { aim, body }));
     }
 
-    /// Alle Triebwerke aus.
+    /// All engines off.
     pub fn coast(&mut self) {
         if self.crash.is_some() {
             return;
@@ -779,7 +801,7 @@ impl Voyage {
         self.set_mode(Mode::Coast);
     }
 
-    /// Fliegt den Plan weiter, wenn er noch passt, sonst wird neu geplant.
+    /// Flies on with the plan if it still fits, otherwise replans.
     pub fn autopilot(&mut self) {
         if self.crash.is_some() || self.mode() == Mode::Autopilot || self.is_replanning() {
             return;
@@ -798,7 +820,7 @@ impl Voyage {
         self.start_replan();
     }
 
-    /// Plant aus der laufenden Bewegung neu; die Zeit steht solange.
+    /// Replans from the current motion; time stands still meanwhile.
     pub(crate) fn start_replan(&mut self) {
         let (vessel, config) = (self.vessel.clone(), self.flight.config);
         let target: Target = self.flight.target();
@@ -807,8 +829,8 @@ impl Voyage {
         });
     }
 
-    /// In eine Kreisbahn um den Körper einschwenken, in dessen Einflusssphäre
-    /// das Schiff ist, und sie halten.
+    /// Swings into a circular orbit around the body in whose sphere of influence the ship is, and
+    /// holds it.
     pub fn orbit(&mut self) {
         if self.crash.is_some() || self.mode() == Mode::Orbit {
             return;
@@ -826,7 +848,7 @@ impl Voyage {
         self.error = None;
         self.left_plan = true;
         self.prediction_age = None;
-        // Vorab an einer Kopie: Reicht der Schub?
+        // Check on a copy beforehand: is the thrust enough?
         let mut probe = self.vessel.clone();
         probe.advance_to(probe.ticks() + PROBE_CHUNK * u64::from(TICKS_PER_SECOND));
         self.probe = Some(probe);
@@ -851,6 +873,7 @@ impl Voyage {
         self.prediction_age = None;
     }
 
+    /// Switches attitude hold on or off.
     pub fn toggle_hold(&mut self) {
         if self.crash.is_some() {
             return;
@@ -863,7 +886,7 @@ impl Voyage {
             if !self.take_over_by_hand() {
                 return;
             }
-            // Wer erst jetzt von Hand steuert, will anhalten.
+            // Whoever takes the controls only now wants to stop.
             self.input.hold = !manual || !self.input.hold;
         } else {
             self.input.hold = !self.input.hold;
@@ -871,8 +894,8 @@ impl Voyage {
         self.vessel.set_input(self.input);
     }
 
-    /// Schubregler direkt setzen; wirkt nur von Hand. Bei einem Systemausfall
-    /// geht 0 immer, mehr erst mit freiem B und über den [`Helm`].
+    /// Sets the throttle directly; only acts when flying by hand. During a system outage 0 always
+    /// works, more only with B free and through the [`Helm`].
     pub fn set_throttle(&mut self, throttle: f64) {
         if self.crash.is_some() {
             return;
@@ -901,14 +924,14 @@ impl Voyage {
         }
     }
 
-    /// Der Schub zum Hebel nach dem Programm des Spielers.
+    /// The throttle for the lever according to the player's program.
     fn levered(&self) -> f64 {
         let helm = self.vessel.helm();
         let throttle = self.lever.and_then(|x| helm?.lever(x)).filter(|t| t.is_finite());
         throttle.map_or(0.0, |t| t.clamp(0.0, 1.0))
     }
 
-    /// Einmal je Bild mit den gehaltenen Tasten, vor [`Voyage::advance`].
+    /// Once per frame with the held keys, before [`Voyage::advance`].
     pub fn control(&mut self, controls: Controls, real_dt: f64) {
         if self.crash.is_some() {
             return;
@@ -918,7 +941,7 @@ impl Voyage {
             return self.control_by_program(systems, controls, dt);
         }
         if self.mode() != Mode::Manual {
-            // Der Autopilot wird nie nebenbei verlassen.
+            // The autopilot is never left on the side.
             if controls != Controls::default() {
                 self.show_hint(HINT);
             }
@@ -931,8 +954,8 @@ impl Voyage {
         self.vessel.set_input(self.input);
     }
 
-    /// Wie [`Voyage::control`] bei einem Systemausfall: Gesperrte Tasten tun
-    /// nichts außer zu melden, A, D, V und C gehen durch die Programme.
+    /// Like [`Voyage::control`] during a system outage: locked keys do nothing but report it, A, D,
+    /// V and C go through the programs.
     fn control_by_program(&mut self, systems: Systems, controls: Controls, dt: f64) {
         let turning = controls.left || controls.right;
         let built_in = Vec3::new(controls.rotate.x, controls.rotate.y, 0.0);
@@ -948,8 +971,7 @@ impl Voyage {
             return;
         }
         let helm = self.vessel.helm();
-        // Ohne gedrückte Taste wird nicht gefragt: Das Schiff dreht nie von
-        // selbst.
+        // Without a key pressed the program is not asked: the ship never turns on its own.
         let stick = (turning && systems.yaw)
             .then(|| helm.and_then(|h| h.turn(controls.left, controls.right)))
             .flatten()
@@ -964,21 +986,20 @@ impl Voyage {
         self.input.translate = translate;
         let dir = if systems.throttle { controls.throttle } else { 0.0 };
         if dir != 0.0 {
-            // V und C übernehmen, der Hebel beginnt beim Schub des Programms.
+            // V and C take over; the lever starts at the thrust of the program.
             if self.engine.burning().is_some() {
                 self.end_burn();
                 (self.lever, self.lever_dir) = (Some(self.input.throttle), dir);
             }
             let mut lever = self.lever.unwrap_or(0.0);
-            // Neu gedrückt beginnt der Hebel am Anschlag, so wirkt die Taste
-            // sofort.
+            // Newly pressed, the lever starts at the stop, so that the key acts at once.
             if dir != self.lever_dir {
                 lever = lever.clamp(0.0, 1.0);
             }
             self.lever = Some((lever + dir * dt / THROTTLE_TIME).clamp(LEVER.0, LEVER.1));
         }
         self.lever_dir = dir;
-        // Solange das Programm läuft, gehört ihm der Schub.
+        // While the program runs, the throttle belongs to it.
         if self.engine.burning().is_none() {
             self.input.throttle = self.levered();
         }
@@ -1006,32 +1027,31 @@ impl Voyage {
         }
     }
 
-    /// Der geplante Flug als Linie.
+    /// The planned flight as a line.
     pub fn plan_path(&self) -> &[Vec3] {
         &self.plan_path
     }
 
-    /// Die Bahn ohne Antrieb ab dem Schiff, bis zum Aufschlag, mit Tempo.
+    /// The path without engine from the ship, up to the impact, with velocity.
     pub fn prediction_states(&self) -> Vec<State> {
         let (ship, _) = self.render_state();
         if self.crash.is_some() {
             return Vec::new();
         }
-        // Nur bis zum Aufschlag; die weiter reichende Vorschau des hohen
-        // Zeitraffers wird nicht gezeichnet.
+        // Only up to the impact; the further-reaching preview of high time warp is not drawn.
         let end = ship.t + horizon(ship);
         let end = self.coast_hit.map_or(end, |h| h.t.min(end));
         let ahead = self.prediction.iter().filter(|s| s.t > ship.t && s.t <= end);
         std::iter::once(ship).chain(ahead.copied()).collect()
     }
 
-    /// Der Aufschlag, auf den das Schiff zufliegt.
+    /// The impact the ship is heading for.
     pub fn expected_impact(&self) -> Option<Impact> {
         self.expected_hit()
     }
 
-    /// Wohin es geht, ab dem Schiff: im Autopilot der Rest des Plans, sonst
-    /// die Bahn ohne Antrieb.
+    /// Where it goes, from the ship on: with the autopilot the rest of the plan, otherwise the path
+    /// without engine.
     pub fn prediction(&self) -> Vec<Vec3> {
         let (ship, _) = self.render_state();
         let mut points = vec![ship.pos];
@@ -1052,7 +1072,7 @@ impl Voyage {
         points
     }
 
-    /// Die geflogene Spur vom Start bis zum Schiff.
+    /// The trail flown, from the start to the ship.
     pub fn trail(&self) -> Vec<Vec3> {
         let mut points = self.trail.points().to_vec();
         points.push(self.render_state().0.pos);
@@ -1068,7 +1088,7 @@ pub(crate) fn plan_path(flight: &Flight) -> Vec<Vec3> {
     flight.path(flight.plan.start.t, 8).1
 }
 
-/// Nahe an einem Körper zwei örtliche Umlaufzeiten, sonst zehn Tage.
+/// Close to a body two local orbital periods, otherwise ten days.
 fn horizon(s: State) -> f64 {
     Body::ALL
         .into_iter()
@@ -1104,7 +1124,7 @@ mod tests {
         }
     }
 
-    /// Bilder mit unregelmäßiger Dauer genau bis zum Takt `tick`.
+    /// Frames of irregular duration exactly up to the tick `tick`.
     fn run_to(v: &mut Voyage, tick: u64, frame: f64, seed: &mut u64) {
         v.clock.set_limit(Some(tick as f64 / 64.0));
         while !v.clock.at_limit() {
@@ -1123,7 +1143,7 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
             v.advance(0.0);
         }
-        panic!("Planung endet nicht");
+        panic!("planning does not end");
     }
 
     fn bits(v: &Voyage) -> Vec<u64> {
@@ -1137,7 +1157,7 @@ mod tests {
         out
     }
 
-    /// Takt 1000 s nach dem Ende des Plans.
+    /// Tick 1000 s after the end of the plan.
     fn after_arrival(v: &Voyage) -> u64 {
         ((v.flight.track.end().t - v.origin.plan.start.t + 1000.0) * 64.0) as u64
     }
@@ -1214,7 +1234,7 @@ mod tests {
     #[test]
     fn manual_flight_before_plan_start_forces_a_replan() {
         let mut v = voyage();
-        // Neuplanung erzwingen: deren Plan beginnt erst nach einer Wartezeit.
+        // Force a replanning: its plan begins only after a waiting time.
         v.toggle_manual();
         v.set_throttle(1.0);
         warp(&mut v, 100);
@@ -1236,7 +1256,7 @@ mod tests {
         warp(&mut v, 100_000);
         v.advance(0.1);
         v.coast();
-        // Auftrag, der erst auf Zuruf endet.
+        // A job that ends only on request.
         let (go, gate) = mpsc::channel::<()>();
         v.replanning.spawn(config(), move || {
             gate.recv().ok();
@@ -1247,10 +1267,10 @@ mod tests {
             v.advance(0.1);
         }
         assert_eq!((v.clock.ticks(), bits(&v)), (ticks, state));
-        v.autopilot(); // ändert nichts
+        v.autopilot(); // changes nothing
         assert!(v.is_replanning());
 
-        // Fehlschlag: antriebslos, Meldung, die Uhr läuft weiter.
+        // Failure: no engine, message, the clock keeps running.
         go.send(()).unwrap();
         wait(&mut v);
         assert_eq!(v.mode(), Mode::Coast);
@@ -1287,7 +1307,7 @@ mod tests {
         v.plan_new();
         let ticks = v.clock.ticks();
         v.advance(0.1);
-        // Entweder ist das Ergebnis schon da oder die Zeit lief weiter.
+        // Either the result is there already or time went on.
         assert!(!v.is_planning() || v.clock.ticks() > ticks);
         wait(&mut v);
         assert_eq!(v.flight.config.destination, Body::Venus);
@@ -1314,7 +1334,7 @@ mod tests {
         assert!(v.marks()[7].active && v.marks()[7].aim == Aim::Target);
         v.aim(Aim::Target);
         assert_eq!((v.mode(), v.assist()), (Mode::Manual, None));
-        // Drehen von Hand, jeder Moduswechsel und der Neustart schalten ab.
+        // Turning by hand, every change of mode and the restart switch off.
         let yaw = Controls { rotate: Vec3::Z, ..Default::default() };
         let ends: [&dyn Fn(&mut Voyage); 6] = [
             &|v| v.control(yaw, 0.0),
@@ -1382,7 +1402,7 @@ mod tests {
         let mut v = voyage();
         warp(&mut v, 100_000);
         v.coast();
-        // 17 Tage, das sind rund 23.000 Spurpunkte vor dem Ausdünnen.
+        // 17 days, that is about 23,000 trail points before thinning.
         for i in 0..60 {
             v.advance(0.25);
             if i % 20 == 0 {
@@ -1491,12 +1511,12 @@ mod tests {
         v.advance(0.1);
         assert!((v.exhaust() - 0.5).abs() < 1e-6, "{}", v.exhaust());
         v.set_throttle(0.0);
-        // Nur Steuerdüsen: kein Strahl.
+        // Control thrusters only: no exhaust plume.
         v.control(Controls { translate: Vec3::new(1.0, 1.0, 1.0), ..Default::default() }, 0.1);
         v.advance(0.1);
         assert_eq!(v.exhaust(), 0.0);
         assert!(v.thruster_levels().iter().any(|&x| x > 0.9));
-        // Der Autopilot wendet zu Beginn erst, später brennt er.
+        // The autopilot first flips at the beginning, later it burns.
         let mut auto = voyage();
         warp(&mut auto, 1000);
         for _ in 0..20 {
@@ -1518,15 +1538,15 @@ mod tests {
         v.advance(0.1);
         assert!(v.thruster_levels().iter().any(|&x| x > 0.9));
         warp(&mut v, 100);
-        // 9 km/s reichen bei 0,3 g für rund 50 Minuten.
+        // At 0.3 g, 9 km/s last for around 50 minutes.
         for _ in 0..200 {
             v.advance(0.25);
         }
         assert!(crate::hud::text(&v).contains("Tank leer"));
         assert_eq!(v.exhaust(), 0.0);
-        // Auch beim Drehen zündet ohne Treibstoff keine Düse.
+        // Without propellant no nozzle fires while turning either.
         v.control(Controls { rotate: Vec3::new(0.0, 0.0, 1.0), ..Default::default() }, 0.0);
-        // Ohne Zeit zu verbrauchen, sonst ist die Höchstrate schon erreicht.
+        // Without spending time, otherwise the maximum rate is already reached.
         v.advance(0.0);
         assert!(v.activity().turn.z > 0.0);
         assert_eq!(v.thruster_levels(), [0.0; thrusters::COUNT]);
@@ -1549,8 +1569,8 @@ mod tests {
         assert!(points.len() > 2);
     }
 
-    /// Setzt das Schiff antriebslos an eine Stelle relativ zu `body`, mit
-    /// Geschwindigkeiten in Vielfachen der Kreisbahngeschwindigkeit.
+    /// Puts the ship, coasting, at a place relative to `body`, with velocities in multiples of the
+    /// circular orbit speed.
     fn stage(v: &mut Voyage, body: Body, radius: f64, radial: f64, across: f64) {
         let b = body.state(v.flight.plan.start.t);
         let speed = (body.mu() / radius).sqrt();
@@ -1565,8 +1585,7 @@ mod tests {
         v.prediction_age = None;
     }
 
-    /// Bilder gleicher Dauer bis zum Aufschlag. Liefert die Echtzeit seit
-    /// der ersten Warnung.
+    /// Frames of equal duration until the impact. Returns the real time since the first warning.
     fn until_crash(v: &mut Voyage, frame: f64) -> f64 {
         let mut warned = 0.0;
         for _ in 0..2_000_000 {
@@ -1598,7 +1617,7 @@ mod tests {
             let mut v = voyage();
             stage(&mut v, Body::Earth, 42_164e3, 0.0, 0.3);
             warp(&mut v, level);
-            // Ein Bild bei 100.000x spränge sonst über den Aufschlag hinweg.
+            // One frame at 100,000x would otherwise jump past the impact.
             v.advance(MAX_FRAME);
             assert!(v.crash().is_none() && v.clock.warp() <= 1000, "{}", v.clock.warp());
             assert_eq!(v.collision().unwrap().0, Body::Earth);
@@ -1609,7 +1628,7 @@ mod tests {
         };
         let reference = run(100_000, 1.0 / 60.0);
         for (level, frame) in [(1, 0.25), (1_000, 0.05), (100_000, 0.25)] {
-            // Bei 1x dauert es Stunden, dort genügen große Bilder.
+            // At 1x it takes hours, large frames are enough there.
             assert_eq!(run(level.max(100), frame), reference, "{level}x");
         }
     }
@@ -1659,8 +1678,7 @@ mod tests {
         assert!(v.clock.ticks() > 0);
     }
 
-    /// Fliegt ab der jetzigen Stelle mit einem Schubstoß `boost` und gilt
-    /// als Plan.
+    /// Flies from the current place with a push of thrust `boost` and counts as the plan.
     fn fly_plan(v: &mut Voyage, boost: Vec3) {
         let plan = sim::autopilot::Plan {
             start: v.vessel.state(),
@@ -1674,8 +1692,8 @@ mod tests {
         v.plan_hit = hit_on(&v.flight);
     }
 
-    /// Antriebslos eine Kreisbahn, der Plan führt in den Mars: gewarnt wird
-    /// nach dem Plan, auch bei 100.000x bleibt Zeit.
+    /// Coasting a circular orbit, the plan leads into Mars: the warning follows the plan, and there
+    /// is time even at 100,000x.
     #[test]
     fn autopilot_plan_into_a_planet_is_braked() {
         let mut v = voyage();
@@ -1692,7 +1710,7 @@ mod tests {
         assert_eq!(v.crash().unwrap().body, Body::Mars);
     }
 
-    /// Antriebslos ein Sturz, der Plan fängt ihn ab: keine Warnung.
+    /// Coasting a fall, the plan catches it: no warning.
     #[test]
     fn autopilot_plan_that_saves_is_not_warned() {
         let mut v = voyage();
@@ -1723,7 +1741,7 @@ mod tests {
             v.advance(MAX_FRAME);
             assert_eq!((v.collision(), v.clock.warp()), (None, 100_000));
         }
-        // Gezeichnet wird nur der übliche Ausschnitt.
+        // Only the usual section is drawn.
         assert!(v.prediction().len() < v.prediction.len() / 4);
     }
 
@@ -1781,7 +1799,7 @@ mod tests {
         assert_eq!(crate::hud::instruments(&v).orbit, None);
     }
 
-    /// Nur eine Messung: `cargo test --release -p mission frame_cost -- --ignored --nocapture`.
+    /// A measurement only: `cargo test --release -p mission frame_cost -- --ignored --nocapture`.
     #[test]
     #[ignore = "Zeitmessung"]
     fn frame_cost() {
@@ -1792,33 +1810,36 @@ mod tests {
                 v.advance(1.0 / 60.0);
             }
             let each = clock.elapsed() / frames;
-            println!("{label}: {each:?} je Bild, {} s Flug", (v.clock.ticks() - before) / 64);
+            println!(
+                "{label}: {each:?} per frame, {} s of flight",
+                (v.clock.ticks() - before) / 64
+            );
         };
         let mut v = voyage();
         warp(&mut v, 100_000);
         time("Autopilot", &mut v, 300);
-        time("nach der Ankunft", &mut v, 600);
+        time("after arrival", &mut v, 600);
         v.coast();
-        time("antriebslos", &mut v, 300);
+        time("coasting", &mut v, 300);
         let clock = Instant::now();
         v.prediction_age = None;
         v.update_prediction(0.0);
-        println!("Vorschau: {:?}", clock.elapsed());
+        println!("preview: {:?}", clock.elapsed());
         let mut low = voyage();
         stage(&mut low, Body::Earth, Body::Earth.radius() + 400e3, 0.0, 1.0);
         warp(&mut low, 100_000);
-        time("niedrige Erdbahn", &mut low, 120);
+        time("low Earth orbit", &mut low, 120);
         low.prediction_age = None;
         let clock = Instant::now();
         low.update_prediction(0.0);
-        println!("Vorschau niedrige Erdbahn: {:?}", clock.elapsed());
+        println!("preview low Earth orbit: {:?}", clock.elapsed());
         let clock = Instant::now();
         low.orbit();
-        println!("Orbit-Probe: {:?}", clock.elapsed());
-        time("im Orbit", &mut low, 120);
+        println!("orbit probe: {:?}", clock.elapsed());
+        time("in orbit", &mut low, 120);
         let clock = Instant::now();
         let _ = (v.trail(), v.prediction(), v.render_state());
-        println!("Zeichendaten: {:?}", clock.elapsed());
+        println!("drawing data: {:?}", clock.elapsed());
     }
 
     #[derive(Debug)]
@@ -1844,7 +1865,7 @@ mod tests {
             let (angle, rate) = v.steering().unwrap();
             assert!((angle - degrees).abs() < 1e-6 && rate == 0.0, "{aim:?} {angle} {rate}");
         }
-        // Rückgabe 0.3 und Taste 5: sofort auf das Ziel zu.
+        // Return 0.3 and key 5: straight for the target.
         v.restart();
         v.aim(Aim::Prograde);
         for _ in 0..16 {
@@ -1877,7 +1898,7 @@ mod tests {
         assert_eq!((v.mode(), v.throttle()), (Mode::Manual, 1.0));
     }
 
-    /// Ein Programm, das alles richtig beantwortet, mit halbem Schub am Hebel.
+    /// A program that answers everything correctly, with half thrust at the lever.
     #[derive(Debug)]
     struct Steady;
 
@@ -1911,7 +1932,7 @@ mod tests {
         engine: false,
     };
 
-    /// Jede Taste und jeder Knopf, der etwas am Schiff ändern könnte.
+    /// Every key and every button that could change something on the ship.
     type Press = Box<dyn Fn(&mut Voyage)>;
 
     fn inputs() -> Vec<(&'static str, Press)> {
@@ -1956,7 +1977,7 @@ mod tests {
             assert_eq!((ship.rates(), v.throttle(), v.exhaust()), (Vec3::ZERO, 0.0, 0.0), "{name}");
             assert!(v.assist().is_none(), "{name}");
         }
-        // X und N gehen immer und melden nichts.
+        // X and N always work and report nothing.
         let mut v = outage(LOCKED);
         v.set_throttle(0.0);
         v.coast();
@@ -2048,14 +2069,14 @@ mod tests {
             v.control(up, 0.1);
         }
         assert_eq!(v.throttle(), 1.0);
-        // Losgelassen bleibt er stehen, C wirkt sofort.
+        // Released it stays, C acts at once.
         v.control(Controls::default(), 0.1);
         v.control(down, 0.2);
         assert!((v.throttle() - 0.9).abs() < 1e-12, "{}", v.throttle());
         v.set_throttle(1.0);
         assert_eq!(v.throttle(), 1.0);
 
-        /// Liefert immer Schub.
+        /// Always delivers thrust.
         #[derive(Debug)]
         struct Stuck;
         impl Helm for Stuck {
@@ -2072,7 +2093,7 @@ mod tests {
         v.set_helm(Some(Arc::new(Stuck)));
         v.control(Controls { left: true, ..Controls::default() }, 0.1);
         v.advance(0.1);
-        assert_eq!((v.throttle(), v.vessel().rates()), (1.0, Vec3::ZERO), "Grenzen und NaN");
+        assert_eq!((v.throttle(), v.vessel().rates()), (1.0, Vec3::ZERO), "limits and NaN");
         v.set_throttle(0.0);
         v.control(Controls::default(), 0.1);
         assert_eq!(v.throttle(), 0.0);
@@ -2113,7 +2134,7 @@ mod tests {
         assert_eq!(flight(false), flight(true));
     }
 
-    /// Vollschub, solange kühl, sonst gedrosselt, am Ziel aus.
+    /// Full thrust while cool, otherwise throttled, off at the target.
     #[derive(Debug)]
     struct Careful;
     impl burn::Program for Careful {
@@ -2181,7 +2202,7 @@ mod tests {
         let presses: [(&str, Press, f64); 6] = [
             ("X", Box::new(|v| v.set_throttle(0.0)), 0.0),
             ("B", Box::new(|v| v.set_throttle(1.0)), 1.0),
-            // Vom Schub des Programms aus weiter.
+            // On from the thrust of the program.
             ("V", Box::new(keys(up)), 1.0),
             ("C", Box::new(keys(down)), 0.9),
             ("N", Box::new(Voyage::coast), 0.0),
@@ -2220,7 +2241,7 @@ mod tests {
             }
             assert!(v.engine().shown().is_none() && v.take_burns().is_empty());
             assert_eq!((v.engine().temperature(), v.throttle()), (burn::COLD, 0.0));
-            // Das Programm bleibt.
+            // The program stays.
             v.ignite();
             v.advance(0.25);
             assert_eq!(v.throttle(), 1.0);

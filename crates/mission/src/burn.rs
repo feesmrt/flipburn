@@ -1,100 +1,108 @@
-//! Triebwerksprogramm bei einem Systemausfall: Das Programm des Spielers gibt
-//! je Regelschritt den Schub vor, dazu ein einfaches Temperaturmodell. Die
-//! Flugphysik in `sim` weiß davon nichts.
+//! The engine program during a system failure: the player's program sets the thrust in every
+//! control step, together with a simple temperature model. The flight physics in `sim` knows
+//! nothing about it.
+//!
+//! Time is counted in clock ticks of 1/64 s, temperature in °C, thrust from 0 to 1 and speed in
+//! m/s. The temperature follows its goal exponentially, so the result does not depend on the step
+//! size.
 
 use sim::clock::TICKS_PER_SECOND;
 use std::fmt::Debug;
 
-/// Das Programm hinter dem Triebwerk. Die Antwort darf nur von den Werten des
-/// Aufrufs abhängen, wie beim `Helm`; `None`: keine.
+/// The program behind the engine. The answer may depend only on the values of the call, as with
+/// [`sim::vessel::Helm`]; `None`: no answer.
 pub trait Program: Send + Sync + Debug {
-    /// Schub 0 bis 1 bei diesem seit der Zündung gewonnenen Tempo und Ziel in
-    /// m/s und dieser Temperatur in °C.
+    /// Thrust 0 to 1 at this speed gained since ignition and this goal in m/s and this temperature
+    /// in °C.
     fn thrust(&self, gained: f64, goal: f64, temperature: f64) -> Option<f64>;
 }
 
-/// Temperatur ohne Schub und was voller Schub dazugibt, in °C.
+/// Temperature without thrust in °C.
 pub const COLD: f64 = 20.0;
+/// What full thrust adds to [`COLD`] in °C.
 pub const HEAT: f64 = 1380.0;
-/// Zeitkonstante in s.
+/// Time constant in s.
 pub const TAU: f64 = 20.0;
-/// Ab hier schaltet der Schutz ab, erst darunter wird wieder gezündet.
+/// From this temperature (°C) the protection shuts down; it only ignites again below [`RESTART`].
 pub const LIMIT: f64 = 1000.0;
+/// Below this temperature (°C) the engine can be ignited again after a shutdown.
 pub const RESTART: f64 = 600.0;
-/// Ab hier warnt die Anzeige.
+/// From this temperature (°C) on the display warns.
 pub const WARM: f64 = 850.0;
-/// Das Ziel in Sekunden voller Beschleunigung: Das kurze bleibt mit Vollschub
-/// kühl, das lange ist doppelt so weit, wie Vollschub bis zur Abschaltung
-/// reicht (24,8 s).
+/// The goals in seconds of full acceleration: the short one stays cool at full thrust, the long one
+/// is twice as far as full thrust gets before the shutdown (24.8 s).
 pub const SHORT: f64 = 15.0;
+/// The long goal in seconds of full acceleration, see [`SHORT`].
 pub const LONG: f64 = 50.0;
-/// So lange 0.0 am Ziel beendet das Programm, in Takten (3 s).
+/// This long 0.0 at the goal ends the program, in ticks (3 s).
 const QUIET: u64 = 3 * TICKS_PER_SECOND as u64;
-/// So lange zeigt die Anzeige einen beendeten Lauf noch, in Takten (10 s).
+/// This long the display still shows a finished run, in ticks (10 s).
 const SHOWN: u64 = 10 * TICKS_PER_SECOND as u64;
 
-/// Die Temperatur nach `seconds` mit gleichem Schub, exakt: Die Schrittweite
-/// ändert nichts.
+/// The temperature (°C) after `seconds` of constant thrust, starting at `from`; exact, so the step
+/// size changes nothing.
 pub fn temperature(from: f64, thrust: f64, seconds: f64) -> f64 {
     let goal = COLD + HEAT * thrust;
     goal + (from - goal) * (-seconds / TAU).exp()
 }
 
-/// Warum ein Lauf zu Ende ist.
+/// Why a run is over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum End {
-    /// Das Ziel ist erreicht und das Programm gibt Ruhe.
+    /// The goal is reached and the program keeps quiet.
     Done,
-    /// Abgebrochen oder von Hand übernommen.
+    /// Aborted or taken over by hand.
     Abort,
-    /// Schutzabschaltung.
+    /// Protective shutdown.
     Overheat,
 }
 
-/// Ein Lauf des Programms ab der Zündung.
+/// One run of the program from ignition.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Burn {
-    /// Aus dem tatsächlichen Schub gewonnenes Tempo in m/s; Schwerkraft zählt
-    /// nicht.
+    /// Speed gained from the actual thrust in m/s; gravity does not count.
     pub gained: f64,
+    /// Speed to be gained in m/s.
     pub goal: f64,
-    /// Mit dem weiten Ziel gezündet.
+    /// Ignited with the long goal.
     pub long: bool,
-    /// Schub im letzten Schritt, 0 bis 1.
+    /// Thrust in the last step, 0 to 1.
     pub thrust: f64,
-    /// Dauer in Takten.
+    /// Duration in ticks.
     pub ticks: u64,
-    /// Höchste Temperatur.
+    /// Highest temperature in °C.
     pub peak: f64,
+    /// Why the run ended; `None` while it is running.
     pub end: Option<End>,
-    /// Das Programm hat im letzten Schritt 0.0 verlangt.
+    /// The program asked for 0.0 in the last step.
     pub(crate) rest: bool,
 }
 
 impl Burn {
+    /// Duration of the run in s.
     pub fn seconds(&self) -> f64 {
         self.ticks as f64 / f64::from(TICKS_PER_SECOND)
     }
 
-    /// Tempo über dem Ziel in m/s, sonst 0.
+    /// Speed beyond the goal in m/s, otherwise 0.
     pub fn over(&self) -> f64 {
         (self.gained - self.goal).max(0.0)
     }
 }
 
-/// Temperatur und Lauf des Haupttriebwerks.
+/// Temperature and run of the main engine.
 #[derive(Clone, Debug)]
 pub struct Engine {
     pub(crate) temperature: f64,
-    /// Der laufende oder letzte Lauf.
+    /// The running or the last run.
     pub(crate) burn: Option<Burn>,
-    /// So lange gibt das Programm am Ziel schon Ruhe, in Takten.
+    /// How long the program has been quiet at the goal, in ticks.
     pub(crate) quiet: u64,
-    /// Seit dem Ende des Laufs, in Takten.
+    /// Since the end of the run, in ticks.
     pub(crate) idle: u64,
-    /// Nach einer Schutzabschaltung, bis es kühl genug ist.
+    /// After a protective shutdown, until it is cool enough.
     pub(crate) locked: bool,
-    /// Beendete Läufe, die noch niemand abgeholt hat.
+    /// Finished runs that nobody has collected yet.
     pub(crate) finished: Vec<Burn>,
 }
 
@@ -105,29 +113,34 @@ impl Default for Engine {
 }
 
 impl Engine {
+    /// Current temperature in °C.
     pub fn temperature(&self) -> f64 {
         self.temperature
     }
 
-    /// Nach der Schutzabschaltung noch zu heiß zum Zünden.
+    /// Still too hot to ignite after the protective shutdown.
     pub fn locked(&self) -> bool {
         self.locked
     }
 
+    /// The run that is going on, if any.
     pub fn burning(&self) -> Option<Burn> {
         self.burn.filter(|b| b.end.is_none())
     }
 
-    /// Für die Anzeige: der laufende Lauf, der letzte noch kurz und solange
-    /// nicht wieder gezündet werden kann.
+    /// For the display: the running run, the last one for a short while, and as long as it cannot
+    /// be ignited again.
     pub fn shown(&self) -> Option<Burn> {
         self.burn.filter(|b| b.end.is_none() || self.idle < SHOWN || self.locked)
     }
 
+    /// Hands out the finished runs and forgets them.
     pub fn take_finished(&mut self) -> Vec<Burn> {
         std::mem::take(&mut self.finished)
     }
 
+    /// Ignites with a goal in m/s; `long` marks the long goal. Replaces a running run without
+    /// finishing it.
     pub fn start(&mut self, goal: f64, long: bool) {
         self.quiet = 0;
         self.burn = Some(Burn {
@@ -142,7 +155,7 @@ impl Engine {
         });
     }
 
-    /// Beendet den laufenden Lauf; ohne einen passiert nichts.
+    /// Ends the running run; without one nothing happens.
     pub fn stop(&mut self, end: End) {
         let Some(burn) = self.burn.as_mut().filter(|b| b.end.is_none()) else { return };
         (burn.end, burn.thrust) = (Some(end), 0.0);
@@ -150,8 +163,7 @@ impl Engine {
         self.idle = 0;
     }
 
-    /// Fragt das Programm nach dem Schub für den nächsten Schritt. Keine oder
-    /// keine endliche Antwort ist Schub 0.
+    /// Asks the program for the thrust of the next step. No answer, or no finite one, is thrust 0.
     pub fn ask(&mut self, program: Option<&dyn Program>) -> f64 {
         let temperature = self.temperature;
         let Some(burn) = self.burn.as_mut().filter(|b| b.end.is_none()) else { return 0.0 };
@@ -164,8 +176,8 @@ impl Engine {
         burn.thrust
     }
 
-    /// Ein geflogener Schritt von `ticks` Takten; `fuel`: Der Schub aus
-    /// [`Engine::ask`] kam an. `true`, wenn der Lauf damit endet.
+    /// One flown step of `ticks` ticks with a full-thrust acceleration of `max_accel` in m/s^2;
+    /// `fuel`: the thrust from [`Engine::ask`] arrived. `true` if the run ends with it.
     pub fn step(&mut self, max_accel: f64, ticks: u64, fuel: bool) -> bool {
         let seconds = ticks as f64 / f64::from(TICKS_PER_SECOND);
         let thrust = self.burning().map_or(0.0, |b| if fuel { b.thrust } else { 0.0 });
@@ -223,7 +235,7 @@ mod tests {
                 assert!((engine.temperature() - exact).abs() < 1e-9, "{thrust} {step}");
             }
         }
-        // Abkühlen ohne Lauf: ebenso.
+        // Cooling without a run: the same.
         assert!((temperature(1000.0, 0.0, 20.0) - (20.0 + 980.0 / 1f64.exp())).abs() < 1e-9);
     }
 
@@ -236,7 +248,7 @@ mod tests {
         assert_eq!(burn.end, Some(End::Overheat));
         assert!(burn.seconds() >= exact && burn.seconds() < exact + 0.125, "{}", burn.seconds());
         assert!((burn.gained - 3.0 * burn.seconds()).abs() < 1e-9);
-        // 0,71 ginge dauerhaft.
+        // 0.71 would work permanently.
         let engine = run(&Fixed(0.71), 8, 64 * 1000);
         assert!(engine.burning().is_some() && engine.temperature() < LIMIT);
     }
@@ -251,7 +263,7 @@ mod tests {
         let mut engine = Engine::default();
         engine.start(0.0, false);
         assert_eq!(engine.ask(None), 0.0);
-        // Ohne Antwort endet nichts von selbst.
+        // Without an answer nothing ends by itself.
         for _ in 0..1000 {
             engine.ask(None);
             assert!(!engine.step(3.0, 8, true));
@@ -268,7 +280,7 @@ mod tests {
         }
         assert_eq!(engine.take_finished()[0].end, Some(End::Done));
         assert!(!engine.locked());
-        // Nach 10 s verschwindet die Anzeige.
+        // After 10 s the display disappears.
         assert!(engine.shown().is_some());
         engine.step(3.0, SHOWN, true);
         assert!(engine.shown().is_none());
@@ -281,7 +293,7 @@ mod tests {
             waited += 1;
         }
         assert!(engine.temperature() < RESTART);
-        // 20 ln(980 / 580) = 10,5 s, abzüglich der seither gekühlten 5 s.
+        // 20 ln(980 / 580) = 10.5 s, minus the 5 s cooled since then.
         assert!(f64::from(waited) * 0.125 < 10.6);
     }
 }

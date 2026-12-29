@@ -1,22 +1,26 @@
-//! Netze der Schiffsansicht als reine Zahlenfelder: Abgasstrahl und Sterne
-//! (Himmelskörper: `globe`); `game` wandelt sie nur in Bevy-Netze. Das Schiff selbst kommt aus
-//! `kestrel.glb`.
+//! Meshes of the ship view as plain arrays of numbers: exhaust plume, gas puff of the thrusters and
+//! stars (celestial bodies: [`crate::globe`]); `game` only turns them into Bevy meshes. The ship
+//! itself comes from `kestrel.glb`.
 //!
-//! Alle Angaben in Szenenachsen und m. Dreiecke laufen von außen gesehen gegen
-//! den Uhrzeiger.
+//! Everything is given in the axes of the 3D scene (or the ship model: nose along +X) and in
+//! metres. Seen from outside, triangles run counter-clockwise.
 
 use crate::scene::Star;
 use sim::Vec3;
 use std::f64::consts::TAU;
 
+/// A triangle mesh as parallel arrays, one entry per vertex.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MeshData {
+    /// Vertex positions in m.
     pub positions: Vec<[f32; 3]>,
+    /// Unit normals.
     pub normals: Vec<[f32; 3]>,
-    /// Leer oder je Ecke eine lineare RGBA-Farbe, auch über 1 für Bloom.
+    /// Empty, or one linear RGBA colour per vertex, also above 1 for bloom.
     pub colors: Vec<[f32; 4]>,
-    /// Leer oder je Ecke Kartenkoordinaten.
+    /// Empty, or texture coordinates per vertex.
     pub uvs: Vec<[f32; 2]>,
+    /// Three vertex indices per triangle.
     pub indices: Vec<u32>,
 }
 
@@ -40,9 +44,9 @@ impl MeshData {
         self.indices.extend(other.indices.into_iter().map(|i| base + i));
     }
 
-    /// Rotationskörper um die X-Achse. `profile` sind Punkte
-    /// (x, Radius). Läuft das Profil nach +x, zeigt die Fläche nach außen,
-    /// sonst nach innen. Entlang des Profils bleiben die Kanten hart.
+    /// Body of revolution around the X axis. `profile` is a list of points (x, radius). If the
+    /// profile runs towards +x the surface faces outwards, otherwise inwards. The edges along the
+    /// profile stay hard.
     fn lathe(mut self, profile: &[(f64, f64)], sides: u32) -> Self {
         for w in profile.windows(2) {
             let [(x0, r0), (x1, r1)] = [w[0], w[1]];
@@ -76,38 +80,39 @@ impl MeshData {
     }
 }
 
-/// Maße des Schiffsmodells (`kestrel.glb`) in m. Nase auf +X, die Mitte liegt
-/// im Ursprung, der Düsenmund bei `TAIL_X`.
+/// Dimensions of the ship model (`kestrel.glb`) in m. The nose is on +X, the centre is at the
+/// origin, the nozzle mouth at `TAIL_X`.
 pub const NOSE_X: f64 = 50.0;
+/// x of the nozzle mouth of the ship model in m, see [`NOSE_X`].
 pub const TAIL_X: f64 = -50.0;
 
-/// Farbe des Strahls an der Wurzel in der Mitte, linear und über 1 für Bloom.
+/// Colour of the plume at its root in the middle, linear and above 1 for bloom.
 const PLUME_PEAK: [f64; 3] = [8.0, 9.5, 12.0];
-/// Farbfaktor der äußersten Hülle; nach innen geht er gegen Weiß.
+/// Colour factor of the outermost shell; towards the inside it approaches white.
 const PLUME_RIM: [f64; 3] = [0.3, 0.55, 1.0];
 const PLUME_SHELLS: u32 = 32;
-/// Kaltes Gas: heller als der Lack in der Sonne, aber kaum mit Streulicht.
+/// Cold gas: brighter than the paint in sunlight, but with hardly any glare.
 const PUFF_PEAK: [f64; 3] = [2.2, 2.6, 3.2];
 const PUFF_RIM: [f64; 3] = [0.6, 0.8, 1.0];
 const PUFF_SHELLS: u32 = 12;
 const PLUME_RINGS: u32 = 14;
 const PLUME_SIDES: u32 = 24;
 
-/// Abgasstrahl mit Länge 1 nach -X und Radius 1 am Anfang; `game` streckt ihn
-/// und zeichnet additiv. Ineinanderliegende Hüllen ohne Deckel: Bei
-/// Querabstand b trifft ein Sehstrahl jede mit Radius über b einmal, die Summe
-/// folgt (1-b²)³. Die Farbe verblasst zur Spitze bis auf Schwarz.
+/// Exhaust plume with length 1 towards -X and radius 1 at the start; `game` stretches it and draws
+/// it additively. Nested shells without caps: at a lateral distance b a line of sight crosses every
+/// shell with a radius above b once, and the sum follows (1-b²)³. The colour fades to black towards
+/// the tip.
 pub fn plume() -> MeshData {
     beam(PLUME_SHELLS, PLUME_PEAK, PLUME_RIM, |u| (1.0 - u).powf(0.75))
 }
 
-/// Gasstoß einer Steuerdüse: wie [`plume`], aber schwächer und zur Spitze hin
-/// aufgeweitet, Radius 1 am Ende.
+/// Gas puff of a control thruster: like [`plume`], but weaker and widening towards the tip, radius
+/// 1 at the end.
 pub fn puff() -> MeshData {
     beam(PUFF_SHELLS, PUFF_PEAK, PUFF_RIM, |u| 0.3 + 0.7 * u)
 }
 
-/// `width` ist der Radius beim Anteil u der Länge, von 0 an der Wurzel bis 1.
+/// `width` is the radius at the fraction u of the length, from 0 at the root to 1.
 fn beam(count: u32, peak: [f64; 3], rim: [f64; 3], width: impl Fn(f64) -> f64) -> MeshData {
     let falloff = |b: f64| (1.0 - b * b).powi(3);
     let shells: Vec<(f64, [f64; 3])> = (1..=count)
@@ -117,7 +122,7 @@ fn beam(count: u32, peak: [f64; 3], rim: [f64; 3], width: impl Fn(f64) -> f64) -
             (s, rim.map(|rim| weight * (1.0 + (rim - 1.0) * s)))
         })
         .collect();
-    // Die Tönung nimmt Licht weg; so bleibt die Mitte trotzdem beim Spitzenwert.
+    // The tint takes light away; this keeps the middle at the peak value nevertheless.
     let total: [f64; 3] = std::array::from_fn(|c| shells.iter().map(|(_, w)| w[c]).sum());
 
     let mut mesh = MeshData::default();
@@ -137,29 +142,29 @@ fn beam(count: u32, peak: [f64; 3], rim: [f64; 3], width: impl Fn(f64) -> f64) -
     mesh
 }
 
-/// Ort der Strahlwurzel im Schiff und Maße (Länge, Radius) bei Schub 0 bis 1.
-/// `None`: kein Strahl.
+/// Position of the plume's root in the ship frame and its size (length, radius) in m at a throttle
+/// of 0 to 1. `None`: no plume.
 pub fn plume_shape(exhaust: f64) -> Option<(Vec3, f64, f64)> {
     let e = exhaust.clamp(0.0, 1.0);
     (e > 0.0).then(|| (Vec3::new(TAIL_X + 1.0, 0.0, 0.0), 30.0 + 250.0 * e, 3.0 + 3.0 * e))
 }
 
-/// Licht auf der Nachtseite, damit Körper sichtbar bleiben.
+/// Light on the night side, so that bodies stay visible.
 pub const NIGHT: f32 = 0.03;
 
-/// Ecken am Rand eines Sterns.
+/// Corners on the rim of a star.
 const STAR_RIM: u32 = 8;
 
-/// Alle Sterne als ein Netz kleiner runder Fächer im Abstand `distance` um den
-/// Ursprung, der Mitte zugewandt. Die Farbe fällt zum Rand auf Schwarz, `game`
-/// zeichnet additiv. `pixel_angle` ist der Sehwinkel eines Pixels.
+/// All stars as one mesh of small round fans at `distance` around the origin, facing the centre.
+/// The colour falls to black at the rim; `game` draws additively. `pixel_angle` is the visual angle
+/// of one pixel in radians.
 pub fn star_mesh(stars: &[Star], distance: f64, pixel_angle: f64) -> MeshData {
     let mut mesh = MeshData::default();
     for star in stars {
         let n = star.direction;
         let other =
             if n.y.abs() < 0.9 { Vec3::new(0.0, 1.0, 0.0) } else { Vec3::new(1.0, 0.0, 0.0) };
-        // (u, v) sind von der Mitte aus gesehen rechts und oben.
+        // (u, v) are right and up as seen from the centre.
         let u = n.cross(other).normalize();
         let v = u.cross(n);
         let radius = distance * pixel_angle * (0.8 + 1.4 * star.brightness.powf(0.3));
@@ -187,7 +192,7 @@ mod tests {
         Vec3::new(p[0].into(), p[1].into(), p[2].into())
     }
 
-    /// Indizes gültig, Normalen normiert, Drehsinn passt zur Normalen.
+    /// Indices valid, normals of unit length, winding matches the normal.
     fn check(mesh: &MeshData) {
         assert_eq!(mesh.positions.len(), mesh.normals.len());
         assert!(mesh.colors.is_empty() || mesh.colors.len() == mesh.positions.len());
@@ -197,7 +202,7 @@ mod tests {
             let [a, b, c] = [t[0], t[1], t[2]].map(|i| v(mesh.positions[i as usize]));
             let face = (b - a).cross(c - a);
             let size = (b - a).length() * (c - a).length();
-            // Am Pol und an Spitzen entartete Dreiecke zählen nicht.
+            // Triangles that degenerate at poles and tips do not count.
             if face.length() > 1e-4 * size {
                 for &i in t {
                     assert!(face.dot(v(mesh.normals[i as usize])) > 0.0, "{a:?} {b:?} {c:?}");
@@ -217,7 +222,7 @@ mod tests {
     fn plume_follows_the_throttle() {
         assert_eq!(plume_shape(0.0), None);
         let (root, short, _) = plume_shape(0.1).unwrap();
-        // Kurz hinter dem Düsenmund, noch in der offenen Düse.
+        // Just behind the nozzle mouth, still inside the open nozzle.
         assert!(root.x > TAIL_X && root.x < TAIL_X + 8.0 && short < plume_shape(1.0).unwrap().1);
         assert_eq!(plume_shape(3.0), plume_shape(1.0));
         let mesh = plume();
@@ -228,7 +233,7 @@ mod tests {
     fn plume_shells_add_up_to_a_soft_beam() {
         let mesh = plume();
         let shell = mesh.positions.len() / PLUME_SHELLS as usize;
-        // Je Hülle eine Ecke am Anfang bei x = 0.
+        // One vertex per shell at the start, x = 0.
         let roots: Vec<[f32; 4]> = mesh
             .positions
             .chunks(shell)

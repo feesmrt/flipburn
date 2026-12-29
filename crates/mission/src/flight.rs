@@ -1,4 +1,7 @@
-//! Ein Flug von der Erde zu einem Planeten.
+//! A flight planned by the autopilot from the Earth to a planet: its configuration, plan, track,
+//! warnings and phases. Positions are heliocentric in the ecliptic frame (m), times are seconds
+//! since J2000. The plan itself comes from [`sim::autopilot`]; landing is left out, a flight ends
+//! on a circular parking orbit.
 
 use lang::t;
 use sim::{
@@ -7,50 +10,58 @@ use sim::{
     time::from_date,
 };
 
-/// Startbahn um die Erde (geostationärer Radius) in m.
+/// Start orbit around the Earth (geostationary radius) in m.
 pub const START_RADIUS: f64 = 42_164e3;
-/// Dauer des Wendemanövers in s.
+/// Duration of the flip manoeuvre in s.
 pub const FLIP_TIME: f64 = 120.0;
-/// Ziele, für die der Autopilot bei 0,3 g im Datumsscan immer eine Bahn fand
-/// (261 Startdaten, alle 3 Tage ab 2035).
+/// Destinations for which the autopilot always found a trajectory at 0.3 g in the date scan (261
+/// launch dates, every 3 days from 2035).
 pub const DESTINATIONS: [Body; 4] = [Body::Mars, Body::Venus, Body::Mercury, Body::Jupiter];
 
-/// Radius der Parkbahn am Ziel in m. `None`, wenn der Körper kein Ziel ist.
+/// Radius of the parking orbit at the destination in m. `None` if the body is no destination.
 pub fn parking_radius(body: Body) -> Option<f64> {
     match body {
         Body::Mars => Some(20_428e3),
-        // Niedrigere Bahnen verfehlt das Newton-Verfahren bei vielen Daten.
+        // Newton's method misses lower orbits on many dates.
         Body::Venus => Some(40_000e3),
         Body::Mercury => Some(20_000e3),
-        // Etwa die Bahn von Kallisto.
+        // About the orbit of Callisto.
         Body::Jupiter => Some(1_882_700e3),
         _ => None,
     }
 }
 
-/// Gültigkeit der Bahnelemente: 1800 bis Ende 2049.
+/// Validity of the orbital elements: 1800 to the end of 2049.
 pub fn date_in_range(t: f64) -> bool {
     (from_date(1800, 1, 1)..from_date(2050, 1, 1)).contains(&t)
 }
 
+/// What a flight is planned from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FlightConfig {
-    /// Start in Sekunden seit J2000.
+    /// Launch in seconds since J2000.
     pub date: f64,
-    /// Schub in Vielfachen von [`G0`].
+    /// Thrust in multiples of [`G0`].
     pub g: f64,
+    /// Planet to fly to, one of [`DESTINATIONS`].
     pub destination: Body,
 }
 
+/// The stage of a flight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
+    /// Accelerating towards the destination.
     Boost,
+    /// Turning round, engine off.
     Flip,
+    /// Decelerating.
     Brake,
+    /// The plan is complete.
     Arrived,
 }
 
 impl Phase {
+    /// Short name in the current language.
     pub fn label(self) -> &'static str {
         match self {
             Self::Boost => t!("Schub", "Boost"),
@@ -61,36 +72,41 @@ impl Phase {
     }
 }
 
-/// Die Bahn führt zu nah an einem Körper vorbei.
+/// The trajectory passes too close to a body.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Warning {
+    /// The body in question.
     pub body: Body,
-    /// Kleinster Abstand zum Mittelpunkt in m.
+    /// Smallest distance from its centre in m.
     pub distance: f64,
 }
 
-/// Stücke je Integrationsschritt bei der Suche nach dem kleinsten Abstand.
+/// Pieces per integration step in the search for the smallest distance.
 const CLOSEST_SUBDIVISIONS: u32 = 8;
 
+/// A planned flight with its trajectory.
 #[derive(Clone, Debug)]
 pub struct Flight {
+    /// What it was planned from.
     pub config: FlightConfig,
+    /// The autopilot's plan.
     pub plan: Plan,
+    /// The integrated trajectory of the plan.
     pub track: Track,
     pub(crate) warnings: Vec<Warning>,
 }
 
 impl Flight {
-    /// Plan für das steuerbare Schiff: mit [`PLAN_MARGIN`] des Schubs, der
-    /// Rest bleibt der Regelung.
+    /// Plan for the steerable ship: with [`PLAN_MARGIN`] of the thrust, the rest is left to the
+    /// control loop.
     pub fn new(config: FlightConfig) -> Result<Self, PlanError> {
         Self::with_margin(config, PLAN_MARGIN)
     }
 
-    /// Plant mit dem Anteil `margin` von `config.g`.
+    /// Plans with the share `margin` of `config.g`.
     ///
-    /// `InvalidInput` auch dann, wenn Start oder Ankunft außerhalb von
-    /// [`date_in_range`] liegen oder der Körper kein Ziel ist.
+    /// `InvalidInput` also if launch or arrival lie outside [`date_in_range`] or the body is no
+    /// destination.
     pub fn with_margin(config: FlightConfig, margin: f64) -> Result<Self, PlanError> {
         let radius = parking_radius(config.destination).ok_or(PlanError::InvalidInput)?;
         if !date_in_range(config.date) {
@@ -101,12 +117,12 @@ impl Flight {
         Self::from_plan(config, plan)
     }
 
-    /// Flug zu einem fertigen Plan, z. B. nach einer Neuplanung.
+    /// A flight for a finished plan, e.g. after replanning.
     pub fn from_plan(config: FlightConfig, plan: Plan) -> Result<Self, PlanError> {
         Self::from_track(config, plan, Track::from_plan(&plan))
     }
 
-    /// Wie [`Flight::from_plan`] mit schon gerechneter Bahn.
+    /// Like [`Flight::from_plan`] with the trajectory already computed.
     pub(crate) fn from_track(
         config: FlightConfig,
         plan: Plan,
@@ -119,19 +135,19 @@ impl Flight {
         Ok(Self { config, plan, track, warnings })
     }
 
-    /// Sonne unter 0,2 AE, andere Körper unter 1,05 Radien. Beim Planen
-    /// berechnet.
+    /// The Sun below 0.2 AU, other bodies below 1.05 radii. Computed when planning.
     pub fn warnings(&self) -> Vec<Warning> {
         self.warnings.clone()
     }
 
-    /// Der angepeilte Zustand auf der Parkbahn.
+    /// The state aimed for on the parking orbit.
     pub fn target(&self) -> Target {
-        // `new` hat das Ziel schon geprüft.
+        // `new` has already checked the destination.
         let radius = parking_radius(self.config.destination).unwrap_or_default();
         orbits(self.config, radius).1
     }
 
+    /// The phase at time `t` (s since J2000).
     pub fn phase(&self, t: f64) -> Phase {
         let [(boost, _), (flip, _), (end, _)] = self.plan.phases();
         match t {
@@ -142,9 +158,9 @@ impl Flight {
         }
     }
 
-    /// Geflogene und restliche Bahn bis bzw. ab `t`. Beide enthalten den
-    /// Schiffsort und jeden Schritt in `subdivisions` Stücke geteilt, damit
-    /// die langen Schritte nicht als Ecken erscheinen.
+    /// The trajectory flown until `t` and the rest from `t` on. Both contain the ship's position,
+    /// and every step is divided into `subdivisions` pieces so that the long steps do not show as
+    /// corners.
     pub fn path(&self, t: f64, subdivisions: u32) -> (Vec<Vec3>, Vec<Vec3>) {
         let ship: State = self.track.sample(t);
         let mut flown = vec![self.track.start().pos];
@@ -160,7 +176,7 @@ impl Flight {
     }
 }
 
-/// Start und jeder Schritt in `subdivisions` Stücke geteilt.
+/// The start and every step divided into `subdivisions` pieces.
 fn times(track: &Track, subdivisions: u32) -> impl Iterator<Item = f64> {
     let n = subdivisions.max(1);
     let steps = track.states().windows(2).flat_map(move |w| {
@@ -171,8 +187,8 @@ fn times(track: &Track, subdivisions: u32) -> impl Iterator<Item = f64> {
     std::iter::once(track.start().t).chain(steps)
 }
 
-/// Kleinster Abstand zum Körper. Zwischen zwei Bahnpunkten wird die relative
-/// Bewegung als geradlinig angenommen.
+/// Smallest distance of the trajectory from the body's centre. Between two points the relative
+/// motion is taken to be a straight line.
 pub fn closest(track: &[State], body: Body) -> f64 {
     let rel: Vec<Vec3> = track.iter().map(|s| s.pos - body.position(s.t)).collect();
     rel.windows(2)
@@ -196,8 +212,8 @@ fn find_warnings(track: &Track) -> Vec<Warning> {
         .collect()
 }
 
-/// Start- und Zielpunkt liegen seitlich zur Flugrichtung, damit die Bahn nicht
-/// durch einen der Planeten führt.
+/// Start and target points lie sideways to the direction of flight, so that the trajectory does not
+/// lead through one of the planets.
 fn orbits(config: FlightConfig, radius: f64) -> (State, Target) {
     let FlightConfig { date, destination, .. } = config;
     let side = (destination.position(date) - Body::Earth.position(date)).cross(Vec3::Z);
@@ -231,7 +247,7 @@ mod tests {
         assert_eq!(err(from_date(2050, 1, 1), Body::Mars), bad);
         assert_eq!(err(from_date(1799, 12, 31), Body::Mars), bad);
         assert_eq!(err(f64::NAN, Body::Mars), bad);
-        // Start noch gültig, Ankunft nicht mehr.
+        // The launch is still valid, the arrival no longer.
         assert_eq!(err(from_date(2049, 12, 31), Body::Mars), bad);
         assert_eq!(err(from_date(2035, 9, 10), Body::Earth), bad);
     }
@@ -239,7 +255,7 @@ mod tests {
     #[test]
     fn closest_between_samples() {
         let state = |t, x| State { t, pos: Vec3::new(x, 3.0, 4.0), vel: Vec3::ZERO };
-        // Der nächste Punkt liegt zwischen den Stützstellen.
+        // The nearest point lies between the samples.
         let track = [state(0.0, -10.0), state(1.0, 30.0)];
         assert!((closest(&track, Body::Sun) - 5.0).abs() < 1e-12);
         assert_eq!(closest(&track[..1], Body::Sun), f64::INFINITY);
@@ -251,7 +267,7 @@ mod tests {
         let [w] = near.warnings()[..] else { panic!("{:?}", near.warnings()) };
         assert_eq!(w.body, Body::Sun);
         assert!(w.distance < 0.2 * AU);
-        // Gegenprobe: dichter abgetastet kommt derselbe Abstand heraus.
+        // Cross-check: sampled more densely, the same distance comes out.
         let dense: Vec<State> = times(&near.track, 256).map(|t| near.track.sample(t)).collect();
         assert!((closest(&dense, Body::Sun) - w.distance).abs() < 1e-4 * w.distance);
         let far = Flight::new(config(from_date(2035, 9, 10), Body::Mars)).unwrap();

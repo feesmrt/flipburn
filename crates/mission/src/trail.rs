@@ -1,26 +1,31 @@
-//! Die wirklich geflogene Bahn mit begrenztem Speicher.
+//! The path actually flown, in bounded memory. Points are heliocentric positions in the ecliptic
+//! frame, in metres. New points are appended; when the limit is reached the trail is thinned where
+//! it is straightest, so the start and the shape of curves survive.
 
 use sim::Vec3;
 
-/// Mehr Punkte hat die Spur samt aktuellem Ort nie.
+/// The trail including the current position never has more points than this.
 pub const TRAIL_POINTS: usize = 4000;
 
+/// The recorded path of the ship, see the [module docs](self).
 #[derive(Clone, Debug)]
 pub struct Trail {
     pub(crate) points: Vec<Vec3>,
 }
 
 impl Trail {
+    /// A trail that consists of the start position only.
     pub fn new(start: Vec3) -> Self {
         Self { points: vec![start] }
     }
 
-    /// Gespeicherte Punkte ohne den aktuellen Ort, höchstens
-    /// `TRAIL_POINTS - 1`. Der erste ist immer der Start.
+    /// The stored points without the current position, at most `TRAIL_POINTS - 1`. The first one is
+    /// always the start.
     pub fn points(&self) -> &[Vec3] {
         &self.points
     }
 
+    /// Appends a position and thins the trail if it is full.
     pub fn push(&mut self, p: Vec3) {
         self.points.push(p);
         if self.points.len() >= TRAIL_POINTS {
@@ -28,8 +33,11 @@ impl Trail {
         }
     }
 
-    /// Entfernt die Punkte, die am wenigsten zur Form beitragen, nie zwei
-    /// benachbarte. Gerade Stücke werden so grob, Kurven bleiben fein.
+    /// Removes the points that contribute least to the shape, never two neighbours. Straight
+    /// stretches become coarse, curves stay fine.
+    ///
+    /// A point's score is its distance from the segment between its neighbours; points with a score
+    /// up to the median are candidates.
     fn thin(&mut self) {
         let p = &self.points;
         let scores: Vec<f64> =
@@ -62,7 +70,7 @@ mod tests {
 
     #[test]
     fn stays_bounded_and_keeps_shape() {
-        // Lange Gerade mit einem engen Kreis am Ende.
+        // A long straight line with a tight circle at the end.
         let point = |i: u32| {
             if i < 100_000 {
                 Vec3::new(f64::from(i) * 1e3, 0.0, 0.0)
@@ -78,7 +86,7 @@ mod tests {
         }
         assert_eq!(trail.points()[0], point(0));
         assert_eq!(*trail.points().last().unwrap(), point(100_999));
-        // Jeder Punkt des Kreises liegt noch dicht an der Spur.
+        // Every point of the circle still lies close to the trail.
         for i in (100_000..101_000).step_by(7) {
             let off = trail
                 .points()

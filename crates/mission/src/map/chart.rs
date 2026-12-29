@@ -1,5 +1,9 @@
-//! Was die Karte zeigt: Raster, Bahnen, Route, Umlaufbahn, Körper, Schiff und
-//! Namen, fertig als Dreiecke und Beschriftungen in Bildpunkten.
+//! What the map shows: grid, orbits, route, orbit around the nearby body, bodies, ship, station and
+//! names, finished as triangles and labels in pixels. [`draw`] builds a [`Chart`] for one [`Eye`].
+//!
+//! Positions come in world axes (heliocentric ecliptic J2000, metres); close to a body whose sphere
+//! of influence holds the ship, route and trail are shown in the frame of that body. Screen pixels
+//! have the origin top left, y down. Colours are sRGB with opacity.
 
 use super::{
     Eye,
@@ -18,33 +22,38 @@ use sim::{AU, Body, Mode, State, Vec3};
 use std::f64::consts::{PI, TAU};
 
 const ICE: Color = [0.863, 0.922, 0.949, 1.0];
+/// Planned and powered flight up to the flip.
 pub const TEAL: Color = [0.310, 0.890, 0.757, 1.0];
+/// Braking.
 pub const AMBER: Color = [1.0, 0.690, 0.341, 1.0];
+/// The flip.
 pub const FLIP: Color = [0.93, 0.90, 1.0, 1.0];
+/// The ship and its orbit.
 pub const SHIP: Color = [0.42, 1.0, 0.56, 1.0];
+/// The predicted coasting path.
 pub const PREDICTION: Color = [1.0, 0.88, 0.32, 1.0];
 const PLAN: Color = [0.64, 0.58, 0.96, 1.0];
-/// Hafen 1: Bahn, Punkt und Name.
+/// Hafen 1: orbit, dot and name.
 pub const HARBOR: Color = [0.98, 0.76, 0.42, 1.0];
 const RED: Color = [1.0, 0.30, 0.37, 1.0];
 
-/// Ab so vielen Pixeln Radius ist ein Körper eine Scheibe statt ein Punkt.
+/// From this radius in pixels a body is a disc instead of a dot.
 const DISC_PIXELS: f64 = 4.0;
-/// Näher am Punkt der Erde verschwindet der Mond.
+/// Closer than this to the dot of the Earth, the Moon disappears.
 const MOON_PIXELS: f64 = 16.0;
-/// Ab diesem Bildradius ihrer Bahn um die Erde erscheint die Station.
+/// From this radius on screen of its orbit around the Earth the station appears.
 const HARBOR_PIXELS: f64 = 40.0;
-/// Näher am Schiff ist der Punkt der Station nicht für sich anklickbar.
+/// Closer to the ship than this, the dot of the station cannot be clicked on its own.
 const HARBOR_APART: f64 = 4.0;
-/// Kürzere Routen auf dem Bild bekommen keine Schilder.
+/// Routes shorter than this on screen get no signs.
 const ROUTE_PIXELS: f64 = 50.0;
-/// Planeten, die so dicht an der Sonne kleben, bleiben ohne Namen.
+/// Planets that stick this close to the Sun stay without names.
 const CROWD_PIXELS: f64 = 45.0;
-/// Stützstellen einer Bahn; dazwischen teilt [`trace`] nach Bedarf.
+/// Knots of an orbit; in between [`trace`] subdivides as needed.
 const ORBIT_KNOTS: usize = 128;
 const SATURN: Option<Focus> = Some(Focus::Body(Body::Saturn));
 
-/// Farbe eines Körpers in Linien, Punkten und Namen.
+/// Colour of a body in lines, dots and names.
 pub fn body_color(body: Body) -> [f32; 3] {
     match body {
         Body::Sun => [1.0, 0.85, 0.35],
@@ -65,36 +74,46 @@ fn color(body: Body, alpha: f32) -> Color {
     [r, g, b, alpha]
 }
 
-/// Name an einer Stelle der Karte.
+/// Name at a place on the map.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Label {
+    /// The words.
     pub text: String,
-    /// Linke obere Ecke und Ausdehnung.
+    /// Top left corner and extent.
     pub area: Rect,
+    /// Font size in pixels.
     pub font: f64,
+    /// Text colour.
     pub color: Color,
-    /// Ein Klick darauf wählt das.
+    /// A click on it selects this.
     pub focus: Option<Focus>,
 }
 
-/// Anklickbare Stelle.
+/// Clickable spot.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Target {
+    /// What a click selects.
     pub focus: Focus,
+    /// Centre in pixels.
     pub center: [f64; 2],
+    /// Clickable radius in pixels.
     pub radius: f64,
 }
 
+/// The finished map of one frame.
 #[derive(Clone, Debug, Default)]
 pub struct Chart {
+    /// Lines and areas.
     pub shapes: Shapes,
+    /// Names.
     pub labels: Vec<Label>,
+    /// Clickable spots.
     pub targets: Vec<Target>,
 }
 
 impl Chart {
-    /// Was unter `p` liegt: ein Name, sonst der nächste Körper in Reichweite.
-    /// Kleine Scheiben gehen großen vor, die sie überdecken.
+    /// What lies under `p`: a name, otherwise the nearest body within reach. Small discs take
+    /// precedence over large ones that cover them.
     pub fn hit(&self, p: [f64; 2]) -> Option<Focus> {
         let inside = |r: &Rect| (0..2).all(|i| (r.min[i]..=r.min[i] + r.size[i]).contains(&p[i]));
         if let Some(focus) = self.labels.iter().filter(|l| inside(&l.area)).find_map(|l| l.focus) {
@@ -113,19 +132,20 @@ impl Chart {
     }
 }
 
-/// Einstellungen des Zeichnens.
+/// Settings of the drawing.
 #[derive(Clone, Debug, Default)]
 pub struct Style {
-    /// Maßstab der Schrift und Marken.
+    /// Scale of font and marks.
     pub scale: f64,
-    /// Lernmodus: kein Flugplan.
+    /// Learning mode: no flight plan.
     pub lesson: bool,
+    /// The highlighted focus.
     pub selected: Option<Focus>,
-    /// Flächen der Anzeigen; Namen weichen aus.
+    /// Areas of the displays; names avoid them.
     pub blocked: Vec<Rect>,
 }
 
-/// Der Autopilot fliegt den Plan und ist noch nicht angekommen.
+/// The autopilot flies the plan and has not arrived yet.
 pub fn en_route(voyage: &Voyage) -> bool {
     voyage.mode() == Mode::Autopilot
         && voyage.crash().is_none()
@@ -133,8 +153,8 @@ pub fn en_route(voyage: &Voyage) -> bool {
         && voyage.clock().time() < voyage.flight().track.end().t
 }
 
-/// Körper, um den das Schiff gerade eine Bahn fliegt; `None` um die Sonne,
-/// unterwegs mit dem Autopiloten und nach dem Aufschlag.
+/// The body the ship is currently orbiting; `None` around the Sun, under way with the autopilot and
+/// after the impact.
 pub fn bound(voyage: &Voyage) -> Option<Body> {
     if voyage.crash().is_some() || en_route(voyage) {
         return None;
@@ -144,21 +164,23 @@ pub fn bound(voyage: &Voyage) -> Option<Body> {
     Some(kept.unwrap_or_else(|| reference_body(ship.pos, ship.t))).filter(|&b| b != Body::Sun)
 }
 
-/// Kegelschnitt um einen Körper.
+/// Conic section around a body.
 #[derive(Clone, Copy, Debug)]
 pub struct Conic {
-    /// Halbparameter in m.
+    /// Semi-latus rectum in m.
     pub p: f64,
+    /// Eccentricity.
     pub e: f64,
-    /// Zum tiefsten Punkt, und 90° weiter in Flugrichtung.
+    /// To the lowest point, and 90° further in the direction of flight.
     pub x: Vec3,
+    /// Unit vector 90° past the lowest point.
     pub y: Vec3,
-    /// Wahre Anomalie jetzt.
+    /// True anomaly now.
     pub now: f64,
 }
 
 impl Conic {
-    /// Aus Ort und Tempo relativ zum Körper. `None` beim senkrechten Fall.
+    /// From position and velocity relative to the body. `None` in a vertical fall.
     pub fn new(pos: Vec3, vel: Vec3, mu: f64) -> Option<Self> {
         let r = pos.length();
         let h = pos.cross(vel);
@@ -173,16 +195,18 @@ impl Conic {
         Some(Self { p: h.dot(h) / mu, e, x, y, now })
     }
 
+    /// Distance from the centre at true anomaly `nu`.
     pub fn radius(&self, nu: f64) -> f64 {
         self.p / (1.0 + self.e * nu.cos())
     }
 
+    /// Position relative to the body at true anomaly `nu`.
     pub fn point(&self, nu: f64) -> Vec3 {
         let (s, c) = nu.sin_cos();
         (self.x * c + self.y * s) * self.radius(nu)
     }
 
-    /// Erste Anomalie ab jetzt, bei der die Bahn von außen auf `radius` trifft.
+    /// First anomaly from now on at which the orbit meets `radius` from outside.
     pub fn descends_to(&self, radius: f64) -> Option<f64> {
         let cos = (self.p / radius - 1.0) / self.e;
         if !(-1.0..=1.0).contains(&cos) {
@@ -192,12 +216,12 @@ impl Conic {
         while nu < self.now {
             nu += TAU;
         }
-        // Auf einer Fluchtbahn gibt es keinen zweiten Umlauf.
+        // On an escape trajectory there is no second revolution.
         (self.e < 1.0 || nu - self.now < PI).then_some(nu)
     }
 
-    /// Ende der gezeichneten Bahn: ein Umlauf, bis zum Aufschlag auf `floor`
-    /// oder auf einer Fluchtbahn bis zum Abstand `far`.
+    /// End of the orbit drawn: one revolution, up to the impact on `floor`, or on an escape
+    /// trajectory up to the distance `far`.
     pub fn end(&self, floor: f64, far: f64) -> f64 {
         if let Some(nu) = self.descends_to(floor) {
             return nu;
@@ -210,7 +234,7 @@ impl Conic {
     }
 }
 
-/// Stufen 1, 2, 5: die größte nicht über `x` und die nächste.
+/// Steps of 1, 2, 5: the largest not above `x` and the next one.
 pub fn steps(x: f64) -> (f64, f64) {
     let ten = 10f64.powf(x.log10().floor());
     let m = x / ten;
@@ -223,8 +247,7 @@ pub fn steps(x: f64) -> (f64, f64) {
     }
 }
 
-/// Ringe des Rasters zu einem Kameraabstand: Radius und Deckung, und ob er
-/// beschriftet wird.
+/// Rings of the grid for a camera distance: radius and opacity, and whether it is labelled.
 pub fn rings(distance: f64) -> Vec<(f64, f64, bool)> {
     let ideal = 0.2 * distance;
     let unit = if ideal >= 0.03 * AU { AU } else { 1e3 };
@@ -251,7 +274,7 @@ pub fn rings(distance: f64) -> Vec<(f64, f64, bool)> {
     out
 }
 
-/// Beschriftung eines Rings.
+/// Label of a ring.
 pub fn ring_name(radius: f64) -> String {
     let au = radius / AU;
     if au >= 0.019 {
@@ -273,7 +296,7 @@ pub fn ring_name(radius: f64) -> String {
     format!("{} km", hud::grouped(km, 0))
 }
 
-/// Ort auf der Bahn eines Körpers, der Mond um die Erde an ihrem Ort jetzt.
+/// Position on the orbit of a body, the Moon around the Earth at its position now.
 fn orbit_point(body: Body, t: f64, s: f64) -> Vec3 {
     match body {
         Body::Moon => Body::Earth.position(t) + (body.position(s) - Body::Earth.position(s)),
@@ -281,7 +304,7 @@ fn orbit_point(body: Body, t: f64, s: f64) -> Vec3 {
     }
 }
 
-/// Zwischen zwei Zuständen kubisch nach Hermite.
+/// Cubic Hermite interpolation between two states.
 fn hermite(a: State, b: State, t: f64) -> Vec3 {
     let h = b.t - a.t;
     if h < 1e-2 {
@@ -299,7 +322,7 @@ fn pixels(line: &[Point]) -> Vec<[f64; 2]> {
     line.iter().map(|p| p.px).collect()
 }
 
-/// Ein Name, der noch einen Platz sucht.
+/// A name still looking for a place.
 struct Name {
     text: String,
     center: [f64; 2],
@@ -307,7 +330,7 @@ struct Name {
     color: Color,
     focus: Option<Focus>,
     font: f64,
-    /// Unter eine große Scheibe statt daneben.
+    /// Below a large disc instead of beside it.
     below: bool,
 }
 
@@ -318,12 +341,12 @@ struct Painter<'a> {
     chart: Chart,
     occluders: Vec<Occluder>,
     names: Vec<(u8, Name)>,
-    /// Punkte und Marken, die kein Name verdecken soll.
+    /// Dots and marks that no name should cover.
     dots: Vec<Rect>,
-    /// Jetzige Zeit und Schiff.
+    /// Current time and ship.
     t: f64,
     ship: State,
-    /// Wie sehr Route und Spur im Rahmen dieses Körpers gezeigt werden.
+    /// How strongly route and trail are shown in the frame of this body.
     frame: Option<(Body, f64)>,
 }
 
@@ -338,7 +361,7 @@ impl Painter<'_> {
         self.names.push((priority, name));
     }
 
-    /// Sichtbarer Bildpunkt eines Orts.
+    /// Visible pixel of a position.
     fn seen(&self, p: Vec3) -> Option<[f64; 2]> {
         let px = self.eye.project(p)?;
         let [w, h] = self.eye.window;
@@ -393,7 +416,7 @@ impl Painter<'_> {
                 (0..=8).map(|i| inner + (outer - inner) * f64::from(i) / 8.0).collect();
             self.line(&parts, |r| at(r, angle), 1.0, fade);
         }
-        // Beschriftung vorn rechts.
+        // Label at the front right.
         let back = Vec3::new(-self.eye.forward.x, -self.eye.forward.y, 0.0);
         let back = if back.length() > 1e-6 { back.normalize() } else { -self.eye.up };
         let toward = (self.eye.right * 0.8 + back).normalize();
@@ -426,10 +449,10 @@ impl Painter<'_> {
             }
             let chosen = self.style.selected == Some(Focus::Body(body));
             let (width, full) = if chosen { (2.2, 1.0) } else { (1.5, 0.82) };
-            // Nah am Körper tritt seine Bahn um die Sonne zurück.
+            // Close to the body its orbit around the Sun steps back.
             let size = self.eye.radius(body.position(t), body.radius());
             let full = full * (1.0 - 0.6 * smooth((size - 8.0) / 60.0));
-            // Hell hinter dem Körper, dann verblassend.
+            // Bright behind the body, then fading.
             self.line(
                 &knots,
                 |u| orbit_point(body, t, t - u * period),
@@ -439,7 +462,7 @@ impl Painter<'_> {
         }
     }
 
-    /// Versatz eines Orts zur Zeit `s` im Rahmen des nahen Körpers.
+    /// Offset of a position at time `s` in the frame of the nearby body.
     fn framed(&self, p: Vec3, s: f64) -> Vec3 {
         match self.frame {
             Some((body, weight)) => p - (body.position(s) - body.position(self.t)) * weight,
@@ -469,7 +492,7 @@ impl Painter<'_> {
         );
     }
 
-    /// Der geplante Flug mit Wende, Ankunft und Zielort.
+    /// The planned flight with flip, arrival and destination.
     fn route(&mut self) {
         if self.style.lesson || self.voyage.crash().is_some() || self.voyage.vessel().arrived() {
             return;
@@ -483,8 +506,8 @@ impl Painter<'_> {
         }
         let flying = en_route(self.voyage);
         let from = now.max(plan.start.t);
-        // Das Schiff weicht etwas vom Plan ab: Die Linie beginnt bei ihm und
-        // läuft in den Plan.
+        // The ship deviates a little from the plan: the line starts at the ship and runs into the
+        // plan.
         let off = if flying { self.ship.pos - track.sample(from).pos } else { Vec3::ZERO };
         let blend = 0.05 * (end - from);
         let at = |s: f64| {
@@ -509,7 +532,7 @@ impl Painter<'_> {
             for line in lines {
                 let points = pixels(&line);
                 if flying {
-                    // Weicher Schein unter der Linie.
+                    // Soft glow under the line.
                     self.chart.shapes.line(&points, 7.0 * s, |_| faded(tint, 0.13));
                     self.chart.shapes.line(&points, 2.4 * s, |_| tint);
                 } else {
@@ -522,8 +545,7 @@ impl Painter<'_> {
 
         let s = self.scale();
         let goal = dest.position(end);
-        // Weit herangezoomt an einen anderen Körper steht der Umriss im
-        // falschen Rahmen.
+        // Zoomed in far on another body, the outline is in the wrong frame.
         let framed = self.frame.is_some_and(|f| f.1 > 0.5);
         let outline = (!framed).then(|| self.seen(goal)).flatten();
         let radius = self.eye.radius(goal, dest.radius()).max(9.0 * s);
@@ -543,7 +565,7 @@ impl Painter<'_> {
         if let Some(px) = arrival {
             self.diamond(px, 5.0, tint);
         }
-        // Ist die ganze Route nur ein Fleck, verdecken ihre Schilder alles.
+        // If the whole route is only a speck, its signs cover everything.
         let start = self.seen(self.framed(at(from), from));
         if let (Some(a), Some(b)) = (start, arrival)
             && (a[0] - b[0]).hypot(a[1] - b[1]) < ROUTE_PIXELS * s
@@ -569,7 +591,7 @@ impl Painter<'_> {
                 }
             }
         }
-        // Die Wende liegt noch vor dem Schiff.
+        // The flip is still ahead of the ship.
         if boost > from
             && let Some(px) = self.seen(self.framed(at(boost), boost))
         {
@@ -589,7 +611,7 @@ impl Painter<'_> {
         self.dots.push(Rect { min: [x - r, y - r], size: [2.0 * r, 2.0 * r] });
     }
 
-    /// Die Bahn ohne Antrieb im freien Raum.
+    /// The path without engine in free space.
     fn prediction(&mut self) {
         if bound(self.voyage).is_some() || en_route(self.voyage) || self.voyage.crash().is_some() {
             return;
@@ -611,15 +633,15 @@ impl Painter<'_> {
         );
     }
 
-    /// Umlaufbahn um den nahen Körper mit tiefstem und höchstem Punkt.
+    /// Orbit around the nearby body with its lowest and highest point.
     fn conic(&mut self) {
         let Some(body) = bound(self.voyage) else { return };
         let center = body.state(self.ship.t);
         let (pos, vel) = (self.ship.pos - center.pos, self.ship.vel - center.vel);
         let Some(conic) = Conic::new(pos, vel, body.mu()) else { return };
         let radius = body.radius();
-        // Zu klein im Bild: nichts als Gedränge am Körper.
-        // Nicht am tiefsten Punkt messen, der liegt beim Absturz im Körper.
+        // Too small on screen: nothing but clutter at the body. Do not measure at the lowest point,
+        // which lies inside the body during a crash.
         let size = self.eye.radius(center.pos, pos.length().max(conic.p));
         let s = self.scale();
         if size < 14.0 * s {
@@ -637,9 +659,9 @@ impl Painter<'_> {
         let data = orbit::around(body, self.ship);
         let height = |m: f64| hud::distance(m);
         if conic.e < 3e-3 {
-            // Kreisbahn: kein Punkt ist ausgezeichnet.
+            // Circular orbit: no point is special.
             if let Some(mut px) = self.seen(at(conic.now + 0.6 * PI)) {
-                // Oben und unten liefe die Linie durch die Schrift.
+                // At top and bottom the line would run through the writing.
                 if let Some(middle) = self.eye.project(center.pos) {
                     let [dx, dy] = [px[0] - middle[0], px[1] - middle[1]];
                     if dy.abs() > dx.abs() {
@@ -676,17 +698,17 @@ impl Painter<'_> {
         }
     }
 
-    /// Voraussichtlicher oder geschehener Aufschlag.
+    /// Predicted or past impact.
     fn impact(&mut self) {
         let (body, normal, text) = match (self.voyage.crash(), self.voyage.expected_impact()) {
             (Some(c), _) => (c.body, c.normal, t!("Aufschlag", "Impact")),
             (None, Some(hit)) => (hit.body, hit.normal, t!("Aufschlag hier", "Impact here")),
             (None, None) => return,
         };
-        // Der Punkt liegt auf der Kugel: Sie darf ihn nicht selbst verdecken.
+        // The point lies on the sphere: the sphere must not hide it itself.
         let p = body.position(self.t) + normal * (body.radius() * 1.002);
         let Some(px) = self.eye.project(p) else { return };
-        // Auf der abgewandten Seite steht die Marke blass, aber sie steht.
+        // On the far side the mark is pale, but it is there.
         let tint = if covered(self.eye.pos, p, &self.occluders) { faded(RED, 0.45) } else { RED };
         if self.eye.radius(body.position(self.t), body.radius()) < 8.0 {
             return;
@@ -753,7 +775,7 @@ impl Painter<'_> {
                     .project(Body::Sun.position(t))
                     .is_some_and(|sun| (sun[0] - px[0]).hypot(sun[1] - px[1]) < CROWD_PIXELS * s);
             let inside = (0.0..w).contains(&px[0]) && (0.0..h).contains(&px[1]);
-            // Unter der Kamera braucht die große Scheibe keinen Namen.
+            // Under the camera the large disc needs no name.
             if inside && !crowded && size < 0.3 * h {
                 let priority = if self.style.selected == Some(focus) {
                     0
@@ -844,8 +866,8 @@ impl Painter<'_> {
         self.names.push((0, name));
     }
 
-    /// Hafen 1 mit seiner Bahn, sobald man nah genug an der Erde ist. Punkt und
-    /// Name liegen beim Start fast auf dem Schiff; das Schiff geht vor.
+    /// Hafen 1 with its orbit, as soon as one is close enough to the Earth. At the start its dot
+    /// and name lie almost on the ship; the ship takes precedence.
     fn harbor(&mut self) {
         let s = self.scale();
         let t = self.t;
@@ -897,20 +919,19 @@ impl Painter<'_> {
         self.names.push((3, name));
     }
 
-    /// Verteilt die Namen nach Rang auf freie Plätze.
+    /// Distributes the names to free places by rank.
     fn place(&mut self) {
         let mut names = std::mem::take(&mut self.names);
         names.sort_by_key(|n| n.0);
         let mut blocked = self.style.blocked.clone();
         blocked.extend(&self.dots);
         for (priority, name) in names {
-            // Eine Zelle Fira Mono ist 0,6 der Schriftgröße breit.
+            // A cell of Fira Mono is 0.6 of the font size wide.
             let size = [0.6 * name.font * name.text.chars().count() as f64 + 2.0, 1.25 * name.font];
-            // Wichtiges weicht notfalls weiter aus und bekommt dann einen
-            // Strich zu seinem Punkt.
+            // Important names move further out if necessary and then get a line to their dot.
             let reaches: &[f64] = if priority <= 5 { &[0.0, 16.0, 36.0] } else { &[0.0] };
             let under = name.below.then(|| {
-                // Saturns Ringe reichen weiter als die Kugel.
+                // Saturn's rings reach further than the sphere.
                 let reach = name.radius * if name.focus == SATURN { 1.45 } else { 1.0 };
                 let [x, y] = name.center;
                 let min = [x - 0.5 * size[0], y + reach + 8.0];
@@ -940,7 +961,7 @@ impl Painter<'_> {
     }
 }
 
-/// Die ganze Karte für dieses Auge.
+/// The whole map for this eye.
 pub fn draw(voyage: &Voyage, eye: &Eye, style: &Style) -> Chart {
     let t = voyage.clock().time();
     let (ship, _) = voyage.render_state();
@@ -949,8 +970,8 @@ pub fn draw(voyage: &Voyage, eye: &Eye, style: &Style) -> Chart {
         .map(|b| Occluder { center: b.position(t), radius: b.radius() })
         .filter(|o| eye.radius(o.center, o.radius) > 1.5)
         .collect();
-    // Nah an dem Körper, in dessen Sphäre das Schiff ist, gilt dessen Rahmen:
-    // Sonst zöge seine Bahn um die Sonne alle Linien mit.
+    // Close to the body whose sphere holds the ship, its frame applies: otherwise its orbit around
+    // the Sun would drag all lines along.
     let body = reference_body(ship.pos, ship.t);
     let frame = soi_radius(body).and_then(|soi| {
         let from_body = (eye.center - body.position(t)).length();
@@ -1025,14 +1046,14 @@ mod tests {
         let vel = Vec3::new(-500.0, 8_200.0, 1_500.0);
         let conic = Conic::new(pos, vel, MU).unwrap();
         assert!((conic.point(conic.now) - pos).length() < 1e-3);
-        // Unabhängig: Energie und Drehimpuls.
+        // Independent check: energy and angular momentum.
         let a = 1.0 / (2.0 / pos.length() - vel.dot(vel) / MU);
         assert!((conic.radius(0.0) - a * (1.0 - conic.e)).abs() < 1e-3);
         assert!((conic.radius(PI) - a * (1.0 + conic.e)).abs() < 1e-2);
         let data = orbit::osculating(pos, vel, MU, 6_371e3);
         assert!((conic.radius(0.0) - 6_371e3 - data.periapsis).abs() < 1e-3);
         assert!((conic.radius(PI) - 6_371e3 - data.apoapsis.unwrap()).abs() < 1e-2);
-        // Geflogen: Jeder Punkt liegt auf der Ellipse.
+        // Flown: every point lies on the ellipse.
         let pull = |_: f64, p: Vec3| p * (-MU / p.length().powi(3));
         let mut s = State { t: 0.0, pos, vel };
         for i in 1..=200 {
@@ -1040,7 +1061,7 @@ mod tests {
             let nu = s.pos.dot(conic.y).atan2(s.pos.dot(conic.x));
             assert!((conic.point(nu) - s.pos).length() < 50.0, "{i}");
         }
-        // Senkrechter Fall hat keine Bahn zum Zeichnen.
+        // A vertical fall has no orbit to draw.
         assert!(Conic::new(pos, pos * 1e-3, MU).is_none());
     }
 
@@ -1054,7 +1075,7 @@ mod tests {
         let low = Conic::new(pos, Vec3::new(0.0, circular * 0.6, 0.0), MU).unwrap();
         let end = low.end(6_371e3, 1e9);
         assert!((low.radius(end) - 6_371e3).abs() < 1e-3 && end - low.now < PI);
-        // Geflogen kommt das Schiff dort auf die Oberfläche.
+        // Flown, the ship reaches the surface there.
         let pull = |_: f64, p: Vec3| p * (-MU / p.length().powi(3));
         let mut s = State { t: 0.0, pos, vel: Vec3::new(0.0, circular * 0.6, 0.0) };
         while s.pos.length() > 6_371e3 {
@@ -1092,7 +1113,7 @@ mod tests {
         assert!(all.contains(&format!("Wende {}", hud::date(boost))), "{all}");
         assert!(all.contains(&format!("Ankunft {}", hud::date(end))), "{all}");
         assert!(all.contains("Mars"), "{all}");
-        // Namen überlappen nicht.
+        // Names do not overlap.
         for (i, a) in chart.labels.iter().enumerate() {
             assert!(chart.labels[i + 1..].iter().all(|b| !a.area.overlaps(&b.area)), "{a:?}");
         }
@@ -1157,7 +1178,7 @@ mod tests {
     fn orbit_shows_apsides_and_impact() {
         let mut voyage = voyage();
         voyage.coast();
-        // Geostationär: eine Kreisbahn.
+        // Geostationary: a circular orbit.
         let chart = look(&voyage, Focus::Body(Body::Earth), 1.5e8);
         assert_eq!(bound(&voyage), Some(Body::Earth));
         let ship = voyage.render_state().0;
@@ -1182,12 +1203,12 @@ mod tests {
         voyage.advance(0.3);
         let chart = look(&voyage, Focus::Body(Body::Earth), 1.5e8);
         let all = texts(&chart);
-        // Der höchste Punkt liegt hinter dem Schiff, der tiefste im Boden.
+        // The highest point is behind the ship, the lowest in the ground.
         assert!(all.contains(&"Aufschlag hier"), "{all:?}");
         assert!(!all.iter().any(|t| t.starts_with("tief ")), "{all:?}");
 
-        // Noch steiler: Der tiefste Punkt liegt fast im Mittelpunkt, im Bild also
-        // winzig. Die Bahn vom Schiff zum Boden muss trotzdem zu sehen sein.
+        // Steeper still: the lowest point is almost at the centre, so tiny on screen. The path from
+        // the ship to the ground must be visible anyway.
         voyage.set_throttle(1.0);
         let steep = |v: &Voyage| {
             let (ship, c) = (v.render_state().0, Body::Earth.state(v.clock().time()));
@@ -1208,7 +1229,7 @@ mod tests {
         let ship = chart.targets.iter().find(|t| t.focus == Focus::Ship).unwrap().center;
         let near =
             |p: &[f32; 2]| (f64::from(p[0]) - ship[0]).hypot(f64::from(p[1]) - ship[1]) < 20.0;
-        assert!(marks.iter().any(near), "keine Absturzbahn am Schiff");
+        assert!(marks.iter().any(near), "no crash path at the ship");
     }
 
     #[test]
@@ -1216,7 +1237,7 @@ mod tests {
         let voyage = voyage();
         let find =
             |chart: &Chart, focus| chart.labels.iter().find(|l| l.focus == Some(focus)).cloned();
-        // Weit draußen ist von der Bahn nichts zu sehen.
+        // Far out nothing of the orbit can be seen.
         let far = look(&voyage, Focus::Body(Body::Sun), 3.6 * AU);
         assert!(find(&far, Focus::Station).is_none());
         for distance in [1.5e8, 3e7, 1e5] {
@@ -1230,7 +1251,7 @@ mod tests {
             let at = chart.targets.iter().find(|t| t.focus == Focus::Ship).unwrap().center;
             assert_eq!(chart.hit(at), Some(Focus::Ship), "{distance}");
         }
-        // Ganz nah liegen beide auseinander, der Punkt selbst ist anklickbar.
+        // Close up the two lie apart, the dot itself can be clicked.
         let near = look(&voyage, Focus::Station, 1e5);
         assert!(near.targets.iter().any(|t| t.focus == Focus::Station));
     }

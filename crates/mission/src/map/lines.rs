@@ -1,24 +1,29 @@
-//! Linien der Karte: Kurven im Raum zu glatten, verdeckten Linienzügen in
-//! Bildpunkten, und daraus Dreiecke mit weichen Rändern.
+//! Lines of the map: curves in space become smooth, occluded polylines in pixels, and from those
+//! triangles with soft edges. [`trace`] does the first step, [`Shapes`] the second.
+//!
+//! Curves and [`Occluder`] spheres are in world axes in metres; results are pixels with the origin
+//! top left, y down. Curves are subdivided only as finely as the picture needs.
 
 use super::Eye;
 use sim::Vec3;
 
-/// So weit darf eine Sehne von der Kurve abweichen, in Pixeln.
+/// How far a chord may deviate from the curve, in pixels.
 const TOLERANCE: f64 = 0.2;
-/// Tiefste Teilung eines Anfangsstücks.
+/// Deepest subdivision of an initial piece.
 const DEPTH: u32 = 22;
-/// Rand um das Fenster, in dem noch geschnitten wird.
+/// Margin around the window within which lines are still cut.
 const MARGIN: f64 = 16.0;
 
-/// Kugel, die Linien verdeckt.
+/// Sphere that hides lines.
 #[derive(Clone, Copy, Debug)]
 pub struct Occluder {
+    /// Centre in world axes.
     pub center: Vec3,
+    /// Radius in m.
     pub radius: f64,
 }
 
-/// Ob `p` vom Auge aus hinter oder in einer der Kugeln liegt.
+/// Whether `p`, seen from the eye, lies behind or inside one of the spheres.
 pub fn covered(eye: Vec3, p: Vec3, occluders: &[Occluder]) -> bool {
     let d = p - eye;
     let len = d.dot(d);
@@ -29,17 +34,19 @@ pub fn covered(eye: Vec3, p: Vec3, occluders: &[Occluder]) -> bool {
     })
 }
 
-/// Punkt eines Linienzugs mit dem Kurvenparameter.
+/// Point of a polyline with its curve parameter.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {
+    /// Pixel position.
     pub px: [f64; 2],
+    /// Parameter of the curve at this point.
     pub u: f64,
 }
 
 #[derive(Clone, Copy)]
 struct Sample {
     u: f64,
-    /// Kamerakoordinaten.
+    /// Camera coordinates.
     v: Vec3,
     p: Vec3,
 }
@@ -47,7 +54,7 @@ struct Sample {
 struct Tracer<'a, F> {
     eye: &'a Eye,
     occluders: &'a [Occluder],
-    /// Bildmitte und -radius jeder Kugel, falls vor der Kamera.
+    /// Centre and radius on screen of each sphere, if in front of the camera.
     discs: Vec<([f64; 2], f64)>,
     curve: F,
 }
@@ -58,20 +65,20 @@ impl<F: Fn(f64) -> Vec3> Tracer<'_, F> {
         Sample { u, p, v: self.eye.view(p) }
     }
 
-    /// Ob zwischen `a` und `b` noch geteilt werden muss.
+    /// Whether there is still subdividing to do between `a` and `b`.
     fn split(&self, a: &Sample, m: &Sample, b: &Sample) -> bool {
         let near = self.eye.near;
-        // Wie weit die Kurve von der Sehne abweicht, im Raum.
+        // How far the curve deviates from the chord, in space.
         let chord = b.p - a.p;
         let off = m.p - a.p;
         let along = (off.dot(chord) / chord.dot(chord).max(f64::MIN_POSITIVE)).clamp(0.0, 1.0);
         let sag = (off - chord * along).length();
         if a.v.z < near && m.v.z < near && b.v.z < near {
-            // Ganz hinter der Kamera, sofern nichts nach vorn ausbeult.
+            // Entirely behind the camera, provided nothing bulges forward.
             return a.v.z.max(m.v.z).max(b.v.z) + 2.0 * sag >= near;
         }
         if a.v.z < near || m.v.z < near || b.v.z < near {
-            // Die Sehne ist lang gegen den Abstand: erst verfeinern.
+            // The chord is long compared with the distance: refine first.
             return chord.length() > 0.02 * self.eye.distance || sag > 1e-4 * self.eye.distance;
         }
         let (pa, pm, pb) = (self.eye.screen(a.v), self.eye.screen(m.v), self.eye.screen(b.v));
@@ -88,7 +95,7 @@ impl<F: Fn(f64) -> Vec3> Tracer<'_, F> {
         if bend > TOLERANCE {
             return true;
         }
-        // Eine Kugel, die die Sehne schneidet, braucht feinere Stücke.
+        // A sphere that cuts the chord needs finer pieces.
         let length = (pa[0] - pb[0]).hypot(pa[1] - pb[1]);
         self.discs
             .iter()
@@ -107,7 +114,7 @@ impl<F: Fn(f64) -> Vec3> Tracer<'_, F> {
         out.push(b);
     }
 
-    /// Letzter sichtbarer Punkt zwischen einem sichtbaren und einem verdeckten.
+    /// Last visible point between a visible and a hidden one.
     fn edge(&self, seen: Sample, hidden: Sample) -> Sample {
         let (mut a, mut b) = (seen, hidden);
         for _ in 0..24 {
@@ -122,7 +129,7 @@ impl<F: Fn(f64) -> Vec3> Tracer<'_, F> {
     }
 }
 
-/// Abstand des Punkts zur Strecke in der Ebene.
+/// Distance of the point from the line segment in the plane.
 pub fn segment_distance(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
     let d = [b[0] - a[0], b[1] - a[1]];
     let off = [p[0] - a[0], p[1] - a[1]];
@@ -131,9 +138,8 @@ pub fn segment_distance(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
     (off[0] - d[0] * k).hypot(off[1] - d[1] * k)
 }
 
-/// Verfolgt die Kurve über die steigenden Stützstellen `knots` und liefert die
-/// sichtbaren Stücke in Bildpunkten. Zwischen den Stützstellen wird so fein
-/// geteilt, wie das Bild es braucht.
+/// Follows the curve over the increasing `knots` and returns the visible pieces in pixels. Between
+/// the knots it subdivides as finely as the picture needs.
 pub fn trace(
     eye: &Eye,
     occluders: &[Occluder],
@@ -189,7 +195,7 @@ pub fn trace(
     out
 }
 
-/// Schneidet ein Stück auf die Ebene vor der Kamera und auf das Fenster.
+/// Cuts a piece to the plane in front of the camera and to the window.
 fn clip(
     eye: &Eye,
     a: Sample,
@@ -218,8 +224,8 @@ fn clip(
     Some((at(ca), at(cb)))
 }
 
-/// Beschneidet die Strecke `a`–`b` auf das Rechteck `±half_size`
-/// (Liang-Barsky). `None`, wenn nichts davon sichtbar ist.
+/// Clips the segment `a`–`b` to the rectangle `±half_size` (Liang-Barsky). `None` if none of it is
+/// visible.
 pub fn clip_segment(a: [f64; 2], b: [f64; 2], half_size: [f64; 2]) -> Option<([f64; 2], [f64; 2])> {
     if !a.iter().chain(&b).all(|v| v.is_finite()) {
         return None;
@@ -227,7 +233,7 @@ pub fn clip_segment(a: [f64; 2], b: [f64; 2], half_size: [f64; 2]) -> Option<([f
     let d = [b[0] - a[0], b[1] - a[1]];
     let (mut from, mut to) = (0.0_f64, 1.0_f64);
     for i in 0..2 {
-        // Je Kante gilt `p * u <= q`.
+        // For each edge, `p * u <= q` holds.
         for (p, q) in [(-d[i], a[i] + half_size[i]), (d[i], half_size[i] - a[i])] {
             if p == 0.0 {
                 if q < 0.0 {
@@ -244,18 +250,22 @@ pub fn clip_segment(a: [f64; 2], b: [f64; 2], half_size: [f64; 2]) -> Option<([f
     (from <= to).then(|| (at(from), at(to)))
 }
 
-/// Farbe in sRGB mit Deckung.
+/// sRGB colour with opacity.
 pub type Color = [f32; 4];
 
+/// The colour with its opacity multiplied by `k`, clamped to 0..1.
 pub fn faded([r, g, b, a]: Color, k: f64) -> Color {
     [r, g, b, a * k.clamp(0.0, 1.0) as f32]
 }
 
-/// Dreiecke in Bildpunkten, in der Reihenfolge des Zeichnens.
+/// Triangles in pixels, in drawing order.
 #[derive(Clone, Debug, Default)]
 pub struct Shapes {
+    /// Vertex positions in pixels.
     pub positions: Vec<[f32; 2]>,
+    /// One colour per vertex.
     pub colors: Vec<Color>,
+    /// Three vertex indices per triangle.
     pub indices: Vec<u32>,
 }
 
@@ -270,9 +280,9 @@ impl Shapes {
         self.indices.extend([a, b, c, a, c, d]);
     }
 
-    /// Linienzug mit Farbe je Punkt; die Ränder laufen über 1 Pixel aus.
+    /// Polyline with a colour per point; the edges fade out over 1 pixel.
     pub fn line(&mut self, points: &[[f64; 2]], width: f64, color: impl Fn(usize) -> Color) {
-        // Gleiche Nachbarn hätten keine Richtung.
+        // Equal neighbours would have no direction.
         let mut kept: Vec<(usize, [f64; 2])> = Vec::with_capacity(points.len());
         for (i, &p) in points.iter().enumerate() {
             if kept.last().is_none_or(|&(_, q)| (p[0] - q[0]).hypot(p[1] - q[1]) > 0.05) {
@@ -287,7 +297,7 @@ impl Shapes {
             let l = d[0].hypot(d[1]);
             [-d[1] / l, d[0] / l]
         };
-        // Sehr dünne Linien werden blasser statt schmaler.
+        // Very thin lines get paler instead of narrower.
         let core = (0.5 * width - 0.5).max(0.0);
         let thin = width.min(1.0);
         let mut last: Option<[u32; 4]> = None;
@@ -303,7 +313,7 @@ impl Shapes {
                         (b, 1.0)
                     } else {
                         let m = [m[0] / l, m[1] / l];
-                        // Gehrung, an spitzen Ecken begrenzt.
+                        // Mitre joint, limited at sharp corners.
                         (m, 1.0 / (m[0] * b[0] + m[1] * b[1]).max(0.5))
                     }
                 }
@@ -329,7 +339,7 @@ impl Shapes {
         }
     }
 
-    /// Gestrichelt: `on` Pixel Strich, `off` Pixel Lücke.
+    /// Dashed: `on` pixels of dash, `off` pixels of gap.
     pub fn dashed(
         &mut self,
         points: &[[f64; 2]],
@@ -342,12 +352,12 @@ impl Shapes {
         }
     }
 
-    /// Kreisring mit dem Radius `radius`.
+    /// Circular ring with the radius `radius`.
     pub fn ring(&mut self, center: [f64; 2], radius: f64, width: f64, color: Color) {
         self.line(&circle(center, radius), width, |_| color);
     }
 
-    /// Gefüllte Scheibe; vom Mittelpunkt zum Rand von `inner` nach `outer`.
+    /// Filled disc; from the centre to the rim the colour goes from `inner` to `outer`.
     pub fn glow(&mut self, center: [f64; 2], radius: f64, inner: Color, outer: Color) {
         let points = circle(center, radius);
         let middle = self.vertex(center, inner);
@@ -360,6 +370,7 @@ impl Shapes {
         }
     }
 
+    /// Filled disc with a soft edge.
     pub fn disc(&mut self, center: [f64; 2], radius: f64, color: Color) {
         let inner = (radius - 0.5).max(0.0);
         self.glow(center, inner, color, color);
@@ -377,7 +388,7 @@ impl Shapes {
         }
     }
 
-    /// Gefülltes konvexes Vieleck mit weichem Rand.
+    /// Filled convex polygon with a soft edge.
     pub fn polygon(&mut self, points: &[[f64; 2]], color: Color) {
         let first = self.positions.len() as u32;
         for &p in points {
@@ -397,16 +408,16 @@ fn circle_at(center: [f64; 2], radius: f64, i: usize, n: usize) -> [f64; 2] {
     [center[0] + radius * c, center[1] + radius * s]
 }
 
-/// Geschlossener Kreis; die Zahl der Ecken wächst mit dem Radius.
+/// Closed circle; the number of corners grows with the radius.
 pub fn circle(center: [f64; 2], radius: f64) -> Vec<[f64; 2]> {
     let n = (radius.max(0.0).sqrt() * 5.0).clamp(12.0, 1024.0) as usize;
     (0..=n).map(|i| circle_at(center, radius, i % n, n)).collect()
 }
 
-/// Zerlegt einen Linienzug in Striche; je Strich der Index seines Anfangs.
+/// Splits a polyline into dashes; with each dash the index of its start.
 fn dashes(points: &[[f64; 2]], on: f64, off: f64) -> Vec<(usize, Vec<[f64; 2]>)> {
     let mut out: Vec<(usize, Vec<[f64; 2]>)> = Vec::new();
-    // Weg innerhalb der laufenden Periode.
+    // Distance travelled within the current period.
     let mut at = 0.0;
     let mut open = false;
     for (i, w) in points.windows(2).enumerate() {
@@ -464,10 +475,10 @@ mod tests {
 
     #[test]
     fn curves_stay_round_at_any_zoom() {
-        // Von oben: ein Kreis bleibt ein Kreis, jede Sehnenmitte liegt an ihm.
+        // From above: a circle stays a circle, the middle of every chord lies on it.
         let r = 1.5e11;
         for distance in [8e11, 4e11, 3e10, 1e8, 1e6] {
-            // Blick auf einen Punkt der Bahn.
+            // Looking at a point of the orbit.
             let pose = Pose {
                 pitch: super::super::MAX_PITCH,
                 distance,
@@ -489,7 +500,7 @@ mod tests {
                     assert!(!inside || off < 0.6, "{distance}: {off}");
                 }
             }
-            // Die Linie geht durch den Fokuspunkt in der Bildmitte.
+            // The line goes through the focus point in the middle of the picture.
             let near = lines
                 .iter()
                 .flat_map(|l| l.windows(2))
@@ -503,14 +514,15 @@ mod tests {
     fn spheres_hide_what_is_behind_them() {
         let eye = eye(0.0, 1e9);
         let ball = [Occluder { center: Vec3::ZERO, radius: 1e8 }];
-        // Kreis in der Ekliptik, von der Seite: hinten verdeckt, vorn davor.
+        // Circle in the ecliptic, seen from the side: hidden at the back, in front of the ball at
+        // the front.
         let lines = trace(&eye, &ball, &KNOTS, circle_curve(2e8));
         let us: Vec<f64> = lines.iter().flatten().map(|p| p.u).collect();
-        // u = 0,25 liegt bei +y, also hinter der Kugel; 0,75 davor.
+        // u = 0.25 is at +y, that is, behind the ball; 0.75 is in front of it.
         assert!(!us.iter().any(|&u| (u - 0.25).abs() < 0.02));
         assert!(us.iter().any(|&u| (u - 0.75).abs() < 0.05));
         assert_eq!(lines.len(), 2);
-        // Die Kanten liegen am Rand der Scheibe (Sehstrahl berührt die Kugel).
+        // The edges lie at the rim of the disc (the line of sight touches the sphere).
         let edge = eye.radius(Vec3::ZERO, 1e8);
         for line in &lines {
             for p in [line[0], *line.last().unwrap()] {
@@ -528,7 +540,7 @@ mod tests {
     #[test]
     fn lines_behind_the_camera_end_cleanly() {
         let eye = eye(0.3, 1e9);
-        // Eine Gerade durch das Auge hindurch.
+        // A straight line through the eye.
         let lines = trace(&eye, &[], &[0.0, 1.0], |u| Vec3::new(1e7, (u - 0.5) * 1e11, 0.0));
         assert_eq!(lines.len(), 1);
         assert!(lines[0].iter().all(|p| p.px[0].is_finite() && p.px[1].is_finite()));
@@ -556,7 +568,7 @@ mod tests {
         shapes.line(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]], 3.0, |_| [1.0; 4]);
         assert_eq!(shapes.positions.len(), 12);
         assert_eq!(shapes.indices.len(), 36);
-        // Außen liegt der Rand bei halber Breite plus halbem Pixel.
+        // On the outside the edge is at half the width plus half a pixel.
         assert_eq!(shapes.positions[0], [0.0, 2.0]);
         assert_eq!(shapes.colors[0][3], 0.0);
         assert!(shapes.indices.iter().all(|&i| (i as usize) < shapes.positions.len()));

@@ -1,4 +1,5 @@
-//! Einstellungen des Spielers, in einer JSON-Datei.
+//! The player's settings, kept in a JSON file: values, their limits, how the menu steps through
+//! them, loading and saving.
 
 use crate::menu::text;
 use lang::{Lang, t};
@@ -8,27 +9,37 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Grenzen und Schritt der Werte in Prozent.
+/// Limits (min, max) and step of the values in percent.
 const UI_SCALE: (u16, u16, u16) = (80, 140, 10);
 const CODE_SCALE: (u16, u16, u16) = (80, 160, 10);
 const MOUSE: (u16, u16, u16) = (50, 200, 25);
-/// Proben je Bildpunkt; 1 = aus.
+/// Samples per pixel; 1 = off.
 const SAMPLES: [u8; 3] = [1, 2, 4];
 
+/// The settings as chosen by the player.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
+    /// Language of the game.
     pub language: Lang,
+    /// Full screen instead of a window.
     pub fullscreen: bool,
+    /// Tie the frame rate to the screen's refresh.
     pub vsync: bool,
+    /// Draw shadows.
     pub shadows: bool,
+    /// Anti-aliasing samples per pixel: 1 (off), 2 or 4.
     pub antialiasing: u8,
+    /// Size of the displays in percent, 80 to 140.
     pub ui_scale: u16,
+    /// Size of the text in the terminal in percent, 80 to 160.
     pub code_scale: u16,
+    /// Mouse sensitivity in percent, 50 to 200.
     pub mouse: u16,
+    /// Show the performance panel.
     pub performance: bool,
 }
 
-/// Sieht aus wie ohne Einstellungen.
+/// Looks like having no settings.
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -45,22 +56,31 @@ impl Default for Settings {
     }
 }
 
-/// Eine Zeile im Menü.
+/// One line in the menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Entry {
+    /// [`Settings::language`].
     Language,
+    /// [`Settings::fullscreen`].
     Fullscreen,
+    /// [`Settings::vsync`].
     Vsync,
+    /// [`Settings::shadows`].
     Shadows,
+    /// [`Settings::antialiasing`].
     Antialiasing,
+    /// [`Settings::ui_scale`].
     UiScale,
+    /// [`Settings::code_scale`].
     CodeScale,
+    /// [`Settings::mouse`].
     Mouse,
+    /// [`Settings::performance`].
     Performance,
 }
 
 impl Entry {
-    /// In der Reihenfolge des Menüs.
+    /// In the order of the menu.
     pub const ALL: [Self; 9] = [
         Self::Language,
         Self::Fullscreen,
@@ -73,6 +93,7 @@ impl Entry {
         Self::Performance,
     ];
 
+    /// The name of the line in the current language.
     pub fn label(self) -> &'static str {
         match self {
             Self::Language => text::LANGUAGE,
@@ -92,14 +113,14 @@ fn switch(on: bool) -> String {
     if on { text::ON } else { text::OFF }.get().into()
 }
 
-/// Ein Schritt, an den Grenzen ist Schluss.
+/// One step, stopping at the limits.
 fn stepped(value: u16, forward: bool, (min, max, step): (u16, u16, u16)) -> u16 {
     let next = if forward { value.saturating_add(step) } else { value.saturating_sub(step) };
     next.clamp(min, max)
 }
 
 impl Settings {
-    /// Der Wert, wie er im Menü steht.
+    /// The value as shown in the menu.
     pub fn value(&self, entry: Entry) -> String {
         let percent = |n: u16| t!(format!("{n} %"), format!("{n}%"));
         match entry {
@@ -116,8 +137,7 @@ impl Settings {
         }
     }
 
-    /// Eins weiter oder zurück. Schalter und Kantenglättung laufen im Kreis,
-    /// Prozentwerte bleiben an den Grenzen stehen.
+    /// One further or back. Switches and anti-aliasing go round, percentages stop at the limits.
     pub fn step(&mut self, entry: Entry, forward: bool) {
         match entry {
             Entry::Language => {
@@ -140,7 +160,7 @@ impl Settings {
         }
     }
 
-    /// Was fehlt oder nicht taugt, bekommt die Vorgabe; Zahlen werden begrenzt.
+    /// What is missing or unusable gets the default; numbers are limited.
     pub fn load(path: &Path) -> Self {
         let json: Value = fs::read(path)
             .ok()
@@ -165,7 +185,7 @@ impl Settings {
         }
     }
 
-    /// Über eine Temp-Datei und Umbenennen: nie halb geschrieben.
+    /// Through a temporary file and renaming: never half written.
     pub fn save(&self, path: &Path) -> io::Result<()> {
         let json = json!({
             "language": self.language.code(),
@@ -178,7 +198,7 @@ impl Settings {
             "mouse": self.mouse,
             "performance": self.performance,
         });
-        // Eine Verknüpfung bleibt eine.
+        // A link stays a link.
         let target = fs::canonicalize(path).unwrap_or_else(|_| path.into());
         if let Some(folder) = target.parent().filter(|f| !f.as_os_str().is_empty()) {
             fs::create_dir_all(folder)?;
@@ -202,7 +222,7 @@ mod tests {
 
     impl Folder {
         fn new(name: &str) -> Self {
-            let name = format!("flipburn-einstellungen-{name}-{}", std::process::id());
+            let name = format!("flipburn-settings-test-{name}-{}", std::process::id());
             let path = std::env::temp_dir().join(name);
             let _ = fs::remove_dir_all(&path);
             fs::create_dir_all(&path).unwrap();
@@ -218,7 +238,7 @@ mod tests {
 
     #[test]
     fn settings_round_trip_through_a_new_folder() {
-        let dir = Folder::new("rundreise");
+        let dir = Folder::new("round-trip");
         let path = dir.0.join("neu/einstellungen.json");
         let settings = Settings {
             language: Lang::English,
@@ -238,7 +258,7 @@ mod tests {
 
     #[test]
     fn what_is_missing_or_useless_gets_the_default() {
-        let dir = Folder::new("unsinn");
+        let dir = Folder::new("nonsense");
         let path = dir.0.join("e.json");
         assert_eq!(Settings::load(&path), Settings::default());
         for text in ["", "{\"vsync\":", "[1]", "null"] {

@@ -1,5 +1,5 @@
-//! Passt das Schiffsmodell des Spiels zu den Konstanten der Logik? Liest den
-//! JSON-Kopf der `.glb` und die Eckenorte, ganz ohne Engine.
+//! Does the ship model of the game fit the constants of the logic? Reads the JSON header of the
+//! `.glb` and the vertex positions, entirely without the engine.
 
 mod common;
 
@@ -13,7 +13,7 @@ use sim::Vec3;
 use std::io::{Read, Seek, SeekFrom};
 
 struct Positions {
-    /// `min` und `max` aus dem Kopf, je Netzteil.
+    /// `min` and `max` from the header, per mesh part.
     bounds: Vec<([f64; 3], [f64; 3])>,
     points: Vec<[f64; 3]>,
 }
@@ -21,10 +21,10 @@ struct Positions {
 fn read() -> Positions {
     let mut glb = common::open("kestrel.glb");
     let (json, binary, file) = (&glb.json, glb.binary, &mut glb.file);
-    // Verschobene oder gedrehte Knoten machten die Werte der Netze falsch.
+    // Shifted or rotated nodes would make the values of the meshes wrong.
     for node in json.at("nodes").list() {
         for key in ["translation", "rotation", "scale", "matrix", "children"] {
-            assert!(node.get(key).is_none(), "Knoten mit {key}");
+            assert!(node.get(key).is_none(), "node with {key}");
         }
     }
     let mut out = Positions { bounds: Vec::new(), points: Vec::new() };
@@ -55,8 +55,8 @@ fn model_fits_the_constants() {
     let min = model.bounds.iter().map(|b| b.0[0]).fold(f64::INFINITY, f64::min);
     let max = model.bounds.iter().map(|b| b.1[0]).fold(f64::NEG_INFINITY, f64::max);
     assert!((min - TAIL_X).abs() < 1e-3 && (max - NOSE_X).abs() < 1e-3, "{min} {max}");
-    // Kein Wert aus dem Kopf reicht bis zur Kamera. Die Ecken des Quaders
-    // lägen weiter außen als die wirklichen Ecken, daher zählen diese selbst.
+    // No value from the header reaches to the camera. The corners of the box would lie further out
+    // than the real vertices, so the vertices themselves count.
     for (low, high) in &model.bounds {
         assert!(low.iter().chain(high).all(|x| x.abs() < MIN_DISTANCE));
     }
@@ -68,7 +68,7 @@ fn model_fits_the_constants() {
 #[test]
 fn plume_leaves_through_the_nozzle() {
     let (root, _, radius) = plume_shape(1.0).unwrap();
-    // Alles bis zur Strahlwurzel liegt außerhalb des Strahls.
+    // Everything up to the root of the plume lies outside the plume.
     let inner = read()
         .points
         .iter()
@@ -83,8 +83,8 @@ fn every_thruster_sits_in_a_bell() {
     let points: Vec<Vec3> = read().points.iter().map(|p| Vec3::new(p[0], p[1], p[2])).collect();
     for t in THRUSTERS {
         let (pos, axis) = (to_scene(t.pos), to_scene(t.exhaust));
-        // Ecken des Düsenrands: in der Ebene des Munds, gut einen halben Meter
-        // um die Mitte, rundherum verteilt.
+        // Vertices of the nozzle rim: in the plane of the mouth, a good half metre around the
+        // middle, spread all around.
         let rim: Vec<Vec3> = points
             .iter()
             .map(|&p| p - pos)

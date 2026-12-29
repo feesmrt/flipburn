@@ -1,16 +1,17 @@
-//! Galaktisches System J2000 in den Achsen der Szene. Daran hängen Milchstraße
-//! und Sterndichte; beide stehen fest zur Ekliptik.
+//! The galactic coordinate system J2000, expressed in the axes of the 3D scene (see
+//! [`crate::scene`]: x as in the ecliptic frame, y ecliptic north, z minus ecliptic y). The Milky
+//! Way and the star density hang from it; both are fixed relative to the ecliptic.
 
 use crate::scene::to_scene;
 use sim::{Quat, Vec3, rotation::OBLIQUITY};
 
-/// Nordpol der Milchstraße (ICRS, J2000) in Grad.
+/// North pole of the Milky Way (ICRS, J2000) in degrees: right ascension and declination.
 const POLE_RA: f64 = 192.859_48;
 const POLE_DEC: f64 = 27.128_25;
-/// Galaktische Länge des Himmelsnordpols in Grad.
+/// Galactic longitude of the north celestial pole in degrees.
 const NCP_LONGITUDE: f64 = 122.931_92;
 
-/// Richtung in Szenenachsen zu Rektaszension und Deklination in Grad.
+/// The direction in scene axes (unit vector) of a right ascension and declination in degrees.
 pub fn equatorial(ra: f64, dec: f64) -> Vec3 {
     let (sa, ca) = ra.to_radians().sin_cos();
     let (sd, cd) = dec.to_radians().sin_cos();
@@ -19,31 +20,34 @@ pub fn equatorial(ra: f64, dec: f64) -> Vec3 {
     to_scene(Vec3::new(x, y * ce + z * se, z * ce - y * se))
 }
 
-/// Achsen des galaktischen Systems in der Szene: zum Zentrum, nach l = 90°,
-/// zum Nordpol.
+/// The axes of the galactic system as unit vectors in the scene.
 #[derive(Clone, Copy, Debug)]
 pub struct Frame {
+    /// Towards the galactic centre (l = 0, b = 0).
     pub center: Vec3,
+    /// Towards l = 90 degrees in the galactic plane.
     pub ahead: Vec3,
+    /// Towards the galactic north pole.
     pub pole: Vec3,
 }
 
 impl Frame {
+    /// Builds the axes from the pole and the longitude of the celestial pole.
     pub fn new() -> Self {
         let pole = equatorial(POLE_RA, POLE_DEC);
         let north = equatorial(0.0, 90.0);
-        // Der Himmelspol, in die Ebene gelegt, hat die Länge NCP_LONGITUDE.
+        // The celestial pole, projected into the plane, has the longitude NCP_LONGITUDE.
         let toward = (north - pole * north.dot(pole)).normalize();
         let center = Quat::from_axis_angle(pole, -NCP_LONGITUDE.to_radians()).rotate(toward);
         Self { center, ahead: pole.cross(center), pole }
     }
 
-    /// Szene -> galaktisch.
+    /// Turns a scene direction into galactic components (center, ahead, pole).
     pub fn local(&self, d: Vec3) -> Vec3 {
         Vec3::new(d.dot(self.center), d.dot(self.ahead), d.dot(self.pole))
     }
 
-    /// Szenenrichtung zu galaktischer Länge und Breite in Grad.
+    /// The scene direction of galactic longitude `l` and latitude `b` in degrees.
     pub fn direction(&self, l: f64, b: f64) -> Vec3 {
         let (sl, cl) = l.to_radians().sin_cos();
         let (sb, cb) = b.to_radians().sin_cos();
@@ -57,14 +61,15 @@ impl Default for Frame {
     }
 }
 
-/// Relative Dichte der Sterne in Richtung `g` (galaktisch), höchstens
-/// [`MAX_DENSITY`].
+/// Relative density of the stars in the galactic direction `g` (as returned by [`Frame::local`]),
+/// between 1 and [`MAX_DENSITY`].
 pub fn star_density(g: Vec3) -> f64 {
     let b = g.z.clamp(-1.0, 1.0).asin().to_degrees();
     let l = g.y.atan2(g.x).to_degrees();
     1.0 + (1.6 + 0.9 * (-(l / 60.0).powi(2)).exp()) * (-(b / 14.0).powi(2)).exp()
 }
 
+/// Upper bound of [`star_density`].
 pub const MAX_DENSITY: f64 = 3.6;
 
 #[cfg(test)]
@@ -72,7 +77,7 @@ mod tests {
     use super::*;
     use crate::scene::from_scene;
 
-    /// RA und Dek in Grad zurück aus einer Szenenrichtung.
+    /// RA and dec in degrees, recovered from a scene direction.
     fn ra_dec(d: Vec3) -> (f64, f64) {
         let e = from_scene(d);
         let (s, c) = sim::rotation::OBLIQUITY.to_radians().sin_cos();
@@ -82,7 +87,7 @@ mod tests {
 
     #[test]
     fn equatorial_directions_match_the_ecliptic() {
-        // Frühlingspunkt liegt auf +X, der Himmelspol um die Schiefe geneigt.
+        // The vernal equinox lies on +X, the celestial pole is tilted by the obliquity.
         assert!((equatorial(0.0, 0.0) - Vec3::new(1.0, 0.0, 0.0)).length() < 1e-12);
         let pole = from_scene(equatorial(0.0, 90.0));
         let e = sim::rotation::OBLIQUITY.to_radians();
@@ -106,7 +111,7 @@ mod tests {
         }
         assert!(f.center.dot(f.pole).abs() < 1e-5 && f.center.dot(f.ahead).abs() < 1e-12);
         assert!((f.center.cross(f.ahead) - f.pole).length() < 1e-5);
-        // Der Himmelsnordpol hat die festgelegte Länge.
+        // The north celestial pole has the prescribed longitude.
         let n = f.local(equatorial(0.0, 90.0));
         assert!((n.y.atan2(n.x).to_degrees() - NCP_LONGITUDE).abs() < 1e-3);
     }

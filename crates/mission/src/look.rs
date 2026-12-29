@@ -1,5 +1,7 @@
-//! Was zum Spielstand gehört, aber nicht zum Flug: Ansicht, Kamera und
-//! Kartenkamera. Die Datei ist fremde Eingabe: Unsinn wird zur Vorgabe.
+//! What belongs to a saved game but not to the flight: view, camera and map camera, plus the data
+//! shown in the list of saves. It is read from and written to JSON. The file is foreign input:
+//! nonsense becomes the default, numbers are kept within their limits. Camera distances are in
+//! metres, angles in radians, map points heliocentric ecliptic.
 
 use crate::{
     Focus,
@@ -11,28 +13,34 @@ use crate::{
 use serde_json::{Value, json};
 use sim::{Body, Vec3};
 
-/// Weiter draußen ist nichts zu sehen, in m.
+/// Further out there is nothing to see, in m.
 const FAR: f64 = 1e15;
 
+/// The view settings of a saved game.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
+    /// Ship view or map.
     pub view: ViewKind,
+    /// Orbit camera of the ship view.
     pub orbit: OrbitCamera,
+    /// Camera mode of the ship view.
     pub camera: CameraMode,
+    /// Camera of the 3D map.
     pub map: Pose,
-    /// `None`: der feste Punkt der Kartenkamera.
+    /// `None`: the fixed point of the map camera.
     pub focus: Option<Focus>,
 }
 
-/// Was in der Liste der Stände über den Flug steht. Den Text dazu gibt es erst
-/// beim Anzeigen.
+/// What the list of saves says about the flight. The text for it is only made when it is displayed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Label {
-    /// Stand der Uhr in s seit J2000.
+    /// Time of the clock in s since J2000.
     pub date: f64,
+    /// Destination of the flight.
     pub destination: Body,
 }
 
+/// The `look` and the `label` as one JSON object.
 pub fn to_json(look: &Look, label: Label) -> Value {
     let Look { view, orbit, camera, map, focus } = *look;
     let focus = focus.map(|f| match f {
@@ -54,7 +62,7 @@ pub fn to_json(look: &Look, label: Label) -> Value {
     })
 }
 
-/// `None`, wenn die Angaben fehlen oder nicht taugen.
+/// `None` if the data is missing or unusable.
 pub fn label(v: &Value) -> Option<Label> {
     let date = v["date"].as_f64().filter(|&t| date_in_range(t))?;
     let name = v["destination"].as_str()?;
@@ -62,6 +70,7 @@ pub fn label(v: &Value) -> Option<Label> {
     Some(Label { date, destination })
 }
 
+/// Reads a look from JSON; everything missing or unusable is taken from `fallback`.
 pub fn read(v: &Value, fallback: Look) -> Look {
     let mut look = fallback;
     let number = |value: &Value| value.as_f64().filter(|x| x.is_finite());
@@ -78,7 +87,7 @@ pub fn read(v: &Value, fallback: Look) -> Look {
     look.orbit.yaw = number(&v["yaw"]).unwrap_or(look.orbit.yaw);
     look.orbit.pitch = number(&v["pitch"]).unwrap_or(look.orbit.pitch);
     look.orbit.distance = number(&v["distance"]).unwrap_or(look.orbit.distance);
-    // Ohne Weg und ohne Schritt bleiben nur die Grenzen.
+    // Without movement and without a step only the limits apply.
     look.orbit.drag(0.0, 0.0);
     look.orbit.zoom(0.0);
     let center: Vec<f64> = (0..3).filter_map(|i| number(&v["center"][i])).collect();
@@ -93,7 +102,7 @@ pub fn read(v: &Value, fallback: Look) -> Look {
         look.map.pitch = number(&map["pitch"]).unwrap_or(look.map.pitch);
         look.map.distance = number(&map["distance"]).unwrap_or(look.map.distance);
     } else if let Some(scale) = number(&v["scale"]).filter(|&s| s > 0.0) {
-        // Stände mit dem Ausschnitt der flachen Karte.
+        // Saves that hold the section of a flat map.
         look.map = Pose::from_flat(look.map.point, scale);
     }
     look.map = look.map.limited();
@@ -168,7 +177,7 @@ mod tests {
         assert!(look.map.pitch < 1.6);
     }
 
-    /// Ein Stand der flachen Karte lädt: Ausschnitt und Fokus bleiben.
+    /// A save of the flat map loads: section and focus remain.
     #[test]
     fn a_flat_view_still_loads() {
         let old = json!({
@@ -179,7 +188,7 @@ mod tests {
         let look = read(&old, fallback());
         assert_eq!((look.view, look.focus), (ViewKind::Map, None));
         assert_eq!(look.map.point, Vec3::new(1.5e11, -2e10, 3.0));
-        // Bei 720 Zeilen reichte der Ausschnitt 360 Pixel nach oben.
+        // At 720 lines the section reached 360 pixels upwards.
         let half = look.map.distance * (0.5 * crate::map::FOV_Y).tan();
         assert!((half - 360.0 * 5e8).abs() < 1.0, "{half}");
         assert!(label(&old).is_some());

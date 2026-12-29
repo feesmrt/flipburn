@@ -1,5 +1,16 @@
-//! Missionslogik und Kartenmathematik ohne Engine. `game` und `cli` sind nur
-//! dünne Schichten darüber.
+//! The logic of the missions and the maths of the map and the 3D view, without any engine. `game`
+//! and `cli` are thin layers on top of it, so everything here can be tested without Bevy.
+//!
+//! [`voyage`] is the flying game itself: a [`Flight`] from [`flight`] or a ship steered by hand,
+//! its crash and its readings. [`map`], [`scene`], [`layout`] and [`hud`] turn that into things to
+//! draw; [`menu`], [`help`], [`settings`] and [`save`] are what surrounds it.
+//!
+//! Quantities are SI and `f64` unless stated otherwise. Positions come from `sim` and are
+//! heliocentric in the ecliptic frame J2000 ("ecliptic frame": x towards the vernal equinox, z
+//! towards the ecliptic north pole). Body frames, the frame of the 3D scene and screen coordinates
+//! are explained in the modules that use them.
+
+#![warn(missing_docs)]
 
 pub mod air;
 pub mod blast;

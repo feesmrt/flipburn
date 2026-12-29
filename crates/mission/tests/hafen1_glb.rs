@@ -1,4 +1,4 @@
-//! Passt das Modell von Hafen 1 zu den Konstanten in `mission::station`?
+//! Does the model of Hafen 1 fit the constants in `mission::station`?
 
 mod common;
 
@@ -12,7 +12,7 @@ use std::io::{Read, Seek, SeekFrom};
 
 const DOCK_NODES: [&str; 4] = ["hub.dock_1", "hub.dock_2", "hub.dock_3", "hub.dock_4"];
 
-/// Lage eines Knotens in Szenenachsen (die des Modells).
+/// Placement of a node in scene axes (those of the model).
 #[derive(Clone, Copy)]
 struct Pose {
     at: Vec3,
@@ -35,7 +35,7 @@ fn pose(node: &Json) -> Pose {
 
 struct Model {
     json: Json,
-    /// Je Ecke ihr Ort im Modell und ob sie sich mit dem Ring dreht.
+    /// For each vertex its position in the model and whether it turns with the ring.
     points: Vec<(Vec3, bool)>,
     triangles: usize,
     bytes: u64,
@@ -93,7 +93,7 @@ fn name(node: &Json) -> &str {
     }
 }
 
-/// Der Knoten dieses Namens, direkt unter der unverschobenen Wurzel.
+/// The node of this name, directly under the unshifted root.
 fn part<'a>(json: &'a Json, wanted: &str) -> &'a Json {
     let nodes = json.at("nodes").list();
     let index = nodes.iter().position(|n| name(n) == wanted).unwrap_or_else(|| panic!("{wanted}"));
@@ -124,7 +124,7 @@ fn the_ring_turns_about_its_own_node() {
     let ring = pose(part(&model.json, "hub.ring"));
     assert!((from_scene(ring.at) - RING_CENTER).length() < 1e-3);
     assert_eq!(ring.turn, Quat::identity());
-    // Er liegt rund um seine Achse: in jeder Richtung gleich weit.
+    // It lies all around its axis: equally far in every direction.
     let reach = |dir: Vec3| {
         let points = model.points.iter().filter(|p| p.1);
         points.map(|p| (p.0 - to_scene(RING_CENTER)).dot(to_scene(dir))).fold(0.0, f64::max)
@@ -144,7 +144,7 @@ fn hull_radius_and_budget() {
             if !turning {
                 return p.length();
             }
-            // Ungünstigster Drehwinkel des Rings.
+            // Least favourable angle of rotation of the ring.
             let off = p - center;
             (center.x + off.x).hypot(center.y.hypot(center.z) + off.y.hypot(off.z))
         })

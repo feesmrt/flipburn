@@ -1,31 +1,36 @@
-//! Daten der Bahn um einen Körper und die Umlaufzeiten.
+//! Data of the orbit around a body, and the orbital periods of the bodies. Positions and velocities
+//! are in the ecliptic frame; heights are metres above the body's mean radius. Perturbations by
+//! other bodies are ignored: the values describe the Kepler orbit that the ship would follow from
+//! this instant on.
 
 use sim::{Body, State, Vec3, time::DAY};
 
-/// Oskulierende Keplerbahn um einen Körper.
+/// Osculating Kepler orbit around a body.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Orbit {
-    /// Jetzige Höhe über der Oberfläche in m.
+    /// Current height above the surface in m.
     pub altitude: f64,
-    /// Höhe des tiefsten Bahnpunkts in m, unter der Oberfläche negativ.
+    /// Height of the lowest point of the orbit in m, negative below the surface.
     pub periapsis: f64,
-    /// Höhe des höchsten Bahnpunkts; `None` auf einer Fluchtbahn.
+    /// Height of the highest point in m; `None` on an escape trajectory.
     pub apoapsis: Option<f64>,
-    /// Umlaufzeit in s; `None` auf einer Fluchtbahn.
+    /// Orbital period in s; `None` on an escape trajectory.
     pub period: Option<f64>,
+    /// Eccentricity: 0 for a circle, 1 for a parabola or a straight fall.
     pub eccentricity: f64,
 }
 
-/// Bahn aus Ort und Geschwindigkeit relativ zum Körpermittelpunkt.
+/// The orbit from position (m) and velocity (m/s) relative to the centre of a body with
+/// gravitational parameter `mu` (m^3/s^2) and radius `radius` (m).
 pub fn osculating(pos: Vec3, vel: Vec3, mu: f64, radius: f64) -> Orbit {
     let r = pos.length();
     let speed = vel.dot(vel);
-    // Exzentrizitätsvektor: auch bei fast kreisförmiger Bahn genau.
+    // Eccentricity vector: accurate for nearly circular orbits too.
     let e = ((pos * (speed - mu / r) - vel * pos.dot(vel)) * (1.0 / mu)).length();
     let h = pos.cross(vel);
     let low = h.dot(h) / mu / (1.0 + e);
     let energy = 0.5 * speed - mu / r;
-    // Knapp unter null ist praktisch eine Parabel.
+    // Just below zero is practically a parabola.
     let a = (energy < -1e-9 * mu / r).then(|| -0.5 * mu / energy);
     Orbit {
         altitude: r - radius,
@@ -36,14 +41,14 @@ pub fn osculating(pos: Vec3, vel: Vec3, mu: f64, radius: f64) -> Orbit {
     }
 }
 
-/// Bahn des Schiffs um `body`.
+/// The orbit of the ship around `body`; `ship` is heliocentric.
 pub fn around(body: Body, ship: State) -> Orbit {
     let center = body.state(ship.t);
     osculating(ship.pos - center.pos, ship.vel - center.vel, body.mu(), body.radius())
 }
 
-/// Umlaufzeit in s aus der Rate der mittleren Länge in den Bahnelementen.
-/// `None` für die Sonne.
+/// Orbital period in s from the rate of the mean longitude in the orbital elements. `None` for the
+/// Sun.
 pub fn period(body: Body) -> Option<f64> {
     let days = match body {
         Body::Sun => return None,
@@ -82,16 +87,16 @@ mod tests {
 
     #[test]
     fn known_orbits() {
-        // Geostationär: ein Sterntag.
+        // Geostationary: one sidereal day.
         let geo = at(42_164e3, 0.0, circular(42_164e3));
         assert!((geo.period.unwrap() / 3600.0 - 23.93).abs() < 0.01, "{geo:?}");
         assert!(geo.eccentricity < 1e-12);
         assert!((geo.periapsis - geo.altitude).abs() < 1e-3);
         assert!((geo.apoapsis.unwrap() - geo.altitude).abs() < 1e-3);
-        // ISS in 420 km: 92,9 Minuten.
+        // ISS at 420 km: 92.9 minutes.
         let iss = at(R + 420e3, 0.0, circular(R + 420e3));
         assert!((iss.period.unwrap() / 60.0 - 92.9).abs() < 0.2, "{iss:?}");
-        // Hohmann von 300 km nach geostationär, am tiefsten Punkt.
+        // Hohmann transfer from 300 km to geostationary, at the lowest point.
         let (low, high) = (R + 300e3, 42_164e3);
         let v = circular(low) * (2.0 * high / (low + high)).sqrt();
         let hohmann = at(low, 0.0, v);
@@ -104,12 +109,12 @@ mod tests {
     #[test]
     fn degenerate_orbits() {
         let r = 10_000e3;
-        // Senkrechter Fall aus der Ruhe: höchster Punkt ist der Start.
+        // Vertical fall from rest: the highest point is the start.
         let fall = at(r, 0.0, 0.0);
         assert!((fall.eccentricity - 1.0).abs() < 1e-12);
         assert!((fall.periapsis + R).abs() < 1e-3);
         assert!((fall.apoapsis.unwrap() - (r - R)).abs() < 1e-3);
-        // Rund um die Fluchtgeschwindigkeit.
+        // Around the escape velocity.
         let escape = circular(r) * 2.0_f64.sqrt();
         for factor in [1.0 - 1e-12, 1.0, 1.0 + 1e-12, 1.5] {
             let o = at(r, 0.0, escape * factor);
@@ -123,7 +128,7 @@ mod tests {
         assert!(radial.apoapsis.is_none() && (radial.periapsis + R).abs() < 1e-3);
     }
 
-    /// Die Kennwerte stimmen mit der numerisch geflogenen Bahn überein.
+    /// The figures agree with the orbit flown numerically.
     #[test]
     fn matches_flown_orbit() {
         let t = from_date(2035, 3, 1);
@@ -148,7 +153,7 @@ mod tests {
         assert!((high - orbit.apoapsis.unwrap()).abs() < 2e3, "{high} {orbit:?}");
     }
 
-    /// Ein Umlauf später steht der Körper wirklich wieder fast dort.
+    /// One period later the body really is almost back where it was.
     #[test]
     fn periods_close_the_orbit() {
         let t = from_date(2035, 9, 10);

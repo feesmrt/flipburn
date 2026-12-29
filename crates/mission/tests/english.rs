@@ -1,5 +1,4 @@
-//! Auf Englisch darf nirgends Deutsch stehen bleiben: HUD, Karte, Hilfe, Menü
-//! und Meldungen in vielen Zuständen.
+//! In English no German may be left anywhere: HUD, map, help, menu and messages in many states.
 
 use lang::Lang;
 use mission::{
@@ -10,7 +9,7 @@ use mission::{
 };
 use sim::{Aim, Body, autopilot::PlanError, time::from_date};
 
-/// Wörter, die es nur auf Deutsch gibt.
+/// Words that exist only in German.
 const GERMAN: &[&str] = &[
     "der",
     "das",
@@ -81,7 +80,7 @@ fn check(out: &str) {
     }
 }
 
-/// Alles, was die Anzeigen zu diesem Zustand sagen.
+/// Everything the displays say about this state.
 fn shown(voyage: &Voyage) {
     check(&hud::text(voyage));
     use mission::help;
@@ -151,7 +150,7 @@ fn hud_and_map_speak_english() {
             v.plan_new();
             shown(&v);
         }
-        // Von Hand in die Erde: Kollisionskurs, Aufschlag.
+        // By hand into the Earth: collision course, impact.
         let mut v = voyage(2036);
         v.coast();
         v.aim(Aim::Retrograde);
@@ -175,7 +174,7 @@ fn hud_and_map_speak_english() {
         assert!(v.crash().is_some());
         v.advance(5.0);
         shown(&v);
-        // Ausfall, Sperren und ein gescheiterter Flug.
+        // Outage, locks and a failed flight.
         let mut v = voyage(2035);
         v.start_outage();
         for aim in Aim::ALL {

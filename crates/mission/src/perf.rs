@@ -1,32 +1,34 @@
-//! Leistungsanzeige: Auswertung der Bildzeiten und ihr Text.
+//! The performance display: evaluation of the frame times and its text. All times are in
+//! milliseconds.
 
 use lang::t;
 use std::collections::VecDeque;
 
-/// Zeitfenster für die langsamsten Bilder, in ms.
+/// Time window for the slowest frames, in ms.
 const WINDOW: f64 = 8000.0;
-/// Zeitfenster für das Mittel, in ms: kurz, damit es Änderungen folgt.
+/// Time window for the mean, in ms: short, so that it follows changes.
 const RECENT: f64 = 1000.0;
-/// Längste Zeile von [`text`] in Zeichen.
+/// Longest line of [`text`] in characters.
 pub const COLUMNS: usize = 32;
 
-/// Die Bildzeiten der letzten Sekunden in ms.
+/// The frame times of the last seconds in ms.
 #[derive(Default)]
 pub struct FrameTimes {
     times: VecDeque<f64>,
     total: f64,
 }
 
+/// Key figures of the frame times.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stats {
-    /// Mittlere Bildzeit der letzten Sekunde in ms.
+    /// Mean frame time of the last second in ms.
     pub mean: f64,
-    /// Mittel der langsamsten 1 % (mindestens ein Bild) im ganzen Fenster.
+    /// Mean of the slowest 1 % (at least one frame) over the whole window.
     pub low: f64,
 }
 
 impl FrameTimes {
-    /// Nimmt nur endliche Zeiten über null.
+    /// Accepts only finite times above zero.
     pub fn push(&mut self, ms: f64) {
         if !(ms.is_finite() && ms > 0.0) {
             return;
@@ -38,10 +40,12 @@ impl FrameTimes {
         }
     }
 
+    /// Forgets all recorded frames.
     pub fn clear(&mut self) {
         *self = Self::default();
     }
 
+    /// The figures of the recorded frames; `None` before the first one.
     pub fn stats(&self) -> Option<Stats> {
         if self.times.is_empty() {
             return None;
@@ -64,15 +68,17 @@ impl FrameTimes {
     }
 }
 
-/// Was neben den Bildzeiten angezeigt wird.
+/// What is shown next to the frame times.
 pub struct Info<'a> {
-    /// Gezeichnete Pixel.
+    /// Pixels drawn, width and height.
     pub size: [u32; 2],
+    /// Name of the graphics card.
     pub gpu: &'a str,
+    /// Whether the frame rate is tied to the screen's refresh.
     pub vsync: bool,
 }
 
-/// Zeilen fester Breite, höchstens [`COLUMNS`] Zeichen.
+/// Lines of fixed width, at most [`COLUMNS`] characters.
 pub fn text(stats: Option<Stats>, info: &Info) -> String {
     let frame = |name: &str, ms: Option<f64>| match ms {
         Some(ms) => format!("{name:<6}{:>6.0} FPS{ms:>8.2} ms", 1000.0 / ms),
@@ -96,12 +102,11 @@ pub fn text(stats: Option<Stats>, info: &Info) -> String {
     lines.join("\n")
 }
 
-/// So viele fertige Bilder läuft eine [`Refresh`]-Rechnung nach einer
-/// Änderung noch, als Reserve für das Hochladen der Quelle.
+/// After a change a [`Refresh`] computation runs for this many more finished frames, as a reserve
+/// for uploading its source.
 const REFRESH_FRAMES: u8 = 4;
 
-/// Eine Rechnung auf der GPU, deren Ergebnis stehen bleibt: Sie muss nur nach
-/// einer Änderung ihrer Quelle laufen.
+/// A computation on the GPU whose result stays: it only has to run after its source has changed.
 #[derive(Default)]
 pub struct Refresh {
     seen: Option<u64>,
@@ -109,8 +114,8 @@ pub struct Refresh {
 }
 
 impl Refresh {
-    /// Ob sie in diesem Bild laufen muss. `revision` zählt die Änderungen der
-    /// Quelle; solange `busy` (noch nicht bereit), zählt das Bild nicht.
+    /// Whether it has to run in this frame. `revision` counts the changes of the source; while
+    /// `busy` (not ready yet) the frame does not count.
     pub fn due(&mut self, revision: u64, busy: bool) -> bool {
         if self.seen != Some(revision) {
             self.seen = Some(revision);
@@ -160,9 +165,9 @@ mod tests {
         (0..49).for_each(|_| times.push(10.0));
         let stats = times.stats().unwrap();
         assert_eq!(stats.low, 100.0);
-        // Letzte Sekunde: 90 Bilder zu 10 ms und der Ruckler.
+        // Last second: 90 frames of 10 ms and the stutter.
         assert!((stats.mean - 1000.0 / 91.0).abs() < 1e-9, "{}", stats.mean);
-        // Nach einer Sekunde nicht mehr im Mittel, nach acht ganz weg.
+        // No longer in the mean after one second, gone completely after eight.
         (0..100).for_each(|_| times.push(10.0));
         let stats = times.stats().unwrap();
         assert_eq!(stats.mean, 10.0);
@@ -183,7 +188,7 @@ mod tests {
         assert_eq!(filled(bad).stats(), None);
         let stats = filled(bad.into_iter().chain([5.0])).stats().unwrap();
         assert_eq!(stats, Stats { mean: 5.0, low: 5.0 });
-        // Ein Bild länger als das Fenster bleibt stehen.
+        // A frame longer than the window stays.
         assert_eq!(filled([20_000.0]).stats().unwrap().low, 20_000.0);
     }
 
@@ -201,11 +206,11 @@ mod tests {
     #[test]
     fn refresh_runs_only_after_changes() {
         let mut refresh = Refresh::default();
-        // Noch nicht bereit: läuft, ohne aufzuhören.
+        // Not ready yet: runs without ever stopping.
         assert!((0..100).all(|_| refresh.due(0, true)));
         assert!((0..REFRESH_FRAMES).all(|_| refresh.due(0, false)));
         assert!(!refresh.due(0, false) && !refresh.due(0, true));
-        // Eine neue Fassung der Quelle stößt sie wieder an.
+        // A new revision of the source sets it off again.
         assert!(refresh.due(1, false));
     }
 }

@@ -1,24 +1,25 @@
-//! Umgebung für die Spiegelungen am Schiff, als Würfelkarte: derselbe Himmel
-//! wie im Hintergrund ([`crate::sky`]) und dazu die Sonnenseite. Der Himmel steht
-//! fest, nur die Sonnenseite wandert mit der Sonne.
+//! Surroundings for the reflections on the ship, as a cube map: the same sky as in the background
+//! ([`crate::sky`]) plus the Sun side. The sky is fixed, only the Sun side moves with the Sun.
+//! Directions are in the axes of the 3D scene; face directions follow the order and handedness of
+//! the GPU ([`mirrored`]).
 
 use crate::{sky::Sky, texture::encode_srgb};
 use sim::Vec3;
 
-/// Schwaches, farbloses Grundlicht in jeder Richtung: Der Umriss der
-/// Schattenseite bleibt so gerade noch zu sehen.
+/// Weak, colourless base light in every direction: the outline of the shadow side stays just
+/// visible.
 const FLOOR: [f64; 3] = [0.004, 0.004, 0.004];
-/// Der Himmel spiegelt verstärkt, sonst bliebe vom Band nichts zu sehen.
+/// The sky is reflected amplified, otherwise nothing of the band would remain.
 const SKY_GAIN: f64 = 3.0;
-/// Schmaler Schein um die Sonne, den blankes Metall spiegeln kann. Breiter
-/// wäre er ein zweites Fülllicht.
+/// Narrow glow around the Sun that bare metal can reflect. Any wider and it would be a second fill
+/// light.
 const SUN_SIDE: [f64; 3] = [0.45, 0.40, 0.33];
 const SUN_TIGHTNESS: i32 = 12;
-/// Stufen je Einheit, auf die die Sonnenrichtung gerundet wird (etwa 1°).
+/// Steps per unit to which the Sun direction is rounded (about 1°).
 const SUN_STEPS: f64 = 48.0;
 
-/// Richtung zur Mitte eines Texels, `u` und `v` von -1 bis 1 (nach rechts und
-/// unten), Flächen in der Reihenfolge der GPU: +X, -X, +Y, -Y, +Z, -Z.
+/// Direction to the centre of a texel, `u` and `v` from -1 to 1 (to the right and down), faces in
+/// the order of the GPU: +X, -X, +Y, -Y, +Z, -Z.
 pub fn face_direction(face: usize, u: f64, v: f64) -> Vec3 {
     match face {
         0 => Vec3::new(1.0, -v, -u),
@@ -30,19 +31,19 @@ pub fn face_direction(face: usize, u: f64, v: f64) -> Vec3 {
     }
 }
 
-/// Bevys Würfelkarten sind linkshändig: Die Z-Achse ist gespiegelt.
+/// Bevy's cube maps are left-handed: the Z axis is mirrored.
 pub fn mirrored(d: Vec3) -> Vec3 {
     Vec3::new(d.x, d.y, -d.z)
 }
 
-/// Sonnenrichtung als Rasterpunkt. Ändert er sich, ist die Umgebung neu zu
-/// rechnen; sie hängt allein davon ab, nicht vom Weg dorthin.
+/// Sun direction as a grid point. When it changes, the surroundings have to be computed again; they
+/// depend on it alone, not on the way there.
 pub fn sun_step(toward_sun: Vec3) -> [i32; 3] {
     let d = toward_sun.normalize() * SUN_STEPS;
     [d.x, d.y, d.z].map(|x| x.round() as i32)
 }
 
-/// Der Himmel in grober Auflösung, je Texel aus 4 x 4 Proben gemittelt.
+/// The sky at coarse resolution, each texel averaged from 4 x 4 samples.
 pub fn base(sky: &Sky, size: u32) -> Vec<[f64; 3]> {
     const SAMPLES: u32 = 4;
     let at = |i: u32| 2.0 * (f64::from(i) + 0.5) / f64::from(size * SAMPLES) - 1.0;
@@ -68,14 +69,14 @@ pub fn base(sky: &Sky, size: u32) -> Vec<[f64; 3]> {
     base
 }
 
-/// Lineare RGB-Helligkeit der Umgebung. `sky` ist der Himmel in dieser Richtung.
+/// Linear RGB brightness of the surroundings. `sky` is the sky in this direction.
 fn radiance(direction: Vec3, sky: [f64; 3], sun: Vec3) -> [f64; 3] {
     let side = direction.normalize().dot(sun).max(0.0).powi(SUN_TIGHTNESS);
     std::array::from_fn(|c| FLOOR[c] + SKY_GAIN * sky[c] + SUN_SIDE[c] * side)
 }
 
-/// Sechs Flächen mit `size` x `size` Pixeln, RGBA8 in sRGB. `base` stammt aus
-/// [`base`] mit derselben Größe oder ist leer, solange der Himmel noch rechnet.
+/// Six faces of `size` x `size` pixels, RGBA8 in sRGB. `base` comes from [`base`] with the same
+/// size, or is empty while the sky is still being computed.
 pub fn cubemap(size: u32, base: &[[f64; 3]], sun: [i32; 3]) -> Vec<u8> {
     let at = |i: u32| 2.0 * (f64::from(i) + 0.5) / f64::from(size) - 1.0;
     let sun = Vec3::new(sun[0].into(), sun[1].into(), sun[2].into()).normalize();
@@ -105,7 +106,7 @@ mod tests {
             let axis = [d.x, d.y, d.z][face / 2];
             assert_eq!(axis, if face % 2 == 0 { 1.0 } else { -1.0 });
             assert_eq!(d.length(), 1.0);
-            // Die Auswahlregel der GPU liefert u und v zurück.
+            // The selection rule of the GPU gives back u and v.
             let (u, v) = (0.25, -0.5);
             let d = face_direction(face, u, v);
             let (sc, tc) = match face {
@@ -147,7 +148,7 @@ mod tests {
             let step = sun_step(dir);
             let data = cubemap(16, &sky, step);
             let dark = cubemap(16, &sky, sun_step(-dir));
-            // Hellstes Texel: in Richtung Sonne (gespiegelte Z-Achse).
+            // Brightest texel: towards the Sun (mirrored Z axis).
             let best = (0..6 * 256)
                 .max_by_key(|i| data[4 * i..4 * i + 3].iter().map(|&x| u32::from(x)).sum::<u32>());
             let i = best.unwrap();
@@ -166,7 +167,7 @@ mod tests {
         let (lit, plain) = (cubemap(16, &with, sun), cubemap(16, &[], sun));
         assert_eq!((lit.len(), plain.len()), (6 * 16 * 16 * 4, 6 * 16 * 16 * 4));
         assert!(lit.chunks(4).all(|p| p[3] == 255));
-        // Nirgends dunkler als ohne Himmel, zur Milchstraße hin heller.
+        // Nowhere darker than without the sky, brighter towards the Milky Way.
         assert!(lit.iter().zip(&plain).all(|(a, b)| a >= b));
         assert!(lit.iter().zip(&plain).any(|(a, b)| *a > b.saturating_add(20)));
     }

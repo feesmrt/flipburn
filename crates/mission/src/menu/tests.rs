@@ -14,7 +14,7 @@ fn context<'a>(places: &'a [Place], settings: &'a Settings) -> Context<'a> {
     Context { outage: true, crashed: false, waiting: false, places, settings }
 }
 
-/// Wählt die Zeile mit dieser Beschriftung.
+/// Chooses the row with this caption.
 fn pick(menu: &mut Menu, c: &Context, label: &str) -> Option<Action> {
     let rows = menu.screen(c).rows;
     let row = rows.iter().position(|r| r[0].label.starts_with(label)).unwrap();
@@ -32,7 +32,7 @@ fn esc_goes_back_and_resumes_from_the_main_page() {
     assert_eq!(menu.page(), Page::Settings);
     assert_eq!(menu.press(Key::Back, &c), None);
     assert_eq!(menu.page(), Page::Main);
-    // Die Auswahl steht noch dort, wo sie war.
+    // The cursor is still where it was.
     assert_eq!(menu.cursor(), (3, 0));
     assert_eq!(pick(&mut menu, &c, text::QUIT.get()), Some(Action::Quit));
     assert_eq!(pick(&mut menu, &c, text::RESUME.get()), Some(Action::Resume));
@@ -55,15 +55,15 @@ fn overwrite_load_and_delete_ask_first_with_cancel_selected() {
     let c = context(&places, &settings);
     let mut menu = Menu::default();
     pick(&mut menu, &c, text::SAVE.get());
-    // Ein leerer Platz wird ohne Frage beschrieben.
+    // An empty slot is written without asking.
     assert_eq!(pick(&mut menu, &c, "1  "), Some(Action::Save(1)));
     for label in ["2  ", "3  "] {
         assert_eq!(pick(&mut menu, &c, label), None);
         assert!(matches!(menu.page(), Page::Overwrite(_)), "{label}");
-        assert_eq!(menu.press(Key::Enter, &c), None, "Abbrechen ist vorausgewählt");
+        assert_eq!(menu.press(Key::Enter, &c), None, "cancel is preselected");
         assert_eq!(menu.page(), Page::Save);
     }
-    // Rechts liegt „Löschen“, leer ist es gedämpft.
+    // "Delete" lies to the right; for an empty slot it is dimmed.
     menu.select(0, 0);
     menu.press(Key::Right, &c);
     assert_eq!(menu.press(Key::Enter, &c), None);
@@ -76,7 +76,7 @@ fn overwrite_load_and_delete_ask_first_with_cancel_selected() {
     menu.home();
     pick(&mut menu, &c, text::LOAD.get());
     assert_eq!(menu.cursor(), (0, 0));
-    // Leer und nicht lesbar lässt sich nicht laden.
+    // Empty and unreadable ones cannot be loaded.
     for row in [1, 3] {
         menu.select(row, 0);
         assert_eq!(menu.press(Key::Enter, &c), None);
@@ -120,7 +120,7 @@ fn a_restart_preselects_cancel_and_can_save_first() {
     assert_eq!(menu.press(Key::Enter, &c), Some(Action::Save(2)));
     menu.after_save(true);
     assert_eq!(menu.page(), Page::Restart);
-    // Ohne Neustart darunter bleibt die Seite zum Speichern.
+    // Without a restart below, the save page stays.
     menu.home();
     pick(&mut menu, &c, text::SAVE.get());
     menu.after_save(true);
@@ -137,7 +137,7 @@ fn left_and_right_change_a_setting() {
     let c = context(&places, &settings);
     let mut menu = Menu::default();
     pick(&mut menu, &c, text::SETTINGS.get());
-    // Zuerst steht die Sprache.
+    // The language comes first.
     menu.press(Key::Down, &c);
     menu.press(Key::Down, &c);
     assert_eq!(menu.press(Key::Left, &c), Some(Action::Step(Entry::Vsync, false)));
@@ -165,7 +165,7 @@ fn a_flight_is_worth_keeping_once_something_happened() {
     for _ in 0..200 {
         v.advance(0.25);
     }
-    assert!(!worth_keeping(&v, config), "50 s sind noch der Anfang");
+    assert!(!worth_keeping(&v, config), "50 s is still the beginning");
     for _ in 0..50 {
         v.advance(0.25);
     }
@@ -177,5 +177,5 @@ fn a_flight_is_worth_keeping_once_something_happened() {
     v.pending.g = 0.35;
     assert!(worth_keeping(&v, config));
     v.restart();
-    assert!(worth_keeping(&v, config), "die Auswahl bleibt");
+    assert!(worth_keeping(&v, config), "the choice stays");
 }

@@ -1,20 +1,20 @@
-//! Der Scanner des Schiffs: die Himmelskörper mit ihrem Abstand. Gewöhnliche
-//! Rust-Typen, damit auch ein Autopilot oder eine Schnittstelle sie nutzen
-//! kann.
+//! The ship's scanner: the celestial bodies with their distances. The results are ordinary Rust
+//! types, so that an autopilot or an interface can use them as well.
 
 use crate::hud::body_name;
 use sim::{Body, Vec3};
 
-/// Ein Treffer des Scanners.
+/// One contact of the scanner.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Object {
+    /// Name of the body in the current language.
     pub name: String,
-    /// Abstand zur Oberfläche in Millionen Kilometern.
+    /// Distance from the surface in millions of kilometres, never negative.
     pub distance: f64,
 }
 
-/// Alle Körper in der Reihenfolge von [`Body::ALL`], gesehen von `pos` zur
-/// Zeit `t`.
+/// All bodies in the order of [`Body::ALL`], seen from `pos` (heliocentric ecliptic, m) at time `t`
+/// (s since J2000).
 pub fn objects(pos: Vec3, t: f64) -> Vec<Object> {
     Body::ALL
         .into_iter()

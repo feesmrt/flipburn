@@ -1,61 +1,64 @@
-//! Mathematik der 3D-Schiffsansicht.
+//! Maths of the 3D ship view: the change of axes from the ecliptic to the scene, the cameras,
+//! shadow cascades, the compression of distances, the invented stars, direction markers and
+//! sunlight.
 //!
-//! Die Szene ist rechtshändig mit Y nach oben (Norden der Ekliptik), die
-//! Kamera blickt entlang ihrer -Z-Achse, 1 Einheit = 1 m, und das Schiff steht
-//! immer im Ursprung. Alles wird in `f64` gerechnet, erst die Engine wandelt in
-//! `f32` um.
-//!
-//! Das Schiffsmodell hat in der Szene die Nase auf +X, oben auf +Y und
-//! Steuerbord auf +Z. Damit ist `quat_to_scene(attitude)` direkt seine Drehung.
+//! The scene is right-handed with Y up (ecliptic north), the camera looks along its -Z axis, 1 unit
+//! = 1 m, and the ship is always at the origin. Everything is computed in `f64`, only the engine
+//! converts to `f32`. In the scene the ship model has its nose on +X, up on +Y and starboard on +Z,
+//! so `quat_to_scene(attitude)` is directly its rotation; in the body frame of `sim` the nose is +X
+//! and up is +Z. Screen positions are normalised device coordinates (x right, y up, -1 to 1).
 
 use crate::galaxy::{self, Frame};
 use sim::{AU, Aim, Body, Quat, State, Vec3};
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-/// Ekliptik -> Szene: (x, y, z) -> (x, z, -y).
+/// Ecliptic -> scene: (x, y, z) -> (x, z, -y).
 pub fn to_scene(v: Vec3) -> Vec3 {
     Vec3::new(v.x, v.z, -v.y)
 }
 
+/// Scene -> ecliptic, the inverse of [`to_scene`].
 pub fn from_scene(v: Vec3) -> Vec3 {
     Vec3::new(v.x, -v.z, v.y)
 }
 
-/// Dieselbe Drehung in Szenenachsen: `quat_to_scene(q).rotate(to_scene(v))`
-/// ist `to_scene(q.rotate(v))`.
+/// The same rotation in scene axes: `quat_to_scene(q).rotate(to_scene(v))` is
+/// `to_scene(q.rotate(v))`.
 pub fn quat_to_scene(q: Quat) -> Quat {
     let a = to_scene(Vec3::new(q.x, q.y, q.z));
     Quat { w: q.w, x: a.x, y: a.y, z: a.z }
 }
 
+/// The inverse of [`quat_to_scene`].
 pub fn quat_from_scene(q: Quat) -> Quat {
     let a = from_scene(Vec3::new(q.x, q.y, q.z));
     Quat { w: q.w, x: a.x, y: a.y, z: a.z }
 }
 
-/// Grenzen des Kameraabstands in m, für ein Schiff von etwa 100 m Länge.
+/// Smallest camera distance in m, for a ship of about 100 m length.
 pub const MIN_DISTANCE: f64 = 60.0;
+/// Largest camera distance in m.
 pub const MAX_DISTANCE: f64 = 20e3;
-/// Knapp unter 90°, damit oben eindeutig bleibt.
+/// Just below 90°, so that "up" stays unambiguous.
 pub const MAX_PITCH: f64 = FRAC_PI_2 - 0.01;
 const RAD_PER_PIXEL: f64 = 0.005;
 const ZOOM_STEP: f64 = 1.2;
 
-/// Sitz im Körpersystem des Schiffs in m: nahe der Nase, etwas über der Achse.
+/// Seat in the body frame of the ship in m: near the nose, a little above the axis.
 pub const COCKPIT: Vec3 = Vec3::new(40.0, 0.0, 3.0);
 
-/// Winkel zwischen Sonne und Anfangsblick um die Hochachse.
+/// Angle between the Sun and the first view about the vertical axis.
 const SUNLIT_YAW: f64 = -0.9;
 
-/// Umkreist das Schiff im Inertialsystem, Norden bleibt oben. Die Lage des
-/// Schiffs spielt keine Rolle.
+/// Circles the ship in the inertial frame, north stays up. The attitude of the ship does not
+/// matter.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OrbitCamera {
-    /// Winkel um die Hochachse; 0 heißt, die Kamera steht auf +Z der Szene.
+    /// Angle about the vertical axis in radians; 0 means the camera is on +Z of the scene.
     pub yaw: f64,
-    /// Höhe über der Ekliptik.
+    /// Elevation above the ecliptic in radians.
     pub pitch: f64,
-    /// Abstand zum Schiff in m.
+    /// Distance to the ship in m.
     pub distance: f64,
 }
 
@@ -66,15 +69,15 @@ impl Default for OrbitCamera {
 }
 
 impl OrbitCamera {
-    /// Anfangsblick auf die Sonnenseite des Schiffs, schräg zum Licht, damit
-    /// Schatten die Form zeigen. `sun` zeigt vom Schiff zur Sonne (Szene).
+    /// The first view, on the sunlit side of the ship and at an angle to the light, so that shadows
+    /// show the shape. `sun` points from the ship to the Sun (scene).
     pub fn sunlit(sun: Vec3) -> Self {
         let yaw = (sun.x.atan2(sun.z) + SUNLIT_YAW).rem_euclid(TAU);
         Self { yaw, ..Self::default() }
     }
 
-    /// Mausweg in Pixeln, x nach rechts, y nach unten. Das Schiff dreht sich
-    /// scheinbar mit der Maus, als würde man es anfassen.
+    /// Mouse movement in pixels, x to the right, y down. The ship seems to turn with the mouse, as
+    /// if one had hold of it.
     pub fn drag(&mut self, dx_px: f64, dy_px: f64) {
         if dx_px.is_finite() && dy_px.is_finite() {
             self.yaw = (self.yaw - dx_px * RAD_PER_PIXEL).rem_euclid(TAU);
@@ -82,7 +85,7 @@ impl OrbitCamera {
         }
     }
 
-    /// Positive Schritte gehen näher heran.
+    /// Positive steps move closer.
     pub fn zoom(&mut self, steps: f64) {
         if steps.is_finite() {
             let d = self.distance * ZOOM_STEP.powf(-steps);
@@ -90,39 +93,43 @@ impl OrbitCamera {
         }
     }
 
-    /// Stellt die Kamera so, dass sie in Richtung `toward` (vom Schiff aus,
-    /// Szenenachsen) steht.
+    /// Places the camera so that it stands in direction `toward` (from the ship, scene axes).
     pub fn look_from(&mut self, toward: Vec3) {
         let d = toward.normalize();
         self.yaw = d.x.atan2(d.z).rem_euclid(TAU);
         self.pitch = d.y.asin().clamp(-MAX_PITCH, MAX_PITCH);
     }
 
+    /// Position of the camera in the scene, m.
     pub fn eye(&self) -> Vec3 {
         self.rotation().rotate(Vec3::new(0.0, 0.0, self.distance))
     }
 
+    /// Rotation of the camera: it takes -Z to the direction of view.
     pub fn rotation(&self) -> Quat {
         let yaw = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), self.yaw);
         yaw * Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), -self.pitch)
     }
 }
 
+/// Which camera looks at the ship.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CameraMode {
+    /// Outside, circling the ship ([`OrbitCamera`]).
     #[default]
     Orbit,
+    /// In the seat at [`COCKPIT`], looking along the nose.
     Cockpit,
 }
 
 impl CameraMode {
-    /// Ort und Drehung der Kamera in der Szene. `ship_attitude` ist die Lage
-    /// aus `sim` (Körper -> Ekliptik).
+    /// Position and rotation of the camera in the scene. `ship_attitude` is the attitude from `sim`
+    /// (body -> ecliptic).
     pub fn pose(self, orbit: &OrbitCamera, ship_attitude: Quat) -> (Vec3, Quat) {
         match self {
             Self::Orbit => (orbit.eye(), orbit.rotation()),
             Self::Cockpit => {
-                // Dreht den Blick -Z auf die Nase +X, oben bleibt +Y.
+                // Turns the view -Z onto the nose +X, up stays +Y.
                 let ahead = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), -FRAC_PI_2);
                 let ship = quat_to_scene(ship_attitude);
                 (ship.rotate(to_scene(COCKPIT)), ship * ahead)
@@ -131,30 +138,30 @@ impl CameraMode {
     }
 }
 
-/// Keine Ecke des Schiffs liegt weiter vom Ursprung.
+/// No corner of the ship lies further from the origin.
 pub const SHIP_RADIUS: f64 = 58.0;
-/// Weiter weg ist das Schiff zu klein, als dass Schatten darauf zählten.
+/// Further away the ship is too small for shadows on it to matter.
 const SHADOW_LIMIT: f64 = 3e3;
 
-/// Tiefenbereich (nah, fern) vor der Kamera, den die Schattenkarte abdecken
-/// muss: eng um das Schiff. `None`: ohne Schatten.
+/// Depth range (near, far) in front of the camera that the shadow map has to cover: tight around
+/// the ship. `None`: no shadows.
 pub fn shadow_range(distance: f64) -> Option<(f64, f64)> {
     let margin = SHIP_RADIUS + 2.0;
     (distance <= SHADOW_LIMIT).then(|| ((distance - margin).max(0.5), distance + margin))
 }
 
-/// Kaskaden der Schattenkarte der Sonne: Beginn und ferne Grenzen, als Tiefe
-/// vor der Kamera.
+/// Cascades of the Sun's shadow map: start and far bounds, as depth in front of the camera.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cascades {
+    /// Depth in m at which the first cascade starts.
     pub near: f64,
+    /// Far end of each cascade in m, ascending.
     pub bounds: Vec<f64>,
 }
 
-/// Die Kaskade des Schiffs bleibt genau [`shadow_range`], eine Station bekommt
-/// eigene davor und dahinter. `station`: Tiefe ihrer Mitte entlang des Blicks
-/// und Hüllradius, `None`, wenn sie keine Schatten braucht. `None`: ohne
-/// Schatten.
+/// The cascade of the ship stays exactly [`shadow_range`], a station gets its own before and behind
+/// it. `station`: depth of its middle along the view and bounding radius, `None` if it needs no
+/// shadows. Result `None`: no shadows.
 pub fn shadow_cascades(distance: f64, station: Option<(f64, f64)>) -> Option<Cascades> {
     let ship = shadow_range(distance);
     let station = station
@@ -169,8 +176,8 @@ pub fn shadow_cascades(distance: f64, station: Option<(f64, f64)>) -> Option<Cas
             let mut first = a;
             if near < a {
                 first = near;
-                // Ganz davor: Die Lücke ist eine eigene Kaskade, sonst würde
-                // die des Schiffs größer und gröber.
+                // Entirely in front: the gap is a cascade of its own, otherwise that of the ship
+                // would become larger and coarser.
                 if far < a {
                     bounds.push(far);
                 }
@@ -186,41 +193,39 @@ pub fn shadow_cascades(distance: f64, station: Option<(f64, f64)>) -> Option<Cas
     Some(Cascades { near, bounds })
 }
 
-/// Bis zu diesem Abstand bleibt alles unverändert.
+/// Up to this distance everything stays unchanged.
 const FAR_START: f64 = 5e4;
-/// Näher an die Kamera rückt keine entfernte Oberfläche. Liegt hinter dem
-/// Schiff auch beim größten Kameraabstand.
+/// No distant surface comes closer to the camera than this. It lies behind the ship even at the
+/// largest camera distance.
 const NEAR_LIMIT: f64 = 3e4;
 
-/// Ort und Radius, mit denen ein Körper gezeichnet wird.
+/// Position and radius with which a body is drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placement {
+    /// Centre relative to the ship, scene, m.
     pub position: Vec3,
+    /// Drawing radius in m.
     pub radius: f64,
 }
 
-/// Holt einen fernen Körper heran, ohne dass sich sein Bild ändert.
+/// Brings a distant body closer without changing its picture.
 ///
-/// Die ganze Kugel wird mit dem Auge als Zentrum gestreckt. Richtung,
-/// Winkelgröße, Form und Horizont bleiben damit exakt, auch dicht über der
-/// Oberfläche. Der Faktor richtet sich nach dem Abstand zum Horizont
-/// `T = sqrt(d² - r²)`: Bis 50 km unverändert, danach logarithmisch. Nach `T`
-/// sind Kugeln, die sich nicht schneiden, auf jedem Sehstrahl richtig sortiert,
-/// nach dem Abstand zur Mitte oder Oberfläche wären sie es nicht (Sonne hinter
-/// dem Erdrand). Die Oberfläche rückt dabei nie näher als 30 km heran.
+/// The whole sphere is scaled with the eye as the centre. Direction, angular size, shape and
+/// horizon stay exact, even just above the surface. The factor follows the distance to the horizon
+/// `T = sqrt(d² - r²)`: unchanged up to 50 km, logarithmic after that. By `T`, spheres that do not
+/// intersect are correctly sorted on every view ray; by the distance to the centre or the surface
+/// they would not be (Sun behind the limb of the Earth). The surface never comes closer than 30 km.
 ///
-/// Grenzen:
-/// - Die Position gilt nur für dieses `eye`, also je Bild neu rechnen.
-/// - Sehr dicht über einem Körper (unter etwa 1/500 seines Radius) hält die
-///   30-km-Grenze den Faktor hoch: Der Horizont liegt dann über 1000 km weit
-///   und kann ferne Körper falsch verdecken.
-/// - Dicht über großen Körpern liegen Mitte und Rückseite weit über 1000 km.
-///   Sichtbar ist nur die Kappe bis zum Horizont.
-/// - Liegt ein Körper fast im Horizontabstand eines anderen, dessen Oberfläche
-///   viel näher ist, kann die Stauchung die Reihenfolge vertauschen. Zwischen
-///   Sonne, Planeten und Mond kommt das nicht vor.
-/// - Licht muss je Körper aus der wahren Sonnenrichtung kommen; die gestauchten
-///   Orte geben keine richtigen Phasen.
+/// Limits:
+/// - The position holds only for this `eye`, so compute it again every frame.
+/// - Very close above a body (below about 1/500 of its radius) the 30 km bound keeps the factor
+///   high: the horizon is then more than 1000 km away and can hide distant bodies wrongly.
+/// - Close above large bodies the centre and far side lie far beyond 1000 km. Only the cap up to
+///   the horizon is visible.
+/// - If a body lies almost at the horizon distance of another whose surface is much closer, the
+///   compression can swap their order. This does not occur among Sun, planets and Moon.
+/// - Light has to come from the true direction of the Sun for each body; the compressed positions
+///   give no correct phases.
 pub fn apparent(relative_to_ship: Vec3, radius: f64, eye: Vec3) -> Placement {
     let d = relative_to_ship - eye;
     let distance = d.length();
@@ -235,23 +240,22 @@ pub fn apparent(relative_to_ship: Vec3, radius: f64, eye: Vec3) -> Placement {
     Placement { position: eye + d * k, radius: radius * k }
 }
 
-/// Stern des erfundenen Himmels, unendlich weit weg.
+/// A star of the invented sky, infinitely far away.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Star {
-    /// Einheitsvektor in der Szene.
+    /// Unit vector in the scene.
     pub direction: Vec3,
-    /// Linearer Strahlungsstrom, 1 entspricht dem hellsten möglichen Stern.
+    /// Linear radiant flux, 1 corresponds to the brightest possible star.
     pub brightness: f64,
-    /// Lineare RGB-Farbe.
+    /// Linear RGB colour.
     pub color: [f32; 3],
 }
 
-/// Scheinbare Helligkeiten in Größenklassen. Bis 6,5 sieht das Auge am echten
-/// Himmel rund 9000 Sterne.
+/// Apparent brightnesses in magnitudes. Down to 6.5 the eye sees about 9000 stars in the real sky.
 const BRIGHTEST: f64 = -1.5;
 const FAINTEST: f64 = 6.5;
 
-/// SplitMix64: klein, gut verteilt, auf allen Rechnern gleich.
+/// SplitMix64: small, well distributed, the same on all machines.
 fn random(state: &mut u64) -> f64 {
     *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
     let mut z = *state;
@@ -260,9 +264,9 @@ fn random(state: &mut u64) -> f64 {
     ((z ^ (z >> 31)) >> 11) as f64 / (1_u64 << 53) as f64
 }
 
-/// Erfundener Sternhimmel, kein Katalog und ohne Sternbilder: zur Milchstraße
-/// hin dichter ([`galaxy::star_density`]). Die Zahl der Sterne heller als `m` wächst wie
-/// `10^(0,5 m)`, ungefähr wie in Wirklichkeit. Gleicher `seed`, gleicher Himmel.
+/// Invented starry sky, no catalogue and no constellations: denser towards the Milky Way
+/// ([`galaxy::star_density`]). The number of stars brighter than `m` grows as `10^(0.5 m)`, roughly
+/// as in reality. Same `seed`, same sky.
 pub fn stars(n: usize, seed: u64) -> Vec<Star> {
     const WHITE: [f64; 3] = [1.0, 1.0, 1.0];
     const BLUE: [f64; 3] = [0.75, 0.84, 1.0];
@@ -272,8 +276,8 @@ pub fn stars(n: usize, seed: u64) -> Vec<Star> {
     let mut state = seed;
     (0..n)
         .map(|_| {
-            // Gleichverteiltes z gibt eine gleichverteilte Kugelfläche; davon
-            // bleibt jede Richtung mit ihrer relativen Dichte.
+            // Uniform z gives a uniformly covered sphere; of that each direction is kept with its
+            // relative density.
             let direction = loop {
                 let z = 2.0 * random(&mut state) - 1.0;
                 let (s, c) = (TAU * random(&mut state)).sin_cos();
@@ -298,17 +302,18 @@ pub fn stars(n: usize, seed: u64) -> Vec<Star> {
         .collect()
 }
 
-/// Richtungsmarke in normierten Gerätekoordinaten: -1 bis 1, y nach oben.
+/// Direction marker in normalised device coordinates: -1 to 1, y up.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Marker {
+    /// Position in the picture.
     pub ndc: [f64; 2],
-    /// Sonst liegt die Marke am Bildrand auf der Seite, zu der man drehen muss.
+    /// Otherwise the marker lies at the edge of the picture on the side to which one has to turn.
     pub on_screen: bool,
 }
 
-/// Projiziert eine Richtung (Szenenachsen, Länge beliebig). `camera` ist das
-/// Ergebnis von [`CameraMode::pose`], `fov_y` im Bogenmaß, `aspect` Breite
-/// durch Höhe. Genau hinter der Kamera landet die Marke unten in der Mitte.
+/// Projects a direction (scene axes, any length). `camera` is the result of [`CameraMode::pose`],
+/// `fov_y` in radians, `aspect` width divided by height. Exactly behind the camera the marker lands
+/// at the bottom centre.
 pub fn project_marker(direction: Vec3, camera: (Vec3, Quat), fov_y: f64, aspect: f64) -> Marker {
     let v = camera.1.inverse().rotate(direction.normalize());
     let tan = (0.5 * fov_y).tan();
@@ -324,7 +329,7 @@ pub fn project_marker(direction: Vec3, camera: (Vec3, Quat), fov_y: f64, aspect:
     Marker { ndc, on_screen: false }
 }
 
-/// Große Halbachse in m.
+/// Semi-major axis in m.
 fn semi_major_axis(body: Body) -> f64 {
     AU * match body {
         Body::Sun => 0.0,
@@ -340,8 +345,8 @@ fn semi_major_axis(body: Body) -> f64 {
     }
 }
 
-/// Radius der Einflusssphäre nach Laplace, `a·(m/M)^0,4`, beim Mond um die
-/// Erde. `None` für die Sonne.
+/// Radius of the sphere of influence after Laplace, `a·(m/M)^0.4`, for the Moon around the Earth.
+/// `None` for the Sun.
 pub fn soi_radius(body: Body) -> Option<f64> {
     let parent = match body {
         Body::Sun => return None,
@@ -351,37 +356,37 @@ pub fn soi_radius(body: Body) -> Option<f64> {
     Some(semi_major_axis(body) * (body.mu() / parent.mu()).powf(0.4))
 }
 
-/// Körper, in dessen Einflusssphäre `pos` (Ekliptik) zur Zeit `t` liegt.
+/// The body in whose sphere of influence `pos` (ecliptic) lies at time `t`.
 pub fn reference_body(pos: Vec3, t: f64) -> Body {
-    // Der Mond zuerst, seine Sphäre liegt in der der Erde.
+    // The Moon first, its sphere lies inside that of the Earth.
     std::iter::once(Body::Moon)
         .chain(Body::ALL)
         .find(|&b| soi_radius(b).is_some_and(|r| (pos - b.position(t)).length() < r))
         .unwrap_or(Body::Sun)
 }
 
-/// Bezugskörper und Flugrichtung relativ zu ihm als Einheitsvektor der Szene.
-/// Retrograd ist die Gegenrichtung.
+/// Reference body and direction of flight relative to it as a unit vector of the scene. Retrograde
+/// is the opposite direction.
 pub fn prograde(ship: State) -> (Body, Vec3) {
     let body = reference_body(ship.pos, ship.t);
     let dir = Aim::Prograde.direction(ship, body).unwrap_or_default();
     (body, to_scene(dir))
 }
 
-/// Richtung von der Kamera zum Ziel für [`project_marker`].
+/// Direction from the camera to the destination for [`project_marker`].
 pub fn target_direction(ship: State, target: Body, eye: Vec3) -> Vec3 {
     (to_scene(target.position(ship.t) - ship.pos) - eye).normalize()
 }
 
-/// Körper, dessen Oberfläche `pos` (Ekliptik) zur Zeit `t` am nächsten ist.
+/// The body whose surface is closest to `pos` (ecliptic) at time `t`.
 pub fn nearest_body(pos: Vec3, t: f64) -> Body {
     let height = |b: Body| (pos - b.position(t)).length() - b.radius();
     Body::ALL.into_iter().min_by(|&a, &b| height(a).total_cmp(&height(b))).unwrap_or(Body::Sun)
 }
 
-/// Hält die Kamera mindestens `margin` m über der Kugel mit Mitte `center`
-/// (Szene, vom Schiff aus) und Radius `radius`. Sie schwenkt dafür um das Schiff
-/// nach oben: Abstand und Blick auf das Schiff bleiben.
+/// Keeps the camera at least `margin` m above the sphere with centre `center` (scene, from the
+/// ship) and radius `radius`. For this it swings upwards around the ship: distance and view onto
+/// the ship stay.
 pub fn above_ground(pose: (Vec3, Quat), center: Vec3, radius: f64, margin: f64) -> (Vec3, Quat) {
     let (eye, rotation) = pose;
     let distance = eye.length();
@@ -391,15 +396,15 @@ pub fn above_ground(pose: (Vec3, Quat), center: Vec3, radius: f64, margin: f64) 
     }
     let up = center * (-1.0 / ship);
     let toward = eye * (1.0 / distance);
-    // |Schiff + Abstand * Richtung| = Radius + Rand, nach dem Kosinus zur
-    // Senkrechten aufgelöst; so ohne Auslöschung bei großen Radien.
+    // |ship + distance * direction| = radius + margin, solved for the cosine to the vertical; this
+    // way without cancellation at large radii.
     let height = ship - radius;
     let cos = (((margin - height) * (2.0 * radius + margin + height) - distance * distance)
         / (2.0 * distance * ship))
         .clamp(-1.0, 1.0);
     let mut flat = toward - up * toward.dot(up);
     if flat.length() < 1e-9 {
-        // Genau von unten: zur Unterkante des Bildes hin ausweichen.
+        // Exactly from below: give way towards the lower edge of the picture.
         let back = rotation.rotate(Vec3::new(0.0, -1.0, 0.0));
         flat = back - up * back.dot(up);
     }
@@ -412,26 +417,26 @@ pub fn above_ground(pose: (Vec3, Quat), center: Vec3, radius: f64, margin: f64) 
     (new * distance, turn * rotation)
 }
 
-/// Rollt die Kamera um ihre Blickrichtung, bis `up` im Bild nach oben zeigt,
-/// zum Anteil `amount`. Blickt sie fast entlang `up`, bleibt sie, wie sie ist.
+/// Rolls the camera about its view direction until `up` points upwards in the picture, to the share
+/// `amount`. If it looks almost along `up`, it stays as it is.
 pub fn level(rotation: Quat, up: Vec3, amount: f64) -> Quat {
     let seen = rotation.inverse().rotate(up.normalize());
     let tilt = seen.x.hypot(seen.y);
     if tilt.is_nan() || tilt < 1e-9 {
         return rotation;
     }
-    // Stetig auch senkrecht von oben: Dort wirkt das Rollen immer weniger.
+    // Continuous even straight from above: there the roll has less and less effect.
     let weight = amount * ((tilt - 0.05) / 0.25).clamp(0.0, 1.0);
     rotation * Quat::from_axis_angle(Vec3::Z, (-seen.x).atan2(seen.y) * weight)
 }
 
-/// Beleuchtungsstärke der Sonne, 1 bei 1 AE.
+/// Illuminance of the Sun, 1 at 1 AU.
 pub fn sun_light(pos: Vec3) -> f64 {
     (AU * AU) / pos.dot(pos)
 }
 
-/// Gestaucht für feste Belichtung: vierte Wurzel, begrenzt auf 0,2 bis 2.
-/// Merkur erhält etwa 1,6, Jupiter 0,44.
+/// Compressed for a fixed exposure: fourth root, limited to 0.2 to 2. Mercury gets about 1.6,
+/// Jupiter 0.44.
 pub fn render_light(pos: Vec3) -> f64 {
     sun_light(pos).sqrt().sqrt().clamp(0.2, 2.0)
 }
@@ -460,7 +465,7 @@ mod tests {
         let ship = shadow_range(300.0).unwrap();
         let alone = shadow_cascades(300.0, None).unwrap();
         assert_eq!((alone.near, alone.bounds), (ship.0, vec![ship.1]));
-        // Die Kaskade, die mit der Tiefe des Schiffs endet und beginnt.
+        // The cascade that ends and begins with the depth of the ship.
         let has_ship = |c: &Cascades| {
             let near = std::iter::once(c.near).chain(c.bounds.iter().copied());
             near.zip(&c.bounds).any(|(a, &b)| (a, b) == ship)
@@ -470,13 +475,13 @@ mod tests {
             assert!(has_ship(&c), "{station:?}: {c:?}");
             assert!(c.bounds.len() <= 3, "{c:?}");
             assert!(c.near < c.bounds[0] && c.bounds.windows(2).all(|w| w[0] < w[1]), "{c:?}");
-            // Die ganze Station ist abgedeckt.
+            // The whole station is covered.
             assert!(c.near <= (station.0 - station.1).max(0.5), "{c:?}");
             assert!(*c.bounds.last().unwrap() >= station.0 + station.1, "{c:?}");
         }
-        // Hinter der Kamera: nichts dazu.
+        // Behind the camera: nothing added.
         assert_eq!(shadow_cascades(300.0, Some((-900.0, 214.0))), shadow_cascades(300.0, None));
-        // Weit vom Schiff weg zählt nur die Station.
+        // Far from the ship only the station counts.
         let far = shadow_cascades(MAX_DISTANCE, Some((500.0, 214.0))).unwrap();
         assert_eq!((far.near, far.bounds), (286.0, vec![714.0]));
         assert_eq!(shadow_cascades(MAX_DISTANCE, None), None);
@@ -496,7 +501,7 @@ mod tests {
     fn axis_change_is_a_proper_rotation() {
         assert_eq!(to_scene(Vec3::new(1.0, 2.0, 3.0)), Vec3::new(1.0, 3.0, -2.0));
         assert_eq!(to_scene(Z), Y);
-        // Händigkeit bleibt.
+        // Handedness is kept.
         assert_eq!(to_scene(X).cross(to_scene(Y)), to_scene(Z));
         let q = Quat::from_axis_angle(Vec3::new(0.3, -0.8, 0.5), 2.1);
         for v in [X, Y, Z, Vec3::new(-3.0, 2.0, 7.0)] {
@@ -517,7 +522,7 @@ mod tests {
             let (eye, q) = (cam.eye(), cam.rotation());
             assert!((eye.length() - cam.distance).abs() < 1e-9);
             assert!(close(q.rotate(-Z), -eye.normalize()));
-            // Kein Rollen: rechts bleibt waagrecht, oben zeigt nach oben.
+            // No roll: "right" stays level, "up" points upwards.
             assert!(q.rotate(X).y.abs() < 1e-12 && q.rotate(Y).y > 0.0);
         }
         let mut cam = OrbitCamera { yaw: 0.0, pitch: 0.0, distance: 100.0 };
@@ -560,8 +565,8 @@ mod tests {
 
     #[test]
     fn model_axes_match_the_ship() {
-        // Das Modell hat Nase +X, oben +Y, Steuerbord +Z. Im Körpersystem von
-        // `sim` ist die Nase +X und oben +Z, Steuerbord also -Y.
+        // The model has nose +X, up +Y, starboard +Z. In the body frame of `sim` the nose is +X and
+        // up is +Z, so starboard is -Y.
         let up = Vec3::Z;
         let starboard = NOSE.cross(up);
         for attitude in [Quat::identity(), Quat::from_axis_angle(Vec3::new(1.0, -2.0, 0.5), 2.0)] {
@@ -588,7 +593,7 @@ mod tests {
         }
     }
 
-    /// Schiffsorte über den Körpern mit Höhe in m, dazu zwei im freien Raum.
+    /// Ship positions above the bodies with height in m, plus two in open space.
     fn positions(t: f64) -> Vec<Vec3> {
         let above = |b: Body, h: f64| {
             b.position(t) + Vec3::new(0.6, -0.7, 0.2).normalize() * (b.radius() + h)
@@ -630,7 +635,7 @@ mod tests {
                     let surface = seen.length() - p.radius;
                     assert!(surface <= altitude * (1.0 + 1e-9), "{body:?}");
                     assert!(surface >= altitude.min(NEAR_LIMIT) * (1.0 - 1e-9), "{body:?}");
-                    // Hinter dem Schiff (halbe Länge 50 m).
+                    // Behind the ship (half length 50 m).
                     assert!(surface > distance + 50.0, "{body:?}: {surface}");
                     let horizon = |d: Vec3, r: f64| (d.length().powi(2) - r * r).sqrt();
                     let visible = horizon(seen, p.radius);
@@ -646,7 +651,7 @@ mod tests {
         }
     }
 
-    /// Abstand zum ersten Treffer des Strahls vom Ursprung.
+    /// Distance to the first hit of the ray from the origin.
     fn hit(ray: Vec3, p: Placement) -> Option<f64> {
         let along = ray.dot(p.position);
         let inside = p.radius * p.radius - (p.position.dot(p.position) - along * along);
@@ -655,11 +660,11 @@ mod tests {
 
     #[test]
     fn nearer_bodies_still_cover_farther_ones() {
-        // Sonne und Mond knapp hinter dem Erdrand, aus 400 km Höhe.
+        // Sun and Moon just behind the limb of the Earth, from 400 km up.
         let r = Body::Earth.radius();
         let earth = Vec3::new(0.0, -(r + 400e3), 0.0);
         let limb = (r / (r + 400e3)).asin();
-        // Winkel unter dem Waagrechten, bei dem der Erdrand liegt.
+        // Angle below the horizontal at which the limb of the Earth lies.
         let dip = FRAC_PI_2 - limb;
         let placed = apparent(earth, r, Vec3::ZERO);
         for (body, distance) in [(Body::Sun, AU), (Body::Moon, 384e6)] {
@@ -670,7 +675,7 @@ mod tests {
                 assert!(a < b, "{body:?} {below}: {a} {b}");
             }
         }
-        // Punktförmig: unverändert bis 50 km, danach streng wachsend.
+        // Point-like: unchanged up to 50 km, strictly increasing after that.
         let mut last = 0.0;
         for i in 0..200 {
             let d = 1e3 * 1.12f64.powi(i);
@@ -689,9 +694,8 @@ mod tests {
         assert_eq!(sky, stars(n, 7));
         assert_ne!(sky, stars(n, 8));
         let count = |f: &dyn Fn(&Star) -> bool| sky.iter().filter(|s| f(s)).count() as f64;
-        // Bis auf die festgelegte Dichte zum Band gleichmäßig: Jeden Stern mit
-        // 1/Dichte gewichtet, gelten dieselben Grenzen wie für eine gleichmäßig
-        // besetzte Kugel.
+        // Uniform towards the band except for the prescribed density: weighting each star with
+        // 1/density, the same bounds hold as for a uniformly covered sphere.
         let frame = Frame::new();
         let weight = |s: &Star| 1.0 / star_density(frame.local(s.direction));
         let total: f64 = sky.iter().map(weight).sum();
@@ -707,12 +711,12 @@ mod tests {
             });
             assert!((found - 0.125).abs() < 0.01);
         }
-        // Gleiche Flächen: die Polkappen |y| > 0,5 halten die Hälfte.
+        // Equal areas: the polar caps |y| > 0.5 hold half.
         assert!((share(&|d| d.y.abs() > 0.5) - 0.5).abs() < 0.01);
-        // Ungewichtet drängen sie zum Band und dort zum Zentrum.
+        // Unweighted they crowd towards the band, and there towards the centre.
         let pole = |s: &Star| frame.local(s.direction).z.abs();
         let near = count(&|s| pole(s) < 0.25);
-        // Gleichmäßig wären es je 25 % der Kugel.
+        // Uniformly it would be 25 % of the sphere each.
         let far = count(&|s| pole(s) > 0.75);
         assert!(near > 1.8 * far, "{near} {far}");
         let toward = |s: &Star| frame.local(s.direction).x;
@@ -725,7 +729,7 @@ mod tests {
         assert!(sky.iter().all(|s| s.color.iter().all(|c| (0.6..=1.0).contains(c))));
         assert!(count(&|s| s.color[0] < 0.99) > 0.1 * n as f64);
         assert!(count(&|s| s.color[2] < 0.99) > 0.1 * n as f64);
-        // Je Größenklasse etwa 10^0,5-mal so viele Sterne.
+        // Per magnitude about 10^0.5 times as many stars.
         let brighter = |m: f64| count(&|s| s.brightness >= 10f64.powf(-0.4 * (m - BRIGHTEST)));
         for m in [3.5, 4.5, 5.5] {
             let ratio = brighter(m + 1.0) / brighter(m);
@@ -749,7 +753,7 @@ mod tests {
                     assert!(above >= 30.0 - 1e-3, "{radius} {height} {distance}: {above}");
                     assert!((eye.length() - distance).abs() < 1e-6);
                     assert!(close(q.rotate(-Z), -eye.normalize()));
-                    // Nur angehoben, wenn nötig, und dann nur bis zum Rand.
+                    // Raised only if necessary, and then only up to the margin.
                     if (pose.0 - center).length() - radius >= 30.0 {
                         assert_eq!((eye, q), pose);
                     } else {
@@ -758,7 +762,7 @@ mod tests {
                 }
             }
         }
-        // Genau von unten und weit weg.
+        // Exactly from below and far away.
         let center = Vec3::new(0.0, -6.4e6, 0.0);
         let below = (Y * -100.0, Quat::from_axis_angle(X, FRAC_PI_2));
         let (eye, _) = above_ground(below, center, 6.4e6, 30.0);
@@ -774,7 +778,7 @@ mod tests {
         let level_pose = level(pose, up, 1.0);
         let seen = level_pose.inverse().rotate(up);
         assert!(seen.x.abs() < 1e-9 && seen.y > 0.0, "{seen:?}");
-        // Die Blickrichtung bleibt.
+        // The direction of view stays.
         assert!(close(level_pose.rotate(-Z), pose.rotate(-Z)));
         assert_eq!(level(pose, up, 0.0), pose);
         assert_eq!(level(pose, pose.rotate(Z), 1.0), pose);
@@ -813,7 +817,7 @@ mod tests {
             assert!((m.ndc[0] - edge[0]).abs() < 1e-12, "{dir:?} {m:?}");
             assert!((m.ndc[1] - edge[1]).abs() < 1e-12, "{dir:?} {m:?}");
         }
-        // Gedrehte Kamera: links ist dann +Z.
+        // Turned camera: left is then +Z.
         let turned = (Vec3::ZERO, Quat::from_axis_angle(Y, -90.0 * DEG));
         assert!(project_marker(X, turned, 1.0, 1.0).on_screen);
         assert_eq!(project_marker(-Z, turned, 1.0, 1.0).ndc, [-1.0, 0.0]);

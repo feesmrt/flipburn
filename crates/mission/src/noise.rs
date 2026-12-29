@@ -1,9 +1,10 @@
-//! Gradientenrauschen im Raum. Auf der Einheitskugel ausgewertet hat der Himmel
-//! weder Nähte an Würfelkanten noch Verzerrungen an den Polen.
+//! Gradient noise in three dimensions. Evaluated on the unit sphere it gives a sky with neither
+//! seams at the edges of the cube map nor distortion at the poles. The results are the same on
+//! every machine.
 
 use sim::Vec3;
 
-/// Ganzzahliger Hash einer Gitterzelle, auf allen Rechnern gleich.
+/// Integer hash of a lattice cell, the same on all machines.
 pub fn hash(x: i64, y: i64, z: i64, seed: u64) -> u64 {
     let mut h = seed
         ^ (x as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
@@ -14,7 +15,7 @@ pub fn hash(x: i64, y: i64, z: i64, seed: u64) -> u64 {
     h ^ (h >> 31)
 }
 
-/// Gradientenrauschen, etwa -1 bis 1, stetig mit stetiger Ableitung.
+/// Gradient noise, roughly -1 to 1, continuous with a continuous derivative.
 pub fn noise(p: Vec3, seed: u64) -> f64 {
     let base = [p.x.floor(), p.y.floor(), p.z.floor()];
     let f = [p.x - base[0], p.y - base[1], p.z - base[2]];
@@ -22,7 +23,7 @@ pub fn noise(p: Vec3, seed: u64) -> f64 {
     let fade = f.map(|t| t * t * t * (t * (t * 6.0 - 15.0) + 10.0));
     let corner = |dx: i64, dy: i64, dz: i64| {
         let h = hash(ix + dx, iy + dy, iz + dz, seed);
-        // Eine der zwölf Kantenrichtungen.
+        // One of the twelve directions towards the edges of a cube.
         let (x, y, z) = (f[0] - dx as f64, f[1] - dy as f64, f[2] - dz as f64);
         let (a, b) = match (h >> 2) % 3 {
             0 => (x, y),
@@ -42,7 +43,8 @@ pub fn noise(p: Vec3, seed: u64) -> f64 {
     mix(plane(0), plane(1), fade[2])
 }
 
-/// Summe mehrerer Stufen mit halber Stärke und doppelter Feinheit, etwa -1 bis 1.
+/// Sum of several octaves of [`noise`], each with about half the strength (0.55) and double the
+/// fineness (2.03) of the one before; roughly -1 to 1.
 pub fn fbm(p: Vec3, octaves: u32, seed: u64) -> f64 {
     let (mut sum, mut total, mut weight, mut scale) = (0.0, 0.0, 1.0, 1.0);
     for i in 0..octaves {
@@ -54,7 +56,7 @@ pub fn fbm(p: Vec3, octaves: u32, seed: u64) -> f64 {
     sum / total
 }
 
-/// Verästelte Grate, 0 bis 1; feine Äste sitzen nur an groben.
+/// Branching ridges, 0 to 1; fine branches only sit on coarse ones.
 pub fn ridged(p: Vec3, octaves: u32, seed: u64) -> f64 {
     let (mut sum, mut total, mut weight, mut scale, mut parent) = (0.0, 0.0, 1.0, 1.0, 1.0);
     for i in 0..octaves {

@@ -1,5 +1,10 @@
-//! Texte der Anzeige in der gewählten Sprache. Nur ASCII, Umlaute und `° × ·`,
-//! damit jede Schrift genügt, die Deutsch kann.
+//! The texts of the display in the chosen language, for the text overlay ([`text`]) and for the
+//! instruments of the ship view ([`instruments`]). Only ASCII, umlauts and `° × ·`, so that any
+//! font that can do German is enough.
+//!
+//! Values come in SI units from the [`Voyage`] and leave as formatted strings; German writes
+//! decimals with a comma, English with a point. Text is made only when displayed, so state keeps
+//! kinds ([`Cause`]) instead of strings.
 
 use crate::{
     FlightConfig, Voyage, Warning, flight::date_in_range, lens, orbit, scene::reference_body,
@@ -13,6 +18,7 @@ use sim::{
     time::{DAY, to_date},
 };
 
+/// The name of a body in the current language.
 pub fn body_name(body: Body) -> &'static str {
     match body {
         Body::Sun => t!("Sonne", "Sun"),
@@ -28,7 +34,7 @@ pub fn body_name(body: Body) -> &'static str {
     }
 }
 
-/// Der englische Name mit Artikel, wo einer steht.
+/// The English name with its article where there is one.
 fn the(body: Body) -> &'static str {
     match body {
         Body::Sun => "the Sun",
@@ -37,7 +43,7 @@ fn the(body: Body) -> &'static str {
     }
 }
 
-/// „10.09.2035“ bzw. „10 Sep 2035“.
+/// "10.09.2035" or "10 Sep 2035".
 pub fn date(t: f64) -> String {
     const MONTHS: [&str; 12] =
         ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -48,17 +54,18 @@ pub fn date(t: f64) -> String {
     )
 }
 
-/// Datum im Text der Karte, deutsch nach ISO.
+/// Date in the text of the map, German after ISO.
 fn map_date(t: f64) -> String {
     let (y, m, d) = to_date(t);
     t!(format!("{y:04}-{m:02}-{d:02}"), date(t))
 }
 
-/// Zahl im Text der Karte: deutsch mit Punkt und ohne Tausender.
+/// Number in the text of the map: German with a point and without thousands separators.
 fn map_number(value: f64, digits: usize) -> String {
     t!(format!("{value:.digits$}"), grouped(value, digits))
 }
 
+/// The warning about a close pass, as one line.
 pub fn warning_text(warning: Warning) -> String {
     let Warning { body, distance } = warning;
     if body == Body::Sun {
@@ -81,26 +88,34 @@ pub fn warning_text(warning: Warning) -> String {
     )
 }
 
-/// Warum eine Planung scheiterte. Den Text gibt es erst beim Anzeigen.
+/// Why planning failed. The text is only made when displayed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cause {
+    /// The launch date lies outside the orbit data.
     StartDate,
+    /// The arrival would lie outside the orbit data.
     ArrivalDate,
+    /// Invalid thrust or destination.
     Invalid,
+    /// The autopilot found no trajectory.
     NoConvergence,
+    /// The planning thread ended without a result.
     Aborted,
 }
 
+/// A failed planning job.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlanFailure {
+    /// What went wrong.
     pub cause: Cause,
-    /// Beim Neuplanen des laufenden Flugs.
+    /// While replanning the running flight.
     pub replanning: bool,
 }
 
 impl PlanFailure {
+    /// Derives the cause from the planner's error for `config`.
     pub fn new(config: FlightConfig, error: PlanError) -> Self {
-        // `InvalidInput` steht bei gültigem Schub und Ziel für das Datum.
+        // With valid thrust and destination `InvalidInput` stands for the date.
         let date_problem =
             error == PlanError::InvalidInput && config.g.is_finite() && config.g > 0.0;
         let cause = match error {
@@ -112,6 +127,7 @@ impl PlanFailure {
         Self { cause, replanning: false }
     }
 
+    /// The message in the current language.
     pub fn text(self) -> String {
         let text = match self.cause {
             Cause::StartDate => {
@@ -138,11 +154,12 @@ impl PartialEq<&str> for PlanFailure {
     }
 }
 
+/// The message for a planning error of `config`.
 pub fn error_text(config: FlightConfig, error: PlanError) -> String {
     PlanFailure::new(config, error).text()
 }
 
-/// „auf der Erde“, „auf dem Mars“, „in der Sonne“.
+/// "auf der Erde", "auf dem Mars", "in der Sonne" (German: on the Earth, on Mars, in the Sun).
 fn on_body(body: Body) -> String {
     let at = match body {
         Body::Sun => "in der",
@@ -152,7 +169,7 @@ fn on_body(body: Body) -> String {
     format!("{at} {}", body_name(body))
 }
 
-/// Die Meldung nach dem Aufschlag; `speed` samt Einheit.
+/// The message after the impact; `speed` including its unit.
 fn destroyed_line(body: Body, speed: &str) -> String {
     t!(
         format!("Zerstört: Aufschlag {} mit {speed}", on_body(body)),
@@ -164,13 +181,13 @@ fn crash_keys() -> &'static str {
     t!("R: Neustart    Enter: neuer Flug", "R: restart    Enter: new flight")
 }
 
-/// Zahl mit festen Stellen, deutsch mit Komma.
+/// Number with a fixed number of digits, German with a comma.
 pub fn decimal(value: f64, digits: usize) -> String {
     let text = format!("{value:.digits$}");
     t!(text.replace('.', ","), text)
 }
 
-/// Zeitspanne in s, min, h oder Tagen.
+/// Span of time in s, min, h or days.
 pub(crate) fn span(seconds: f64) -> String {
     let whole = seconds as u64;
     match whole {
@@ -194,8 +211,8 @@ fn height(metres: f64) -> String {
     }
 }
 
-/// Bahn um den Körper, in dessen Sphäre das Schiff ist, bzw. um den der
-/// Orbit-Autopilot fliegt. `None` um die Sonne.
+/// Orbit around the body in whose sphere the ship is, or around which the orbit autopilot flies.
+/// `None` around the Sun.
 fn orbit_now(voyage: &Voyage) -> Option<(Body, orbit::Orbit)> {
     let (ship, _) = voyage.render_state();
     let kept = voyage.vessel().orbit_body().filter(|_| voyage.mode() == Mode::Orbit);
@@ -203,7 +220,7 @@ fn orbit_now(voyage: &Voyage) -> Option<(Body, orbit::Orbit)> {
     (body != Body::Sun).then(|| (body, orbit::around(body, ship)))
 }
 
-/// Höhe, Umlaufzeit und Bahnpunkte.
+/// Altitude, period and apsides.
 fn orbit_lines(voyage: &Voyage, line: &mut impl FnMut(&str)) {
     let Some((body, o)) = orbit_now(voyage) else { return };
     let period = o.period.map_or_else(
@@ -236,6 +253,7 @@ fn mode_name(voyage: &Voyage) -> &'static str {
     }
 }
 
+/// The whole text overlay: flight data, messages and the next flight.
 pub fn text(voyage: &Voyage) -> String {
     let (flight, clock, vessel) = (voyage.flight(), voyage.clock(), voyage.vessel());
     let (ship, _) = voyage.render_state();
@@ -245,7 +263,7 @@ pub fn text(voyage: &Voyage) -> String {
     let to_earth = (ship.pos - earth.pos).length();
     let pause = if clock.is_paused() { " (Pause)" } else { "" };
     let name = body_name(destination);
-    // Die Flugphase gilt nur, solange der Plan geflogen wird.
+    // The flight phase only holds as long as the plan is flown.
     let phase = if voyage.mode() == Mode::Autopilot && voyage.crash().is_none() {
         format!(" ({})", flight.phase(t).label())
     } else {
@@ -297,7 +315,7 @@ pub fn text(voyage: &Voyage) -> String {
     out
 }
 
-/// Meldungen und der nächste Flug, für beide Anzeigen.
+/// Messages and the next flight, for both displays.
 fn status(voyage: &Voyage, out: &mut String) {
     let (flight, vessel, pending) = (voyage.flight(), voyage.vessel(), voyage.pending);
     let mut line = |text: &str| {
@@ -399,11 +417,11 @@ fn failure_line(error: &str) -> String {
     t!(format!("Fehler: {error}"), format!("Error: {error}"))
 }
 
-/// Zahl mit Tausendern: deutsch 1.234,5, englisch 1,234.5.
+/// Number with thousands separators: German 1.234,5, English 1,234.5.
 pub fn grouped(value: f64, digits: usize) -> String {
     let text = format!("{:.digits$}", value.abs());
     let (whole, part) = text.split_once('.').unwrap_or((&text, ""));
-    // Kein „-0“.
+    // No "-0".
     let minus = value < 0.0 && text.bytes().any(|b| matches!(b, b'1'..=b'9'));
     let mut out = String::from(if minus { "-" } else { "" });
     let (thousands, point) = t!(('.', ','), (',', '.'));
@@ -420,8 +438,7 @@ pub fn grouped(value: f64, digits: usize) -> String {
     out
 }
 
-/// Immer km/s, damit nichts zwischen Einheiten springt; drei Stellen, solange
-/// sie reichen.
+/// Always km/s, so that nothing jumps between units; three digits as long as they suffice.
 pub(crate) fn speed(metres_per_second: f64) -> String {
     let km = metres_per_second / 1e3;
     let digits = match km {
@@ -432,8 +449,8 @@ pub(crate) fn speed(metres_per_second: f64) -> String {
     format!("{} km/s", grouped(km, digits))
 }
 
-/// Ab 1 Mio. km in Millionen. Weder Bahnhöhen noch Parkbahnen liegen an dieser
-/// Schwelle.
+/// From 1 million km on in millions. Neither orbit altitudes nor parking orbits lie at this
+/// threshold.
 pub(crate) fn distance(metres: f64) -> String {
     if metres.abs() < 1e9 {
         format!("{} km", grouped(metres / 1e3, 0))
@@ -443,6 +460,7 @@ pub(crate) fn distance(metres: f64) -> String {
     }
 }
 
+/// The label of an aiming direction in the current language.
 pub fn aim_name(aim: Aim) -> &'static str {
     match aim {
         Aim::Prograde => t!("PROGRAD", "PROGRADE"),
@@ -456,93 +474,117 @@ pub fn aim_name(aim: Aim) -> &'static str {
     }
 }
 
-/// Wert mit Anteil von 0 bis 1 für einen Bogen.
+/// A value with a share of 0 to 1 for an arc.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Gauge {
+    /// The value as text with its unit.
     pub text: String,
+    /// Fill level of the arc, 0 to 1.
     pub share: f64,
 }
 
+/// The destination panel.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TargetInfo {
+    /// Name of the destination.
     pub name: &'static str,
+    /// Distance to its centre, with unit.
     pub distance: String,
-    /// Relativtempo.
+    /// Relative speed.
     pub speed: String,
 }
 
-/// Bahn um den nahen Körper.
+/// Orbit around the nearby body.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OrbitInfo {
+    /// Name of that body.
     pub body: &'static str,
+    /// Height above its surface.
     pub altitude: String,
-    /// „unter Boden“, wenn die Bahn den Körper trifft.
+    /// "unter Boden" ("below ground") if the orbit hits the body.
     pub periapsis: String,
-    /// `None` auf einer Fluchtbahn.
+    /// `None` on an escape trajectory.
     pub apoapsis: Option<String>,
-    /// Umlaufzeit oder „Fluchtbahn“.
+    /// Period or "Fluchtbahn" ("escape trajectory").
     pub period: String,
 }
 
-/// Hilfezeile zur eingeschalteten Ausrichthilfe.
+/// Help line for the engaged aiming aid.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AssistInfo {
+    /// The direction that is aimed at.
     pub aim: Aim,
-    /// „18,0° bis PROGRAD“.
+    /// "18,0° bis PROGRAD" ("18.0° to PROGRADE").
     pub angle: String,
-    /// „noch 6 s“; `None`, wenn die Nase da ist oder es keine Richtung gibt.
+    /// "noch 6 s" ("6 s left"); `None` once the nose is there or there is no direction.
     pub remaining: Option<String>,
 }
 
-/// Nach Dringlichkeit, die höchste zuerst.
+/// By urgency, the highest first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
+    /// Danger to the ship.
     Critical,
+    /// Something to attend to.
     Warning,
 }
 
+/// A warning shown above the lens.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Alert {
+    /// How urgent it is.
     pub severity: Severity,
+    /// The warning itself.
     pub text: String,
 }
 
-/// Alles für die Instrumente der Schiffsansicht; die Marken der Kurslinse
-/// liefert [`Voyage::marks`].
+/// Everything for the instruments of the ship view; the marks of the course lens come from
+/// [`Voyage::marks`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Instruments {
-    /// „10.09.2035“.
+    /// "10.09.2035".
     pub date: String,
-    /// „100×“.
+    /// "100×".
     pub warp: String,
+    /// Whether the clock is paused.
     pub paused: bool,
+    /// Who is flying: autopilot, manual control, orbit and so on.
     pub mode: &'static str,
-    /// Flugphase, nur im Autopiloten.
+    /// Flight phase, only on autopilot.
     pub phase: Option<&'static str>,
+    /// The destination.
     pub target: TargetInfo,
-    /// Tempo zum Bezugskörper und „relativ zur Erde“.
+    /// Speed relative to the reference body and "relativ zur Erde" ("relative to the Earth").
     pub speed: String,
+    /// The words that say what `speed` is relative to.
     pub speed_label: String,
-    /// Schubregler.
+    /// Throttle.
     pub throttle: Gauge,
-    /// Was das Haupttriebwerk wirklich tut.
+    /// What the main engine really does.
     pub engine: Gauge,
+    /// Remaining delta-v, as a share of a full ship.
     pub delta_v: Gauge,
+    /// Remaining propellant, as a share of a full ship.
     pub propellant: Gauge,
+    /// Orbit data near a body; `None` around the Sun and after an impact.
     pub orbit: Option<OrbitInfo>,
+    /// The engaged aiming aid, if any.
     pub assist: Option<AssistInfo>,
-    /// „Drehung 4,2 °/s“.
+    /// "Drehung 4,2 °/s" (rate of rotation).
     pub rotation: String,
-    /// Drehung abbremsen (Taste H).
+    /// Braking the rotation (key H).
     pub hold: bool,
-    /// Kollisionskurs zuerst. Leer nach dem Aufschlag bis auf Fehler.
+    /// Collision course first. After the impact empty except for errors.
     pub alerts: Vec<Alert>,
-    /// Meldung nach dem Aufschlag.
+    /// Message after the impact.
     pub destroyed: Option<[String; 2]>,
+    /// Notes that are no warnings, such as replanning or arrival.
     pub hints: Vec<String>,
+    /// The line about the next flight; empty while the attitude control has failed.
     pub next_flight: String,
 }
 
+/// The instruments for the current state of the voyage.
 pub fn instruments(voyage: &Voyage) -> Instruments {
     let (clock, vessel, pending) = (voyage.clock(), voyage.vessel(), voyage.pending);
     let (ship, _) = voyage.render_state();
@@ -613,7 +655,7 @@ pub fn instruments(voyage: &Voyage) -> Instruments {
             [destroyed_line(c.body, &speed), crash_keys().into()]
         }),
         hints: hints(voyage),
-        // Bei ausgefallener Lageregelung stört die Zeile nur.
+        // With failed attitude control the line only gets in the way.
         next_flight: if voyage.attitude_failed() {
             String::new()
         } else {
@@ -636,11 +678,11 @@ fn assist_info(voyage: &Voyage) -> Option<AssistInfo> {
         return Some(AssistInfo { aim: assist.aim, angle, remaining: None });
     };
     let angle = lens::angle_to_nose(dir, attitude);
-    // Drehrate aufs Ziel zu.
+    // Rate of turn towards the target direction.
     let axis = NOSE.cross(attitude.inverse().rotate(dir)).normalize();
     let closing = voyage.vessel().rates().dot(axis);
     let limits = voyage.vessel().limits();
-    // Wie lange ein fremdes Programm braucht, weiß niemand.
+    // How long a foreign program takes, nobody knows.
     let remaining = (angle.to_degrees() >= 0.5 && !voyage.attitude_failed()).then(|| {
         let left = span(time_left(angle, closing, limits).ceil());
         t!(format!("noch {left}"), format!("{left} left"))
@@ -677,7 +719,7 @@ fn alerts(voyage: &Voyage) -> Vec<Alert> {
     if let Some(error) = voyage.error() {
         add(Severity::Warning, failure_line(&error));
     }
-    // Stabil: innerhalb einer Stufe bleibt die Reihenfolge oben.
+    // Stable: within a level the order above remains.
     out.sort_by_key(|a| a.severity);
     out
 }
@@ -811,7 +853,7 @@ mod tests {
         let config = FlightConfig { date: from_date(2036, 9, 1), g: 0.3, destination: Body::Mars };
         let mut voyage = Voyage::new(Flight::new(config).unwrap());
         assert!(!instruments(&voyage).alerts.is_empty());
-        // Bremsen aus der Startbahn: Die Bahn führt in die Erde.
+        // Braking out of the start orbit: the orbit leads into the Earth.
         voyage.coast();
         voyage.aim(Aim::Retrograde);
         for _ in 0..100 {

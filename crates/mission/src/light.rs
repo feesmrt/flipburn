@@ -1,8 +1,9 @@
-//! Licht auf dem Schiff außer der Sonne: Rückstrahlung naher Körper und der
-//! eigene Abgasstrahl. Nur Zahlen; `game` setzt damit seine Lampen.
+//! The light on the ship apart from the Sun: reflection from nearby bodies and the ship's own
+//! exhaust plume. Only numbers; `game` sets its lamps from them. Strengths are factors of the Sun
+//! at 1 AU. Directions and lamp positions are in the axes of the 3D scene (see [`crate::scene`]),
+//! body positions are ecliptic.
 //!
-//! Die Lampen treffen nur das Schiff: Planeten, Sterne und Strahl haben eigene
-//! oder gar keine Beleuchtung.
+//! The lamps only hit the ship: planets, stars and plume have their own lighting or none.
 
 use crate::{
     model::TAIL_X,
@@ -11,16 +12,16 @@ use crate::{
 use sim::{Body, Vec3};
 use std::f64::consts::{FRAC_PI_2, PI};
 
-/// Sphärische (Bond-)Albedo je Körper, nicht die geometrische. Quelle: Tabelle
-/// in <https://en.wikipedia.org/wiki/Bond_albedo> (Abruf 28.12.2026), dort aus
-/// NASA-Datenblättern und Messungen (Venus Haus 2016, Jupiter Li 2018, Saturn
-/// Hanel 1983, Uranus und Neptun Pearl 1990/91). Die Werte sind auf 5 bis 10 %
-/// sicher, ältere Datenblätter weichen bei Venus und Jupiter so weit ab.
+/// Spherical (Bond) albedo per body, not the geometric one. Source: table in
+/// <https://en.wikipedia.org/wiki/Bond_albedo> (retrieved 28.12.2026), taken there from NASA fact
+/// sheets and measurements (Venus Haus 2016, Jupiter Li 2018, Saturn Hanel 1983, Uranus and Neptune
+/// Pearl 1990/91). The values are certain to 5 to 10 %, older fact sheets differ by that much for
+/// Venus and Jupiter.
 ///
-/// Als Lambert-Kugel gerechnet hat ein Körper die geometrische Albedo 2/3 A.
-/// Die gemessene weicht davon ab (Erde 0,43 statt 0,20, Mond 0,12 statt 0,07),
-/// weil echte Oberflächen und Wolken nicht gleichmäßig streuen. In voller Phase
-/// ist der Schein also bis zum Faktor 2 zu schwach oder (Mars) zu stark.
+/// Computed as a Lambert sphere, a body has the geometric albedo 2/3 A. The measured one differs
+/// (Earth 0.43 instead of 0.20, Moon 0.12 instead of 0.07), because real surfaces and clouds do not
+/// scatter uniformly. At full phase the shine is therefore too weak or (Mars) too strong by up to a
+/// factor of 2.
 pub fn bond_albedo(body: Body) -> f64 {
     match body {
         Body::Sun => 0.0,
@@ -36,8 +37,8 @@ pub fn bond_albedo(body: Body) -> f64 {
     }
 }
 
-/// Lineare Farbe des Scheins, hellster Kanal 1. Bewusst blasser als die
-/// Scheibe, sonst wirkt das Schiff angestrichen.
+/// Linear colour of the shine, brightest channel 1. Deliberately paler than the disc, otherwise the
+/// ship looks painted.
 pub fn shine_color(body: Body) -> [f32; 3] {
     match body {
         Body::Sun | Body::Moon | Body::Mercury => [1.0, 0.96, 0.92],
@@ -51,23 +52,21 @@ pub fn shine_color(body: Body) -> [f32; 3] {
     }
 }
 
-/// Phasenfunktion der Lambert-Kugel, 1 bei voller Phase. `angle` ist der Winkel
-/// Sonne–Körper–Beobachter.
+/// Phase function of the Lambert sphere, 1 at full phase. `angle` is the angle Sun–body–observer in
+/// radians.
 pub fn lambert_phase(angle: f64) -> f64 {
     let a = angle.clamp(0.0, PI);
     ((a.sin() + (PI - a) * a.cos()) / PI).max(0.0)
 }
 
-/// Beleuchtungsstärke durch eine Lambert-Kugel im Verhältnis zur Sonne am
-/// Körper: `2/3 A (R/d)² Φ(a)`, mit der Fläche quer zum Körper.
+/// Illuminance from a Lambert sphere relative to the Sun at the body: `2/3 A (R/d)² Φ(a)`, on a
+/// surface facing the body.
 ///
-/// Die Formel gilt aus der Ferne. Nah am Körper sieht man nur eine Kappe: Der
-/// Abstand zählt mindestens als `R`, und der Phasenwinkel wird mit dem halben
-/// Öffnungswinkel der Kappe gestreckt (fern unverändert, dicht über der
-/// Nachtseite null). Das ist eine Näherung, keine Integration über die Kappe:
-/// Gegen eine numerische Integration der Lambert-Kugel stimmt sie bei 50 R auf
-/// 2 %, bei 3 R bis 20 % (Sichel 50 % zu hell) und ist dicht am Körper bis
-/// rund 55 % zu schwach.
+/// The formula holds from afar. Close to the body only a cap is visible: the distance counts as at
+/// least `R`, and the phase angle is stretched with the half opening angle of the cap (unchanged
+/// far away, zero just above the night side). This is an approximation, not an integration over the
+/// cap: against a numerical integration of the Lambert sphere it agrees to 2 % at 50 R, to within
+/// 20 % at 3 R (crescent 50 % too bright) and is up to about 55 % too weak close to the body.
 pub fn shine_ratio(albedo: f64, radius: f64, distance: f64, phase: f64) -> f64 {
     let d = distance.max(radius);
     let cap = (radius / d).acos();
@@ -75,25 +74,27 @@ pub fn shine_ratio(albedo: f64, radius: f64, distance: f64, phase: f64) -> f64 {
     2.0 / 3.0 * albedo * (radius / d).powi(2) * lambert_phase(stretched)
 }
 
-/// Schwächere Scheine bleiben aus; im freien Raum sind es alle.
+/// Weaker shines are left out; in open space that is all of them.
 const SHINE_FLOOR: f64 = 3e-4;
 
-/// Ein gerichtetes Licht von einem Körper.
+/// A directional light from a body.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shine {
+    /// The body that reflects.
     pub body: Body,
-    /// Richtung vom Schiff zum Körper (Szene, Einheitsvektor).
+    /// Direction from the ship to the body (scene, unit vector).
     pub toward: Vec3,
+    /// Linear colour, see [`shine_color`].
     pub color: [f32; 3],
-    /// Stärke als Faktor auf die Sonne bei 1 AE, wie [`render_light`].
+    /// Strength as a factor of the Sun at 1 AU, like [`render_light`].
     pub strength: f64,
 }
 
-/// Die zwei stärksten Scheine zur Zeit `t` am Ort `ship` (Ekliptik, m), aus den
-/// wahren Positionen.
+/// The two strongest shines at time `t` at the position `ship` (ecliptic, m), from the true
+/// positions.
 ///
-/// Von beiden wird der drittstärkste (mindestens die Schwelle) abgezogen. So
-/// ändert sich nichts sprunghaft, wenn die Rangfolge der Körper wechselt.
+/// The third strongest (at least the threshold) is subtracted from both. So nothing changes
+/// abruptly when the ranking of the bodies changes.
 pub fn planetshine(ship: Vec3, t: f64) -> [Option<Shine>; 2] {
     let mut all: Vec<Shine> = Body::ALL
         .into_iter()
@@ -121,44 +122,45 @@ pub fn planetshine(ship: Vec3, t: f64) -> [Option<Shine>; 2] {
     })
 }
 
-/// Farbe des Triebwerkslichts, linear.
+/// Colour of the engine light, linear.
 pub const ENGINE_COLOR: [f32; 3] = [0.36, 0.56, 1.0];
-/// Beleuchtungsstärke 20 m vor einer Lampe bei vollem Schub, als Faktor auf die
-/// Sonne bei 1 AE. Alle drei Lampen treffen sich nur auf der Achse.
+/// Illuminance 20 m in front of one lamp at full thrust, as a factor of the Sun at 1 AU. All three
+/// lamps only meet on the axis.
 const ENGINE_AT_20_M: f64 = 0.35;
-/// So weit reicht eine Lampe in m: bis zum Schildrücken, nie bis zum Bug.
+/// How far a lamp reaches in m: to the back of the shield, never to the bow.
 pub const ENGINE_RANGE: f64 = 45.0;
-/// Lage der drei Lampen: knapp hinter dem Düsenmund und knapp außerhalb, damit
-/// sie ins Innere der Düse und außen am Kegel vorbei auf den Schild sehen. Es
-/// sind Scheinwerfer: je ein Schattenbild statt sechs wie bei Punktlichtern.
+/// Placement of the three lamps: just behind the nozzle mouth and just outside it, so that they
+/// look into the nozzle and past the outside of the cone onto the shield. They are spotlights: one
+/// shadow map each instead of six as with point lights.
 const ENGINE_BEHIND: f64 = 6.0;
 const ENGINE_RADIUS: f64 = 9.5;
 
-/// Ein Lampenort im Körpersystem der Szene (Nase +X), `index` 0 bis 2.
+/// A lamp position in the body frame of the scene (nose +X), `index` 0 to 2.
 pub fn engine_position(index: u32) -> Vec3 {
     let angle = 2.0 * PI * (f64::from(index) + 0.25) / 3.0;
     let (s, c) = angle.sin_cos();
     Vec3::new(TAIL_X - ENGINE_BEHIND, ENGINE_RADIUS * c, ENGINE_RADIUS * s)
 }
 
-/// Ziel der Lampen auf der Achse (vor dem Düsenhals) und halber Öffnungswinkel
-/// im Bogenmaß: Düsenrand und Schildrücken liegen darin.
+/// Where the lamps aim on the axis (in front of the nozzle throat) and half the opening angle in
+/// radians: the nozzle rim and the back of the shield lie inside.
 pub const ENGINE_AIM: Vec3 = Vec3::new(TAIL_X + 10.0, 0.0, 0.0);
+/// Half the opening angle of a lamp in radians, see [`ENGINE_AIM`].
 pub const ENGINE_ANGLE: f64 = 1.1;
 
-/// Stärke jeder Lampe bei Schub 0 bis 1: Beleuchtungsstärke in 20 m als Faktor
-/// auf die Sonne bei 1 AE. Folgt der abgestrahlten Leistung, also linear.
+/// Strength of each lamp at a throttle of 0 to 1: illuminance at 20 m as a factor of the Sun at 1
+/// AU. It follows the radiated power, so it is linear.
 pub fn engine_strength(exhaust: f64) -> f64 {
     ENGINE_AT_20_M * exhaust.clamp(0.0, 1.0)
 }
 
-/// Ab dann steht nach dem Einschalten des Bordstroms die Anzeige, in s.
+/// From this time on, in s after switching on the on-board power, the display is there.
 pub const HUD_AFTER: f64 = 0.9;
 
-/// Helligkeit der Bordlichter `t` Sekunden nach dem Einschalten, 0 bis 1: ein
-/// kurzes Flackern, weich und ohne harte Blitze.
+/// Brightness of the on-board lights `t` seconds after switching on, 0 to 1: a short flicker, soft
+/// and without harsh flashes.
 pub fn power_up(t: f64) -> f64 {
-    // Stützpunkte (Zeit, Helligkeit), dazwischen linear.
+    // Nodes (time, brightness), linear in between.
     const CURVE: [(f64, f64); 7] =
         [(0.0, 0.0), (0.25, 0.4), (0.4, 0.15), (0.65, 0.65), (0.8, 0.4), (1.1, 0.85), (1.6, 1.0)];
     let mut from = CURVE[0];
@@ -194,7 +196,7 @@ mod tests {
         assert!((at(0.0) / full - 1.0).abs() < 1e-9);
         assert!((at(FRAC_PI_2) / full - 1.0 / PI).abs() < 1e-3);
         assert!(at(PI).abs() < 1e-18);
-        // Doppelter Abstand, ein Viertel.
+        // Twice the distance, a quarter.
         assert!((shine_ratio(a, r, 2.0 * d, 1.0) / at(1.0) - 0.25).abs() < 1e-3);
     }
 
@@ -205,7 +207,7 @@ mod tests {
         assert!((surface - 0.2).abs() < 1e-12);
         assert_eq!(shine_ratio(0.3, r, 0.5 * r, 0.0), surface);
         assert_eq!(shine_ratio(0.3, r, 0.0, 0.0), surface);
-        // Dicht über der Nachtseite kommt nichts an.
+        // Just above the night side nothing arrives.
         assert!(shine_ratio(0.3, r, 1.001 * r, 2.0) < 1e-9);
     }
 
@@ -216,7 +218,7 @@ mod tests {
         let [first, _] = planetshine(ship, t);
         let shine = first.unwrap();
         assert_eq!(shine.body, Body::Earth);
-        // Erwartet: 2/3 * 0,306 / 1,3², wegen der Phase etwas weniger.
+        // Expected: 2/3 * 0.306 / 1.3², a little less because of the phase.
         assert!(shine.strength > 0.09 && shine.strength < 0.121, "{}", shine.strength);
         let down = to_scene(Body::Earth.position(t) - ship).normalize();
         assert!((shine.toward - down).length() < 1e-9);
@@ -230,7 +232,7 @@ mod tests {
 
     #[test]
     fn shine_changes_without_jumps() {
-        // Flug von der Erde zum Mond: Die Rangfolge wechselt unterwegs.
+        // Flight from the Earth to the Moon: the ranking changes on the way.
         let t = from_date(2035, 6, 21);
         let (earth, moon) = (Body::Earth.position(t), Body::Moon.position(t));
         let line = (moon - earth).normalize();
@@ -238,7 +240,7 @@ mod tests {
             earth + line * (1.5 * Body::Earth.radius()),
             moon - line * (1.5 * Body::Moon.radius()),
         );
-        // Größter Schritt der Summe und jedes Lichts allein bei `n` Teilen.
+        // Largest step of the sum and of each light alone with `n` parts.
         let largest = |n: u32| {
             let at = |k: u32| {
                 let pos = from + (to - from) * (f64::from(k) / f64::from(n));
@@ -250,8 +252,8 @@ mod tests {
                 max.max((a[0] + a[1] - b[0] - b[1]).abs()).max((a[1] - b[1]).abs())
             })
         };
-        // Stetig: Viermal feinere Schritte machen den größten viel kleiner.
-        // Ein Sprung beim Rangwechsel bliebe gleich groß.
+        // Continuous: steps four times finer make the largest one much smaller. A jump at a change
+        // of rank would stay the same size.
         let (coarse, fine) = (largest(20_000), largest(80_000));
         assert!(coarse > 0.0 && fine < 0.3 * coarse, "{coarse} {fine}");
     }
@@ -265,7 +267,7 @@ mod tests {
             let p = engine_position(i);
             assert!(p.x < TAIL_X);
             assert!((p.y.hypot(p.z) - ENGINE_RADIUS).abs() < 1e-9);
-            // Mündungsrand und Schildrand liegen im Kegel.
+            // Rim of the mouth and rim of the shield lie inside the cone.
             let axis = (ENGINE_AIM - p).normalize();
             for target in [Vec3::new(TAIL_X, 7.5, 0.0), Vec3::new(TAIL_X + 15.0, 11.3, 0.0)] {
                 for flip in [-1.0, 1.0] {
@@ -274,7 +276,7 @@ mod tests {
                     assert!(cos > ENGINE_ANGLE.cos(), "{i} {target:?} {cos}");
                 }
             }
-            // Die Reichweite endet weit vor dem Bug.
+            // The range ends far before the bow.
             assert!(p.x + ENGINE_RANGE < 0.0);
         }
     }
@@ -282,7 +284,7 @@ mod tests {
     #[test]
     fn lights_come_on_gently() {
         assert_eq!((power_up(-1.0), power_up(0.0), power_up(5.0)), (0.0, 0.0, 1.0));
-        // Auch bei 60 Bildern je Sekunde nie mehr als ein Zehntel je Bild.
+        // Even at 60 frames per second never more than a tenth per frame.
         for i in 0..120 {
             let (a, b) = (power_up(f64::from(i) / 60.0), power_up(f64::from(i + 1) / 60.0));
             assert!((a - b).abs() < 0.1 && (0.0..=1.0).contains(&b), "{i}: {a} {b}");
