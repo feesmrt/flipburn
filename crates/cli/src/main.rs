@@ -1,4 +1,9 @@
-//! Konsolen-Demo: Flug von der Erde zum Mars mit konstantem Schub.
+//! Console demo: flight from the Earth to Mars with constant thrust. Plans it,
+//! prints a table of the course and can write the whole path as CSV (columns in
+//! SI units relative to the start time).
+//!
+//! All output is English; the phase names and planning errors come from the
+//! bilingual texts of the game, so `main` picks the language first.
 
 use mission::{Flight, FlightConfig, closest, flight::date_in_range, hud::error_text};
 use sim::{
@@ -8,8 +13,9 @@ use sim::{
 };
 use std::{error::Error, fmt::Write as _, fs};
 
-const USAGE: &str = "Aufruf: cli [--g 0.3] [--date 2035-09-10] [--csv bahn.csv]";
+const USAGE: &str = "Usage: cli [--g 0.3] [--date 2035-09-10] [--csv track.csv]";
 
+/// Command line options: thrust in g, start date and optional CSV file.
 struct Args {
     g: f64,
     date: String,
@@ -26,7 +32,7 @@ fn parse_args() -> Result<Args, Box<dyn Error>> {
         }
         let value = it.next().ok_or(USAGE)?;
         match flag.as_str() {
-            "--g" => args.g = value.parse().map_err(|_| "--g erwartet eine Zahl")?,
+            "--g" => args.g = value.parse().map_err(|_| "--g expects a number")?,
             "--date" => args.date = value,
             "--csv" => args.csv = Some(value),
             _ => return Err(USAGE.into()),
@@ -36,17 +42,18 @@ fn parse_args() -> Result<Args, Box<dyn Error>> {
 }
 
 fn main() {
+    lang::set(lang::Lang::English);
     if let Err(e) = run() {
-        eprintln!("Fehler: {e}");
+        eprintln!("Error: {e}");
         std::process::exit(1);
     }
 }
 
 fn run() -> Result<(), Box<dyn Error>> {
     let args = parse_args()?;
-    let t0 = parse_date(&args.date).ok_or("Datum bitte als JJJJ-MM-TT angeben")?;
+    let t0 = parse_date(&args.date).ok_or("please give the date as YYYY-MM-DD")?;
     if !date_in_range(t0) {
-        return Err("Die Bahnelemente gelten nur für 1800 bis 2050".into());
+        return Err("the orbital elements are valid only for 1800 to 2050".into());
     }
     let accel = args.g * G0;
 
@@ -56,13 +63,14 @@ fn run() -> Result<(), Box<dyn Error>> {
     let end = *flight.track.end();
 
     let mut ship = Ship::default();
-    println!("Erde -> Mars, Start {}, Schub {} g", args.date, args.g);
-    println!("  Flugzeit             {:>10.2} Tage", plan.duration() / DAY);
+    println!("Earth -> Mars, start {}, thrust {} g", args.date, args.g);
+    println!("  Flight time          {:>10.2} days", plan.duration() / DAY);
     println!("  Δv                   {:>10.0} km/s", plan.delta_v() / 1e3);
-    println!("  Strahlleistung Start {:>10.2} TW", ship.jet_power(accel) / 1e12);
+    println!("  Jet power at start   {:>10.2} TW", ship.jet_power(accel) / 1e12);
 
-    println!("\n   Zeit    Phase     zur Erde    zum Mars   v rel. Mars  Funk Erde");
-    println!("  Tage                Mio. km     Mio. km       km/s        min");
+    println!("\n   Time    Phase     to Earth     to Mars  v rel. Mars  Radio Earth");
+    println!("  days             million km  million km         km/s          min");
+    // About twelve rows over the flight, plus the last one.
     let mut next = 0.0;
     for s in track {
         let elapsed = s.t - t0;
@@ -84,20 +92,22 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
 
     let goal = flight.target().state(end.t);
-    println!("\n  Zielabweichung       {:>10.2} m", (end.pos - goal.pos).length());
+    println!("\n  Target miss          {:>10.2} m", (end.pos - goal.pos).length());
     if ship.burn(plan.delta_v()) {
-        println!("  Resttreibstoff       {:>10.0} t", ship.propellant / 1e3);
+        println!("  Propellant left      {:>10.0} t", ship.propellant / 1e3);
     } else {
         println!(
-            "  WARNUNG: Treibstoff reicht nicht, das Schiff schafft nur {:.0} km/s",
+            "  WARNING: not enough propellant, the ship only manages {:.0} km/s",
             ship.delta_v() / 1e3
         );
     }
+    // Warn of close approaches: 0.2 AU for the Sun, 5 % above the surface
+    // otherwise.
     for body in Body::ALL {
         let min = closest(track, body);
         let limit = if body == Body::Sun { 0.2 * AU } else { 1.05 * body.radius() };
         if min < limit {
-            println!("  WARNUNG: nur {:.0} km Abstand zu {body:?}", min / 1e3);
+            println!("  WARNING: only {:.0} km distance to {body:?}", min / 1e3);
         }
     }
 
@@ -119,7 +129,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             )?;
         }
         fs::write(&path, out)?;
-        println!("  Bahn geschrieben: {path}");
+        println!("  Track written: {path}");
     }
     Ok(())
 }

@@ -1,36 +1,40 @@
-//! Geflogene Bahn, zu jeder Zeit abtastbar.
+//! A flown path that can be sampled at any time: the reference the autopilot
+//! follows.
 //!
-//! Zwischen zwei Stützstellen wird kubisch nach Hermite aus Position und
-//! Geschwindigkeit interpoliert. Der Zustand hängt damit nur von der Zeit ab.
+//! Between two nodes (the integration steps) position and velocity are
+//! interpolated by a cubic Hermite spline through both. The state therefore
+//! depends on the time alone.
 
 use crate::{State, autopilot::Plan};
 
-/// Darunter linear: die Rundung der Positionen geteilt durch die Länge würde
-/// die Geschwindigkeit verfälschen.
+/// Below this length in s the interpolation is linear: the rounding of the
+/// positions divided by the length would distort the velocity.
 const MIN_SEGMENT: f64 = 1e-2;
 
+/// The path of a flight as nodes with position and velocity.
 #[derive(Clone, Debug)]
 pub struct Track {
-    /// Nie leer, Zeiten streng steigend.
+    /// Never empty, times strictly increasing.
     states: Vec<State>,
 }
 
 impl Track {
-    /// Fliegt den Plan ab und merkt sich Start und alle Integrationsschritte.
+    /// Flies the plan and keeps the start and all integration steps.
     pub fn from_plan(plan: &Plan) -> Self {
         let mut states = vec![plan.start];
         plan.fly(|s| states.push(*s));
         Self { states }
     }
 
-    /// Wie [`Track::from_plan`] für Pläne aus Dateien: `None`, wenn eine Phase
-    /// mehr als `attempts` Schrittversuche braucht.
+    /// Like [`Track::from_plan`] for plans from files: `None` if a phase needs
+    /// more than `attempts` step attempts.
     pub fn from_plan_bounded(plan: &Plan, attempts: u64) -> Option<Self> {
         let mut states = vec![plan.start];
         plan.fly_bounded(attempts, |s| states.push(*s)).then_some(Self { states })
     }
 
-    /// Zustand zur Zeit `t`, außerhalb der Bahn der erste bzw. letzte.
+    /// State at time `t` (seconds since J2000); outside the path, and for NaN,
+    /// the first or the last node.
     pub fn sample(&self, t: f64) -> State {
         if t.is_nan() || t <= self.start().t {
             return *self.start();
@@ -43,20 +47,26 @@ impl Track {
         }
     }
 
+    /// The nodes in time order.
     pub fn states(&self) -> &[State] {
         &self.states
     }
+    /// The first node.
     pub fn start(&self) -> &State {
         &self.states[0]
     }
+    /// The last node.
     pub fn end(&self) -> &State {
         &self.states[self.states.len() - 1]
     }
+    /// Time from the first to the last node in s.
     pub fn duration(&self) -> f64 {
         self.end().t - self.start().t
     }
 }
 
+/// State at `t` between the nodes `a` and `b` from the cubic Hermite
+/// polynomial.
 pub(crate) fn hermite(a: State, b: State, t: f64) -> State {
     let h = b.t - a.t;
     let u = (t - a.t) / h;
@@ -65,7 +75,7 @@ pub(crate) fn hermite(a: State, b: State, t: f64) -> State {
         return State { t, pos: a.pos + d * u, vel: a.vel + (b.vel - a.vel) * u };
     }
     let w = 1.0 - u;
-    // Relativ zu `a.pos`, damit sich die großen Koordinaten nicht auslöschen.
+    // Relative to `a.pos`, so that the large coordinates do not cancel.
     let pos =
         a.pos + d * (u * u * (3.0 - 2.0 * u)) + (a.vel * (w * w * u) - b.vel * (u * u * w)) * h;
     let vel = d * (6.0 * u * w / h) + a.vel * (w * (1.0 - 3.0 * u)) + b.vel * (u * (3.0 * u - 2.0));
@@ -90,8 +100,8 @@ mod tests {
         flip_and_burn(start, &target, g * G0, flip).ok()
     }
 
-    /// Größte Abweichung (Position, Geschwindigkeit, längster Schritt) von
-    /// einer genaueren Integration ab dem Anfang jedes Segments.
+    /// Largest deviation (position, velocity, longest step) from a more
+    /// accurate integration started at the beginning of every segment.
     fn worst(plan: &Plan, track: &Track) -> (f64, f64, f64) {
         let tol = Tolerance { pos: 1e-4, vel: 1e-7 };
         let mut worst = (0.0_f64, 0.0_f64, 0.0_f64);
@@ -123,7 +133,7 @@ mod tests {
                 let track = Track::from_plan(&plan);
                 let (pos, vel, h) = worst(&plan, &track);
                 println!(
-                    "{g} g, {date}, Wende {flip}: {} Stützstellen, längster Schritt {h:.0} s, \
+                    "{g} g, {date}, flip {flip}: {} nodes, longest step {h:.0} s, \
                      {pos:.3} m, {vel:.6} m/s",
                     track.states().len()
                 );
@@ -150,7 +160,7 @@ mod tests {
 
     #[test]
     fn tiny_and_cubic_segments() {
-        // x = t³ wird von Hermite exakt getroffen.
+        // Hermite reproduces x = t³ exactly.
         let cubic = |t: f64| State {
             t,
             pos: Vec3::new(t * t * t, 0.0, 0.0),

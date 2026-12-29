@@ -1,10 +1,16 @@
-//! „Flip and burn“: beschleunigen, wenden, abbremsen.
+//! "Flip and burn": accelerate, turn around, brake, at constant acceleration.
 //!
-//! Gesucht sind zwei Δv-Vektoren (Schub- und Bremsphase). Ihre Länge bestimmt
-//! bei fester Beschleunigung die Brenndauer, ihre Richtung die Ausrichtung des
-//! Schiffs. Das ergibt sechs Unbekannte für sechs Bedingungen: Position und
-//! Geschwindigkeit relativ zum Ziel. Ein Newton-Verfahren löst das unter
-//! voller Gravitation.
+//! Wanted are two Δv vectors in world coordinates, of the boost and of the
+//! braking phase. Their lengths fix the burn times at the given acceleration,
+//! their directions the attitude of the ship, which stays constant during each
+//! burn; in between it coasts while turning. That makes six unknowns for six
+//! conditions: position and velocity relative to the target. Newton's method
+//! with a numerical Jacobian solves them under the full gravity of all bodies,
+//! starting from a guess without gravity.
+//!
+//! The acceleration is taken as constant although the ship gets lighter, the
+//! plan does not check the propellant, and the path is not checked for
+//! collisions.
 
 use crate::{
     Body, State, Vec3,
@@ -14,17 +20,21 @@ use crate::{
     vessel::Vessel,
 };
 
-/// Gewünschter Endzustand relativ zu einem Körper.
+/// Wanted final state relative to a body.
 #[derive(Clone, Copy, Debug)]
 pub struct Target {
+    /// The body the offsets refer to.
     pub body: Body,
+    /// Position relative to the body in m, ecliptic axes.
     pub offset: Vec3,
+    /// Velocity relative to the body in m/s.
     pub velocity: Vec3,
 }
 
 impl Target {
-    /// Punkt auf einer Kreisbahn mit Radius `r`. `radial` zeigt vom Körper zum
-    /// Punkt, `normal` ist die Bahnnormale (darf nicht parallel dazu sein).
+    /// A point on a circular orbit of radius `r` in m. `radial` points from the
+    /// body to the point, `normal` is the orbit normal (must not be parallel to
+    /// it).
     pub fn circular_orbit(body: Body, r: f64, radial: Vec3, normal: Vec3) -> Self {
         let up = radial.normalize();
         Self {
@@ -34,48 +44,59 @@ impl Target {
         }
     }
 
+    /// The target at time `t`. Offset and velocity are fixed, so this is not an
+    /// orbit: it only describes the arrival at one instant.
     pub fn state(&self, t: f64) -> State {
         let b = self.body.state(t);
         State { t, pos: b.pos + self.offset, vel: b.vel + self.velocity }
     }
 }
 
+/// A planned flight: boost, turn without thrust, braking burn.
 #[derive(Clone, Copy, Debug)]
 pub struct Plan {
+    /// State at which the boost begins.
     pub start: State,
-    /// Schubbeschleunigung in m/s².
+    /// Thrust acceleration in m/s².
     pub accel: f64,
-    /// Dauer des Wendemanövers ohne Schub in s.
+    /// Duration of the turn without thrust in s.
     pub flip_time: f64,
+    /// Δv of the first burn in m/s, world coordinates.
     pub boost: Vec3,
+    /// Δv of the second burn in m/s, world coordinates.
     pub brake: Vec3,
 }
 
+/// Why no plan came about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlanError {
+    /// Acceleration not positive and finite, or flip time negative.
     InvalidInput,
-    /// Newton-Verfahren ist nicht konvergiert, z. B. bei zu wenig Schub.
+    /// Newton's method did not converge, for instance with too little thrust.
     NoConvergence,
 }
 
 impl std::fmt::Display for PlanError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::InvalidInput => "ungültige Eingabe",
-            Self::NoConvergence => "keine Flugbahn gefunden",
+            Self::InvalidInput => "invalid input",
+            Self::NoConvergence => "no trajectory found",
         })
     }
 }
 impl std::error::Error for PlanError {}
 
 impl Plan {
+    /// Total Δv of both burns in m/s.
     pub fn delta_v(&self) -> f64 {
         self.boost.length() + self.brake.length()
     }
+    /// Time from start to arrival in s.
     pub fn duration(&self) -> f64 {
         self.delta_v() / self.accel + self.flip_time
     }
-    /// Phasen als (Endzeit, Schubbeschleunigung).
+    /// The three phases as (end time in s since J2000, thrust acceleration in
+    /// m/s² as a world vector).
     pub fn phases(&self) -> [(f64, Vec3); 3] {
         let t1 = self.start.t + self.boost.length() / self.accel;
         let t2 = t1 + self.flip_time;
@@ -85,19 +106,21 @@ impl Plan {
             (t2 + self.brake.length() / self.accel, self.brake.normalize() * self.accel),
         ]
     }
-    /// Schubbeschleunigung zur Zeit `t`.
+    /// Thrust acceleration at time `t`, zero before the start and after the
+    /// end.
     pub fn thrust(&self, t: f64) -> Vec3 {
         if t < self.start.t {
             return Vec3::ZERO;
         }
         self.phases().into_iter().find(|p| t < p.0).map_or(Vec3::ZERO, |p| p.1)
     }
-    /// Verbrauchtes Δv bis zur Zeit `t`.
+    /// Δv used up by time `t` in m/s.
     pub fn delta_v_used(&self, t: f64) -> f64 {
         let burn = |from: f64, dv: Vec3| ((t - from) * self.accel).clamp(0.0, dv.length());
         burn(self.start.t, self.boost) + burn(self.phases()[1].0, self.brake)
     }
-    /// Fliegt den Plan ab und liefert den Endzustand.
+    /// Flies the plan phase by phase with [`dopri5`], so that thrust changes
+    /// fall on interval boundaries, and returns the final state.
     pub fn fly(&self, mut on_step: impl FnMut(&State)) -> State {
         let mut s = self.start;
         for (end, thrust) in self.phases() {
@@ -106,7 +129,8 @@ impl Plan {
         s
     }
 
-    /// Wie [`Plan::fly`] mit höchstens `attempts` Schrittversuchen je Phase.
+    /// Like [`Plan::fly`] with at most `attempts` step attempts per phase;
+    /// `false` if they did not suffice.
     pub(crate) fn fly_bounded(&self, attempts: u64, mut on_step: impl FnMut(&State)) -> bool {
         let mut s = self.start;
         for (end, thrust) in self.phases() {
@@ -120,6 +144,8 @@ impl Plan {
         true
     }
 
+    /// Flies the plan and returns the error at its end: position (m) and
+    /// velocity (m/s) minus the target.
     fn miss(&self, target: &Target) -> [f64; 6] {
         let end = self.fly(|_| {});
         let goal = target.state(end.t);
@@ -127,6 +153,8 @@ impl Plan {
         [p.x, p.y, p.z, v.x, v.y, v.z]
     }
 
+    /// The plan with unknown `i` changed by `d` m/s: 0 to 2 are the components
+    /// of `boost`, 3 to 5 those of `brake`.
     fn nudge(&self, i: usize, d: f64) -> Self {
         let mut plan = *self;
         let v = if i < 3 { &mut plan.boost } else { &mut plan.brake };
@@ -139,10 +167,11 @@ impl Plan {
     }
 }
 
-/// Plant einen Flug von `start` nach `target` mit konstanter Beschleunigung.
+/// Plans a flight from `start` to `target` with constant acceleration `accel`
+/// (m/s²) and a turn of `flip_time` seconds.
 ///
-/// Unter etwa 0,1 g konvergiert das Verfahren nicht für jedes Startdatum.
-/// Die Bahn wird nicht auf Kollisionen geprüft.
+/// Below about 0.1 g the method does not converge for every start date. The
+/// path is not checked for collisions.
 pub fn flip_and_burn(
     start: State,
     target: &Target,
@@ -152,33 +181,35 @@ pub fn flip_and_burn(
     if !(accel.is_finite() && accel > 0.0 && flip_time.is_finite() && flip_time >= 0.0) {
         return Err(PlanError::InvalidInput);
     }
-    // Volle Newton-Schritte sind meist schneller; gedämpft klappt es auch,
-    // wenn eine Näherungsbahn dicht am Zielkörper vorbeiführt.
+    // Full Newton steps are usually faster; damped ones also succeed when an
+    // intermediate path passes close to the target body.
     let solve_from = |guess| refine(guess, target, false).or_else(|_| refine(guess, target, true));
     bang_bang_guess(start, target, accel, flip_time)
         .map_or(Err(PlanError::NoConvergence), solve_from)
         .or_else(|_| solve_from(symmetric_guess(start, target, accel, flip_time)))
 }
 
-/// Anteil von `max_accel`, mit dem neu geplant wird; der Rest ist Reserve für
-/// die Regelung.
+/// Share of the largest acceleration with which flights are replanned; the rest
+/// is reserve for the control.
 pub const PLAN_MARGIN: f64 = 0.95;
-/// Ausweichstufen für [`replan`]: Führt die Anflugrichtung durch den
-/// Zielkörper, dreht sanfteres Beschleunigen sie oft daneben.
+/// Fallbacks of [`replan`]: if the direction of approach goes through the
+/// target body, gentler acceleration often turns it past.
 const FALLBACK_MARGINS: [f64; 3] = [PLAN_MARGIN, 0.8, 0.6];
-/// Wendezeit neuer Pläne in s.
+/// Flip time of new plans in s.
 pub const REPLAN_FLIP_TIME: f64 = 120.0;
-/// Zeit zum Einschwingen nach einer Drehung in s.
+/// Time to settle after a turn in s.
 const SETTLE_TIME: f64 = 15.0;
 
-/// Plant aus der laufenden Bewegung neu. Der Plan beginnt erst, wenn das
-/// Schiff die neue Schubrichtung erreicht haben kann; bis dahin fliegt es
-/// antriebslos.
+/// Plans anew from the current motion. The plan starts only when the ship can
+/// have reached the new direction of thrust; until then it coasts.
+///
+/// The wait depends on the plan and the plan on the wait, so it is enlarged and
+/// replanned, at most four times.
 pub fn replan(vessel: &Vessel, target: &Target) -> Result<Plan, PlanError> {
     let limits = vessel.limits();
     let now = vessel.state();
     let nose = vessel.attitude().rotate(NOSE);
-    // Laufende Drehung abbremsen und das dabei Verdrehte zurückholen.
+    // Stop the current rotation and take back what it turned meanwhile.
     let stop = 2.0 * vessel.rates().length() / limits.accel;
     let mut delay = stop + SETTLE_TIME;
     let mut round = 0;
@@ -202,7 +233,7 @@ pub fn replan(vessel: &Vessel, target: &Target) -> Result<Plan, PlanError> {
     }
 }
 
-/// Newton-Verfahren mit numerischer Jacobi-Matrix.
+/// Newton's method with a numerical Jacobian matrix.
 fn refine(mut plan: Plan, target: &Target, damped: bool) -> Result<Plan, PlanError> {
     for _ in 0..60 {
         let miss = plan.miss(target);
@@ -210,10 +241,12 @@ fn refine(mut plan: Plan, target: &Target, damped: bool) -> Result<Plan, PlanErr
         if !(p.is_finite() && v.is_finite()) {
             return Err(PlanError::NoConvergence);
         }
-        // 10 m und 1 cm/s genügen; den Rest erledigt später die Regelung.
+        // 10 m and 1 cm/s are enough; the control deals with the rest later.
         if p < 10.0 && v < 0.01 {
             return Ok(plan);
         }
+        // Finite differences: change each unknown by 1 m/s and fly the plan
+        // again.
         const D: f64 = 1.0;
         let mut m = [[0.0; 7]; 6];
         for col in 0..6 {
@@ -224,13 +257,14 @@ fn refine(mut plan: Plan, target: &Target, damped: bool) -> Result<Plan, PlanErr
         }
         for row in 0..6 {
             m[row][6] = -miss[row];
-            // Zeilen auf vergleichbare Größe bringen.
+            // Bring the rows to comparable size.
             let scale = m[row][..6].iter().fold(0.0_f64, |a, x| a.max(x.abs()));
             m[row].iter_mut().for_each(|x| *x /= scale);
         }
         let step = solve(m).ok_or(PlanError::NoConvergence)?;
-        // Nahe am Ziel ist das Schwerefeld stark nichtlinear. Deshalb den
-        // Schritt halbieren, bis er die Abweichung wirklich verkleinert.
+        // A step is limited to half the Δv of the plan. Near the target the
+        // gravity field is strongly non-linear, so the damped variant halves
+        // the step until it really reduces the error.
         let norm = step.iter().map(|x| x * x).sum::<f64>().sqrt();
         let mut damping = (0.5 * plan.delta_v() / norm).min(1.0);
         let current = merit(miss);
@@ -248,25 +282,25 @@ fn refine(mut plan: Plan, target: &Target, damped: bool) -> Result<Plan, PlanErr
     Err(PlanError::NoConvergence)
 }
 
-/// Gewichtete Abweichung: 1 m/s zählt so viel wie 10 km.
+/// Weighted error: 1 m/s counts as much as 10 km.
 fn merit(m: [f64; 6]) -> f64 {
     let (p, v) = split(m);
     p + 1e4 * v
 }
 
+/// Lengths of the position and the velocity error.
 fn split(m: [f64; 6]) -> (f64, f64) {
     (Vec3::new(m[0], m[1], m[2]).length(), Vec3::new(m[3], m[4], m[5]).length())
 }
 
-/// Startwert ohne Gravitation für beliebige Anfangsgeschwindigkeit.
+/// Initial guess without gravity for any initial velocity.
 ///
-/// Mit `b1 + b2 = Δv(T)`, `t1 = |b1|/a`, `t2 = |b2|/a` und
-/// `T = t1 + Wende + t2` folgt aus der Position
-/// `b1 = (2d - Δv·t2) / (T + Wende)` mit `d = Ziel(T) - p0 - v0·T`.
-/// `|Δv - b1| = a·t2` ist dann quadratisch in `t2`; die Gesamtzeit `T` wird
-/// durch Intervallhalbierung gesucht.
+/// With `b1 + b2 = Δv(T)`, `t1 = |b1|/a`, `t2 = |b2|/a` and `T = t1 + flip +
+/// t2` the position gives `b1 = (2d - Δv·t2) / (T + flip)` with `d = target(T)
+/// - p0 - v0·T`. Then `|Δv - b1| = a·t2` is quadratic in `t2`; the total time
+/// `T` is found by bisection.
 fn bang_bang_guess(start: State, target: &Target, accel: f64, flip_time: f64) -> Option<Plan> {
-    // Überschuss der Brenn- und Wendezeit über `total`, dazu die Schubphase.
+    // Excess of burn and flip time over `total`, along with the boost phase.
     let eval = |total: f64| {
         let goal = target.state(start.t + total);
         let dv = goal.vel - start.vel;
@@ -282,6 +316,7 @@ fn bang_bang_guess(start: State, target: &Target, accel: f64, flip_time: f64) ->
         let boost = (d * 2.0 - dv * t2) * (1.0 / k);
         (boost.length() / accel + t2 + flip_time - total, boost, dv)
     };
+    // Widen the interval until the time suffices, then bisect.
     let (mut low, mut high) = (flip_time, flip_time + 1.0);
     while eval(high).0 > 0.0 {
         (low, high) = (high, high * 1.1 + 1.0);
@@ -301,8 +336,8 @@ fn bang_bang_guess(start: State, target: &Target, accel: f64, flip_time: f64) ->
     Some(Plan { start, accel, flip_time, boost, brake: dv - boost })
 }
 
-/// Ersatz-Startwert für fast ruhende Starts: Fixpunktiteration über
-/// `t = 2·√(d(t)/a)`.
+/// Substitute guess for starts almost at rest: fixed-point iteration on `t =
+/// 2·√(d(t)/a)`.
 fn symmetric_guess(start: State, target: &Target, accel: f64, flip_time: f64) -> Plan {
     let mut burn = 0.0;
     let mut dir = Vec3::ZERO;
@@ -319,7 +354,8 @@ fn symmetric_guess(start: State, target: &Target, accel: f64, flip_time: f64) ->
     Plan { start, accel, flip_time, boost: half + dv * 0.5, brake: -half + dv * 0.5 }
 }
 
-/// Gauß-Elimination mit Spaltenpivotisierung.
+/// Gaussian elimination with partial pivoting on the augmented 6×7 matrix;
+/// `None` if it is singular.
 fn solve(mut m: [[f64; 7]; 6]) -> Option<[f64; 6]> {
     for c in 0..6 {
         let pivot = (c..6).max_by(|&a, &b| m[a][c].abs().total_cmp(&m[b][c].abs()))?;

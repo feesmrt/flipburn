@@ -1,4 +1,4 @@
-//! Ausgefallene Lageregelung: Ein [`Pilot`] richtet von Hand aus.
+//! Failed attitude control: a [`Pilot`] points the ship by hand.
 
 use sim::{
     Aim, Assist, Body, G0, ManualInput, Mode, Pilot, Quat, State, Vec3, Vessel,
@@ -23,7 +23,8 @@ impl Pilot for Law {
 
 const PD: Law = Law(|angle, rate| Some(angle * 0.2 - rate * 0.7));
 
-/// Schiff in 400 km Höhe von Hand, die Nase um `yaw` Grad neben der Flugrichtung.
+/// Ship at 400 km height under manual control, the nose `yaw` degrees off the
+/// direction of flight.
 fn vessel(law: Option<Law>, yaw: f64) -> Vessel {
     let date = from_date(2035, 9, 10);
     let start = Target::circular_orbit(Body::Earth, 6_778e3, NOSE, Vec3::Z).state(date);
@@ -49,7 +50,7 @@ fn off_target(v: &Vessel) -> f64 {
     angle_between(v.attitude().rotate(NOSE), dir) / DEG
 }
 
-/// Fliegt `steps` Regelschritte und prüft die Grenzen in jedem.
+/// Flies `steps` control steps and checks the limits in each.
 fn fly(v: &mut Vessel, steps: u64, mut each: impl FnMut(&Vessel)) {
     let limits = Limits::default();
     for _ in 0..steps {
@@ -89,7 +90,7 @@ fn result_does_not_depend_on_frames() {
     };
     let fine = run(3);
     for frame in [17, 500, 100_000] {
-        assert_eq!(run(frame), fine, "Bilder bis {frame} Takte");
+        assert_eq!(run(frame), fine, "frames of up to {frame} ticks");
     }
 }
 
@@ -131,7 +132,7 @@ fn passing_the_target_turns_the_angle_negative() {
         aim(&mut v, Aim::Prograde);
         let (start, _) = v.steering().unwrap();
         assert!((start.abs() - 60.0).abs() < 0.1, "{start}");
-        // Das Vorzeichen folgt der Seite, auf der das Ziel liegt.
+        // The sign follows the side on which the target lies.
         assert_eq!(start > 0.0, yaw < 0.0);
         let mut v = vessel(Some(Law(|_, _| Some(0.0))), yaw);
         aim(&mut v, Aim::Prograde);
@@ -159,25 +160,25 @@ fn opposite_directions_lie_on_opposite_sides() {
     assert!((angle(Aim::Retrograde).abs() - 180.0).abs() < 0.1);
 }
 
-/// Zwei Umläufe lang dreht sich die Flugrichtung um 720°: Die Nase bleibt dran,
-/// auch quer zur Ebene, in der die Achse gewählt wurde.
+/// Over two revolutions the direction of flight turns by 720°: the nose stays
+/// with it, also across the plane in which the axis was chosen.
 #[test]
 fn follows_a_wandering_target() {
     for (which, yaw) in [(Aim::Prograde, 40.0), (Aim::Normal, 0.0), (Aim::RadialIn, 120.0)] {
         let mut v = vessel(Some(PD), yaw);
-        // Schräg, damit die Ebene der Achse nicht die Bahnebene ist.
+        // Tilted, so that the plane of the axis is not the orbital plane.
         v.set_attitude(Quat::from_axis_angle(Vec3::new(1.0, 1.0, 0.0), 0.7) * v.attitude());
         aim(&mut v, which);
         fly(&mut v, 8 * 100, |_| {});
         let mut worst = 0.0_f64;
         fly(&mut v, 8 * 11_000, |v| worst = worst.max(off_target(v)));
-        println!("{which:?}: höchstens {worst:.3}° daneben");
+        println!("{which:?}: at most {worst:.3}° off");
         assert!(worst < 1.0, "{which:?}: {worst}");
     }
 }
 
-/// Aus dem Taumeln eingeschaltet: Quer zur Achse beruhigt sich das Schiff, und
-/// der Pilot bringt die Nase ins Ziel.
+/// Switched on while tumbling: across the axis the ship calms down, and the
+/// pilot brings the nose onto the target.
 #[test]
 fn settles_from_a_tumble() {
     let limits = Limits::default();
@@ -194,7 +195,8 @@ fn settles_from_a_tumble() {
         v.set_input(ManualInput::default());
         assert!(v.rates().length() <= limits.rate * (1.0 + 1e-9));
         aim(&mut v, Aim::Retrograde);
-        // Erst stumm: Das Ziel wandert dabei weit aus der gewählten Ebene.
+        // Silent at first: meanwhile the target wanders far out of the chosen
+        // plane.
         v.set_pilot(None);
         fly(&mut v, 1 + (random().abs() * 400.0) as u64, |_| {});
         v.set_pilot(Some(Arc::new(PD)));

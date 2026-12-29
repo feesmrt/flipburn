@@ -1,4 +1,4 @@
-//! Aufschlag: erste Berührung, Vorschau und Unabhängigkeit von der Aufteilung.
+//! Impact: first contact, preview and independence of how the time is divided.
 
 use sim::{
     Body, G0, ManualInput, Mode, State, Vec3, Vessel,
@@ -14,7 +14,7 @@ fn vessel(state: State) -> Vessel {
     Vessel::new(state, Ship::default(), 0.3 * G0)
 }
 
-/// Zustand relativ zu `body`.
+/// State relative to `body`.
 fn around(body: Body, pos: Vec3, vel: Vec3) -> State {
     let b = body.state(from_date(2035, 3, 1));
     State { t: b.t, pos: b.pos + pos, vel: b.vel + vel }
@@ -32,7 +32,7 @@ fn bits(v: &Vessel, state: State) -> Vec<u64> {
         .to_vec()
 }
 
-/// Sehr genau nachgerechneter Zeitpunkt der ersten Berührung.
+/// Time of the first contact, computed very accurately.
 fn exact_contact(body: Body, mut s: State) -> f64 {
     let tol = Tolerance { pos: 1e-5, vel: 1e-8 };
     for step in [1.0, 0.01, 1e-4] {
@@ -47,7 +47,7 @@ fn exact_contact(body: Body, mut s: State) -> f64 {
     s.t
 }
 
-/// Senkrechter Fall, schneller Anflug und Wurf: Körper, Zeit und Ort stimmen.
+/// Vertical fall, fast approach and lob: body, time and place are right.
 #[test]
 fn contact_time_matches_a_fine_integration() {
     for (body, height, radial, across) in [
@@ -61,11 +61,11 @@ fn contact_time_matches_a_fine_integration() {
         let start = around(body, Vec3::new(r, 0.0, 0.0), Vec3::new(radial, across, 0.0));
         let mut v = vessel(start);
         v.advance_to(64 * 100_000);
-        let hit = v.impact().expect("kein Aufschlag");
+        let hit = v.impact().expect("no impact");
         let exact = exact_contact(body, start);
-        println!("{body:?}: nach {:.3} s, Fehler {:.4} s", hit.t - start.t, hit.t - exact);
+        println!("{body:?}: after {:.3} s, error {:.4} s", hit.t - start.t, hit.t - exact);
         assert_eq!(hit.body, body);
-        // Der Regelschritt von 1 s bestimmt die Genauigkeit.
+        // The control step of 1 s sets the accuracy.
         assert!((hit.t - exact).abs() < 0.1, "{body:?}: {}", hit.t - exact);
         assert!(altitude(body, v.state()).abs() < 1e-3);
         assert!(hit.velocity.dot(hit.normal) < 0.0);
@@ -73,8 +73,8 @@ fn contact_time_matches_a_fine_integration() {
     }
 }
 
-/// Streifschüsse mit hoher Geschwindigkeit: Der tiefste Punkt liegt mitten in
-/// einem Schritt, 50 m darunter trifft, 50 m darüber nicht.
+/// Grazing shots at high speed: the lowest point lies in the middle of a step,
+/// 50 m below the surface hits, 50 m above does not.
 #[test]
 fn grazing_shots_do_not_tunnel() {
     for (body, speed) in
@@ -82,7 +82,7 @@ fn grazing_shots_do_not_tunnel() {
     {
         for offset in [-50.0, 50.0] {
             let r = body.radius() + offset;
-            // Vom tiefsten Punkt aus zurück, um eine halbe Sekunde versetzt.
+            // Back from the lowest point, offset by half a second.
             let low = around(body, Vec3::new(r, 0.0, 0.0), Vec3::new(0.0, speed, 0.0));
             let mut s = leapfrog(low, -0.5, gravity);
             for _ in 0..30 {
@@ -92,7 +92,7 @@ fn grazing_shots_do_not_tunnel() {
             v.advance_to(64 * 40);
             let predicted = find_impact(&v_path(s, 40.0), |_| Vec3::ZERO);
             assert_eq!(v.impact().is_some(), offset < 0.0, "{body:?} {speed} {offset}");
-            assert_eq!(predicted.is_some(), offset < 0.0, "Vorschau {body:?} {speed} {offset}");
+            assert_eq!(predicted.is_some(), offset < 0.0, "preview {body:?} {speed} {offset}");
         }
     }
 }
@@ -101,14 +101,14 @@ fn v_path(start: State, duration: f64) -> Vec<State> {
     vessel(start).predict_coast(duration)
 }
 
-/// Die Vorschau trifft den Aufschlag auf etwa 1 s, auch nach vielen Stunden.
+/// The preview meets the impact to about 1 s, also after many hours.
 #[test]
 fn prediction_matches_the_flight() {
     let r = 42_164e3;
     let circular = (Body::Earth.mu() / r).sqrt();
     for (body, pos, vel) in [
         (Body::Earth, Vec3::new(r, 0.0, 0.0), Vec3::new(0.0, 0.3 * circular, 0.0)),
-        // Erster Umlauf knapp darüber vorbei wäre ein Fehlalarm, hier trifft er.
+        // A first pass just above it would be a false alarm, here it hits.
         (Body::Earth, Vec3::new(r, 0.0, 0.0), Vec3::new(0.0, 0.5, 0.0) * circular),
         (Body::Moon, Vec3::new(2e7, 0.0, 0.0), Vec3::new(-300.0, 60.0, 20.0)),
         (Body::Mars, Vec3::new(5e7, 0.0, 0.0), Vec3::new(-5_000.0, 200.0, 0.0)),
@@ -123,20 +123,20 @@ fn prediction_matches_the_flight() {
             panic!("{body:?}: {predicted:?} {:?}", v.impact())
         };
         println!(
-            "{body:?}: Aufschlag nach {:.0} s, Vorschau daneben um {:.2} s, in {cost:?}",
+            "{body:?}: impact after {:.0} s, preview off by {:.2} s, in {cost:?}",
             hit.t - start.t,
             p.t - hit.t
         );
         assert_eq!(p.body, body);
         assert!((p.t - hit.t).abs() < 1.0);
     }
-    // Eine stabile Bahn warnt nicht.
+    // A stable orbit does not warn.
     let start = around(Body::Earth, Vec3::new(r, 0.0, 0.0), Vec3::new(0.0, circular, 0.0));
     assert_eq!(find_impact(&v_path(start, 3.0 * 86_400.0), |_| Vec3::ZERO), None);
 }
 
-/// Ort und Zeit des Aufschlags hängen nicht von der Aufteilung der Zeit ab,
-/// auch nicht in der Anzeige mit angebrochenem Schritt.
+/// Place and time of the impact do not depend on how the time is divided, not
+/// even in the display with a step in progress.
 #[test]
 fn impact_is_independent_of_call_splitting() {
     for mode in [Mode::Coast, Mode::Manual] {
@@ -155,7 +155,7 @@ fn impact_is_independent_of_call_splitting() {
         let end = 64 * 2000;
         reference.advance_to(end);
         let expected = bits(&reference, reference.state());
-        let hit = reference.impact().expect("kein Aufschlag");
+        let hit = reference.impact().expect("no impact");
         for chunk in [1, 7, 63, 64, 65, 1000] {
             let mut v = new();
             let mut now = 0;
@@ -163,7 +163,7 @@ fn impact_is_independent_of_call_splitting() {
                 now = end.min(now + chunk);
                 let (seen, _) = v.render_state(now);
                 v.advance_to(now);
-                // Ab demselben Takt zerstört, in Anzeige wie im Flug.
+                // Destroyed from the same tick on, in the display as in flight.
                 let crashed = v.impact().is_some();
                 assert_eq!(crashed, hit.t <= start.t + now as f64 / 64.0, "{chunk} {now}");
                 if crashed {
@@ -172,7 +172,7 @@ fn impact_is_independent_of_call_splitting() {
             }
             assert_eq!(bits(&v, v.state()), expected, "{mode:?} {chunk}");
         }
-        // Anzeige ohne vorher zu rechnen.
+        // Display without computing beforehand.
         assert_eq!(bits(&reference, new().render_state(end).0), expected);
     }
 }

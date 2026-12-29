@@ -1,31 +1,49 @@
-//! Himmelskörper auf analytischen Bahnen und ihr Schwerefeld.
+//! Celestial bodies on analytic paths and their gravity field. Positions are
+//! heliocentric ecliptic J2000 in m, time is seconds since J2000.
 //!
-//! Planeten: genäherte Kepler-Elemente des JPL, gültig 1800 bis 2050
-//! (<https://ssd.jpl.nasa.gov/planets/approx_pos.html>). Der Fehler liegt bei
-//! den inneren Planeten in der Größenordnung von 10.000 km. Für das Spiel zählt
-//! vor allem, dass Bahnen und Schwerefeld zueinander passen.
-//! Mond: mittlere Elemente ohne Störterme, also deutlich gröber.
+//! Planets: approximate Keplerian elements of JPL, valid 1800 to 2050
+//! (<https://ssd.jpl.nasa.gov/planets/approx_pos.html>); outside that range
+//! nothing is checked. The error for the inner planets is of the order of
+//! 10,000 km. What matters for the game is above all that paths and gravity
+//! field fit each other. Moon: mean elements without perturbation terms, so
+//! considerably coarser.
+//!
+//! The paths are prescribed, the bodies do not pull on each other numerically.
+//! The Sun stays at the origin, and [`gravity`] accounts for that with indirect
+//! terms. Bodies are point masses: no oblateness, no other moons, no asteroids.
 
 use crate::{AU, State, Vec3, time::DAY};
 
+/// The bodies of the simulation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Body {
+    /// The Sun, at the origin.
     Sun,
+    /// Mercury.
     Mercury,
+    /// Venus.
     Venus,
+    /// The Earth, offset from the Earth-Moon barycentre.
     Earth,
+    /// The Earth's Moon.
     Moon,
+    /// Mars.
     Mars,
+    /// Jupiter.
     Jupiter,
+    /// Saturn.
     Saturn,
+    /// Uranus.
     Uranus,
+    /// Neptune.
     Neptune,
 }
 
-/// Mondmasse / (Erdmasse + Mondmasse).
+/// Mass of the Moon / (mass of Earth + mass of Moon).
 const MOON_FRACTION: f64 = 1.0 / 82.300_57;
 
 impl Body {
+    /// All bodies, Sun first; the order of [`positions`].
     pub const ALL: [Self; 10] = [
         Self::Sun,
         Self::Mercury,
@@ -39,7 +57,7 @@ impl Body {
         Self::Neptune,
     ];
 
-    /// Gravitationsparameter GM in m³/s².
+    /// Gravitational parameter GM in m³/s².
     pub fn mu(self) -> f64 {
         match self {
             Self::Sun => 1.327_124_400_18e20,
@@ -55,7 +73,7 @@ impl Body {
         }
     }
 
-    /// Mittlerer Radius in m.
+    /// Mean radius in m.
     pub fn radius(self) -> f64 {
         match self {
             Self::Sun => 6.957e8,
@@ -71,7 +89,7 @@ impl Body {
         }
     }
 
-    /// Heliozentrische Position zur Zeit `t` (Sekunden seit J2000).
+    /// Heliocentric position in m at time `t` (seconds since J2000).
     pub fn position(self, t: f64) -> Vec3 {
         let cy = t / (36_525.0 * DAY);
         match self {
@@ -88,8 +106,8 @@ impl Body {
         }
     }
 
-    /// Position und Geschwindigkeit. Die Geschwindigkeit ist der zentrale
-    /// Differenzenquotient und passt so exakt zur vorgegebenen Bahn.
+    /// Position and velocity. The velocity is the central difference quotient
+    /// over ±60 s and so fits exactly the prescribed path.
     pub fn state(self, t: f64) -> State {
         const H: f64 = 60.0;
         State {
@@ -100,20 +118,22 @@ impl Body {
     }
 }
 
-/// Gravitationsbeschleunigung aller Körper an der Stelle `pos`.
+/// Gravitational acceleration of all bodies in m/s² at the place `pos` at time
+/// `t`.
 ///
-/// Der Ursprung (Sonne) wird selbst von den Planeten beschleunigt. Der
-/// indirekte Term `-mu·r/|r|³` gleicht das aus.
+/// The origin (the Sun) is itself accelerated by the planets. The indirect term
+/// `-mu·r/|r|³` with the position `r` of each planet makes up for that. The
+/// result is not defined at the centre of a body.
 pub fn gravity(t: f64, pos: Vec3) -> Vec3 {
     gravity_from(&positions(t), pos)
 }
 
-/// Orte aller Körper zur Zeit `t`, in der Reihenfolge von [`Body::ALL`].
+/// Positions of all bodies at time `t`, in the order of [`Body::ALL`].
 pub fn positions(t: f64) -> [Vec3; Body::ALL.len()] {
     Body::ALL.map(|body| body.position(t))
 }
 
-/// [`gravity`] aus schon berechneten [`positions`].
+/// [`gravity`] from [`positions`] already computed.
 pub fn gravity_from(bodies: &[Vec3; Body::ALL.len()], pos: Vec3) -> Vec3 {
     let mut acc = Vec3::ZERO;
     for (body, b) in Body::ALL.into_iter().zip(*bodies) {
@@ -125,31 +145,42 @@ pub fn gravity_from(bodies: &[Vec3; Body::ALL.len()], pos: Vec3) -> Vec3 {
     acc
 }
 
+/// Newtonian acceleration `mu·d/|d|³` towards a point mass at offset `d`.
 fn attraction(mu: f64, d: Vec3) -> Vec3 {
     let r2 = d.dot(d);
     d * (mu / (r2 * r2.sqrt()))
 }
 
-/// Kepler-Elemente bei J2000 und Änderung pro Jahrhundert:
-/// a, e, I, L, Länge des Perihels, Länge des Knotens (Winkel in Grad).
+/// Keplerian elements at J2000 and their change per Julian century: semi-major
+/// axis a, eccentricity e, inclination I, mean longitude L, longitude of
+/// perihelion, longitude of the ascending node (angles in degrees).
 struct Elements {
+    /// Metres per unit of the semi-major axis.
     unit: f64,
     base: [f64; 6],
     rate: [f64; 6],
 }
 
 impl Elements {
+    /// Position relative to the central body, `cy` in Julian centuries since
+    /// J2000.
     fn position(&self, cy: f64) -> Vec3 {
+        // Argument of perihelion = longitude of perihelion - node; mean anomaly
+        // = L - longitude of perihelion, brought to -180°..180°.
         let el = |i: usize| self.base[i] + self.rate[i] * cy;
         let (a, e) = (el(0) * self.unit, el(1));
         let (inc, node) = (el(2).to_radians(), el(5).to_radians());
         let arg = (el(4) - el(5)).to_radians();
         let mean = ((el(3) - el(4) + 180.0).rem_euclid(360.0) - 180.0).to_radians();
 
+        // Position in the orbital plane with +x to the perihelion, from the
+        // eccentric anomaly.
         let ecc = solve_kepler(mean, e);
         let x = a * (ecc.cos() - e);
         let y = a * (1.0 - e * e).sqrt() * ecc.sin();
 
+        // Rotate into the ecliptic: by the argument of perihelion, the
+        // inclination and the node.
         let (sw, cw) = arg.sin_cos();
         let (so, co) = node.sin_cos();
         let (si, ci) = inc.sin_cos();
@@ -161,7 +192,8 @@ impl Elements {
     }
 }
 
-/// Löst `M = E - e·sin E` mit dem Newton-Verfahren.
+/// Solves Kepler's equation `M = E - e·sin E` for the eccentric anomaly with
+/// Newton's method.
 fn solve_kepler(mean: f64, e: f64) -> f64 {
     let mut ecc = mean + e * mean.sin();
     for _ in 0..20 {
@@ -214,7 +246,7 @@ const NEPTUNE: Elements = Elements {
     base: [30.06992276, 0.00859048, 1.77004347, -55.12002969, 44.96476227, 131.78422574],
     rate: [0.00026291, 0.00005105, 0.00035372, 218.45945325, -0.32241464, -0.00508664],
 };
-/// Geozentrische Mondbahn, mittlere Elemente.
+/// Geocentric orbit of the Moon, mean elements; a in km.
 const MOON: Elements = Elements {
     unit: 1e3,
     base: [384_400.0, 0.0549, 5.145, 218.316, 83.353, 125.045],

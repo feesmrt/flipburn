@@ -1,8 +1,9 @@
-//! Aufschlag: die erste Berührung eines Körpers, im Flug und in der Vorschau.
+//! Impact: the first contact with a body, in flight and in the preview.
 //!
-//! Gerechnet wird relativ zum Körper. Zwischen zwei Zuständen gilt das Stück
-//! als Parabel aus Orten und Geschwindigkeiten, so tunnelt auch ein schnelles
-//! oder streifendes Schiff nicht hindurch.
+//! The computation is relative to the body. Between two states the piece of
+//! path counts as a parabola made from their positions and velocities, so even
+//! a fast or grazing ship does not tunnel through. Bodies are spheres of their
+//! mean radius: no terrain, no atmosphere, no landing.
 
 use crate::{
     Body, State, Vec3,
@@ -13,38 +14,42 @@ use crate::{
 
 type Bodies = [Vec3; Body::ALL.len()];
 
-/// Längstes Stück der Vorschau, das als Parabel gilt, in s.
+/// Longest piece of a preview that counts as a parabola, in s.
 const PIECE: f64 = 600.0;
-/// Reserve der Grobprüfung der Vorschau in m.
+/// Reserve of the coarse check of the preview in m.
 const MARGIN: f64 = 5e3;
 
+/// A contact with a body.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Impact {
-    /// Zeitpunkt der ersten Berührung.
+    /// Time of the first contact in s since J2000.
     pub t: f64,
+    /// The body hit.
     pub body: Body,
-    /// Vom Körpermittelpunkt zum Aufschlagpunkt, Einheitsvektor (Welt).
+    /// Unit vector from the centre of the body to the point of impact, world
+    /// coordinates.
     pub normal: Vec3,
-    /// Geschwindigkeit relativ zum Körper.
+    /// Velocity relative to the body in m/s.
     pub velocity: Vec3,
 }
 
-/// Erste Berührung zwischen zwei Zuständen, jeweils mit den [`positions`] zu
-/// ihrer Zeit.
+/// First contact between two states, each with the [`positions`] at its time.
 pub fn contact(from: (State, &Bodies), to: (State, &Bodies)) -> Option<Impact> {
     let ((a, before), (b, after)) = (from, to);
     let h = b.t - a.t;
-    // Durchhang der Parabel gegenüber der Sehne.
+    // Sag of the parabola against the chord.
     let bend = (b.vel - a.vel) * (0.5 * h);
     let mut first: Option<(f64, Body, Vec3)> = None;
     for (i, body) in Body::ALL.into_iter().enumerate() {
         let (p, q) = (a.pos - before[i], b.pos - after[i]);
         let d = q - p;
         let radius = body.radius();
+        // Quick reject: too far away for this step to reach.
         let reach = radius + d.length() + 0.25 * bend.length();
         if p.dot(p) > reach * reach {
             continue;
         }
+        // Position relative to the body at the fraction `u` of the step.
         let at = |u: f64| p + d * u - bend * (u * (1.0 - u));
         if let Some(u) = entry(&at, radius)
             && first.is_none_or(|f| u < f.0)
@@ -63,15 +68,15 @@ pub fn contact(from: (State, &Bodies), to: (State, &Bodies)) -> Option<Impact> {
     })
 }
 
-/// Kleinstes `u` in `[0, 1]`, bei dem `at(u)` höchstens `radius` lang ist. Der
-/// Abstand hat auf dem Stück höchstens ein Minimum.
+/// Smallest `u` in `[0, 1]` at which `at(u)` is at most `radius` long. The
+/// distance has at most one minimum on the piece.
 fn entry(at: &impl Fn(f64) -> Vec3, radius: f64) -> Option<f64> {
     let square = |u: f64| at(u).dot(at(u));
     let limit = radius * radius;
     if square(0.0) <= limit {
         return Some(0.0);
     }
-    // Minimum durch Dreiteilung, dann der Eintritt davor durch Halbierung.
+    // Minimum by ternary search, then the entry before it by bisection.
     let (mut low, mut high) = (0.0, 1.0);
     for _ in 0..80 {
         let third = (high - low) / 3.0;
@@ -97,8 +102,9 @@ fn entry(at: &impl Fn(f64) -> Vec3, radius: f64) -> Option<f64> {
     Some(inside)
 }
 
-/// Schwere für Vorschauen: tief im Körper gedämpft, sonst rechnet der adaptive
-/// Integrator eine Bahn durch den Mittelpunkt in winzigen Schritten.
+/// Gravity for previews: damped deep inside a body (held at half its radius),
+/// otherwise the adaptive integrator computes a path through the centre in tiny
+/// steps.
 pub(crate) fn coast_gravity(t: f64, pos: Vec3) -> Vec3 {
     let bodies = positions(t);
     let mut moved = pos;
@@ -112,12 +118,12 @@ pub(crate) fn coast_gravity(t: f64, pos: Vec3) -> Vec3 {
     gravity_from(&bodies, moved)
 }
 
-/// Erste Berührung auf einer Bahn, z. B. aus
-/// [`crate::Vessel::predict_coast`], auf etwa 1 s genau. `thrust` ist der
-/// Schub zur Zeit `t`, auf jedem Schritt der Bahn konstant.
+/// First contact on a path, for instance from [`crate::Vessel::predict_coast`],
+/// accurate to about 1 s. `thrust` is the thrust acceleration (m/s²) at time
+/// `t`, constant on every step of the path.
 ///
-/// Erst wird grob auf interpolierten Stücken geprüft; was nahe kommt, wird ab
-/// der Stützstelle in Schritten von 1 s nachgeflogen.
+/// First it checks coarsely on interpolated pieces; whatever comes close is
+/// flown again from the node in steps of 1 s.
 pub fn find_impact(path: &[State], thrust: impl Fn(f64) -> Vec3) -> Option<Impact> {
     let mut bodies = positions(path.first()?.t);
     for w in path.windows(2) {
@@ -144,6 +150,8 @@ pub fn find_impact(path: &[State], thrust: impl Fn(f64) -> Vec3) -> Option<Impac
     None
 }
 
+/// Coarse check: whether the chord between the two states comes within the sag
+/// plus [`MARGIN`] of a body.
 fn near(from: (State, &Bodies), to: (State, &Bodies)) -> bool {
     let ((a, before), (b, after)) = (from, to);
     let sag = (b.vel - a.vel).length() * (b.t - a.t) / 8.0;
@@ -155,8 +163,8 @@ fn near(from: (State, &Bodies), to: (State, &Bodies)) -> bool {
     })
 }
 
-/// Fliegt ab `node` bis `begin` und sucht von dort in Sekundenschritten bis
-/// `end`.
+/// Flies from `node` to `begin` and searches from there in steps of one second
+/// up to `end`.
 fn refine(
     node: State,
     begin: f64,

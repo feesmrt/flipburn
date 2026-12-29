@@ -1,27 +1,29 @@
-//! Drehlage der Himmelskörper nach der IAU-Arbeitsgruppe für Koordinaten und
-//! Drehelemente (WGCCRE). Je Körper Pol (Rektaszension α0, Deklination δ0 im
-//! ICRF) und Drehwinkel W des Nullmeridians.
+//! Orientation of the celestial bodies after the IAU Working Group on
+//! Cartographic Coordinates and Rotational Elements (WGCCRE): for each body the
+//! pole (right ascension α0, declination δ0 in the ICRF) and the rotation angle
+//! W of the prime meridian.
 //!
-//! Werte aus den Berichten Archinal u. a. 2011 (2009) und 2018 (2015), *Celest.
-//! Mech. Dyn. Astron.*; mit der NAIF-Datei `pck00011.tpc` verglichen. Mars nutzt
-//! die Werte von 2009, bis 2050 höchstens 0,004° neben denen von 2015. Kleine periodische Glieder sind nur beim Mond und bei Neptun
-//! berücksichtigt. Die Zeit `t` gilt zugleich als TDB (~69 s Unterschied zu
-//! UTC, bei der Erde 0,3°).
+//! Values from the reports Archinal et al. 2011 (for 2009) and 2018 (for 2015),
+//! *Celest. Mech. Dyn. Astron.*; compared with the NAIF file `pck00011.tpc`.
+//! Mars uses the values of 2009, up to 2050 at most 0.004° off those of 2015.
+//! Small periodic terms are only included for the Moon and Neptune. The time
+//! `t` is also used as TDB (about 69 s off UTC, 0.3° for the Earth).
 
 use crate::{Body, Quat, Vec3, time::DAY};
 use std::f64::consts::FRAC_PI_2;
 
-/// Mittlere Schiefe der Ekliptik bei J2000 (IAU 1976): 23° 26' 21,448".
+/// Mean obliquity of the ecliptic at J2000 in degrees (IAU 1976): 23° 26'
+/// 21.448".
 pub const OBLIQUITY: f64 = 23.439_291_1;
 
-/// Pol und Drehwinkel in Grad.
+/// Pole and rotation angle in degrees.
 struct Elements {
     ra: f64,
     dec: f64,
     w: f64,
 }
 
-/// `d`: Tage, `cy`: Jahrhunderte seit J2000.
+/// `d`: days, `cy`: Julian centuries since J2000.
 fn elements(body: Body, d: f64, cy: f64) -> Elements {
     let at = |ra: f64, dec: f64, w: f64| Elements { ra, dec, w };
     match body {
@@ -35,7 +37,7 @@ fn elements(body: Body, d: f64, cy: f64) -> Elements {
         Body::Mars => {
             at(317.681_43 - 0.106_1 * cy, 52.886_50 - 0.060_9 * cy, 176.630 + 350.891_982_26 * d)
         }
-        // System III (Magnetfeld).
+        // System III (magnetic field).
         Body::Jupiter => {
             at(268.056_595 - 0.006_499 * cy, 64.495_303 + 0.002_413 * cy, 284.95 + 870.536 * d)
         }
@@ -52,8 +54,9 @@ fn elements(body: Body, d: f64, cy: f64) -> Elements {
     }
 }
 
-/// Mond mit den Gliedern E1 bis E13 (mittlere Erdachse).
+/// The Moon with the terms E1 to E13 (mean Earth/polar axis frame).
 fn moon(d: f64, cy: f64) -> Elements {
+    // Arguments E1 to E13: value at J2000 and rate per day, in degrees.
     let e: [f64; 13] = [
         (125.045, -0.052_992_1),
         (250.089, -0.105_984_2),
@@ -125,14 +128,17 @@ fn moon(d: f64, cy: f64) -> Elements {
 }
 
 impl Body {
-    /// Drehung vom körperfesten System (Nordpol nach IAU +Z, Nullmeridian +X,
-    /// Osten +Y) in die Ekliptik J2000 zur Zeit `t` (Sekunden seit J2000).
-    /// Hängt nur von `t` ab.
+    /// Rotation from the body-fixed frame (IAU north pole +Z, prime meridian
+    /// +X, east +Y) into the ecliptic J2000 at time `t` (seconds since J2000).
+    /// Depends on `t` only.
     pub fn orientation(self, t: f64) -> Quat {
         let d = t / DAY;
         let el = elements(self, d, d / 36_525.0);
         let x = Vec3::new(1.0, 0.0, 0.0);
         let to_ecliptic = Quat::from_axis_angle(x, -OBLIQUITY.to_radians());
+        // Read from right to left: turn the meridian by W around the pole, tilt
+        // the pole down from the celestial pole, turn the node to α0 + 90°,
+        // then go from the equator of the ICRF to the ecliptic.
         let node = Quat::from_axis_angle(Vec3::Z, el.ra.to_radians() + FRAC_PI_2);
         let tilt = Quat::from_axis_angle(x, FRAC_PI_2 - el.dec.to_radians());
         let spin = Quat::from_axis_angle(Vec3::Z, el.w.rem_euclid(360.0).to_radians());

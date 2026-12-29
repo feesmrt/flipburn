@@ -1,8 +1,25 @@
-//! Engine-unabhängige Physik. Alle Größen in SI-Einheiten und `f64`.
+//! Engine-independent physics of the flight through the solar system: where the
+//! planets are, how a ship with a strong continuous drive moves, turns and
+//! plans its way, and what it hits. All quantities are SI and `f64`.
 //!
-//! Koordinatensystem: heliozentrisch, Ekliptik J2000. Zeit: Sekunden seit
-//! J2000 (2000-01-01 12:00). Der Unterschied zwischen UTC und TDB (~1 min)
-//! wird ignoriert.
+//! Coordinates are heliocentric in the ecliptic of J2000: the Sun rests at the
+//! origin, +Z points to the north of the ecliptic, +X to the vernal equinox.
+//! Time is in seconds since J2000 (2000-01-01 12:00). The difference between
+//! UTC and TDB (about 1 min) is ignored.
+//!
+//! [`ephemeris`] gives the bodies and their gravity, [`rotation`] how they are
+//! turned. [`integrator`] advances a state, [`autopilot`] plans a flight that
+//! accelerates, flips and brakes, [`track`] keeps the planned path. [`vessel`]
+//! flies the ship in fixed control steps with the help of [`attitude`], [`aim`]
+//! and [`ship`], and [`impact`] finds where it strikes a body. [`clock`] counts
+//! simulation time in whole ticks. The result of a flight depends on the
+//! simulation time only, never on frame rate or time warp.
+//!
+//! Left out are relativity, atmospheric drag, landing, the flattening of the
+//! bodies and the mutual motion of anything but the ship: planets move on
+//! prescribed paths.
+
+#![warn(missing_docs)]
 
 pub mod aim;
 pub mod attitude;
@@ -30,9 +47,9 @@ pub use track::Track;
 pub use vec3::Vec3;
 pub use vessel::{Helm, Insertion, ManualInput, Mode, Pilot, Vessel, VesselSnapshot};
 
-/// Astronomische Einheit in m.
+/// Astronomical unit in m.
 pub const AU: f64 = 1.495_978_707e11;
-/// Standardfallbeschleunigung in m/s².
+/// Standard gravity in m/s², the unit "g" of thrust settings.
 pub const G0: f64 = 9.806_65;
-/// Lichtgeschwindigkeit in m/s.
+/// Speed of light in m/s.
 pub const C: f64 = 299_792_458.0;

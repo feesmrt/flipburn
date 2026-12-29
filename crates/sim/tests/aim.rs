@@ -1,5 +1,5 @@
-//! Ausrichthilfe: Die Nase findet die Richtung, bleibt darauf, und das
-//! Ergebnis hängt nicht von der Aufteilung der Zeit ab.
+//! Pointing assist: the nose finds the direction, stays on it, and the result
+//! does not depend on how the time is divided.
 
 use sim::{
     Aim, Assist, Body, G0, ManualInput, Mode, State, Vec3, Vessel,
@@ -12,7 +12,7 @@ use sim::{
 const DEG: f64 = std::f64::consts::PI / 180.0;
 const MAX_ACCEL: f64 = 0.3 * G0;
 
-/// Schiff über `body`: Abstand in m, Tempo quer und radial in m/s.
+/// Ship above `body`: distance in m, speed across and radial in m/s.
 fn above(body: Body, r: f64, across: f64, radial: f64) -> State {
     let t = from_date(2035, 9, 10);
     let center = body.state(t);
@@ -42,9 +42,9 @@ fn off(v: &Vessel) -> f64 {
     angle_between(v.attitude().rotate(NOSE), dir) / DEG
 }
 
-/// Misst in jedem Regelschritt: ab wann die Nase näher als 0,1° bleibt (s),
-/// den größten Fehler ab 5 s später, also ohne den Rest des Anflugs (°), und
-/// die größte Drehung der Richtung (°/s).
+/// Measures in every control step: from when on the nose stays closer than 0.1°
+/// (s), the largest error from 5 s later on, that is without the rest of the
+/// approach (°), and the fastest rotation of the direction (°/s).
 fn run(mut v: Vessel, seconds: u64) -> (f64, f64, f64) {
     let a = v.assist().unwrap();
     let (mut settled, mut worst, mut fastest) = (0.0, 0.0_f64, 0.0_f64);
@@ -62,7 +62,7 @@ fn run(mut v: Vessel, seconds: u64) -> (f64, f64, f64) {
             worst = worst.max(error);
         }
     }
-    assert!(settled < seconds as f64 - 30.0, "nicht eingeschwungen: {settled}");
+    assert!(settled < seconds as f64 - 30.0, "not settled: {settled}");
     (settled, worst, fastest)
 }
 
@@ -74,21 +74,21 @@ fn follows_every_direction_in_low_orbit() {
         let start = off(&v);
         let (settled, worst, fastest) = run(v, 600);
         println!(
-            "{aim:?}: {start:.0}° -> unter 0,1° nach {settled:.1} s, danach höchstens \
-             {worst:.6}°, Richtung wandert bis {fastest:.3} °/s"
+            "{aim:?}: {start:.0}° -> below 0.1° after {settled:.1} s, then at most \
+             {worst:.6}°, direction wanders by up to {fastest:.3} °/s"
         );
         assert!(settled < 30.0 && worst < 0.01, "{aim:?}");
     }
 }
 
-/// Dicht an einem Körper vorbei und mit vollem Schub quer: Die Richtung
-/// wandert schnell, ein Schleppfehler bleibt trotzdem aus.
+/// Close past a body and at full thrust sideways: the direction wanders fast,
+/// still no lag error appears.
 #[test]
 fn no_lag_when_the_direction_moves_fast() {
     let full = ManualInput { throttle: 1.0, ..Default::default() };
     let side = ManualInput { translate: Vec3::new(0.0, 1.0, 1.0), ..full };
     let none = ManualInput::default();
-    // Nach 45 s am nächsten Punkt, 100 km über der Erde.
+    // At the closest point after 45 s, 100 km above the Earth.
     let flyby = |speed: f64| {
         let r = Body::Earth.radius() + 100e3;
         let mut state = above(Body::Earth, r, 0.0, 0.0);
@@ -97,15 +97,15 @@ fn no_lag_when_the_direction_moves_fast() {
         state
     };
     for (name, state, aim, input) in [
-        ("Vorbeiflug 20 km/s", flyby(20e3), Aim::Target, none),
-        ("Vorbeiflug 100 km/s", flyby(100e3), Aim::Target, none),
-        ("Schub radial", orbit(Body::Earth, 400e3), Aim::RadialOut, full),
-        ("Schub normal mit Düsen", orbit(Body::Earth, 400e3), Aim::Normal, side),
+        ("flyby 20 km/s", flyby(20e3), Aim::Target, none),
+        ("flyby 100 km/s", flyby(100e3), Aim::Target, none),
+        ("thrust radial", orbit(Body::Earth, 400e3), Aim::RadialOut, full),
+        ("thrust normal with thrusters", orbit(Body::Earth, 400e3), Aim::Normal, side),
     ] {
         let (settled, worst, fastest) = run(assisted(state, aim, Body::Earth, input), 90);
         println!(
-            "{name} {aim:?}: unter 0,1° nach {settled:.1} s, danach höchstens {worst:.6}°, \
-             Richtung wandert bis {fastest:.3} °/s"
+            "{name} {aim:?}: below 0.1° after {settled:.1} s, then at most {worst:.6}°, \
+             direction wanders by up to {fastest:.3} °/s"
         );
         assert!(worst < 0.1, "{name}");
     }
@@ -123,12 +123,12 @@ fn undefined_directions_hold_still() {
         v.advance_to(8);
         assert_eq!((v.rates(), v.attitude()), (Vec3::ZERO, attitude), "{aim:?}");
     }
-    // Radial gibt es auch im senkrechten Fall: Die Nase zeigt nach oben.
+    // Radial exists in the vertical fall too: the nose points up.
     let fall = above(Body::Earth, r, 0.0, -100.0);
     let (settled, worst, _) =
         run(assisted(fall, Aim::RadialOut, Body::Earth, ManualInput::default()), 60);
     assert!(settled < 25.0 && worst < 0.1, "{settled} s, {worst}°");
-    // Retrograd bis durch den Stillstand: kein NaN, keine Überschläge darüber hinaus.
+    // Retrograde right through standstill: no NaN, no flips beyond it.
     let burn = ManualInput { throttle: 1.0, ..Default::default() };
     let slow = above(Body::Earth, 1e9, 30.0, 0.0);
     let mut v = assisted(slow, Aim::Retrograde, Body::Earth, burn);

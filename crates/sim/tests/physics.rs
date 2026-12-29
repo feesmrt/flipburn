@@ -15,7 +15,7 @@ fn energy(s: &State, mu: f64) -> f64 {
     0.5 * s.vel.dot(s.vel) - mu / s.pos.length()
 }
 
-/// Exzentrische Bahn mit Start im Perihel, dazu die Umlaufzeit.
+/// Eccentric orbit starting at perihelion, along with its period.
 fn eccentric_orbit() -> (State, f64) {
     let (a, e, mu) = (AU, 0.3_f64, Body::Sun.mu());
     let s = State {
@@ -26,8 +26,8 @@ fn eccentric_orbit() -> (State, f64) {
     (s, std::f64::consts::TAU * (a.powi(3) / mu).sqrt())
 }
 
-/// Bekannter Referenzwert: Am 27.08.2003 war der Mars der Erde mit rund
-/// 55,76 Mio. km so nah wie seit Jahrtausenden nicht.
+/// Known reference value: on 2003-08-27 Mars came closer to the Earth than in
+/// millennia, about 55.76 million km.
 #[test]
 fn mars_close_approach_2003() {
     let dist = |t| (Body::Mars.position(t) - Body::Earth.position(t)).length();
@@ -35,8 +35,8 @@ fn mars_close_approach_2003() {
         .map(|i| (i, dist(from_date(2003, 1, 1) + (i as f64 + 0.5) * DAY)))
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .unwrap();
-    assert!((d - 55.758e9).abs() < 0.1e9, "Abstand {d:e}");
-    assert!((237..=239).contains(&day), "Tag {day}"); // 238 = 27. August
+    assert!((d - 55.758e9).abs() < 0.1e9, "distance {d:e}");
+    assert!((237..=239).contains(&day), "day {day}"); // 238 = August 27
 }
 
 #[test]
@@ -70,12 +70,13 @@ fn leapfrog_energy_does_not_drift() {
         }
     }
     assert!(worst[0] < 1e-4);
-    // Die zweite Hälfte ist nicht schlechter als die erste: kein Drift.
+    // The second half is no worse than the first: no drift.
     assert!(worst[1] < worst[0] * 1.01, "{worst:?}");
 }
 
-/// Prüft, ob Planetenbahn und Schwerefeld zusammenpassen: Ein Satellit in
-/// 400 km Höhe muss bei der Erde bleiben, obwohl heliozentrisch gerechnet wird.
+/// Checks that planetary orbits and gravity field fit each other: a satellite
+/// at 400 km height has to stay with the Earth although the computation is
+/// heliocentric.
 #[test]
 fn low_earth_orbit_is_stable() {
     let r = Body::Earth.radius() + 400e3;
@@ -86,7 +87,7 @@ fn low_earth_orbit_is_stable() {
         let alt = (s.pos - Body::Earth.position(s.t)).length();
         worst = worst.max((alt - r).abs());
     });
-    assert!(worst < 1e3, "Abweichung {worst} m");
+    assert!(worst < 1e3, "deviation {worst} m");
 }
 
 fn mission(accel: f64, date: f64) -> (sim::autopilot::Plan, Target) {
@@ -100,7 +101,7 @@ fn mission(accel: f64, date: f64) -> (sim::autopilot::Plan, Target) {
 #[test]
 fn flip_and_burn_reaches_mars() {
     for g in [0.1, 0.3, 1.0] {
-        // 15.01.2036 führt bei 0,1 g nur mit Schrittdämpfung zum Ziel.
+        // At 0.1 g, 2036-01-15 reaches the target only with step damping.
         for date in [from_date(2035, 9, 10), from_date(2036, 1, 15), from_date(2036, 4, 1)] {
             let (plan, target) = mission(g * G0, date);
             let end = plan.fly(|_| {});
@@ -111,9 +112,9 @@ fn flip_and_burn_reaches_mars() {
     }
 }
 
-/// Unabhängige Gegenprobe: denselben Plan mit dem anderen Integrator fliegen.
-/// Leapfrog hat 2. Ordnung, die Abweichung muss sich also bei halber
-/// Schrittweite vierteln. Dann stammt sie vom Schritt und nicht vom Plan.
+/// Independent cross-check: fly the same plan with the other integrator.
+/// Leapfrog is of 2nd order, so the deviation must drop to a quarter at half
+/// the step size. Then it stems from the step and not from the plan.
 #[test]
 fn plan_holds_with_other_integrator() {
     let (plan, target) = mission(0.3 * G0, from_date(2035, 9, 10));

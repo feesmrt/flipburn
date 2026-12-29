@@ -1,8 +1,18 @@
-//! Steuerbares Schiff: Lage, Antrieb und Autopilot in festen Regelschritten.
+//! The controllable ship: attitude, drive and autopilot in fixed control steps.
 //!
-//! Die Zeit zählt in ganzen Takten von 1/64 s ab der Epoche. Gerechnet werden
-//! nur volle Schritte, daher hängt der Zustand nicht davon ab, wie die Aufrufe
-//! von [`Vessel::advance_to`] die Zeit aufteilen.
+//! Time counts in whole ticks of 1/64 s since the epoch. The state advances
+//! only in full steps ([`STEP_AUTO`], by hand [`STEP_MANUAL`]), so it does not
+//! depend on how the calls of [`Vessel::advance_to`] divide the time;
+//! [`Vessel::render_state`] computes a partial step for the display without
+//! keeping it. In each step a command (rotation rates and thrust) follows from
+//! the [`Mode`], then the attitude is integrated and position and velocity take
+//! one leapfrog step under gravity and thrust, which also uses up propellant. A
+//! contact with a body ends the flight.
+//!
+//! Positions and velocities are heliocentric ecliptic J2000 (m, m/s), rotation
+//! rates are in the body frame (rad/s), see [`crate::attitude`]. The main
+//! engine pushes along the nose only; small thrusters (RCS) push in any
+//! direction. Thrusters do not produce torque, and turning costs no propellant.
 
 use crate::{
     Assist, Body, State, Track, Vec3,
@@ -16,102 +26,110 @@ use crate::{
 };
 use std::{f64::consts::PI, fmt::Debug, sync::Arc};
 
-/// Schrittweite in Takten im Autopilot und antriebslos (1 s).
+/// Step in ticks in the autopilot, in orbit and coasting (1 s).
 pub const STEP_AUTO: u64 = 64;
-/// Schrittweite in Takten bei Handsteuerung (1/8 s).
+/// Step in ticks under manual control (1/8 s).
 pub const STEP_MANUAL: u64 = 8;
-/// Beschleunigung der Steuerdüsen in m/s². Genug, um Reste von einigen m/s in
-/// Minuten auszugleichen, ohne das Schiff zu drehen.
+/// Acceleration of the thrusters in m/s². Enough to make up residues of a few
+/// m/s in minutes without turning the ship.
 pub const RCS_ACCEL: f64 = 0.05;
-/// Die Düsen von Hand: voller Schub, damit man die Bewegung spürt. Der
-/// Autopilot bleibt bei [`RCS_ACCEL`].
+/// Acceleration of the thrusters by hand in m/s²: stronger, so that one feels
+/// the motion. The autopilot stays with [`RCS_ACCEL`].
 pub const RCS_MANUAL: f64 = 0.5;
 
-/// Positions- und Geschwindigkeitsrückführung: Eigenfrequenz
-/// 0,02 rad/s, kritisch gedämpft. Deutlich langsamer als die Lageregelung.
+/// Position and velocity feedback: natural frequency 0.02 rad/s, critically
+/// damped. Much slower than the attitude control.
 const KP: f64 = 4e-4;
 const KD: f64 = 4e-2;
-/// Weiter darf die Nase für Haupttriebwerkschub nicht daneben zeigen.
+/// The nose may not point further off than this for thrust of the main engine.
 const THRUST_CONE: f64 = 5.0 * std::f64::consts::PI / 180.0;
-/// Grenzen für [`Vessel::arrived`] in m und m/s.
+/// Limits for [`Vessel::arrived`] in m and m/s.
 const ARRIVED_POS: f64 = 1e3;
 const ARRIVED_VEL: f64 = 1.0;
-/// Zeitkonstante, mit der beim Einschwenken der Geschwindigkeitsfehler
-/// abgebaut wird, in s.
+/// Time constant in s with which the velocity error is removed while entering
+/// an orbit.
 const ORBIT_TAU: f64 = 10.0;
-/// Rückführung beim Halten der Kreisbahn, 1/s.
+/// Feedback while holding the circular orbit: velocity error in 1/s, radius
+/// error in 1/s.
 const ORBIT_KD: f64 = 0.05;
 const ORBIT_KR: f64 = 0.005;
-/// Ab so kleinem Fehler (m/s) gilt die Kreisbahn als erreicht.
+/// With an error this small (m/s) the circular orbit counts as reached.
 const ORBIT_DONE: f64 = 1.0;
-/// Höchster Anteil des Schubs für die Höhe, der Rest gewinnt Bahntempo.
+/// Largest share of the thrust for height, the rest gains orbital speed.
 const ORBIT_RADIAL_SHARE: f64 = 0.9;
 
-/// Höchstens so viel (Sinus, 60°) darf das Ziel neben der Drehebene des
-/// Piloten liegen, sonst wird die Achse neu gewählt.
+/// The target may lie at most this far (sine, 60°) off the pilot's plane of
+/// rotation, otherwise the axis is chosen anew.
 const OFF_PLANE: f64 = 0.866;
-/// Darunter (Sinus) taugt `Nase × Ziel` nicht als Drehachse.
+/// Below this (sine) `nose × target` is of no use as axis of rotation.
 const MIN_AXIS: f64 = 1e-3;
-/// Rückführung in die Drehebene, 1/s.
+/// Feedback into the plane of rotation, 1/s.
 const PLANE_KP: f64 = 0.5;
-/// Anteil der Beschleunigung, den das Halten der Ebene höchstens bekommt.
+/// Largest share of the acceleration that holding the plane gets.
 const PLANE_SHARE: f64 = 0.3;
 
-/// Ein fremdes Lageprogramm, das die ausgefallene Regelung ersetzt.
+/// A foreign attitude program that replaces the failed control.
 ///
-/// Es wird auch für verworfene Probeschritte gerufen: Die Antwort darf nur von
-/// den beiden Werten abhängen.
+/// It is also called for discarded trial steps: the answer may only depend on
+/// the two values.
 pub trait Pilot: Send + Sync + Debug {
-    /// `angle_deg`: Winkel zum Ziel um die Drehachse, positiv, wenn das Ziel
-    /// in positiver Drehrichtung liegt. `rate_deg`: Drehrate um die Achse in
-    /// °/s. Liefert -1 bis 1 der Drehbeschleunigung; `None`: keine Drehkräfte.
+    /// `angle_deg`: angle to the target around the axis of rotation, positive
+    /// if the target lies in the positive sense of rotation. `rate_deg`:
+    /// rotation rate around that axis in °/s. Returns -1 to 1 of the angular
+    /// acceleration; `None`: no torque.
     fn steer(&self, angle_deg: f64, rate_deg: f64) -> Option<f64>;
 }
 
-/// Fremde Programme hinter den Tasten der Handsteuerung. Jede Antwort darf nur
-/// von den Werten des Aufrufs abhängen, wie beim [`Pilot`]; `None`: keine.
+/// Foreign programs behind the keys of manual control. Every answer may only
+/// depend on the values of the call, as with [`Pilot`]; `None`: no answer. The
+/// vessel itself only calls [`Helm::brake`], the others are for whoever
+/// produces the [`ManualInput`].
 pub trait Helm: Send + Sync + Debug {
-    /// Die Knüppelstellung -1 bis 1 aus den beiden Tasten einer Achse.
+    /// The stick position -1 to 1 from the two keys of an axis.
     fn turn(&self, left: bool, right: bool) -> Option<f64>;
-    /// -1 bis 1 der Drehbeschleunigung beim Halten, bei dieser Drehrate um eine
-    /// Achse in °/s.
+    /// -1 to 1 of the angular acceleration while holding, at this rotation rate
+    /// around one axis in °/s.
     fn brake(&self, rate_deg: f64) -> Option<f64>;
-    /// Der Schub 0 bis 1 aus der Stellung des Hebels, die darüber hinaus gehen
-    /// kann.
+    /// The thrust 0 to 1 from the position of the lever, which can go beyond
+    /// that.
     fn lever(&self, lever: f64) -> Option<f64>;
 }
 
-/// Kleinster Radius, auf dem [`Mode::Orbit`] eine Bahn anlegt: 2 % des
-/// Körperradius, mindestens 30 km über der Oberfläche.
+/// Smallest radius (m, from the centre) on which [`Mode::Orbit`] sets up an
+/// orbit: 2 % of the body radius, at least 30 km above the surface.
 pub fn orbit_floor(body: Body) -> f64 {
     body.radius() + (0.02 * body.radius()).max(30e3)
 }
 
+/// Who commands drive and attitude.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
-    /// Triebwerke aus, das Schiff dreht sich frei weiter.
+    /// Engines off, the ship keeps rotating freely.
     #[default]
     Coast,
+    /// Controlled by [`ManualInput`], optionally with a pointing assist.
     Manual,
+    /// Follows the plan given to [`Vessel::engage`].
     Autopilot,
-    /// In eine Kreisbahn einschwenken und sie halten, siehe
-    /// [`Vessel::enter_orbit`].
+    /// Swing into a circular orbit and hold it, see [`Vessel::enter_orbit`].
     Orbit,
 }
 
-/// Eingaben der Handsteuerung.
+/// Inputs of manual control.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ManualInput {
-    /// Haupttriebwerk, 0 bis 1.
+    /// Main engine, 0 to 1.
     pub throttle: f64,
-    /// Drehmoment um die Körperachsen, je -1 bis 1.
+    /// Torque around the body axes, each -1 to 1.
     pub rotate: Vec3,
-    /// Steuerdüsen im Körpersystem, Länge höchstens 1.
+    /// Thrusters in the body frame, length at most 1.
     pub translate: Vec3,
-    /// Bremst die Drehung um alle Achsen ohne Eingabe.
+    /// Brakes the rotation around all axes without input.
     pub hold: bool,
 }
 
+/// The plan being followed, its target, the reference path and the end time of
+/// the plan.
 #[derive(Clone, Debug)]
 struct Route {
     plan: Plan,
@@ -120,94 +138,115 @@ struct Route {
     end: f64,
 }
 
-/// Ziel von [`Mode::Orbit`].
+/// Goal of [`Mode::Orbit`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Insertion {
+    /// The body to orbit.
     pub body: Body,
-    /// Normale der Bahnebene, in Flugrichtung.
+    /// Unit normal of the orbital plane, in the sense of the flight.
     pub normal: Vec3,
-    /// Radius der erreichten Kreisbahn.
+    /// Radius (m) of the circular orbit reached; `None` while still swinging
+    /// in.
     pub radius: Option<f64>,
 }
 
-/// Was sich von einem [`Vessel`] nicht neu berechnen lässt, zum Speichern.
-/// Programme ([`Pilot`], [`Helm`]) und ein Aufschlag gehören nicht dazu.
+/// What cannot be recomputed of a [`Vessel`], for saving. Programs ([`Pilot`],
+/// [`Helm`]) and an impact are not part of it.
 #[derive(Clone, Copy, Debug)]
 pub struct VesselSnapshot {
-    /// Zeit des Takts 0.
+    /// Time of tick 0 in s since J2000.
     pub epoch: f64,
+    /// Largest acceleration of the main engine in m/s².
     pub max_accel: f64,
+    /// Tick of the last full control step.
     pub ticks: u64,
+    /// Heliocentric position in m.
     pub pos: Vec3,
+    /// Heliocentric velocity in m/s.
     pub vel: Vec3,
+    /// Attitude, body to world.
     pub attitude: Quat,
+    /// Rotation rates in the body frame in rad/s.
     pub rates: Vec3,
+    /// Masses and drive.
     pub ship: Ship,
+    /// State on the target orbit, carried along after the end of the plan.
     pub hold: Option<State>,
+    /// Goal of the orbit mode.
     pub orbit: Option<Insertion>,
+    /// Axis of rotation of the [`Pilot`], body frame.
     pub axis: Option<Vec3>,
+    /// Current mode.
     pub mode: Mode,
+    /// Current manual input.
     pub input: ManualInput,
+    /// Pointing assist.
     pub assist: Option<Assist>,
+    /// Plan and target being followed.
     pub route: Option<(Plan, Target)>,
+    /// The built-in attitude control has failed.
     pub failed: bool,
 }
 
-/// Lage zum Körper beim Einschwenken.
+/// Position and velocity relative to a body while entering an orbit.
 struct Around {
     up: Vec3,
     distance: f64,
     vel: Vec3,
 }
 
-/// Alles, was sich von Schritt zu Schritt ändert.
+/// Everything that changes from step to step; copied to compute ahead without
+/// changing the ship.
 #[derive(Clone, Copy, Debug)]
 struct Core {
     ticks: u64,
     state: State,
-    /// Schwerebeschleunigung am Zustand, für den nächsten Schritt.
+    /// Gravitational acceleration at the state, for the next step.
     gravity: Vec3,
     attitude: Quat,
     rates: Vec3,
     ship: Ship,
-    /// Zielbahn ab dem Ende des Plans.
+    /// Target orbit from the end of the plan on.
     hold: Option<State>,
-    /// Orte der Körper zu `state.t`, für die Berührung im nächsten Schritt.
+    /// Places of the bodies at `state.t`, for the contact test of the next
+    /// step.
     bodies: [Vec3; Body::ALL.len()],
     orbit: Option<Insertion>,
-    /// Gesetzt, sobald das Schiff einen Körper berührt hat.
+    /// Set as soon as the ship has touched a body.
     impact: Option<Impact>,
-    /// Drehachse des Piloten im Körpersystem, quer zur Nase.
+    /// The pilot's axis of rotation in the body frame, across the nose.
     axis: Option<Vec3>,
 }
 
-/// Was die Triebwerke im nächsten Regelschritt tun.
+/// What the engines do in the next control step.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Activity {
-    /// Haupttriebwerk, 0 bis 1 von `max_accel`.
+    /// Main engine, 0 to 1 of `max_accel`.
     pub main: f64,
-    /// Beschleunigung durch die Steuerdüsen im Körpersystem in m/s².
+    /// Acceleration by the thrusters in the body frame in m/s².
     pub rcs: Vec3,
-    /// Winkelbeschleunigung im Körpersystem in rad/s².
+    /// Angular acceleration in the body frame in rad/s².
     pub turn: Vec3,
 }
 
-/// Stellgrößen eines Schritts.
+/// Commanded values of one step.
 struct Command {
-    /// Drehraten am Ende des vollen Schritts.
+    /// Rotation rates at the end of the full step.
     rates: Vec3,
     action: Action,
-    /// Neue Drehachse des Piloten; `None` lässt die alte.
+    /// New axis of rotation of the pilot; `None` leaves the old one.
     axis: Option<Vec3>,
 }
 
 enum Action {
-    /// Haupttriebwerk mit fester Stärke, Düsen im Körpersystem.
+    /// Main engine at a fixed strength (m/s²), thrusters in the body frame.
     Direct { main: f64, rcs_body: Vec3 },
-    /// Beschleunigung, die Triebwerk und Düsen möglichst gut erzeugen sollen.
+    /// Acceleration (world) that main engine and thrusters shall produce as
+    /// well as they can.
     Track { accel: Vec3, main: bool },
 }
 
+/// A ship in flight: its state plus mode, inputs, plan and foreign programs.
 #[derive(Clone, Debug)]
 pub struct Vessel {
     core: Core,
@@ -220,13 +259,13 @@ pub struct Vessel {
     route: Option<Route>,
     pilot: Option<Arc<dyn Pilot>>,
     helm: Option<Arc<dyn Helm>>,
-    /// Die eingebaute Lageregelung ist ausgefallen.
+    /// The built-in attitude control has failed.
     failed: bool,
 }
 
 impl Vessel {
-    /// `state.t` wird zur Epoche, `max_accel` in m/s². Die Nase zeigt anfangs
-    /// in Flugrichtung.
+    /// `state.t` becomes the epoch, `max_accel` in m/s². The nose initially
+    /// points along the velocity of `state`.
     pub fn new(state: State, ship: Ship, max_accel: f64) -> Self {
         let bodies = positions(state.t);
         let core = Core {
@@ -257,12 +296,13 @@ impl Vessel {
         }
     }
 
+    /// The values to save.
     pub fn snapshot(&self) -> VesselSnapshot {
         let Self {
             core,
             epoch,
             max_accel,
-            limits: _, // immer die Vorgabe
+            limits: _, // always the default
             mode,
             input,
             assist,
@@ -273,8 +313,8 @@ impl Vessel {
         } = self;
         let Core {
             ticks,
-            state,      // `t` folgt aus den Takten
-            gravity: _, // folgt aus Ort und Zeit, wie `bodies`
+            state,      // `t` follows from the ticks
+            gravity: _, // follows from place and time, like `bodies`
             attitude,
             rates,
             ship,
@@ -307,9 +347,9 @@ impl Vessel {
         }
     }
 
-    /// Das Schiff zum Schnappschuss, ohne Programme. Die Bahn wird aus dem
-    /// Plan neu gerechnet; `None`, wenn sie dabei mehr als `attempts`
-    /// Schrittversuche je Phase braucht.
+    /// The ship for a snapshot, without programs. The reference path is
+    /// computed anew from the plan; `None` if that takes more than `attempts`
+    /// step attempts per phase.
     pub fn restore(s: VesselSnapshot, attempts: u64) -> Option<Self> {
         let route = match s.route {
             Some((plan, target)) => {
@@ -348,79 +388,90 @@ impl Vessel {
         })
     }
 
-    /// Zustand am letzten vollen Regelschritt.
+    /// State at the last full control step.
     pub fn state(&self) -> State {
         self.core.state
     }
-    /// Takt des letzten vollen Regelschritts.
+    /// Tick of the last full control step.
     pub fn ticks(&self) -> u64 {
         self.core.ticks
     }
+    /// Attitude, body to world.
     pub fn attitude(&self) -> Quat {
         self.core.attitude
     }
-    /// Drehraten im Körpersystem in rad/s.
+    /// Rotation rates in the body frame in rad/s.
     pub fn rates(&self) -> Vec3 {
         self.core.rates
     }
+    /// Masses and drive.
     pub fn ship(&self) -> &Ship {
         &self.core.ship
     }
+    /// Largest acceleration of the main engine in m/s².
     pub fn max_accel(&self) -> f64 {
         self.max_accel
     }
-    /// Beschleunigung, mit der Pläne für dieses Schiff rechnen sollen.
+    /// Acceleration (m/s²) with which plans for this ship should compute.
     pub fn plan_accel(&self) -> f64 {
         PLAN_MARGIN * self.max_accel
     }
+    /// Limits of the attitude control.
     pub fn limits(&self) -> Limits {
         self.limits
     }
+    /// Current mode.
     pub fn mode(&self) -> Mode {
         self.mode
     }
+    /// Current manual input.
     pub fn input(&self) -> ManualInput {
         self.input
     }
-    /// Die eingeschaltete Ausrichthilfe; sie wirkt nur von Hand.
+    /// The switched-on pointing assist; it only acts in manual control.
     pub fn assist(&self) -> Option<Assist> {
         self.assist
     }
+    /// The plan last engaged, also after its end.
     pub fn plan(&self) -> Option<&Plan> {
         self.route.as_ref().map(|r| &r.plan)
     }
+    /// The target of that plan.
     pub fn target(&self) -> Option<&Target> {
         self.route.as_ref().map(|r| &r.target)
     }
 
-    /// Länge des nächsten Regelschritts in Takten.
+    /// Length of the next control step in ticks.
     pub fn step_ticks(&self) -> u64 {
         if self.mode == Mode::Manual { STEP_MANUAL } else { STEP_AUTO }
     }
+    /// The attitude program in use.
     pub fn pilot(&self) -> Option<Arc<dyn Pilot>> {
         self.pilot.clone()
     }
+    /// Whether the built-in attitude control has failed.
     pub fn attitude_failed(&self) -> bool {
         self.failed
     }
-    /// Gilt ab dem nächsten Regelschritt.
+    /// Takes effect from the next control step.
     pub fn set_pilot(&mut self, pilot: Option<Arc<dyn Pilot>>) {
         self.pilot = pilot;
     }
+    /// The programs behind the keys.
     pub fn helm(&self) -> Option<Arc<dyn Helm>> {
         self.helm.clone()
     }
-    /// Gilt ab dem nächsten Regelschritt.
+    /// Takes effect from the next control step.
     pub fn set_helm(&mut self, helm: Option<Arc<dyn Helm>>) {
         self.helm = helm;
     }
-    /// Mit ausgefallener Lageregelung richtet von Hand nur der [`Pilot`] aus,
-    /// und beim Halten bremst nur der [`Helm`].
+    /// With failed attitude control only the [`Pilot`] points the ship by hand,
+    /// and only the [`Helm`] brakes while holding.
     pub fn set_attitude_failure(&mut self, failed: bool) {
         self.failed = failed;
     }
-    /// Winkel in Grad und Drehrate in °/s, wie sie der [`Pilot`] am letzten
-    /// Regelschritt bekommt. `None`, wenn er gerade nicht gefragt ist.
+    /// Angle in degrees and rotation rate in °/s as the [`Pilot`] gets them at
+    /// the last control step. `None` while it is not being asked.
     pub fn steering(&self) -> Option<(f64, f64)> {
         let core = &self.core;
         let active = self.failed
@@ -434,22 +485,23 @@ impl Vessel {
         Some((angle, rate))
     }
 
-    /// Die Berührung, die das Schiff zerstört hat. Danach ruht es relativ
-    /// zum Körper und alle Triebwerke sind aus.
+    /// The contact that destroyed the ship. Afterwards it rests relative to the
+    /// body and all engines are off.
     pub fn impact(&self) -> Option<Impact> {
         self.core.impact
     }
-    /// Körper, um den [`Mode::Orbit`] einschwenkt.
+    /// Body around which [`Mode::Orbit`] swings in.
     pub fn orbit_body(&self) -> Option<Body> {
         self.core.orbit.map(|o| o.body)
     }
-    /// Radius der erreichten Kreisbahn, die jetzt gehalten wird.
+    /// Radius (m) of the circular orbit reached, which is now held.
     pub fn orbit_radius(&self) -> Option<f64> {
         self.core.orbit.and_then(|o| o.radius)
     }
 
-    /// Schwenkt ab dem nächsten Regelschritt in eine Kreisbahn um `body` ein,
-    /// in der jetzigen Bahnebene. `false` um die Sonne und nach dem Aufschlag.
+    /// Swings into a circular orbit around `body` from the next control step
+    /// on, in the current orbital plane. `false` around the Sun and after an
+    /// impact.
     pub fn enter_orbit(&mut self, body: Body) -> bool {
         if body == Body::Sun || self.core.impact.is_some() {
             return false;
@@ -463,7 +515,8 @@ impl Vessel {
         let normal = if momentum.length() > 0.02 * circular {
             momentum.normalize()
         } else {
-            // Fast senkrechter Fall: ohne Bahnebene rechtläufig zur Ekliptik.
+            // Almost vertical fall: without an orbital plane, choose one
+            // prograde to the ecliptic.
             let north = if up.z.abs() < 0.99 { Vec3::Z } else { NOSE };
             (north - up * north.dot(up)).normalize()
         };
@@ -473,38 +526,40 @@ impl Vessel {
         true
     }
 
-    /// Setzt die Lage direkt und ohne Drehung, z. B. beim Aufbau einer Szene.
+    /// Sets the attitude directly and without rotation, for instance when
+    /// setting up a scene.
     pub fn set_attitude(&mut self, attitude: Quat) {
         self.core.attitude = attitude.normalize();
         self.core.rates = Vec3::ZERO;
     }
-    /// Gilt ab dem nächsten Regelschritt. Außer der Handsteuerung schaltet
-    /// jeder Modus die Ausrichthilfe ab.
+    /// Takes effect from the next control step. Every mode except manual
+    /// control switches the pointing assist off.
     pub fn set_mode(&mut self, mode: Mode) {
         self.mode = mode;
         if mode != Mode::Manual {
             self.assist = None;
         }
     }
-    /// Gilt ab dem nächsten Regelschritt. Drehen von Hand schaltet die
-    /// Ausrichthilfe ab.
+    /// Takes effect from the next control step. Turning by hand switches the
+    /// pointing assist off.
     pub fn set_input(&mut self, input: ManualInput) {
         self.input = input;
         if input.rotate != Vec3::ZERO {
             self.assist = None;
         }
     }
-    /// Gilt ab dem nächsten Regelschritt: Die Nase folgt in der Handsteuerung
-    /// der Richtung, Schub und Düsen bleiben beim Spieler.
+    /// Takes effect from the next control step: under manual control the nose
+    /// follows the direction, thrust and thrusters stay with the player.
     pub fn set_assist(&mut self, assist: Option<Assist>) {
-        // Neu eingeschaltet wählt der Pilot seine Drehachse neu.
+        // Newly switched on, the pilot chooses its axis of rotation anew.
         if assist != self.assist {
             self.core.axis = None;
         }
         self.assist = assist;
     }
 
-    /// Folgt ab jetzt dem Plan und schaltet den Autopiloten ein.
+    /// Follows the plan from now on and switches the autopilot on. The
+    /// reference path is computed here.
     pub fn engage(&mut self, plan: Plan, target: Target) {
         let track = Track::from_plan(&plan);
         let end = plan.phases()[2].0;
@@ -518,16 +573,16 @@ impl Vessel {
         self.epoch + ticks as f64 / f64::from(TICKS_PER_SECOND)
     }
 
-    /// Rechnet alle vollen Schritte, die bis `ticks` enden, und eine
-    /// Berührung bis `ticks`.
+    /// Computes all full steps that end by `ticks`, and a contact up to
+    /// `ticks`.
     pub fn advance_to(&mut self, ticks: u64) {
         let mut core = self.core;
         self.run(&mut core, ticks);
         self.core = core;
     }
 
-    /// Zustand und Lage zur Anzeige bei `ticks`, mit angebrochenem Schritt und
-    /// ohne das Schiff zu verändern.
+    /// State and attitude for the display at `ticks`, including the step in
+    /// progress and without changing the ship.
     pub fn render_state(&self, ticks: u64) -> (State, Quat) {
         let mut core = self.core;
         self.run(&mut core, ticks);
@@ -538,9 +593,9 @@ impl Vessel {
         (core.state, core.attitude)
     }
 
-    /// Volle Schritte bis `ticks`. Liegt die erste Berührung im angebrochenen
-    /// Schritt, aber vor `ticks`, zählt sie schon jetzt: So hängt ihr
-    /// Zeitpunkt nicht von der Aufteilung der Zeit ab.
+    /// Full steps up to `ticks`. If the first contact lies in the step in
+    /// progress but before `ticks`, it counts already now: so its time does not
+    /// depend on how the time is divided.
     fn run(&self, core: &mut Core, ticks: u64) {
         let step = self.step_ticks();
         while core.impact.is_none() && core.ticks.saturating_add(step) <= ticks {
@@ -554,7 +609,8 @@ impl Vessel {
             }
         }
         if let Some(hit) = core.impact {
-            // Ruht relativ zum Körper, frühestens ab dem Takt der Berührung.
+            // Rests relative to the body, from the tick of the contact at the
+            // earliest.
             let contact = ((hit.t - self.epoch) * f64::from(TICKS_PER_SECOND)).ceil() as u64;
             core.ticks = ticks.max(contact);
             let body = hit.body.state(self.time(core.ticks));
@@ -562,15 +618,15 @@ impl Vessel {
         }
     }
 
-    /// Antriebslose Bahn ab dem letzten Regelschritt, `duration` in s.
+    /// Unpowered path from the last control step on, `duration` in s.
     pub fn predict_coast(&self, duration: f64) -> Vec<State> {
         let start = self.core.state;
-        // So viele Versuche braucht keine Vorschau.
+        // No preview needs that many attempts.
         coast_path(start, start.t + duration, u64::MAX).unwrap_or_default()
     }
 
-    /// Regelschritt der Länge `control`, davon werden `part` Takte geflogen.
-    /// Eine Berührung wird nur in vollen Schritten gesucht.
+    /// Control step of length `control` ticks, of which `part` ticks are flown.
+    /// A contact is only searched for in full steps.
     fn step(&self, core: &mut Core, control: u64, part: u64) {
         let seconds = |n: u64| n as f64 / f64::from(TICKS_PER_SECOND);
         let (h, dt) = (seconds(control), seconds(part));
@@ -581,7 +637,8 @@ impl Vessel {
         let nose = middle.rotate(NOSE);
         let thrust = burn(&mut core.ship, nose * main + rcs, (main + rcs.length()) * dt);
 
-        // Leapfrog wie in `integrator`, mit gemerkter Schwerebeschleunigung.
+        // Leapfrog as in `integrator`, reusing the gravity of the previous
+        // step.
         let ticks = core.ticks + part;
         let (s, t) = (core.state, self.time(ticks));
         let half = s.vel + (core.gravity + thrust) * (0.5 * dt);
@@ -604,6 +661,8 @@ impl Vessel {
         }
         core.bodies = bodies;
         self.check_orbit(core);
+        // After the end of the plan the reference is an orbit of its own: the
+        // final target state, carried along under gravity.
         if let Some(route) = self.route.as_ref().filter(|r| t >= r.end) {
             let (from, span) = match core.hold {
                 Some(hold) => (hold, t - hold.t),
@@ -615,8 +674,10 @@ impl Vessel {
         }
     }
 
-    /// Lage in der Mitte eines Stücks `dt`, an dessen Ende die Drehraten
-    /// `rates` gelten, dazu Haupttriebwerk in m/s² und Düsen (Welt).
+    /// Attitude in the middle of a piece of `dt` s, at whose end the rates
+    /// `rates` hold, plus main engine in m/s² and thrusters (world). The main
+    /// engine only fires if the nose is within the thrust cone; the thrusters
+    /// take up the rest, up to [`RCS_ACCEL`].
     fn engines(&self, core: &Core, action: &Action, rates: Vec3, dt: f64) -> (Quat, f64, Vec3) {
         let middle = attitude::integrate(
             core.attitude,
@@ -636,15 +697,15 @@ impl Vessel {
         (middle, main, rcs)
     }
 
-    /// Triebwerke und Drehung im nächsten vollen Regelschritt, ohne das Schiff
-    /// zu verändern. Drehen kostet keinen Treibstoff, Schub bei leerem Tank
-    /// gibt es nicht.
+    /// Engines and rotation in the next full control step, without changing the
+    /// ship. Turning costs no propellant; with an empty tank there is no
+    /// thrust.
     pub fn activity(&self) -> Activity {
         let core = &self.core;
         let h = self.step_ticks() as f64 / f64::from(TICKS_PER_SECOND);
         let command = self.command(core, h);
         let (middle, main, rcs) = self.engines(core, &command.action, command.rates, h);
-        // Anteil, für den der Treibstoff noch reicht.
+        // Share for which the propellant still suffices.
         let mut ship = core.ship;
         let share = burn(&mut ship, NOSE, (main + rcs.length()) * h).x;
         Activity {
@@ -654,6 +715,7 @@ impl Vessel {
         }
     }
 
+    /// The command of the current mode for a step of `h` s.
     fn command(&self, core: &Core, h: f64) -> Command {
         let coast = Command {
             rates: core.rates,
@@ -671,6 +733,8 @@ impl Vessel {
         }
     }
 
+    /// Manual control: thrust as given; rotation from the assist or from the
+    /// sticks, which change the rates by at most the angular acceleration.
     fn manual(&self, core: &Core, h: f64) -> Command {
         let input = &self.input;
         let main = input.throttle.clamp(0.0, 1.0) * self.max_accel;
@@ -700,17 +764,17 @@ impl Vessel {
         Command { rates: clamp_length(rates, self.limits.rate), action, axis: None }
     }
 
-    /// Eine Drehrate nach einem Schritt Halten mit dem [`Helm`], höchstens um
-    /// `max` anders. Über den Stillstand hinaus bremsen die Düsen nie.
+    /// A rotation rate after one step of holding with the [`Helm`], differing
+    /// by at most `max`. The jets never brake beyond standstill.
     fn braked(&self, rate: f64, max: f64) -> f64 {
         let force = self.helm.as_ref().and_then(|h| h.brake(rate.to_degrees()));
         let change = force.filter(|f| f.is_finite()).map_or(0.0, |f| f.clamp(-1.0, 1.0) * max);
         if change * rate < 0.0 && change.abs() > rate.abs() { 0.0 } else { rate + change }
     }
 
-    /// Drehraten der Ausrichthilfe. Die Richtung wandert mit Bahn und Schub,
-    /// deshalb wird ein Schritt vorausgerechnet und ihre Drehung vorgesteuert:
-    /// [`attitude::steer`] regelt im mitdrehenden System.
+    /// Rotation rates of the pointing assist. The direction wanders with orbit
+    /// and thrust, so one step is computed ahead and its rotation fed forward:
+    /// [`attitude::steer`] controls in the co-rotating frame.
     fn follow(&self, assist: Assist, core: &Core, thrust: Vec3, h: f64) -> Vec3 {
         let now = core.state;
         let Some(dir) = assist.aim.direction(now, assist.body) else {
@@ -718,14 +782,14 @@ impl Vessel {
         };
         let drift = self.drift(assist, core, thrust, dir, h);
         let drift = core.attitude.inverse().rotate(drift);
-        // Um die Nase gibt es nichts nachzuführen.
+        // There is nothing to follow around the nose.
         let drift = Vec3::new(0.0, drift.y, drift.z);
         let rates = attitude::steer(core.attitude, core.rates - drift, dir, self.limits, h);
         clamp_length(rates + drift, self.limits.rate)
     }
 
-    /// Drehung der Zielrichtung `dir` in rad/s (Welt), einen Schritt
-    /// vorausgerechnet.
+    /// Rotation of the target direction `dir` in rad/s (world), computed one
+    /// step ahead.
     fn drift(&self, assist: Assist, core: &Core, thrust: Vec3, dir: Vec3, h: f64) -> Vec3 {
         let now = core.state;
         let accel = core.gravity + thrust;
@@ -736,7 +800,8 @@ impl Vessel {
         };
         assist.aim.direction(next, assist.body).map_or(Vec3::ZERO, |to| {
             let angle = angle_between(dir, to);
-            // Ein Sprung, z. B. beim Durchgang durch Tempo null, ist keine Drehung.
+            // A jump, for instance when passing through zero speed, is not a
+            // rotation.
             if angle > self.limits.rate * h {
                 Vec3::ZERO
             } else {
@@ -745,9 +810,9 @@ impl Vessel {
         })
     }
 
-    /// Ausgefallene Lageregelung: Der [`Pilot`] beschleunigt um seine Achse.
-    /// Quer dazu hält das Schiff die Drehung ruhig und das Ziel in der Ebene,
-    /// ohne den Winkel und die Rate des Piloten zu ändern.
+    /// Failed attitude control: the [`Pilot`] accelerates around its axis.
+    /// Across it the ship holds the rotation calm and the target in the plane,
+    /// without changing the pilot's angle and rate.
     fn piloted(
         &self,
         assist: Assist,
@@ -768,8 +833,8 @@ impl Vessel {
         };
         let max = self.limits.accel * h;
 
-        // Senkrecht zur Achse: Nur die Drehung um `level` holt das Ziel in die
-        // Ebene zurück, alles andere wird gebremst.
+        // Across the axis: only rotation around `level` brings the target back
+        // into the plane, everything else is braked.
         let along = core.rates.dot(axis);
         let across = core.rates - axis * along;
         let level = d.cross(axis).normalize();
@@ -782,7 +847,8 @@ impl Vessel {
         let across = across + clamp_length(goal - across, PLANE_SHARE * max);
         let change = across - (core.rates - axis * along);
 
-        // Der Rest der Beschleunigung und der Höchstrate gehört dem Piloten.
+        // The rest of the acceleration and of the maximum rate belongs to the
+        // pilot.
         let left = (max * max - change.dot(change)).max(0.0).sqrt();
         let top = (self.limits.rate.powi(2) - across.dot(across)).max(0.0).sqrt();
         let want = (along + force.clamp(-1.0, 1.0) * max).clamp(-top, top);
@@ -790,11 +856,13 @@ impl Vessel {
         Command { rates: across + axis * next, action, axis: Some(axis) }
     }
 
-    /// Vorsteuerung aus dem Plan plus PD-Rückführung auf die Referenzbahn.
+    /// Autopilot: feed-forward from the plan plus PD feedback onto the
+    /// reference path.
     fn guide(&self, route: &Route, core: &Core, h: f64) -> Command {
         let t = core.state.t;
         let plan = &route.plan;
-        // Mittlerer Planschub im Schritt, damit Phasenwechsel stimmen.
+        // Mean thrust of the plan over the step, so that phase changes come
+        // out right.
         let mut feed = Vec3::ZERO;
         let mut from = plan.start.t;
         for (end, thrust) in plan.phases() {
@@ -805,8 +873,8 @@ impl Vessel {
 
         let mut accel = feed;
         if let Some((pos, vel)) = self.deviation(route, core) {
-            // Bei großer Abweichung nur so schnell annähern, dass die Düsen
-            // noch rechtzeitig bremsen können.
+            // With a large deviation approach only so fast that the thrusters
+            // can still brake in time.
             let speed = (2.0 * RCS_ACCEL * pos.length()).sqrt();
             accel += (vel + clamp_length(pos * (KP / KD), speed)) * KD;
         }
@@ -814,6 +882,8 @@ impl Vessel {
         let arrived = t >= route.end;
         let burning = feed != Vec3::ZERO;
         let correcting = arrived && accel.length() > RCS_ACCEL;
+        // While burning or correcting point along the acceleration; otherwise
+        // turn early into the direction of the next burn.
         let aim = if burning || correcting {
             accel
         } else if t < plan.phases()[0].0 {
@@ -830,15 +900,16 @@ impl Vessel {
         }
     }
 
+    /// Position and velocity relative to `body`.
     fn around(&self, body: Body, core: &Core) -> Around {
         let center = body.state(core.state.t);
         let r = core.state.pos - center.pos;
         Around { up: r.normalize(), distance: r.length(), vel: core.state.vel - center.vel }
     }
 
-    /// Fehler zur Kreisbahn: Kreisbahngeschwindigkeit beim jetzigen Radius
-    /// quer zu `up`. Unter [`orbit_floor`] dazu Steigen, beim Halten die
-    /// Rückkehr zum gemerkten Radius.
+    /// Velocity error to the circular orbit: circular speed at the current
+    /// radius across `up`. Below [`orbit_floor`] climbing in addition, while
+    /// holding the return to the remembered radius.
     fn orbit_error(&self, goal: Insertion, at: &Around) -> Vec3 {
         let climb = match goal.radius {
             Some(radius) => (ORBIT_KR * (radius - at.distance)).clamp(-20.0, 20.0),
@@ -848,9 +919,9 @@ impl Vessel {
         goal.normal.cross(at.up).normalize() * speed + at.up * climb - at.vel
     }
 
-    /// Regelgesetz von [`Mode::Orbit`]: Geschwindigkeitsfehler über
-    /// [`ORBIT_TAU`] abbauen und dabei tragen, was die Fliehkraft von der
-    /// Schwere nicht aufhebt.
+    /// Control law of [`Mode::Orbit`]: remove the velocity error over
+    /// [`ORBIT_TAU`] and carry what centrifugal force does not cancel of
+    /// gravity.
     fn insert(&self, goal: Insertion, core: &Core, h: f64) -> Command {
         let at = self.around(goal.body, core);
         let (up, d, mu) = (at.up, at.distance, goal.body.mu());
@@ -859,6 +930,7 @@ impl Vessel {
         let across = at.vel - up * sink;
         let weight = mu / (d * d) - across.dot(across) / d;
 
+        // Orbit reached: hold it with the thrusters only.
         if goal.radius.is_some() {
             let accel = clamp_length(error * ORBIT_KD + up * weight, RCS_ACCEL);
             return Command {
@@ -869,13 +941,13 @@ impl Vessel {
         }
 
         let mut radial = error.dot(up) / ORBIT_TAU + weight;
-        // Beim Sinken: rechtzeitig vor der Oberfläche abfangen.
+        // While sinking: pull up in time before the surface.
         if sink < 0.0 {
             let room = (d - goal.body.radius() - 5e3).max(1e3);
             radial = radial.max(weight + sink * sink / (2.0 * room));
         }
-        // Droht der Aufschlag, nie nach unten schieben. Nur das Steigen über
-        // dem Mindestradius darf gebremst werden, sonst schießt es weit hinaus.
+        // With an impact threatening never push downwards. Only climbing above
+        // the minimum radius may be braked, otherwise the ship shoots far out.
         let floor = orbit_floor(goal.body);
         if (sink <= 0.0 || d < floor)
             && d < 3.0 * goal.body.radius()
@@ -883,6 +955,7 @@ impl Vessel {
         {
             radial = radial.max(0.0);
         }
+        // Beyond the available thrust the height comes first.
         let limit = self.max_accel;
         let mut tangential = (error - up * error.dot(up)) * (1.0 / ORBIT_TAU);
         if (up * radial + tangential).length() > limit {
@@ -899,7 +972,7 @@ impl Vessel {
         }
     }
 
-    /// Merkt den Radius, sobald die Kreisbahn erreicht ist.
+    /// Remembers the radius as soon as the circular orbit is reached.
     fn check_orbit(&self, core: &mut Core) {
         let (Mode::Orbit, Some(goal @ Insertion { radius: None, .. })) = (self.mode, core.orbit)
         else {
@@ -913,7 +986,8 @@ impl Vessel {
         }
     }
 
-    /// Abweichung (Soll minus Ist) von der Referenz; vor Planbeginn keine.
+    /// Deviation (wanted minus actual) in position and velocity from the
+    /// reference; none before the plan starts.
     fn deviation(&self, route: &Route, core: &Core) -> Option<(Vec3, Vec3)> {
         let s = core.state;
         let goal = match core.hold {
@@ -924,7 +998,7 @@ impl Vessel {
         Some((goal.pos - s.pos, goal.vel - s.vel))
     }
 
-    /// Plan beendet und höchstens 1 km und 1 m/s neben der Zielbahn.
+    /// Plan finished and at most 1 km and 1 m/s off the target orbit.
     pub fn arrived(&self) -> bool {
         let Some(route) = self.route.as_ref().filter(|r| self.core.state.t >= r.end) else {
             return false;
@@ -933,7 +1007,7 @@ impl Vessel {
             .is_some_and(|(p, v)| p.length() < ARRIVED_POS && v.length() < ARRIVED_VEL)
     }
 
-    /// Die Abweichung ist für die Regelung in der Restzeit zu groß.
+    /// The deviation is too large for the control to make up in the time left.
     pub fn needs_replan(&self) -> bool {
         let Some(route) = &self.route else { return false };
         let Some((pos, vel)) = self.deviation(route, &self.core) else { return false };
@@ -944,8 +1018,8 @@ impl Vessel {
     }
 }
 
-/// Antriebslose Bahn ab `start` bis `t_end`, wie [`Vessel::predict_coast`].
-/// `None` nach `attempts` Schrittversuchen.
+/// Unpowered path from `start` to `t_end`, as with [`Vessel::predict_coast`].
+/// `None` after `attempts` step attempts.
 pub fn coast_path(start: State, t_end: f64, attempts: u64) -> Option<Vec<State>> {
     let mut states = vec![start];
     let tol = Tolerance::default();
@@ -953,21 +1027,21 @@ pub fn coast_path(start: State, t_end: f64, attempts: u64) -> Option<Vec<State>>
     Some(states)
 }
 
-/// Drehachse, Winkel in Grad und Rate in °/s zur Zielrichtung `d` im
-/// Körpersystem. Die gemerkte Achse bleibt, solange das Ziel nahe ihrer Ebene
-/// liegt.
+/// Axis of rotation, angle in degrees and rate in °/s towards the target
+/// direction `d` in the body frame. The remembered axis stays as long as the
+/// target lies close to its plane.
 ///
-/// Eine neue Achse ist `±Nase × Ziel`. Das Vorzeichen folgt nicht dem Ziel,
-/// sondern dem Schiff (positiv um die Hochachse +Z), damit der Winkel je nach
-/// Seite des Ziels positiv oder negativ ist.
+/// A new axis is `±nose × target`. Its sign does not follow the target but the
+/// ship (positive around the up axis +Z), so that the angle is positive or
+/// negative depending on the side the target is on.
 fn sensors(core: &Core, d: Vec3) -> (Vec3, f64, f64) {
     let d = d.normalize();
     let axis = match core.axis {
         Some(axis) if d.dot(axis).abs() < OFF_PLANE => axis,
         kept => {
             let cross = NOSE.cross(d);
-            // Bei 0° und 180° taugt jede Querachse, am besten die der
-            // laufenden Drehung.
+            // At 0° and 180° any transverse axis will do, best that of the
+            // current rotation.
             let turning = Vec3::new(0.0, core.rates.y, core.rates.z);
             let axis = if cross.length() > MIN_AXIS {
                 cross.normalize()
@@ -988,8 +1062,8 @@ fn sensors(core: &Core, d: Vec3) -> (Vec3, f64, f64) {
     (axis, angle * (180.0 / PI), core.rates.dot(axis) * (180.0 / PI))
 }
 
-/// Zieht den Treibstoff für `dv` ab und liefert die erreichte Beschleunigung.
-/// Reicht er nicht, wird nur der Rest verbrannt.
+/// Takes the propellant for `dv` and returns the acceleration achieved. If it
+/// does not suffice, only the rest is burnt.
 fn burn(ship: &mut Ship, accel: Vec3, dv: f64) -> Vec3 {
     if dv <= 0.0 {
         return Vec3::ZERO;
@@ -1002,13 +1076,14 @@ fn burn(ship: &mut Ship, accel: Vec3, dv: f64) -> Vec3 {
     accel * (rest / dv)
 }
 
-/// Tiefster Abstand zum Mittelpunkt auf der jetzigen Keplerbahn.
+/// Lowest distance from the centre on the current Keplerian orbit.
 fn periapsis(r: Vec3, v: Vec3, mu: f64) -> f64 {
     let e = (r * (v.dot(v) - mu / r.length()) - v * r.dot(v)) * (1.0 / mu);
     let h = r.cross(v);
     h.dot(h) / mu / (1.0 + e.length())
 }
 
+/// The vector shortened to at most the length `max`.
 fn clamp_length(v: Vec3, max: f64) -> Vec3 {
     let l = v.length();
     if l > max { v * (max / l) } else { v }

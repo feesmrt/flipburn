@@ -1,27 +1,32 @@
-//! Antrieb und Treibstoff.
+//! Drive and propellant of a ship with a fictitious high-performance drive,
+//! after the rocket equation of Tsiolkovsky. Masses in kg, velocities in m/s.
+//! The drive has no thrust limit here; the largest acceleration is a property
+//! of [`crate::Vessel`].
 
 use crate::C;
 
-/// Schiff mit fiktivem Hochleistungsantrieb.
+/// Masses and drive of a ship.
 #[derive(Clone, Copy, Debug)]
 pub struct Ship {
-    /// Masse ohne Treibstoff in kg.
+    /// Mass without propellant in kg.
     pub dry_mass: f64,
-    /// Treibstoffmasse in kg.
+    /// Propellant mass in kg.
     pub propellant: f64,
-    /// Ausströmgeschwindigkeit in m/s. Der zentrale Balancing-Wert.
+    /// Exhaust velocity in m/s, the central balancing value.
     pub exhaust_velocity: f64,
 }
 
 impl Ship {
+    /// Total mass in kg.
     pub fn mass(&self) -> f64 {
         self.dry_mass + self.propellant
     }
-    /// Verbleibendes Δv nach der Raketengleichung.
+    /// Remaining Δv in m/s after the rocket equation, `v_e·ln(m/m_dry)`.
     pub fn delta_v(&self) -> f64 {
         self.exhaust_velocity * (self.mass() / self.dry_mass).ln()
     }
-    /// Verbraucht Treibstoff für `dv`. `false` und keine Änderung, wenn er nicht reicht.
+    /// Uses up the propellant for `dv` m/s. If it does not suffice, returns
+    /// `false` and changes nothing.
     #[must_use]
     pub fn burn(&mut self, dv: f64) -> bool {
         if dv > self.delta_v() {
@@ -31,14 +36,15 @@ impl Ship {
         self.propellant = (mass - self.dry_mass).max(0.0);
         true
     }
-    /// Strahlleistung in W bei Beschleunigung `accel`.
+    /// Power of the exhaust jet in W at the acceleration `accel` in m/s²: half
+    /// of thrust times exhaust velocity.
     pub fn jet_power(&self, accel: f64) -> f64 {
         0.5 * self.mass() * accel * self.exhaust_velocity
     }
 }
 
 impl Default for Ship {
-    /// 500 t Leermasse, 250 t Treibstoff, Ausströmgeschwindigkeit 1,5 % c.
+    /// 500 t dry mass, 250 t propellant, exhaust velocity 1.5 % c.
     fn default() -> Self {
         Self { dry_mass: 500e3, propellant: 250e3, exhaust_velocity: 0.015 * C }
     }

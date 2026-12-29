@@ -1,4 +1,4 @@
-//! Steuerbares Schiff: Flug, Determinismus, Störungen, Treibstoff, Energie.
+//! Controllable ship: flight, determinism, disturbances, propellant, energy.
 
 use sim::{
     Body, G0, ManualInput, Mode, Quat, State, Vec3, Vessel,
@@ -18,7 +18,7 @@ fn ticks(seconds: f64) -> u64 {
     (seconds * 64.0).ceil() as u64
 }
 
-/// Schiff auf der Erdbahn mit fertigem Plan zum Mars, noch nicht gestartet.
+/// Ship on the Earth's orbit with a finished plan to Mars, not yet started.
 fn mission() -> (Vessel, Plan, Target) {
     let date = from_date(2035, 9, 10);
     let side = (Body::Mars.position(date) - Body::Earth.position(date)).cross(Vec3::Z);
@@ -29,8 +29,8 @@ fn mission() -> (Vessel, Plan, Target) {
     (vessel, plan, target)
 }
 
-/// Fliegt bis `after` Sekunden nach Planende und prüft die Ankunft gegen die
-/// unabhängig weitergerechnete Zielbahn.
+/// Flies until `after` seconds after the end of the plan and checks the arrival
+/// against the target orbit computed independently.
 fn finish(vessel: &mut Vessel, after: f64) -> (f64, f64) {
     let plan = *vessel.plan().unwrap();
     let target = *vessel.target().unwrap();
@@ -41,7 +41,7 @@ fn finish(vessel: &mut Vessel, after: f64) -> (f64, f64) {
     let tol = Tolerance { pos: 1e-4, vel: 1e-7 };
     let goal = dopri5(target.state(end), s.t, tol, gravity, |_| {});
     let miss = ((s.pos - goal.pos).length(), (s.vel - goal.vel).length());
-    assert!(miss.0 < 1e3 && miss.1 < 1.0, "{miss:?} nach {after} s");
+    assert!(miss.0 < 1e3 && miss.1 < 1.0, "{miss:?} after {after} s");
     assert!(vessel.arrived() && !vessel.needs_replan());
     miss
 }
@@ -69,7 +69,7 @@ fn autopilot_flight_to_mars() {
             later = (later.0.max(p), later.1.max(v));
         }
     }
-    // Nach der Wende zeigt die Nase in Bremsrichtung.
+    // After the flip the nose points in the braking direction.
     let (mut check, _, _) = mission();
     check.engage(plan, target);
     check.advance_to(ticks(flip) + 64);
@@ -80,10 +80,10 @@ fn autopilot_flight_to_mars() {
     let elapsed = clock.elapsed();
     let day = finish(&mut vessel, DAY);
     println!(
-        "Flug {:.2} Tage in {elapsed:?}; größte Abweichung unterwegs {worst_pos:.0} m, \
+        "flight {:.2} days in {elapsed:?}; largest deviation en route {worst_pos:.0} m, \
          {worst_vel:.3} m/s \
-         (nach der ersten Stunde {:.0} m, {:.3} m/s); Ankunft {:.1} m, {:.4} m/s; nach 1 Tag {:.1} m, {:.4} m/s; \
-         Treibstoff {:.1} t",
+         (after the first hour {:.0} m, {:.3} m/s); arrival {:.1} m, {:.4} m/s; after 1 day {:.1} m, {:.4} m/s; \
+         propellant {:.1} t",
         plan.duration() / DAY,
         later.0,
         later.1,
@@ -95,13 +95,13 @@ fn autopilot_flight_to_mars() {
     );
 }
 
-/// Winkel zwischen Nase und `dir` in Grad.
+/// Angle between nose and `dir` in degrees.
 fn nose_off(v: &Vessel, dir: Vec3) -> f64 {
     angle_between(v.attitude().rotate(NOSE), dir).to_degrees()
 }
 
-/// Die Wende im Flug dauert so lange wie [`turn_time`] sagt, weit innerhalb der
-/// eingeplanten 120 s, und auch die erste Ausrichtung am Start.
+/// The flip in flight takes as long as [`turn_time`] says, well within the 120
+/// s planned for, and so does the first alignment at the start.
 #[test]
 fn flip_is_flown_in_turn_time() {
     let (mut v, plan, target) = mission();
@@ -115,7 +115,7 @@ fn flip_is_flown_in_turn_time() {
     v.advance_to(ticks(boost_end - epoch) - 128);
     let turn = turn_time(angle_between(v.attitude().rotate(NOSE), plan.brake), limits);
     let begin = v.ticks();
-    // Erster Zeitpunkt, ab dem das Bremsen möglich wäre.
+    // First instant from which braking would be possible.
     let mut reached = None;
     while v.ticks() < ticks(flip_end - epoch) {
         v.advance_to(v.ticks() + 64);
@@ -126,7 +126,7 @@ fn flip_is_flown_in_turn_time() {
     }
     let reached = reached.unwrap();
     println!(
-        "erste Ausrichtung {:.0}°, Wende {turn:.1} s, im Schubkegel nach {reached:.1} s",
+        "first alignment {:.0}°, flip {turn:.1} s, in the thrust cone after {reached:.1} s",
         first.to_degrees()
     );
     assert!(reached < turn + 1.0, "{reached} {turn}");
@@ -138,7 +138,7 @@ fn activity_tells_what_the_next_step_does() {
     let (mut v, plan, target) = mission();
     assert_eq!(v.activity(), Activity::default());
     v.engage(plan, target);
-    // Abfragen und dann fliegen: Verbrauch und Drehraten müssen dazu passen.
+    // Query and then fly: consumption and rotation rates must match.
     let check = |v: &mut Vessel, step: u64| {
         let before = bits(v);
         let a = v.activity();
@@ -168,12 +168,14 @@ fn activity_tells_what_the_next_step_does() {
     let manual = check(&mut v, 8);
     assert!((manual.main - 0.5).abs() < 1e-12);
     assert!((manual.rcs - Vec3::new(0.0, 0.0, sim::vessel::RCS_MANUAL)).length() < 1e-12);
-    // Quer dazu bremst `hold` noch die winzigen Restraten des Autopiloten.
+    // Across that, `hold` still brakes the tiny residual rates of the
+    // autopilot.
     assert!((manual.turn - Vec3::new(0.0, 0.0, v.limits().accel)).length() < 1e-6);
     v.set_mode(Mode::Coast);
     assert_eq!(v.activity(), Activity::default());
 
-    // Leerer Tank: kein Schub, drehen geht weiter. Ein Rest reicht anteilig.
+    // Empty tank: no thrust, turning still works. A remainder suffices in
+    // proportion.
     let start = v.state();
     for (propellant, full) in [(0.0, false), (1e-3, false), (1e3, true)] {
         let mut v = Vessel::new(start, Ship { propellant, ..Ship::default() }, MAX_ACCEL);
@@ -217,7 +219,7 @@ fn state_is_independent_of_call_splitting() {
         hold: false,
     };
     let hold = ManualInput { hold: true, ..ManualInput::default() };
-    // (Takt, Aktion): Wechsel mitten in einem Sekundenschritt.
+    // (tick, action): changes in the middle of a one-second step.
     let events: [(u64, Option<(Mode, ManualInput)>); 5] = [
         (100_003, Some((Mode::Manual, manual))),
         (140_001, Some((Mode::Manual, hold))),
@@ -236,7 +238,7 @@ fn state_is_independent_of_call_splitting() {
                 now = at.min(now + chunk(n));
                 n += 1;
                 v.advance_to(now);
-                // Die Anzeige darf nichts verändern.
+                // The display must not change anything.
                 if n % 97 == 0 {
                     let before = bits(&v);
                     v.render_state(now + 40);
@@ -272,7 +274,7 @@ fn render_state_is_continuous() {
 #[test]
 fn recovers_from_manual_interference() {
     for (index, fraction) in [0.1, 0.3, 0.5, 0.7, 0.9].into_iter().enumerate() {
-        for direction in ["quer", "vorwärts", "rückwärts"] {
+        for direction in ["across", "forward", "backward"] {
             let (mut v, plan, target) = mission();
             v.engage(plan, target);
             let flip = plan.phases();
@@ -284,8 +286,8 @@ fn recovers_from_manual_interference() {
             v.advance_to(ticks(at));
             let vel = v.state().vel - Body::Sun.state(v.state().t).vel;
             let aim = match direction {
-                "quer" => vel.cross(Vec3::Z),
-                "vorwärts" => vel,
+                "across" => vel.cross(Vec3::Z),
+                "forward" => vel,
                 _ => -vel,
             };
             v.set_attitude(Quat::look_along(aim, Vec3::Z));
@@ -293,7 +295,7 @@ fn recovers_from_manual_interference() {
             v.set_input(ManualInput { throttle: 0.2 * G0 / MAX_ACCEL, ..Default::default() });
             let from = v.ticks();
             v.advance_to(from + 3600 * 64);
-            // Zum Schluss noch ins Trudeln bringen.
+            // Finally set it tumbling as well.
             v.set_input(ManualInput { rotate: Vec3::new(0.5, 1.0, -0.7), ..Default::default() });
             v.advance_to(from + 3610 * 64);
             v.set_input(ManualInput::default());
@@ -301,18 +303,20 @@ fn recovers_from_manual_interference() {
 
             let new = replan(&v, &target).unwrap();
             v.engage(new, target);
-            // Die Wende passt in die Wartezeit: Zu Planbeginn darf gebrannt werden.
+            // The flip fits into the waiting time: at the start of the plan
+            // burning is allowed.
             let mut probe = v.clone();
             let epoch = probe.state().t - probe.ticks() as f64 / 64.0;
-            // Der Schritt nach dem Planbeginn, ab dann brennt er ganz.
+            // The step after the start of the plan, from then on it burns
+            // fully.
             probe.advance_to(ticks(new.start.t - epoch) + 128);
             let off = nose_off(&probe, new.boost);
-            assert!(off < 0.2, "{fraction} {direction}: {off}° zu Planbeginn");
+            assert!(off < 0.2, "{fraction} {direction}: {off}° at the start of the plan");
             assert!(probe.activity().main > 0.9, "{:?}", probe.activity());
             let miss = finish(&mut v, 0.0);
             println!(
-                "Störung bei {:.0} % {direction}: neuer Flug {:.2} Tage, Δv {:.0} km/s, \
-                 Ankunft {:.1} m, {:.4} m/s, Rest {:.0} t",
+                "disturbance at {:.0} % {direction}: new flight {:.2} days, Δv {:.0} km/s, \
+                 arrival {:.1} m, {:.4} m/s, left {:.0} t",
                 100.0 * fraction,
                 new.duration() / DAY,
                 new.delta_v() / 1e3,
@@ -324,7 +328,7 @@ fn recovers_from_manual_interference() {
     }
 }
 
-/// Linearer Kongruenzgenerator, Werte in [0, 1).
+/// Linear congruential generator, values in [0, 1).
 fn random(seed: &mut u64) -> f64 {
     *seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
     (*seed >> 11) as f64 / (1u64 << 53) as f64
@@ -340,8 +344,8 @@ fn random_vector(seed: &mut u64, length: f64) -> Vec3 {
     }
 }
 
-/// Erster Körper, dessen Oberfläche die Bahn schneidet. Zwischen zwei
-/// Bahnpunkten wird die relative Bewegung als geradlinig angenommen.
+/// First body whose surface the path cuts. Between two points of the path the
+/// relative motion is taken as straight.
 fn collision(plan: &Plan) -> Option<Body> {
     let track = sim::Track::from_plan(plan);
     Body::ALL.into_iter().find(|&body| {
@@ -372,17 +376,17 @@ fn replan_from_random_perturbations() {
         let result = replan(&v, &target);
         slowest = slowest.max(clock.elapsed());
         let Ok(new) = result else {
-            println!("Fall {case}: keine Bahn");
+            println!("case {case}: no trajectory");
             continue;
         };
         found += 1;
         max_dv = max_dv.max(new.delta_v());
         gentle += usize::from(new.accel < v.plan_accel());
         if let Some(body) = collision(&new) {
-            println!("Fall {case}: Bahn führt durch {body:?}");
+            println!("case {case}: path leads through {body:?}");
             collisions += 1;
         }
-        // Stichprobe: auch wirklich abfliegen.
+        // Sample: actually fly it as well.
         if case % 20 == 0 {
             v.engage(new, target);
             finish(&mut v, 0.0);
@@ -390,8 +394,8 @@ fn replan_from_random_perturbations() {
         }
     }
     println!(
-        "{found}/{cases} Bahnen, {flown} davon geflogen, {gentle} mit verringertem Schub, \
-         {collisions} durch einen Körper, größtes Δv {:.0} km/s, langsamste Planung {slowest:?}",
+        "{found}/{cases} trajectories, {flown} of them flown, {gentle} with reduced thrust, \
+         {collisions} through a body, largest Δv {:.0} km/s, slowest planning {slowest:?}",
         max_dv / 1e3
     );
     assert_eq!(found, cases);
@@ -411,15 +415,15 @@ fn propellant_follows_rocket_equation_and_runs_out() {
         full.mass() * (-MAX_ACCEL * 3600.0 / full.exhaust_velocity).exp() - full.dry_mass;
     assert!((v.ship().propellant - expected).abs() < 1e-3, "{}", v.ship().propellant - expected);
 
-    // Düsen: gleiche Gleichung.
+    // Thrusters: the same equation.
     let before = *v.ship();
     v.set_input(ManualInput { translate: Vec3::new(0.0, 3.0, 4.0), ..Default::default() });
     v.advance_to(7200 * 64);
     let used = before.delta_v() - v.ship().delta_v();
-    // 28.800 Schritte, je ein Rundungsfehler von 1e-10 kg: bis zu 2e-5 m/s.
+    // 28,800 steps, each with a rounding error of 1e-10 kg: up to 2e-5 m/s.
     assert!((used - sim::vessel::RCS_MANUAL * 3600.0).abs() < 2e-5, "{used}");
 
-    // Leerer Tank: genau das vorhandene Δv, danach nichts mehr.
+    // Empty tank: exactly the Δv available, then nothing more.
     let small = Ship { propellant: 1e3, ..full };
     let mut v = Vessel::new(start, small, MAX_ACCEL);
     let mut free = Vessel::new(start, small, MAX_ACCEL);
@@ -438,8 +442,8 @@ fn propellant_follows_rocket_equation_and_runs_out() {
     assert!((v.state().vel - free.state().vel - speed).length() < 0.1);
 }
 
-/// Antriebslos 60 Umläufe um den Mars: Die Energie schwankt durch Sonne und
-/// Schrittweite, läuft aber nicht weg.
+/// Unpowered for 60 revolutions around Mars: the energy varies with the Sun and
+/// the step size but does not run away.
 #[test]
 fn coasting_energy_does_not_drift() {
     let target = Target::circular_orbit(Body::Mars, 10_000e3, Vec3::new(1.0, 0.0, 0.0), Vec3::Z);
@@ -458,7 +462,7 @@ fn coasting_energy_does_not_drift() {
         let slot = usize::from(i > samples / 2);
         worst[slot] = worst[slot].max((energy(v.state()) / e0 - 1.0).abs());
     }
-    println!("relativer Energiefehler: erste Hälfte {:.2e}, zweite {:.2e}", worst[0], worst[1]);
+    println!("relative energy error: first half {:.2e}, second {:.2e}", worst[0], worst[1]);
     assert!(worst[0] < 1e-4 && worst[1] < 1.5 * worst[0], "{worst:?}");
 }
 

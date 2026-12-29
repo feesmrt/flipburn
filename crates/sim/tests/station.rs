@@ -1,4 +1,4 @@
-//! Hafen 1: Bahn, Lage, Ring und Drift eines antriebslosen Schiffs.
+//! Harbor 1: orbit, attitude, ring and the drift of an unpowered ship.
 
 use sim::{
     Body, Quat, State, Vec3, Vessel,
@@ -25,7 +25,7 @@ fn starts_at_the_offset_with_almost_the_same_velocity() {
             let station = Station::new(ship, offset);
             let s = station.state(date);
             assert!((s.pos - ship.pos - offset).length() < 0.01);
-            // Kreisbahn: quer zum Radius, mit dem Tempo ihres Radius.
+            // Circular orbit: across the radius, with the speed of its radius.
             let (pos, vel) = station.relative(date);
             assert!((pos.dot(vel) / (pos.length() * vel.length())).abs() < 1e-12);
             assert!((vel.length() - (Body::Earth.mu() / pos.length()).sqrt()).abs() < 1e-6);
@@ -39,26 +39,26 @@ fn starts_at_the_offset_with_almost_the_same_velocity() {
 fn circles_the_earth_with_the_period_of_kepler() {
     let date = from_date(2035, 9, 10);
     let station = Station::new(start(date, 1.0), Vec3::ZERO);
-    // Mit dem gerechneten Radius: Aus der heliozentrischen Differenz ist er
-    // nur auf Bruchteile eines Millimeters genau.
+    // With the computed radius: from the heliocentric difference it is only
+    // accurate to fractions of a millimetre.
     let period = TAU * (station.radius().powi(3) / Body::Earth.mu()).sqrt();
     let (first, speed) = station.relative(date);
     for k in [1.0, 100.0, 5000.0] {
         let (pos, vel) = station.relative(date + k * period);
-        // Auch nach Jahren: nur die Rundung der Zeit selbst.
+        // Even after years: only the rounding of the time itself.
         assert!((pos - first).length() < 0.01, "{k}: {}", (pos - first).length());
         assert!((vel - speed).length() < 1e-5, "{k}");
     }
     let (half, _) = station.relative(date + 0.5 * period);
     assert!((half + first).length() < 0.01);
     assert!((first.length() - R).abs() < 0.01 && first.dot(speed).abs() < 1.0);
-    // Der Umlauf dreht wirklich und die Ableitung passt.
+    // The revolution really turns and the derivative fits.
     let h = 1.0;
     let (a, _) = station.relative(date + 1000.0 - h);
     let (b, _) = station.relative(date + 1000.0 + h);
     let (_, vel) = station.relative(date + 1000.0);
     assert!(((b - a) * (0.5 / h) - vel).length() < 1e-4);
-    // Heliozentrisch kommt die Erde dazu.
+    // Heliocentric, the Earth is added.
     let s = station.state(date + DAY);
     let earth = Body::Earth.state(date + DAY);
     let (pos, vel) = station.relative(date + DAY);
@@ -86,13 +86,13 @@ fn ring_turns_twice_a_minute() {
     assert_eq!(RING_PERIOD, 30.0);
     assert_eq!(station.ring_angle(date), 0.0);
     assert!((station.ring_angle(date + 7.5) - TAU / 4.0).abs() < 1e-6);
-    // Ganze Umläufe nach einem Jahr, auf Takte genau.
+    // Whole revolutions after a year, exact to the tick.
     let year = 365.0 * DAY;
     assert!(station.ring_angle(date + year).min(TAU - station.ring_angle(date + year)) < 1e-6);
 }
 
-/// Drift eines antriebslosen Schiffs, das genau an Ort und Tempo der Station
-/// startet; Zahlen im Entwurf (`--nocapture` zeigt sie).
+/// Drift of an unpowered ship that starts exactly at the place and speed of the
+/// station; numbers in the design document (`--nocapture` shows them).
 #[test]
 fn drift_of_a_coasting_ship() {
     let mut worst = [0.0_f64; 2];
@@ -110,7 +110,7 @@ fn drift_of_a_coasting_ship() {
             let now = ship.render_state(ticks).0;
             let there = station.state(now.t);
             let (d, v) = ((now.pos - there.pos).length(), (now.vel - there.vel).length());
-            println!("Drift {date} {angle}: {minutes} min {d:.3} m, {v:.5} m/s");
+            println!("drift {date} {angle}: {minutes} min {d:.3} m, {v:.5} m/s");
             worst[i] = worst[i].max(d);
         }
     }

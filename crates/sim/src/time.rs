@@ -1,8 +1,11 @@
-//! Umrechnung zwischen Kalenderdatum und Sekunden seit J2000.
+//! Conversion between calendar dates (proleptic Gregorian) and seconds since
+//! J2000, which is noon of 2000-01-01. Every day has 86,400 s; leap seconds are
+//! not counted.
 
+/// Length of a day in s.
 pub const DAY: f64 = 86_400.0;
 
-/// Tage seit 1970-01-01 (gregorianisch, Algorithmus nach Howard Hinnant).
+/// Days since 1970-01-01 (Gregorian, algorithm after Howard Hinnant).
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
@@ -12,9 +15,10 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// Kalenderdatum `(Jahr, Monat, Tag)` zu Sekunden seit J2000.
+/// The calendar date `(year, month, day)` in which the instant `t` (seconds
+/// since J2000) falls.
 pub fn to_date(t: f64) -> (i64, i64, i64) {
-    // Umkehrung von `days_from_civil`, ebenfalls nach Hinnant.
+    // Inverse of `days_from_civil`, also after Hinnant.
     let z = ((t + 0.5 * DAY) / DAY).floor() as i64 + 10_957 + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -26,12 +30,13 @@ pub fn to_date(t: f64) -> (i64, i64, i64) {
     (yoe + era * 400 + i64::from(m <= 2), m, d)
 }
 
-/// Sekunden seit J2000 für 0 Uhr am angegebenen Tag.
+/// Seconds since J2000 at 0:00 of the given day. The date is not checked.
 pub fn from_date(y: i64, m: i64, d: i64) -> f64 {
     (days_from_civil(y, m, d) - 10_957) as f64 * DAY - 0.5 * DAY
 }
 
-/// Liest `JJJJ-MM-TT`; `None` bei ungültigem Datum.
+/// Reads `YYYY-MM-DD` and returns the seconds since J2000 at 0:00 of that day;
+/// `None` for a date that does not exist.
 pub fn parse_date(s: &str) -> Option<f64> {
     let mut it = s.split('-').map(|p| p.parse::<i64>().ok());
     let (y, m, d) = (it.next()??, it.next()??, it.next()??);
@@ -69,6 +74,6 @@ mod tests {
         assert_eq!(from_date(2000, 3, 1) - from_date(2000, 2, 28), 2.0 * DAY);
         assert_eq!(parse_date("2000-01-02"), Some(0.5 * DAY));
         assert_eq!(parse_date("2035-02-29"), None);
-        assert_eq!(parse_date("quatsch"), None);
+        assert_eq!(parse_date("nonsense"), None);
     }
 }

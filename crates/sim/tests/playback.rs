@@ -1,5 +1,5 @@
-//! Abnahme: Der Flug hängt nur von der Simulationszeit ab, nicht von
-//! Bildrate oder Zeitraffer.
+//! Acceptance: the flight depends only on the simulation time, not on frame
+//! rate or time warp.
 
 use sim::{
     Body, G0, SimClock, State, Track, Vec3,
@@ -19,7 +19,7 @@ fn bits(s: State) -> [u64; 7] {
     [s.t, s.pos.x, s.pos.y, s.pos.z, s.vel.x, s.vel.y, s.vel.z].map(f64::to_bits)
 }
 
-/// Spielt Bilder mit unregelmäßiger Dauer ab, bis das Limit erreicht ist.
+/// Plays frames of irregular duration until the limit is reached.
 fn run(clock: &mut SimClock, warp_steps: usize, frame: f64, seed: &mut u64) {
     for _ in 0..warp_steps {
         clock.faster();
@@ -28,11 +28,11 @@ fn run(clock: &mut SimClock, warp_steps: usize, frame: f64, seed: &mut u64) {
         if clock.at_limit() {
             return;
         }
-        // Linearer Kongruenzgenerator: 0,25- bis 1,75-fache Bilddauer.
+        // Linear congruential generator: 0.25 to 1.75 times the frame duration.
         *seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
         clock.advance(frame * (0.25 + 1.5 * (*seed >> 11) as f64 / (1u64 << 53) as f64));
     }
-    panic!("Limit nicht erreicht");
+    panic!("limit not reached");
 }
 
 #[test]
@@ -61,12 +61,12 @@ fn arrival_is_independent_of_warp_and_frame_rate() {
     assert!((track.end().pos - goal.pos).length() < 10.0);
 }
 
-/// Ohne Limit: Verschieden aufgeteilte Bilder treffen denselben Takt.
+/// Without a limit: frames divided differently hit the same tick.
 #[test]
 fn same_tick_count_gives_same_state_without_limit() {
     let (plan, _) = mission(0.3 * G0, from_date(2035, 9, 10));
     let track = Track::from_plan(&plan);
-    // Alle Bilddauern sind Vielfache von 1/1024 s, die Summe ist also exakt.
+    // All frame durations are multiples of 1/1024 s, so the sum is exact.
     let play = |warps: usize, frames: &[u32]| {
         let mut clock = SimClock::new(plan.start.t);
         for _ in 0..warps {

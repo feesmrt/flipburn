@@ -1,21 +1,35 @@
-//! Lage als Einheitsquaternion (Körper -> Welt) und Ausrichtregler.
+//! Attitude as a unit quaternion (body to world) and the pointing controller.
 //!
-//! Die Nase ist die Körperachse +X. Das Schiff hat ein gleichförmiges
-//! Trägheitsmoment: Ein Drehmoment begrenzt nur die Winkelbeschleunigung,
-//! Kreiselkräfte entfallen.
+//! The nose is the body axis +X, +Z is the up axis of the ship. The ship has a
+//! uniform moment of inertia: a torque only limits the angular acceleration,
+//! and gyroscopic forces drop out, so rates and torques are handled directly as
+//! rad/s and rad/s². Which jets or wheels produce the torque is not modelled.
+//!
+//! [`steer`] is a rest-to-rest controller for fixed time steps: accelerate, at
+//! most up to a rate limit, and brake in time to come to rest on the target
+//! without overshooting.
 
 use crate::Vec3;
 use std::f64::consts::PI;
 use std::ops::Mul;
 
-/// Nase des Schiffs im Körpersystem.
+/// Nose of the ship in the body frame.
 pub const NOSE: Vec3 = Vec3::new(1.0, 0.0, 0.0);
 
+/// A rotation as a quaternion; the methods expect unit length. As an attitude
+/// it turns body coordinates into world coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Quat {
+    /// Scalar part, the cosine of half the rotation angle.
     pub w: f64,
+    /// X component of the vector part: rotation axis times the sine of half the
+    /// angle.
     pub x: f64,
+    /// Y component of the vector part: rotation axis times the sine of half the
+    /// angle.
     pub y: f64,
+    /// Z component of the vector part: rotation axis times the sine of half the
+    /// angle.
     pub z: f64,
 }
 
@@ -26,11 +40,13 @@ impl Default for Quat {
 }
 
 impl Quat {
+    /// No rotation.
     pub const fn identity() -> Self {
         Self { w: 1.0, x: 0.0, y: 0.0, z: 0.0 }
     }
 
-    /// Drehung um `axis` mit `angle` im Bogenmaß. Nullachse ergibt die Identität.
+    /// Rotation around `axis` by `angle` in radians. A zero axis gives the
+    /// identity.
     pub fn from_axis_angle(axis: Vec3, angle: f64) -> Self {
         let a = axis.normalize();
         if a == Vec3::ZERO {
@@ -40,7 +56,9 @@ impl Quat {
         Self { w: c, x: a.x * s, y: a.y * s, z: a.z * s }
     }
 
-    /// Nase entlang `forward`, die Körperachse +Z möglichst nahe an `up_hint`.
+    /// Nose along `forward`, the body axis +Z as close to `up_hint` as
+    /// possible. If both are parallel, an arbitrary transverse axis is chosen;
+    /// a zero `forward` gives the identity.
     pub fn look_along(forward: Vec3, up_hint: Vec3) -> Self {
         let x = forward.normalize();
         if x == Vec3::ZERO {
@@ -55,7 +73,8 @@ impl Quat {
         Self::from_basis(x, y, x.cross(y))
     }
 
-    /// Aus den Bildern der Körperachsen (Spalten der Drehmatrix).
+    /// From the images of the body axes (columns of the rotation matrix). The
+    /// branch with the largest diagonal term avoids dividing by almost zero.
     fn from_basis(x: Vec3, y: Vec3, z: Vec3) -> Self {
         let trace = x.x + y.y + z.z;
         let q = if trace > 0.0 {
@@ -70,30 +89,34 @@ impl Quat {
         q.normalize()
     }
 
+    /// Scaled to unit length.
     pub fn normalize(self) -> Self {
         let n = (self.w * self.w + self.x * self.x + self.y * self.y + self.z * self.z).sqrt();
         Self { w: self.w / n, x: self.x / n, y: self.y / n, z: self.z / n }
     }
 
-    /// Inverse eines Einheitsquaternions.
+    /// Inverse of a unit quaternion.
     pub fn inverse(self) -> Self {
         Self { w: self.w, x: -self.x, y: -self.y, z: -self.z }
     }
 
+    /// The vector `v` turned by this rotation; as an attitude, from the body
+    /// frame into the world.
     pub fn rotate(self, v: Vec3) -> Vec3 {
         let u = Vec3::new(self.x, self.y, self.z);
         let t = u.cross(v) * 2.0;
         v + t * self.w + u.cross(t)
     }
 
-    /// Kleinster Drehwinkel zur Lage `other`.
+    /// Smallest angle of rotation to the attitude `other`, in radians from 0 to
+    /// π.
     pub fn angle_to(self, other: Self) -> f64 {
         let d = self.inverse() * other;
         2.0 * Vec3::new(d.x, d.y, d.z).length().atan2(d.w.abs())
     }
 }
 
-/// Erst `o`, dann `self`.
+/// Hamilton product: `self * o` turns first by `o`, then by `self`.
 impl Mul for Quat {
     type Output = Self;
     fn mul(self, o: Self) -> Self {
@@ -106,38 +129,46 @@ impl Mul for Quat {
     }
 }
 
-/// Winkel zwischen zwei Richtungen.
+/// Angle between two directions in radians, 0 to π; the lengths do not matter.
 pub fn angle_between(a: Vec3, b: Vec3) -> f64 {
     a.cross(b).length().atan2(a.dot(b))
 }
 
-/// Grenzen der Lageregelung in rad/s² und rad/s.
+/// Limits of the attitude control.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
+    /// Largest angular acceleration in rad/s².
     pub accel: f64,
+    /// Largest rotation rate in rad/s.
     pub rate: f64,
 }
 
 impl Default for Limits {
-    /// 2 °/s² und 10 °/s: Eine Wende um 180° dauert rund 23 s.
+    /// 2 °/s² and 10 °/s: a flip of 180° takes about 23 s.
     fn default() -> Self {
         Self { accel: 2.0 * PI / 180.0, rate: 10.0 * PI / 180.0 }
     }
 }
 
-/// Anteil der Beschleunigung, mit dem die Bremsrampe geplant wird.
+/// Share of the acceleration with which the braking ramp is planned; the rest
+/// is reserve.
 const BRAKE_MARGIN: f64 = 0.9;
 
-/// Ändert die Drehraten in Richtung `goal`, höchstens um `max_change`.
+/// Changes the rotation rates towards `goal`, by at most `max_change` (length
+/// of the difference vector, rad/s).
 pub fn slew(rates: Vec3, goal: Vec3, max_change: f64) -> Vec3 {
     let d = goal - rates;
     let l = d.length();
     if l <= max_change { goal } else { rates + d * (max_change / l) }
 }
 
-/// Neue Körperdrehraten nach einem Regelschritt `h`, der die Nase zur
-/// Weltrichtung `dir` dreht. Innerhalb des Schritts ändern sich die Raten linear.
+/// New body rotation rates (rad/s) after one control step of `h` seconds that
+/// turns the nose towards the world direction `dir`. Within the step the rates
+/// change linearly. A zero `dir` brakes the rotation. Rotation around the nose
+/// is always braked.
 pub fn steer(attitude: Quat, rates: Vec3, dir: Vec3, limits: Limits, h: f64) -> Vec3 {
+    // Work in the body frame: the axis `NOSE × d` leads from the nose to the
+    // target.
     let d = attitude.inverse().rotate(dir).normalize();
     if d == Vec3::ZERO {
         return slew(rates, Vec3::ZERO, limits.accel * h);
@@ -149,28 +180,37 @@ pub fn steer(attitude: Quat, rates: Vec3, dir: Vec3, limits: Limits, h: f64) -> 
     } else if d.x > 0.0 {
         Vec3::ZERO
     } else {
-        // 180°: jede Achse quer zur Nase taugt, am besten die laufende Drehung.
+        // At 180° any axis across the nose will do, best that of the current
+        // rotation.
         let turning = Vec3::new(0.0, rates.y, rates.z);
         if turning.length() > 1e-9 { turning.normalize() } else { Vec3::Z }
     };
-    // Größte Rate am Schrittende, aus der sich noch rechtzeitig bremsen lässt.
+    // Largest rate at the end of the step from which one can still brake in
+    // time. With linearly changing rates the step turns by h·(w0 + w1)/2;
+    // `room` is the angle left if w1 were zero. The rest has to be enough for
+    // braking afterwards, room - h·w1/2 >= w1²/(2·brake); solving for w1 gives
+    // `stop`.
     let brake = BRAKE_MARGIN * limits.accel;
     let room = angle - 0.5 * h * rates.dot(axis);
     let stop = brake * ((0.25 * h * h + 2.0 * room.max(0.0) / brake).sqrt() - 0.5 * h);
-    // Nahe am Ziel `room / h`: Die neue Rate ist Winkel/h minus die halbe alte.
-    // Beide Eigenwerte dieser Schrittfolge sind null, nach zwei Schritten ruht
-    // die Nase im Ziel, ohne zu schwingen. Weiter außen ist `stop` kleiner.
+    // Close to the target `room / h` wins: the new rate is angle/h minus half
+    // the old one. Both eigenvalues of this sequence of steps are zero, so
+    // after two steps the nose rests on the target without oscillating.
+    // Further out `stop` is smaller.
     let rate = stop.min(room.max(0.0) / h).min(limits.rate);
     slew(rates, axis * rate, limits.accel * h)
 }
 
-/// Dreht die Lage mit Körperraten, die in `h` von `from` nach `to` laufen.
+/// The attitude after `h` seconds in which the body rates (rad/s) run linearly
+/// from `from` to `to`: one rotation with the mean rate.
 pub fn integrate(attitude: Quat, from: Vec3, to: Vec3, h: f64) -> Quat {
     let mean = (from + to) * 0.5;
     (attitude * Quat::from_axis_angle(mean, mean.length() * h)).normalize()
 }
 
-/// Dauer einer Drehung um `angle` aus der Ruhe in die Ruhe, ohne Einschwingen.
+/// Duration in s of a turn by `angle` (radians) from rest to rest, without
+/// settling: a triangular rate profile, or a trapezoidal one if the rate limit
+/// is reached.
 pub fn turn_time(angle: f64, limits: Limits) -> f64 {
     if angle * limits.accel > limits.rate * limits.rate {
         angle / limits.rate + limits.rate / limits.accel
@@ -179,15 +219,17 @@ pub fn turn_time(angle: f64, limits: Limits) -> f64 {
     }
 }
 
-/// Geschätzte Restzeit einer Drehung um `angle`, wenn sich die Nase schon mit
-/// `rate` aufs Ziel zu dreht: beschleunigen, höchstens mit der Höchstrate
-/// weiter, bremsen. Aus der Ruhe gleich [`turn_time`].
+/// Estimated time left of a turn by `angle` if the nose already turns towards
+/// the target with `rate`: accelerate, go on with at most the maximum rate,
+/// brake. From rest it equals [`turn_time`]. A negative rate counts as zero.
 pub fn time_left(angle: f64, rate: f64, limits: Limits) -> f64 {
     let (a, max) = (limits.accel, limits.rate);
     let now = rate.clamp(0.0, max);
+    // Already too fast to stop with full acceleration: brake evenly from here.
     if now * now >= 2.0 * a * angle {
         return if now > 0.0 { 2.0 * angle / now } else { 0.0 };
     }
+    // Peak rate of a triangular profile that starts at `now`.
     let peak = (a * angle + 0.5 * now * now).sqrt();
     if peak <= max {
         (2.0 * peak - now) / a
@@ -232,14 +274,15 @@ mod tests {
 
     struct Run {
         overshoot: f64,
-        /// Ab hier bleibt die Nase näher als 1° bzw. 0,1° am Ziel, in s.
+        /// From this time on the nose stays closer than 1° or 0.1° to the
+        /// target, in s.
         near: f64,
         settled: f64,
         max_rate: f64,
         rest_rate: f64,
     }
 
-    /// Dreht aus `rates` um `angle` und misst 400 s lang.
+    /// Turns by `angle` starting with `rates` and measures for 400 s.
     fn turn(angle: f64, rates: Vec3, h: f64) -> Run {
         let limits = Limits::default();
         let dir = Vec3::new(angle.cos(), angle.sin(), 0.0);
@@ -253,7 +296,7 @@ mod tests {
             w = next;
             let t = f64::from(i) * h;
             let nose = q.rotate(NOSE);
-            // Überschwingen: Winkel jenseits des Ziels in der Drehebene.
+            // Overshoot: angle beyond the target in the plane of the turn.
             let beyond = nose.y.atan2(nose.x).rem_euclid(2.0 * PI) - angle;
             let beyond = if beyond > PI { beyond - 2.0 * PI } else { beyond };
             r.overshoot = r.overshoot.max(beyond);
@@ -278,8 +321,8 @@ mod tests {
             for deg in [0.05, 1.0, 10.0, 45.0, 90.0, 135.0, 179.0, 180.0] {
                 let r = turn(deg * DEG, Vec3::ZERO, h);
                 println!(
-                    "h {h}: {deg}° -> unter 1° nach {:.1} s, unter 0,1° nach {:.1} s, \
-                     Überschwingen {:.5}°, Ruherate {:.1e}",
+                    "h {h}: {deg}° -> below 1° after {:.1} s, below 0.1° after {:.1} s, \
+                     overshoot {:.5}°, rest rate {:.1e}",
                     r.near,
                     r.settled,
                     r.overshoot / DEG,
@@ -294,8 +337,8 @@ mod tests {
         assert!((turn_time(PI, limits) - 23.0).abs() < 1e-9);
     }
 
-    /// Schiefe Ziele und Taumeln bis zur Höchstrate: Die Nase findet immer ins
-    /// Ziel und bleibt dort, die Raten gehen auf null.
+    /// Oblique targets and tumbling up to the maximum rate: the nose always
+    /// finds the target and stays there, the rates go to zero.
     #[test]
     fn settles_from_any_tumble() {
         let limits = Limits::default();
@@ -323,7 +366,7 @@ mod tests {
                 slowest = slowest.max(settled);
             }
         }
-        println!("aus beliebigem Taumeln ruhig nach höchstens {slowest:.1} s");
+        println!("at rest from any tumble after at most {slowest:.1} s");
         assert!(slowest < turn_time(PI, limits) + 10.0);
     }
 
@@ -334,7 +377,7 @@ mod tests {
             let angle = deg * DEG;
             assert!((time_left(angle, 0.0, limits) - turn_time(angle, limits)).abs() < 1e-9);
         }
-        // Schon in Fahrt geht es schneller, im Bremsen bleibt die Rampe.
+        // Already turning it is faster, while braking the ramp remains.
         assert!(time_left(45.0 * DEG, 5.0 * DEG, limits) < turn_time(45.0 * DEG, limits));
         assert!((time_left(25.0 * DEG, 10.0 * DEG, limits) - 5.0).abs() < 1e-9);
     }
@@ -342,7 +385,7 @@ mod tests {
     #[test]
     fn stops_an_initial_tumble() {
         let r = turn(30.0 * DEG, Vec3::new(0.03, -0.02, 0.01), 1.0);
-        println!("aus dem Taumeln ruhig nach {:.1} s, Ruherate {:.1e}", r.settled, r.rest_rate);
+        println!("at rest from the tumble after {:.1} s, rest rate {:.1e}", r.settled, r.rest_rate);
         assert!(r.settled < 100.0 && r.rest_rate < 1e-9);
     }
 }

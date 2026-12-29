@@ -1,29 +1,41 @@
-//! Richtungen der Ausrichthilfe. Regelung und Anzeige rechnen beide hiermit.
+//! Directions of the pointing assist, such as prograde or towards the target.
+//! The controller in [`crate::vessel`] and the on-screen display both compute
+//! them here, so they agree.
+//!
+//! All directions are unit vectors in world coordinates (heliocentric ecliptic
+//! J2000), and all but the target ones are relative to a reference body.
 
 use crate::{Body, State, Vec3};
 
-/// Darunter (m/s) hat die Relativgeschwindigkeit keine brauchbare Richtung.
+/// Below this relative speed (m/s) the velocity has no usable direction.
 const MIN_SPEED: f64 = 1.0;
-/// Kleinster Sinus zwischen Ort und Geschwindigkeit, ab dem es eine Bahnebene
-/// gibt.
+/// Smallest sine of the angle between position and velocity at which there is
+/// an orbital plane.
 const MIN_PLANE: f64 = 1e-3;
 
-/// Wohin die Nase zeigen soll.
+/// Where the nose shall point.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Aim {
+    /// Along the velocity relative to the body.
     Prograde,
+    /// Against the velocity relative to the body.
     Retrograde,
+    /// Towards the centre of the target body.
     Target,
+    /// Away from the target body.
     AntiTarget,
-    /// Senkrecht zur Bahnebene, in Richtung `Ort × Geschwindigkeit`.
+    /// Perpendicular to the orbital plane, along `position × velocity`.
     Normal,
+    /// Opposite to [`Aim::Normal`].
     AntiNormal,
-    /// Senkrecht nach oben, vom Körpermittelpunkt weg.
+    /// Straight up, away from the centre of the body.
     RadialOut,
+    /// Straight down, towards the centre of the body.
     RadialIn,
 }
 
 impl Aim {
+    /// All directions.
     pub const ALL: [Self; 8] = [
         Self::Prograde,
         Self::Retrograde,
@@ -35,15 +47,17 @@ impl Aim {
         Self::RadialIn,
     ];
 
-    /// Richtet sich nach dem Zielkörper statt nach dem Bezugskörper.
+    /// Whether the direction refers to the target body instead of the reference
+    /// body.
     pub fn is_target(self) -> bool {
         matches!(self, Self::Target | Self::AntiTarget)
     }
 
-    /// Einheitsvektor in der Welt für ein Schiff im Zustand `ship`. `body` ist
-    /// der Bezugskörper, bei [`Aim::is_target`] das Ziel. `None`, wenn es die
-    /// Richtung nicht gibt: keine Relativgeschwindigkeit oder, für normal,
-    /// ein fast senkrechter Fall.
+    /// Unit vector in the world for a ship in the state `ship`. `body` is the
+    /// reference body, for [`Aim::is_target`] the target. `None` if there is no
+    /// such direction: the ship sits at the centre of the body, there is almost
+    /// no relative velocity (prograde, retrograde, normal) or, for the normals,
+    /// the ship moves almost straight up or down.
     pub fn direction(self, ship: State, body: Body) -> Option<Vec3> {
         if self.is_target() {
             let to = (body.position(ship.t) - ship.pos).normalize();
@@ -74,11 +88,13 @@ impl Aim {
     }
 }
 
-/// Eingeschaltete Ausrichthilfe.
+/// A switched-on pointing assist.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Assist {
+    /// The direction to hold.
     pub aim: Aim,
-    /// Beim Einschalten gemerkt: Bezugskörper, für das Ziel der Zielkörper.
+    /// Reference body, for the target directions the target; remembered when
+    /// the assist is switched on.
     pub body: Body,
 }
 
