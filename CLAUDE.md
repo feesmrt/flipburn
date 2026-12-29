@@ -86,8 +86,7 @@ Aufbau und Tasten stehen in `README.md`, die nächsten Schritte in `PLAN.md`.
 - Startkamera auf der Sonnenseite (`OrbitCamera::sunlit`), Lack mit
   Gebrauchsspuren aus `tools/ship/surface.py`: an Screenshots geprüft.
 - Orbit und Absturz (Aufschlag in `sim::impact`, Taste 4, Explosion) und HUD mit
-  Kurslinse: gegen Kepler nachgerechnet und an Screenshots geprüft. Gefühl der
-  Steuerung, Mausklicks und Bewegung der Explosion sind noch zu beurteilen.
+  Kurslinse: gegen Kepler nachgerechnet, vom Nutzer am Mac erfolgreich getestet.
 - Später: Ego-Perspektive im Cockpit, die in die Schiffsansicht umschaltet
   (`CameraMode::Cockpit` ist vorbereitet).
 - Bekannte Lücken: kein Luftwiderstand, kein Landen, der Autopilot weicht der

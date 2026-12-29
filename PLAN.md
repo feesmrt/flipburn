@@ -58,10 +58,8 @@ Umlaufbahnen folgen schon aus der Schwerkraft.
 - [x] Aufschlag zerstört das Schiff, Warnung mit Restzeit und gebremstem
       Zeitraffer, tiefster und höchster Bahnpunkt in der Anzeige
 - [x] Autopilot „In den Orbit einschwenken“ (Taste 4)
-- [x] Explosion beim Aufschlag (`mission::blast`); in Bewegung noch zu
-      beurteilen
-- [x] HUD mit Kurslinse und Ausrichthilfen (Tasten 5 bis 9); Bedienung mit der
-      Maus noch zu beurteilen
+- [x] Explosion beim Aufschlag (`mission::blast`)
+- [x] HUD mit Kurslinse und Ausrichthilfen (Tasten 5 bis 9, Maus)
 - [ ] Luftwiderstand und Hitze, damit zu tiefe Bahnen absinken
 
 ## 5. Spielbarer Kern
