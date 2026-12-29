@@ -1,0 +1,54 @@
+# All keys
+
+Key names refer to the position on a US keyboard, except inside the terminal,
+where you type with your own layout. `Z` and `Y` both work for the next target.
+
+## General
+
+| Key | Effect |
+|---|---|
+| `Esc` | pause menu (with the terminal open: close the terminal first) |
+| `0` / `F1` | help |
+| `F3` (free flight also `3`) | performance display |
+| `Shift`+`3` / `Shift`+`F3` | VSync off / on, while the display is open (learning mode: `Shift`+`F3`) |
+| `1` / `2` / `T` | ship view / map / switch |
+| `Space` | pause |
+| `↑` / `↓` | time warp |
+| mouse wheel | zoom |
+| drag | rotate the camera |
+| click (map) | select body, ship or station |
+| `Tab` / `Shift`+`Tab` | map focus forward / back |
+
+## Flight plan
+
+| Key | Effect |
+|---|---|
+| `Z` / `Y` | next destination |
+| `←` / `→` (with `Shift`) | start date ±1 day (±30) |
+| `G` / `F` | thrust for the next flight ±0.05 g |
+| `Enter` | plan and start |
+| `R` | same flight again |
+
+## Control
+
+| Key | Effect |
+|---|---|
+| `P` | autopilot |
+| `M` | manual on / off |
+| `N` | drift |
+| `4` | orbit autopilot |
+| `5` … `9`, `Shift`+`7` … `9` | [pointing aids](aiming.md) |
+| `W` `S` `A` `D` `Q` `E` | turn |
+| `H` | stop spinning on / off |
+| `V` `C` `B` `X` | throttle up, down, full, off |
+| `I` `K` `J` `L` `U` `O` | thrusters |
+
+## Learning mode only
+
+| Key | Effect |
+|---|---|
+| `.` | open the terminal |
+| `3` | reveal the next hint (terminal closed) |
+| `,` | start / stop your engine program |
+| `Cmd`+`S` (Windows, Linux: `Ctrl`+`S`) | save and run (in the terminal) |
+| `Cmd`+`E` (`Ctrl`+`E`) | switch between code and question |

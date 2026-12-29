@@ -1,0 +1,62 @@
+# Menu, saves and settings
+
+`Esc` (or a click on **Esc: Menu** at the top left) opens the pause menu.
+Everything stands still while it is open. Its entries are **Resume, Save, Load,
+Settings, Help, Full Restart, Quit**.
+
+Use the mouse, or the arrow keys, `Enter`, `Esc` (back) and `Del` (delete a
+save).
+
+## The in-game help
+
+`0` or `F1` opens the help with tabs: *First steps*, *Flying*, *Pointing*, *Map*,
+*Plan a flight* and, in the learning mode, *Terminal*. It opens on the tab that
+fits your situation. Switch tabs with `←` / `→`, `Tab` or a click. Locked keys
+are dimmed in the learning mode and name the missing system.
+
+On a Mac, `F1` changes the screen brightness, so use `0`.
+
+![The help page about flying](../images/help-flying.jpg)
+
+## Saving
+
+Each mode (free flight and learning mode) has five slots and an **Autosave**.
+Saves are JSON files in `spielstaende/`.
+
+A save holds the flight bit for bit and your view. In the learning mode it also
+holds your progress, the battery and all your programs, including unsaved text.
+
+The autosave is written before every load and when you quit (menu, closing the
+window, `Cmd`+`Q`). In free flight it is written only after at least a minute of
+flight or a change, and an untouched learning mode never overwrites it.
+
+After a crash no flight is saved; loading such a save starts the flight again.
+
+**Full Restart** starts over. In the learning mode it deletes your programs and
+progress for good, so save first. Saved games are kept.
+
+## Settings
+
+Settings apply at once and are stored in `einstellungen.json`.
+
+| Setting | Values |
+|---|---|
+| Sprache / Language | Deutsch, English |
+| Fullscreen | on / off |
+| VSync | on / off |
+| Shadows | on / off |
+| Antialiasing | off, 2×, 4× |
+| HUD size | 80 % to 140 % |
+| Terminal font size | 80 % to 160 % |
+| Mouse sensitivity | 50 % to 200 % |
+| Performance display | on / off |
+
+In a small window, the HUD grows only as far as everything still fits.
+
+## Performance display
+
+`F3` (in free flight also `3`) shows frames per second, the average of the
+slowest 1 % over 8 s, the pixel count and the graphics card. With VSync on, the
+screen caps the frame rate; `Shift`+`3` or `Shift`+`F3` (while the display is
+open) turns VSync off and on. GPU time, CPU load and memory are not shown,
+because Bevy does not measure them on the Mac.

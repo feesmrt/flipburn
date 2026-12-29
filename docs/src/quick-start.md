@@ -1,0 +1,102 @@
+# Quick start
+
+## Requirements
+
+| Need | Why |
+|---|---|
+| Rust 1.95 or newer (install with [rustup](https://rustup.rs)) | builds the game |
+| Git LFS | the ship and station models are stored with it |
+| the `wasm32-unknown-unknown` target | only for the learning mode and the `bord` tests |
+
+The game has been developed and tried on macOS (Apple silicon). Windows and
+Linux are intended targets but have not been tested. On Linux, Bevy usually
+needs some system packages; see Bevy's own setup instructions.
+
+## Get the code
+
+```sh
+git lfs install                 # once per machine
+git clone https://github.com/feesmrt/flipburn.git
+cd flipburn
+git lfs pull                    # if the .glb files are only small text stubs
+```
+
+## Play
+
+```sh
+cargo run --release -p game
+```
+
+The first build takes a while, because Bevy is large. Always play with
+`--release`; without optimisation the game is slow. Developers who rebuild often
+can use `cargo run -p game --features dev`, which links Bevy dynamically.
+
+### Switch to English
+
+The game starts in German. Choose one of these:
+
+- In the game: press `Esc`, open **Einstellungen**, and change the first row,
+  **Sprache / Language**, with `←` / `→`. The change applies at once and is
+  saved.
+- At start: `FLIPBURN_LANGUAGE=en cargo run --release -p game`
+
+This book uses the English names of buttons and messages.
+
+## Your first minute
+
+1. The autopilot is already flying to Mars. Drag with the mouse to look around;
+   the wheel zooms.
+2. Press `↑` a few times to speed up time, `Space` to pause.
+3. Press `2` to see the [map](guide/map.md), `1` to return to the ship.
+4. Press `0` (or `F1`) for the in-game help. The flight rests while it is open.
+5. Press `M` to take the controls, `P` to give them back.
+
+## The learning mode
+
+```sh
+rustup target add wasm32-unknown-unknown     # once
+cargo run --release -p game -- outage
+```
+
+`outage` stands for the story “System Failure”. The older German word
+`systemausfall` still works. See [Story and chapters](learning/chapters.md).
+
+## Where your files go
+
+The game writes into the folder you start it from:
+
+| Path | Content |
+|---|---|
+| `programme/` | your programs and your progress (learning mode) |
+| `spielstaende/` | saved games |
+| `einstellungen.json` | settings |
+
+All three are ignored by git. The names are German and stay that way, so that
+existing files keep working.
+
+## Running a built binary elsewhere
+
+The models and planet maps are not embedded in the program. Under `cargo` the
+game finds them by itself. If you copy the binary somewhere else, put the
+folder `crates/game/assets` next to it, or set `BEVY_ASSET_ROOT` to a folder
+that contains `assets`. Without the ship model the game prints a message and
+runs without a ship.
+
+## Console demo
+
+A small program without graphics plans a flight from Earth to Mars and prints a
+table.
+
+```sh
+cargo run --release -p cli
+cargo run --release -p cli -- --g 0.3 --date 2035-09-10 --csv track.csv
+```
+
+| Flag | Meaning | Default |
+|---|---|---|
+| `--g` | thrust in multiples of standard gravity | `0.3` |
+| `--date` | start date, `YYYY-MM-DD` | `2035-09-10` |
+| `--csv` | write the trajectory to a file | off |
+
+The demo warns if the tank would not be enough for the plan, or if the path
+comes very close to a body.

@@ -1,0 +1,94 @@
+# Story and chapters
+
+```sh
+rustup target add wasm32-unknown-unknown     # once
+cargo run --release -p game -- outage
+```
+
+The ship's systems have failed, and you are drifting near Earth. The board
+computer still runs on battery. You bring the systems back one chapter at a time
+by writing small Rust functions. You do not need to know Rust: every chapter
+starts with a template that explains what you need, and the
+[ship computer](ship-computer.md) answers questions.
+
+Each chapter has three tasks, and every task has three hints.
+
+| # | Chapter | File in `programme/` | You learn about | Solving it brings back |
+|---|---|---|---|---|
+| 1 | Emergency Power | `emergency_power.rs` | functions, `true` / `false`, arithmetic, comparisons | lights, displays, battery |
+| 2 | Manual Control | `manual_control.rs` | `if` / `else`, limits, signs | `A` `D`, then `W` `S` `Q` `E`, thrusters and `H`, then `V` `C` `B` |
+| 3 | Attitude Control | `attitude.rs` | struct fields, `let`, finding a bug | pointing aids `5` to `9` |
+| 4 | Engine | `engine.rs` | conditions, a second bug hunt | `,` runs your engine program |
+| 5 | Scanner | `scanner.rs` | lists, `for` loops, `Option` | celestial bodies on the board |
+
+The tasks, by name:
+
+| Chapter | Task 1 | Task 2 | Task 3 |
+|---|---|---|---|
+| Emergency Power | Main switch | Time left | Warning |
+| Manual Control | Turning | Stop with H | Thrust lever |
+| Attitude Control | Signs of life | Sabotaged compass | Holding still |
+| Engine | Ignition | Sabotaged sensor | Do not overheat |
+| Scanner | How many? | Close by | The nearest one |
+
+The functions you write:
+
+| Chapter | Functions |
+|---|---|
+| 1 | `main_switch`, `time_left`, `warning` |
+| 2 | `turn`, `hold`, `throttle` |
+| 3 | `align`, `shortest_way` |
+| 4 | `thrust`, `mean` |
+| 5 | `count`, `nearby`, `nearest` |
+
+In chapters 3 and 4 the second task is a bug hunt: the template already contains
+`shortest_way` or `mean` with two mistakes. The ship computes `s.angle` and
+`e.temperature` with these functions. The scanner looks again about once a
+second and gives distances to the surface in million kilometres.
+
+## How progress works
+
+- The next chapter opens when all three tasks of the previous one are done.
+- Some tasks are checked with fixed test values as soon as your program is
+  saved. Others also have to work in flight.
+- A solved task stays solved. If you later break the code, the board tells you.
+- A key belonging to an open task is already unlocked so you can try it.
+- Your own code really flies the ship. In chapters 3 and 4 one function
+  computes a value the ship reads, so a bug there has effects in flight.
+- `X` (thrust off) always works. The autopilot (`P`) and the orbit autopilot
+  (`4`) do not come back.
+
+## The engine in chapter 4
+
+Press `,` (or the **Ignite** button) to start your program, and `,` or `X` to
+abort; `V`, `C` and `B` take over by hand. The ship asks your program eight
+times per second of flight time. The engine heats up: from cold, full thrust
+lasts just under 25 s, then the safety system shuts it down at 1,000 °C. It can
+be restarted below 600 °C. Thrust by hand does not heat it.
+
+The nose stays where it is (a pointing aid may keep running). `e.speed` is the
+speed gained from your thrust since ignition. The program ends when the goal is
+reached and it has returned `0.0` for 3 seconds. In the free flight `,` does
+nothing.
+
+## Starting over and looking ahead
+
+```sh
+cargo run --release -p game -- outage new
+```
+
+The extra argument `new` (the older `neu` still works) moves your programs and progress
+into `programme/alt-<time>` and starts again. Nothing is deleted.
+
+To look at a later chapter without touching your saved progress, start with
+`FLIPBURN_CHAPTER=3` (old files from earlier versions are still converted).
+
+## Your files
+
+Your programs stay in `programme/`, progress in `programme/fortschritt.json`.
+Text you have typed but not saved is kept as `<file>.sicherung` and returns at
+the next start. You can also edit the files with any editor; the game notices.
+
+If you have files from an earlier version with German names, the game creates
+the English file once at start, keeps the old one as `<old name>.vorher`, and
+renames only the ship's own names. Your own variables stay.

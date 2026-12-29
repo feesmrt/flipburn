@@ -1,0 +1,113 @@
+# Screenshots and scripted runs
+
+The game has developer switches as environment variables.
+
+## One picture, then exit
+
+```sh
+FLIPBURN_SCREENSHOT=$PWD/picture.png FLIPBURN_DISTANCE=150 FLIPBURN_THROTTLE=1 \
+  cargo run --release -p game
+```
+
+The camera draws into an image instead of the window, so this also works with the
+screen locked. In picture mode settings are not written and nothing is autosaved.
+The picture is taken once models, maps, sky and programs are loaded.
+
+A picture near a planet, without ship and text:
+
+```sh
+FLIPBURN_SCREENSHOT=$PWD/saturn.png FLIPBURN_PLACE=saturn FLIPBURN_RADII=6 \
+  FLIPBURN_WITHOUT=ship,text cargo run --release -p game
+```
+
+### View and place
+
+| Variable | Meaning |
+|---|---|
+| `FLIPBURN_SCREENSHOT=<file.png>` | switches picture mode on |
+| `FLIPBURN_AZIMUTH`, `FLIPBURN_ELEVATION` | view of the ship in degrees (azimuth 0 = from starboard, 90 = from ahead) |
+| `FLIPBURN_LIGHTING=sun\|shadow\|default` | view from the Sun side, shadow side, or the start camera |
+| `FLIPBURN_DISTANCE` | camera distance in m |
+| `FLIPBURN_ZOOM=<m>` | zoom in afterwards, also during the explosion |
+| `FLIPBURN_DATE=YYYY-MM-DD`, `FLIPBURN_HOUR` | time of the picture |
+| `FLIPBURN_PLACE=<body>` | stand near a body and look at it (English name, for example `earth`) |
+| `FLIPBURN_RADII`, `FLIPBURN_PHASE`, `FLIPBURN_LATITUDE` | distance in radii (4), Sun-body-viewer angle (30°), latitude (0°) |
+| `FLIPBURN_LOOK_SIDE`, `FLIPBURN_LOOK_UP` | look aside by degrees |
+| `FLIPBURN_HARBOR=x,y,z` | ship at this place near Harbor 1, metres in the station frame (x ring axis, z towards the Sun) |
+| `FLIPBURN_SKY=center\|anticenter\|nebula1`…`nebula4` | look at the sky in that direction |
+| `FLIPBURN_WITHOUT=ship,text` | hide ship and/or text |
+| `FLIPBURN_WINDOW=WxH` | window size |
+
+### Map, menu, help, flight state
+
+| Variable | Meaning |
+|---|---|
+| `FLIPBURN_VIEW=map` | the map |
+| `FLIPBURN_MAP_FOCUS`, `FLIPBURN_MAP_SELECT` | focused / clicked object: a body name, `ship` or `harbor` |
+| `FLIPBURN_MAP_DISTANCE` (m), `FLIPBURN_MAP_PITCH`, `FLIPBURN_MAP_YAW` (degrees) | map camera |
+| `FLIPBURN_HELP=1`…`6` | help open on that tab |
+| `FLIPBURN_MENU=main\|save\|load\|settings\|restart` | pause menu open |
+| `FLIPBURN_PERF=1` | performance display |
+| `FLIPBURN_THROTTLE=0`…`1` | manual thrust (otherwise the autopilot flies) |
+| `FLIPBURN_THRUSTERS=x,y,z,rx,ry,rz` | thrusters for push and turn, −1 to 1 each |
+| `FLIPBURN_AIM=5`…`9` | switch on a pointing aid |
+| `FLIPBURN_ORBIT=1` | orbit autopilot |
+| `FLIPBURN_ADVANCE=<s>`, `FLIPBURN_CUTOFF=<s>` | fly this long before the picture; cut thrust after this long |
+| `FLIPBURN_EXPLOSION=<s>` | the explosion this many seconds after contact |
+| `FLIPBURN_MEASURE=<frames>` | also measure frame times without VSync, then exit |
+
+For pictures of the ship, always set `FLIPBURN_THROTTLE`; otherwise the autopilot
+turns the ship between runs and pictures cannot be compared.
+
+### Learning mode
+
+| Variable | Meaning |
+|---|---|
+| `FLIPBURN_OUTAGE=1` | learning mode (like the argument `outage`) |
+| `FLIPBURN_PROGRAMS=<folder>` | program folder |
+| `FLIPBURN_CHAPTER=<n>` | unlock chapter n without saving that |
+| `FLIPBURN_SEQUENCE=A:2,H:6,5:6` | key and seconds of flight, one after another (pictures only) |
+| `FLIPBURN_HINTS=<n>` | reveal hints |
+| `FLIPBURN_TERMINAL=1\|selection\|conflict\|template` | terminal open (with its own `FLIPBURN_PROGRAMS`) |
+| `FLIPBURN_QUESTION="text"` | ask the ship computer; `need`, `error`, `trick` press buttons, `type:text` leaves text in the line |
+
+### Folders and language (also outside picture mode)
+
+| Variable | Meaning |
+|---|---|
+| `FLIPBURN_SAVES=<folder>` | saved games |
+| `FLIPBURN_SETTINGS=<file>` | settings file |
+| `FLIPBURN_LANGUAGE=de\|en` | language at start; saved only if you change it yourself |
+
+## Scripted runs
+
+`FLIPBURN_PLAY` plays input into the running game, with a real window, clock and
+all systems, and takes pictures:
+
+```sh
+mkdir -p tmp/pictures
+FLIPBURN_PLAY="Escape;picture:menu;ArrowDown;Enter;wait:2;quit" \
+FLIPBURN_PLAY_PICTURES=tmp/pictures \
+FLIPBURN_PROGRAMS=tmp/programs FLIPBURN_SAVES=tmp/saves \
+FLIPBURN_SETTINGS=tmp/settings.json \
+  cargo run --release -p game
+```
+
+Always point the three folder variables somewhere else, so that a run never
+touches your own files.
+
+Steps are separated by `;`:
+
+| Step | Effect |
+|---|---|
+| `Escape`, `Enter`, `ArrowDown`, `KeyA`, `Period`, … | press a key (Bevy `KeyCode` name); `KeyA:1.5` holds it, `Super+KeyS` adds Cmd |
+| `text:…` | type text (`\n` new line, `\s` a semicolon) |
+| `click:x,y` | click at logical pixels |
+| `drag:x0,y0,x1,y1` | drag |
+| `wheel:n` | mouse wheel |
+| `wait:s` | wait |
+| `picture:name` | save `name.png` |
+| `close` / `quit` | close the window / exit |
+
+The source of truth is the module documentation of `crates/game/src/play.rs`,
+`screenshot.rs` and `scenario.rs`.

@@ -1,0 +1,18 @@
+# Rendering
+
+`crates/game` draws; the numbers behind the picture (meshes, placements, colours,
+layouts, line geometry) come from `crates/mission`, computed in `f64` and tested
+without graphics.
+
+| Shader | Draws |
+|---|---|
+| `planet.wgsl` | planet surfaces, atmosphere, Saturn's rings |
+| `instruments.wgsl` | the HUD |
+| `blast.wgsl`, `blast_show.wgsl` | the explosion |
+
+Text uses Fira Mono from `crates/game/fonts`, because Bevy's built-in font has
+no German umlauts.
+
+- [Cameras and layers](cameras.md)
+- [Planets, air and sky](planets-and-sky.md)
+- [Ship, station and blast](ship-station-blast.md)

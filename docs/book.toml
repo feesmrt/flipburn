@@ -1,0 +1,14 @@
+[book]
+title = "flipburn"
+description = "A space flight simulation in the solar system, and a way to learn Rust."
+language = "en"
+src = "src"
+
+[build]
+build-dir = "book"
+
+[output.html]
+git-repository-url = "https://github.com/feesmrt/flipburn"
+
+[output.html.search]
+enable = true

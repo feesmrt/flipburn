@@ -1,0 +1,42 @@
+# Autopilot
+
+## Flip and burn
+
+`sim::autopilot::flip_and_burn` looks for two delta-v vectors: one for the boost
+phase and one for braking. With a fixed acceleration their lengths give the burn
+times and their directions give the ship's attitude. Six unknowns match six
+conditions (position and velocity relative to the target), solved with Newton's
+method under full gravity, stopping at 10 m and 1 cm/s. A starting guess without
+gravity is used first, a symmetric guess as a fallback.
+
+Numbers used by the game (`mission::flight`):
+
+| Item | Value |
+|---|---|
+| start | circular orbit around Earth, radius 42,164 km |
+| flip time | 120 s without thrust |
+| planned thrust | 95 % of the chosen g (the rest is reserve for control) |
+| parking orbits (radius) | Mars 20,428 km, Venus 40,000 km, Mercury 20,000 km, Jupiter 1,882,700 km |
+
+The path is not checked for collisions while planning; the game warns
+afterwards.
+
+## Following the plan
+
+Each control step adds feed-forward thrust from the plan and a critically damped
+feedback on the deviation from the reference path (natural frequency 0.02 rad/s,
+much slower than the attitude loop). The main engine fires only when the nose is
+within 5° of the wanted direction; thrusters (at most 0.05 m/s²) correct the
+rest.
+
+## Replanning
+
+`replan` plans from the current motion. The new plan starts only when the ship
+can have turned into the new direction; until then it coasts. If no path is
+found with 95 % thrust, it tries 80 % and 60 %.
+
+## Orbit mode
+
+`Mode::Orbit` removes the velocity error to a circular orbit (time constant
+10 s), then holds the radius with the thrusters. The lowest orbit it creates is
+2 % of the body radius, at least 30 km, above the surface (`orbit_floor`).

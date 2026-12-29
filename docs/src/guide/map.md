@@ -1,0 +1,43 @@
+# The map
+
+Press `2` for the map, `1` for the ship, `T` to switch between them. The flight
+keys work the same in both views.
+
+![The map with the planned route from Earth to Mars](../images/map.jpg)
+
+The map is three-dimensional. It shows:
+
+- a grid in the ecliptic with labelled distance rings,
+- the Sun, planets, the Moon and Harbor 1,
+- your route: thrust phase, flip and braking phase, with dates,
+- where the target will be when you arrive,
+- your own orbit with its lowest and highest point,
+- the point of impact if you are on a collision course.
+
+## Mouse and keys
+
+| Input | Effect |
+|---|---|
+| drag (left button) | rotate and tilt the view |
+| wheel | zoom |
+| click a body, the ship or Harbor 1 | focus it and open its panel |
+| click empty space | close the panel |
+| `Tab` / `Shift`+`Tab` | focus the next / previous object |
+
+`Tab` goes through: Sun, ship, Harbor 1, Earth, Mars, Mercury, Venus, Moon,
+Jupiter, Saturn, Uranus, Neptune.
+
+## Harbor 1 on the map
+
+Near Earth the map shows the station as a point with its name and orbit. A click
+shows its distance and relative speed (in the learning mode only once the
+scanner works).
+
+## Panels
+
+The panel of a body shows its distance, its speed relative to you and the signal
+delay (how long radio takes to get there). For Mars, Venus, Mercury and Jupiter
+it also has a button **Set as target**; then press `Enter` to plan.
+
+In the learning mode, the route and the measured values stay hidden until the
+systems that provide them are repaired.

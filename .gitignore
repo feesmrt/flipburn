@@ -5,3 +5,5 @@ programme/
 # Spielstände und Einstellungen
 spielstaende/
 einstellungen.json
+# Generated documentation
+docs/book/

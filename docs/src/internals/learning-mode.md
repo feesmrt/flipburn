@@ -1,0 +1,63 @@
+# Learning mode internals
+
+Everything except drawing is in `crates/bord`; `game/src/outage.rs` connects it
+with the ship, `game/src/terminal.rs` draws the terminal.
+
+| File | Job |
+|---|---|
+| `systems.rs` | one `Chapter` per `System`: names, file, template, frame, functions, tasks, messages |
+| `tasks.rs` | tasks, hints, test cases, flight checks |
+| `template/`, `template/en/` | the files a player starts with (same code, comments per language) |
+| `frame.rs`, `frame/` | the wrapper compiled around the player's file |
+| `compile.rs` | runs `rustc` |
+| `program.rs` | runs the WebAssembly with `wasmi` |
+| `computer.rs` | watches a file and compiles it in the background |
+| `board.rs` | the session: progress, unlocking, the text of the board |
+| `problem.rs`, `rules.rs` | turn compiler and runtime errors into beginner explanations |
+| `lexicon.rs`, `conversation.rs`, `tricks.rs` | the ship computer |
+| `editor.rs`, `file.rs`, `colors.rs` | the text editor, the file behind it, highlighting |
+| `progress.rs`, `saves.rs`, `migration.rs` | progress, saved games, old German file names |
+
+## From file to flying ship
+
+```text
+programme/<file>.rs
+   | BoardComputer reads it every 250 ms (or at once on save)
+   v
+temporary folder: frame.rs + your file
+   | rustc --target wasm32-unknown-unknown   (no Cargo, 30 s limit)
+   v
+program.wasm
+   | wasmi: 2,000,000 fuel per call, 8 MiB memory
+   v
+Program  --implements-->  sim::Pilot, sim::Helm, mission::burn::Program
+   v
+Voyage asks it in every control step
+```
+
+`rustc` is taken from the environment variable `RUSTC`, else from `PATH`, else
+from `$CARGO_HOME/bin` or `~/.cargo/bin`.
+
+## Determinism
+
+Player code is asked once per control step, never once per frame, and every call
+starts with the same memory (the memory is restored after each call). So a flight
+does not depend on the frame rate. A small cache answers repeated questions.
+
+## Sandbox
+
+The frame marks the player module `#[forbid(unsafe_code)]`. The WebAssembly can
+call exactly one host function, the one behind `report!` (and panics). There is
+no file or network access while it runs.
+
+These limits hold only at run time. `rustc` itself is not sandboxed, only stopped
+after 30 s, so a program can still read local files while it is compiled, for
+example with `include_str!`. That is harmless with your own code, but it must be
+closed before programs or saves of other people are loaded, or before an external
+interface exists.
+
+## Calling convention
+
+Every exported function takes three `f64` and returns one `f64`; `bool` is 0.0
+or 1.0. The scanner's list is written into a buffer in the program's memory
+before each call. A result that is not finite stops the program.
