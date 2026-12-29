@@ -14,7 +14,7 @@ Goal: watch an Earth–Mars flight on a map, with time warp.
 - [x] Crate `crates/mission`: flights, projection, orbit lines, display texts
 - [x] Crate `crates/game` with Bevy 0.19.1, built on the Mac
       (`big_space` only comes with the 3D view)
-- [x] Planet orbits and ship path as gizmos, zoom and focus
+- [x] Planet orbits and ship path, zoom and focus
 - [x] Choose target, start date and thrust by keyboard
 - [x] Warning when an orbit leads too close to the Sun
 - [x] Planning in the background, so the picture does not freeze
@@ -43,7 +43,7 @@ Done when: a disturbed flight still arrives in the target orbit.
 The exterior view of the ship is the main view; the map is secondary.
 `big_space` is currently unnecessary: the scene is centred on the ship, and
 distant bodies are brought closer in an angle-preserving way (`mission::scene`).
-- [ ] Exterior view with ship, planets, stars and markers: tested in `mission`,
+- [x] Exterior view with ship, planets, stars and markers: tested in `mission`,
       display checked; turning and zoom feel still to be judged
 - [x] Engine plume (in the state above)
 - [x] Planet textures, atmosphere with single scattering, Saturn's rings
@@ -72,22 +72,26 @@ Orbits already follow from gravity.
 - [x] Interface switchable between German and English; English texts still to be
       judged by the user
 
+## Documentation
+- [x] Project language English, every module documented, `missing_docs` checked
+- [x] Book in `docs/src` (mdBook): players, learners, developers
+
 ## Help
 - [x] Own page with tabs and drawn keys instead of a text block; still to be
       judged by the user whether newcomers cope with it
 
-## Learning mode "Systemausfall" ("System failure")
+## Learning mode “System Failure”
 The game teaches Rust: failed ship systems are restarted with your own code.
-- [x] On-board computer (`bord`): translate player code and run it safely
-- [x] On-board terminal in the game
+- [x] Board computer (`bord`): compile player code and run it safely
+- [x] Board terminal in the game
 - [x] Chapters 1 to 4: emergency power, manual control, attitude control, engine
 - [ ] Playthrough by the user, then adjust texts, hints and difficulty
-- [x] On-board computer for questions, tips after each task
+- [x] Board computer for questions, tips after each task
 - [x] More variety: two bug hunts (chapters 3 and 4), chapter 5 scanner with lists
 - [ ] Then radio message (text) and chapter 6 sequence and orbit (`enum`)
 - [x] Program code in English: names in player code (functions, fields, files)
       and in `bord`; existing player files converted, with a backup copy
-- [ ] On-board computer with an LLM: first locally (e.g. Gemma), then also
+- [ ] Board computer with an LLM: first locally (e.g. Gemma), then also
       DeepInfra or OpenRouter
 
 ## 5. Playable core
@@ -106,6 +110,9 @@ After that, decide: trade, combat or missions as the focus.
   that remember things.
 - **External interface:** Control the ship from outside, via ROS 2 or a general
   interface. The graphics can then go into a kind of standby.
+- **Lock in the compiler:** `rustc` can read local files while it compiles player
+  code (`include_str!`). Close this before programs or saves of other people are
+  loaded, or before an external interface exists.
 - **More languages:** German and English are done (crate `lang`); further
   languages are open.
 

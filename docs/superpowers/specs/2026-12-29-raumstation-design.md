@@ -22,7 +22,7 @@ look different. This draft is the proposal for that.
 
 ## Docking
 - Counterpart to the octagonal docking module of the Kestrel (on the side, -Y
-  side, `tools/ship/rumpf.py`, `schleuse` = airlock). Each docking port has a
+  side, `airlock` in `tools/ship/hull.py`). Each docking port has a
   named point with position and approach direction, which is exported into the model.
 - The 100 m long Kestrel must have at least 15 m of clearance at every port and be
   able to approach straight. The script checks this with the real ship model.
