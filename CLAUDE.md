@@ -3,11 +3,12 @@
 Weltraumsimulation im Sonnensystem: realistische Orbitalmechanik, Schiffe mit
 starkem Dauerschub. Sprache mit dem Nutzer, Kommentare und Oberfläche: Deutsch.
 Programmcode (alle Namen, auch im Spielercode): Englisch.
+Das Spiel selbst gibt es auf Deutsch und Englisch: neue Texte immer in beiden.
 Aufbau und Tasten stehen in `README.md`, die nächsten Schritte in `PLAN.md`.
 
 ## Befehle
 
-- `cargo test -p sim -p mission -p cli -p bord` (etwa 1 Minute, ohne Bevy;
+- `cargo test -p lang -p sim -p mission -p cli -p bord` (etwa 1 Minute, ohne Bevy;
   `bord` braucht `rustup target add wasm32-unknown-unknown`)
 - `cargo clippy --workspace --all-targets -- -D warnings`
 - `cargo fmt`
@@ -26,6 +27,8 @@ Aufbau und Tasten stehen in `README.md`, die nächsten Schritte in `PLAN.md`.
 
 ## Architektur
 
+- `lang`: gewählte Sprache und zweisprachige Texte (`t!`, `Text`), ohne
+  Abhängigkeiten. `lang::set` ruft nur `menu::options::speak`.
 - `sim`: Physik, nur SI und `f64`, heliozentrisch, Ekliptik J2000, keine
   Abhängigkeiten. `mission`: Logik und Kartenmathematik ohne Engine, getestet.
   `bord`: Bordcomputer des Lernmodus ohne Engine (Spielercode mit rustc nach
@@ -36,6 +39,10 @@ Aufbau und Tasten stehen in `README.md`, die nächsten Schritte in `PLAN.md`.
 
 ## Fallen, die schon Zeit gekostet haben
 
+- Text erst beim Anzeigen erzeugen: Wer ihn aufhebt (Zustand, Spielstand),
+  behält die alte Sprache. Aufheben als Art oder `lang::Text`.
+- `lang::with` gilt nur je Thread (Tests), Bevy-Systeme laufen auch auf anderen.
+- `lang::Text` heißt wie Bevys `Text`: dort unter anderem Namen einbinden.
 - Zeit nie mit beliebigen kleinen Schritten aufsummieren: `f64`-Sekunden seit
   J2000 lösen nur 0,24 µs auf. Uhr und Schiff zählen ganze Takte von 1/64 s.
 - Das Ergebnis darf nie von Bildrate oder Zeitraffer abhängen
@@ -77,6 +84,13 @@ Aufbau und Tasten stehen in `README.md`, die nächsten Schritte in `PLAN.md`.
 - Das offene Terminal leert `ButtonInput` nach dem Lesen. Neue Tasten müssen
   über `ButtonInput` gehen, sonst lösen sie beim Tippen aus.
 - `scene::apparent` holt ferne Körper heran und gilt nur für das aktuelle Auge.
+- Wer bei gleichem `GlobalZIndex` über wem liegt, hängt an der zufälligen
+  Entity- und Archetyp-Reihenfolge: Schon eine neue Ressource dreht es um.
+  Überlappendes braucht eine ausdrückliche Ebene (`ui::BELOW_HUD`).
+- Cmd+Q läuft auf dem Mac ohne ein weiteres Bild: Kein System sieht das Ende.
+  `menu::LastState` schreibt deshalb beim Abräumen der Welt.
+- Bei offenem Menü ruhen Systeme über `run_if(menu::closed)`; neue Systeme, die
+  fliegen oder auf Eingaben hören, gehören dazu.
 - Ohne Vorzeigen im Fenster bremst nichts die CPU: Der Messmodus braucht
   `screenshot::PacePlugin`, sonst 6 GB Speicher und falsche Bildzeiten.
 - Bevy filtert die Spiegelumgebung sonst in jedem Bild neu.
@@ -117,6 +131,13 @@ Aufbau und Tasten stehen in `README.md`, die nächsten Schritte in `PLAN.md`.
   5 Scanner (Listen): Tests grün, an Screenshots geprüft. Tastatur, Maus und
   Verständlichkeit sind noch zu beurteilen. `frame/attitude.rs` und
   `board.rs` rechnen den Kompass gleich, nur gemeinsam ändern.
+- Pausenmenü (Esc) mit Spielständen (`bord::saves`, `mission::save`),
+  Einstellungen und komplettem Neustart: Tests grün, Seiten an Screenshots
+  geprüft, Cmd+Q am Mac geprüft. Echte Tastatur, Maus, Vollbild und Fenster
+  schließen sind noch zu beurteilen. Menütexte stehen in `mission::menu::text`.
+- Sprachen Deutsch / Englisch: Tests grün, englisch an Screenshots geprüft.
+  Umschalten mit echter Maus und Tastatur und die englischen Texte sind noch zu
+  beurteilen. Bei 640×360 stoßen die Knöpfe der Ausrichthilfen an ihre Ziffer.
 - `bord::migration` stellt Spielerdateien mit den früheren deutschen Namen beim
   Start um (Alt bleibt als `.vorher`).
 - Später: Ego-Perspektive im Cockpit, die in die Schiffsansicht umschaltet

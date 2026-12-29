@@ -62,6 +62,12 @@ Umlaufbahnen folgen schon aus der Schwerkraft.
 - [x] HUD mit Kurslinse und Ausrichthilfen (Tasten 5 bis 9, Maus)
 - [ ] Luftwiderstand und Hitze, damit zu tiefe Bahnen absinken
 
+## Menü und Spielstände
+- [x] Pausenmenü (Esc), Spielstände samt Programmcode, Einstellungen, kompletter
+      Neustart; Tastatur, Maus und Vollbild noch selbst zu beurteilen
+- [x] Oberfläche umschaltbar Deutsch / Englisch; englische Texte noch selbst zu
+      beurteilen
+
 ## Lernmodus „Systemausfall“
 Das Spiel bringt Rust bei: Ausgefallene Schiffssysteme werden mit eigenem Code
 neu gestartet.
@@ -92,10 +98,8 @@ Danach entscheiden: Handel, Kampf oder Missionen als Schwerpunkt.
   Stationen, Andocken, Waren und Programme, die sich etwas merken.
 - **Externe Schnittstelle:** Das Schiff von außen steuern, über ROS 2 oder eine
   allgemeine Schnittstelle. Die Grafik kann dann in eine Art Standby gehen.
-- **Mehrere Sprachen:** Im ersten Schritt Deutsch (wie jetzt) und Englisch,
-  umschaltbar. Betrifft Oberfläche und HUD, im Lernmodus auch Aufgaben, Tipps,
-  Lexikon, Kniffe, Fehlermeldungen und die Fragen an den Bordcomputer. Der
-  Programmcode ist in jeder Sprache derselbe, auf Englisch.
+- **Mehrere Sprachen:** Deutsch und Englisch sind erledigt (Crate `lang`),
+  weitere Sprachen offen.
 
 ## Offene Entscheidungen
 - **Epoche:** Soll das Spiel nach 2050 spielen, braucht es andere Bahndaten,

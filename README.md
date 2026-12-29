@@ -4,7 +4,7 @@ Weltraumsimulation im Sonnensystem mit realistischer Orbitalmechanik und
 starken Dauerschub-Antrieben.
 
 ```sh
-cargo test -p sim -p mission                 # ohne Bevy-Build
+cargo test -p lang -p sim -p mission -p cli -p bord  # ohne Bevy-Build
 cargo run --release -p cli
 cargo run --release -p cli -- --g 0.3 --date 2036-04-01 --csv bahn.csv
 cargo run --release -p game                  # Spiel (Bevy, Rust ab 1.95)
@@ -13,6 +13,7 @@ cargo run -p game --features dev             # schnellere Neubauten
 
 | Pfad | Inhalt |
 |---|---|
+| `crates/lang` | Sprache der Oberfläche (Deutsch oder Englisch) und zweisprachige Texte |
 | `crates/sim` | Physik ohne Engine und ohne Abhängigkeiten: Ephemeriden, Gravitation, Integratoren, Antrieb, Autopilot |
 | `crates/mission` | Flüge, Kartenprojektion, Bahnlinien, Anzeigetexte; ohne Engine, getestet |
 | `crates/bord` | Prototyp: Programme des Spielers übersetzen, abgeschottet ausführen, Aufgaben |
@@ -120,6 +121,7 @@ misst.
 | Leertaste | Pause |
 | Hoch / Runter | Zeitraffer 1x bis 100.000x |
 | 1 / 2 / T | Schiffsansicht / Karte / wechseln |
+| Esc | Pausenmenü auf / zu (bei offenem Terminal: erst das Terminal zu) |
 | 0 (oder F1) | Hilfe an / aus |
 | 3 (oder F3) | Leistungsanzeige an / aus |
 | Shift+3 (bei offener Anzeige) | Vsync aus / an |
@@ -150,6 +152,47 @@ misst.
 | J / L | Steuerdüsen links / rechts |
 | U / O | Steuerdüsen hoch / runter |
 
+## Pausenmenü, Spielstände, Einstellungen
+
+Esc (oder ein Klick auf „Esc: Menü“ oben links) öffnet das Menü: Weiter,
+Speichern, Laden, Einstellungen, Kompletter Neustart, Beenden. Bedienung mit
+Maus oder Pfeiltasten, Enter, Esc (zurück) und Entf (Stand löschen). Solange es
+offen ist, steht alles still.
+
+Je Modus gibt es fünf Plätze und „Automatisch“, eine JSON-Datei je Stand in
+`spielstaende/` (`FLIPBURN_SPIELSTAENDE` ersetzt den Ordner). Ein Stand enthält
+den Flug bitgenau und die Ansicht, im Lernmodus auch Fortschritt, Batterie und
+alle Programme samt ungespeichertem Text. Nach „Automatisch“ geht der jetzige
+Stand vor jedem Laden und beim Beenden (Menü, Fenster schließen, Cmd+Q); im
+normalen Spiel erst nach einer Minute Flug oder einer Änderung, ein unberührter
+Lernmodus nie. „Kompletter Neustart“ löscht Programme und Fortschritt, die
+Spielstände bleiben.
+
+Die Einstellungen (Sprache, Vollbild, VSync, Schatten, Kantenglättung, Größe der
+Anzeigen, Schrift im Terminal, Mausempfindlichkeit, Leistungsanzeige) wirken
+sofort und stehen in `einstellungen.json` (`FLIPBURN_EINSTELLUNGEN`). In kleinen
+Fenstern wird nur so weit vergrößert, wie alles hineinpasst. Fürs Bild:
+`FLIPBURN_MENUE=haupt|speichern|laden|einstellungen|neustart`.
+
+## Sprache
+
+Oberfläche und Lernmodus gibt es auf Deutsch und Englisch. Umgeschaltet wird in
+den Einstellungen, erste Zeile „Sprache / Language“; das wirkt sofort.
+`FLIPBURN_SPRACHE=de|en` geht beim Start vor und wird erst gespeichert, wenn
+man die Sprache selbst umstellt. Unberührte Vorlagen im Lernmodus wechseln mit,
+eigener Code bleibt unverändert. Der Programmcode ist immer englisch. Bereits
+gegebene Antworten des Bordcomputers bleiben in der alten Sprache. Konsole und
+`cli` sind deutsch.
+
+## Probelauf
+
+`FLIPBURN_SPIEL` spielt im laufenden Spiel mit Fenster Eingaben ab und macht
+Bilder, etwa `FLIPBURN_SPIEL="Escape;bild:menue;ArrowDown;Enter;warte:2;ende"`.
+Die Bilder landen in `FLIPBURN_SPIEL_BILDER`, alle Schritte stehen in
+`crates/game/src/play.rs`. Programme, Spielstände und Einstellungen dabei auf
+eigene Ordner setzen (`FLIPBURN_PROGRAMME`, `FLIPBURN_SPIELSTAENDE`,
+`FLIPBURN_EINSTELLUNGEN`).
+
 ## Ausrichthilfen
 
 Die Tasten 5 bis 9 drehen die Nase in die Richtung und halten sie, auch wenn
@@ -178,8 +221,8 @@ geschrieben, je drei Aufgaben mit drei Tipps:
 | 4 Triebwerk | `engine.rs` | `thrust`, `mean` | Komma: Triebwerksprogramm |
 | 5 Scanner | `scanner.rs` | `count`, `nearby`, `nearest` | Himmelskörper auf der Tafel |
 
-Programmcode ist englisch, auch die Variablen; Oberfläche und Erklärungen sind
-deutsch. In Kapitel 3 und 4 ist die zweite Aufgabe eine Fehlersuche:
+Programmcode ist englisch, auch die Variablen; Oberfläche und Erklärungen gibt es
+auf Deutsch und Englisch. In Kapitel 3 und 4 ist die zweite Aufgabe eine Fehlersuche:
 `shortest_way` bzw. `mean` stehen mit zwei falschen Stellen in der Vorlage. Das
 Schiff rechnet `s.angle` und `e.temperature` mit diesen Funktionen aus, ein
 Fehler wirkt also im Flug. Geprüft wird an festen Werten. Kapitel 5 übt Listen,
