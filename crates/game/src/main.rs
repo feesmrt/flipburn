@@ -5,6 +5,7 @@ mod blast;
 mod environment;
 mod input;
 mod instruments;
+mod keymap;
 mod map;
 mod outage;
 mod perf;
@@ -13,6 +14,7 @@ mod scenario;
 mod screenshot;
 mod ship_model;
 mod ship_view;
+mod terminal;
 mod textures;
 mod ui;
 

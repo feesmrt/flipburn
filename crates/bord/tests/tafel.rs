@@ -88,6 +88,7 @@ fn everything_stays_inside() {
                     werte: Some((-179.9, -10.0)),
                     meldung: Some(&meldung),
                     datei,
+                    ..Anzeige::default()
                 };
                 let (w, h, ..) = flaeche(window);
                 let s = satz(&sitzung, &a, window);
@@ -196,4 +197,25 @@ fn opens_the_file_without_a_shell() {
     assert_eq!((program, args), ("open", vec!["-t".as_ref(), file.as_os_str()]));
     assert_eq!(oeffnen_befehl("windows", file), ("notepad", vec![file.as_os_str()]));
     assert_eq!(oeffnen_befehl("linux", file), ("xdg-open", vec![file.as_os_str()]));
+}
+
+#[test]
+fn in_the_terminal_the_error_comes_first_without_code_and_path() {
+    let f = Fehler {
+        title: "Ein Semikolon fehlt".into(),
+        line: Some(3),
+        source: Some("let a = 1.0".into()),
+        explanation: "Am Ende fehlt ein „;“.".into(),
+        original: "expected `;`".into(),
+    };
+    let zustand = Zustand::Fehler(f);
+    let a = Anzeige {
+        zustand: Some(&zustand),
+        hat_programm: true,
+        terminal: true,
+        ..Anzeige::default()
+    };
+    let s = satz(&Sitzung::default(), &a, [1280.0, 720.0]);
+    assert_eq!(s.zeilen[0].text, "Zeile 3: Ein Semikolon fehlt", "{}", text(&s));
+    assert!(!text(&s).contains("let a = 1.0"));
 }

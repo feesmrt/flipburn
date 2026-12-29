@@ -58,3 +58,21 @@ Sitzung geschafft.
 
 ## Nicht dabei
 Story, weitere Systeme, Editor im Spiel, Speicherstände.
+
+## Ausbau: Bordterminal
+Vom Nutzer am 29.12.2026 gewünscht: Der Code wird direkt im Spiel geschrieben.
+Der externe Editor bleibt möglich.
+
+- Punkt öffnet das Terminal, Esc schließt es. Es liegt links, Schiff, Kurslinse
+  und Ausrichtknöpfe bleiben sichtbar und anklickbar: ändern, speichern,
+  PROGRAD anklicken, zusehen.
+- Solange es offen ist, gehen alle Tasten an den Text und keine ans Schiff.
+- Cmd+S bzw. Strg+S oder der Knopf „Speichern und starten“ schreibt die Datei;
+  den Rest macht der Bordcomputer wie bisher.
+- Farbiger Code, Zeilennummern, markierte Fehlerzeile mit der Erklärung.
+- Aufgabe und Tipps bleiben beim Schreiben sichtbar.
+- Nichts geht verloren: Schließen behält Ungespeichertes. Wurde die Datei
+  zugleich außen geändert, entscheidet der Spieler, welcher Stand gilt.
+- „Vorlage wiederherstellen“ mit Rückfrage, rückgängig machbar.
+- Textlogik (Puffer, Cursor, Auswahl, Rückgängig, Farben, Rollen) in
+  `crates/bord`, getestet; Bevy zeichnet nur.

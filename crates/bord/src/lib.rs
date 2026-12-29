@@ -2,6 +2,9 @@
 //! `rustc` nach WebAssembly, ausführen mit `wasmi`, ohne Bevy.
 
 mod aufgaben;
+mod datei;
+mod editor;
+mod farben;
 mod fehler;
 mod programm;
 mod rechner;
@@ -9,6 +12,9 @@ mod tafel;
 mod uebersetzen;
 
 pub use aufgaben::{AUFGABEN, Aufgabe, Pruefung};
+pub use datei::Terminal;
+pub use editor::{Bewegung, Editor, HOECHSTENS, Reihe, Umfang, saeubern};
+pub use farben::{Farbe, farben};
 pub use fehler::Fehler;
 pub use programm::Programm;
 pub use rechner::{Bordcomputer, Zustand};

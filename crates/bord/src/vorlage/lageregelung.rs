@@ -1,8 +1,8 @@
 // Willkommen an Bord! Die Lageregelung ist ausgefallen, jetzt bist du dran.
 //
 // Die Funktion unten steuert die kleinen Düsen, die das Schiff drehen.
-// Das Spiel ruft sie achtmal je Sekunde Flugzeit auf. Speichere die Datei,
-// dann gilt dein neues Programm sofort.
+// Das Spiel ruft sie achtmal je Sekunde Flugzeit auf. Sobald du speicherst
+// (Cmd+S, unter Windows und Linux Strg+S), gilt dein neues Programm.
 //
 // Die Sensoren sagen dir:
 //   s.winkel    wie weit es bis zum Ziel ist, in Grad.

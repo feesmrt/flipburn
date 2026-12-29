@@ -166,9 +166,13 @@ weg. Die Richtungen rechnet `sim::aim`, ihre Lage in der Kurslinse
     cargo run --release -p game -- systemausfall
 
 Die Lageregelung ist ausgefallen und wird in `programme/lageregelung.rs` neu
-geschrieben. Punkt öffnet die Datei im Texteditor; nach dem Speichern übersetzt
-und lädt das Spiel sie von selbst. 5 bis 9 richten mit diesem Programm aus, 3
-deckt einen Tipp auf. Übersetzen, Ausführen und Aufgaben stehen in `crates/bord`.
+geschrieben, direkt im Spiel: Punkt öffnet das Bordterminal, Esc schließt es.
+Cmd+S (Windows und Linux: Strg+S) speichert, das Spiel übersetzt und lädt
+sofort. Solange das Terminal offen ist, gehen alle Tasten an den Text; die
+Knöpfe PROGRAD, RETROGRAD usw. lassen sich weiter anklicken. „Extern öffnen“
+nimmt stattdessen den Texteditor des Systems. 5 bis 9 richten mit dem Programm
+aus, 3 deckt einen Tipp auf (im Terminal: Knopf „Tipp“). Editor, Übersetzen,
+Ausführen und Aufgaben stehen in `crates/bord`.
 
 ## Orbit und Absturz
 

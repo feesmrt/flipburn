@@ -24,6 +24,27 @@ const ALERT_LINE: f64 = 34.0;
 /// Breite der Tafel des Bordcomputers, wenn Platz ist.
 const BOARD_WIDTH: f64 = 470.0;
 const BOARD_GAP: f64 = 6.0;
+/// Breite des Terminals höchstens, und so schmal darf es im kleinen Fenster
+/// auch über die Linse reichen.
+const DESK_WIDTH: f64 = 560.0;
+const DESK_MIN_WIDTH: f64 = 250.0;
+
+/// Aufteilung des Bordterminals.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Desk {
+    pub panel: Rect,
+    /// Dateiname und Zustand.
+    pub head: Rect,
+    /// Der Code mit Zeilennummern.
+    pub editor: Rect,
+    /// Aufgabe, Erklärung und Tipps, auch die Rückfragen.
+    pub info: Rect,
+    /// Die Knöpfe am Fuß in der verlangten Reihenfolge.
+    pub buttons: Vec<Rect>,
+    /// Schrift des Codes und der Knöpfe.
+    pub font: f64,
+    pub button_font: f64,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Layout {
@@ -93,6 +114,54 @@ impl Layout {
         let bottom = self.columns()[0].min[1] - BOARD_GAP;
         let width = (BOARD_WIDTH * self.scale).min(self.lens().min[0] - MARGIN - BOARD_GAP);
         Rect { min: [MARGIN, top], size: [width, bottom - top] }
+    }
+
+    /// Das Bordterminal links: unter dem Datum, über der Ausrichtleiste und
+    /// neben der Linse; die linke Spalte deckt es zu. `labels` sind die Längen
+    /// der Knopfbeschriftungen in Zeichen.
+    pub fn desk(&self, labels: &[usize]) -> Desk {
+        let s = self.scale;
+        let top_left = self.top_left();
+        let top = top_left.min[1] + top_left.size[1] + BOARD_GAP;
+        let bottom = self.button(0).min[1] - BOARD_GAP;
+        let beside = self.lens().min[0] - MARGIN - BOARD_GAP;
+        let width = beside.min(DESK_WIDTH * s).max(DESK_MIN_WIDTH.min(0.44 * self.window[0]));
+        let panel = Rect { min: [MARGIN, top], size: [width, bottom - top] };
+        let pad = 8.0 * s;
+        let (left, inner) = (MARGIN + pad, width - 2.0 * pad);
+        let font = (12.5 * s).max(11.0);
+        let button_font = self.font(11.0);
+
+        // Die Knöpfe füllen Zeile um Zeile.
+        let gap = 5.0 * s;
+        let height = 1.25 * button_font + 7.0 * s;
+        let (mut x, mut row) = (0.0, 0);
+        let mut places = Vec::new();
+        for &chars in labels {
+            let w = (0.6 * button_font * chars as f64 + 14.0 * s).min(inner);
+            if x > 0.0 && x + w > inner {
+                (x, row) = (0.0, row + 1);
+            }
+            places.push((x, row, w));
+            x += w + gap;
+        }
+        let rows = (row + 1) as f64;
+        let foot = bottom - pad - rows * height - (rows - 1.0) * gap;
+        let buttons = places
+            .into_iter()
+            .map(|(x, row, w)| Rect {
+                min: [left + x, foot + row as f64 * (height + gap)],
+                size: [w, height],
+            })
+            .collect();
+
+        let head = Rect { min: [left, top + pad], size: [inner, 1.6 * font] };
+        let body = head.min[1] + head.size[1] + gap;
+        let room = foot - gap - body;
+        let info = (0.38 * room).clamp(70.0, 250.0 * s);
+        let editor = Rect { min: [left, body], size: [inner, room - info - gap] };
+        let info = Rect { min: [left, editor.min[1] + editor.size[1] + gap], size: [inner, info] };
+        Desk { panel, head, editor, info, buttons, font, button_font }
     }
 
     /// Ziel oben rechts, unter allem, was bis `below` reicht.
@@ -172,6 +241,42 @@ mod tests {
             for r in l.blocked(0.0, 0) {
                 assert!(!board.overlaps(&r), "{window:?} {board:?} {r:?}");
             }
+        }
+    }
+
+    #[test]
+    fn desk_keeps_lens_buttons_and_ship_free() {
+        let labels = [29, 6, 7, 13, 15];
+        for window in WINDOWS.into_iter().chain([[1024.0, 640.0]]) {
+            let l = Layout::new(window);
+            let d = l.desk(&labels);
+            let inside = |r: &Rect, outer: &Rect| {
+                (0..2).all(|i| {
+                    r.min[i] >= outer.min[i] - 1e-9
+                        && r.min[i] + r.size[i] <= outer.min[i] + outer.size[i] + 1e-9
+                })
+            };
+            assert!(inside(&d.panel, &Rect { min: [0.0; 2], size: window }), "{window:?}");
+            let parts: Vec<Rect> =
+                [d.head, d.editor, d.info].into_iter().chain(d.buttons.clone()).collect();
+            for (i, a) in parts.iter().enumerate() {
+                assert!(inside(a, &d.panel), "{window:?} {a:?}");
+                assert!(parts[i + 1..].iter().all(|b| !a.overlaps(b)), "{window:?} {a:?}");
+            }
+            // Mindestens acht Zeilen mit 35 Spalten samt Zeilennummern.
+            assert!(d.editor.size[1] >= 8.0 * 1.3 * d.font, "{window:?} {d:?}");
+            assert!(d.editor.size[0] >= 35.0 * 0.6 * d.font, "{window:?} {d:?}");
+            for r in (0..BUTTONS).map(|i| l.button(i)).chain([l.top_left(), l.target(0.0)]) {
+                assert!(!d.panel.overlaps(&r), "{window:?} {r:?}");
+            }
+            let right = d.panel.min[0] + d.panel.size[0];
+            // Ab 1024 Pixeln Breite bleibt die Linse ganz frei.
+            if window[0] >= 1024.0 {
+                assert!(!d.panel.overlaps(&l.lens()), "{window:?}");
+                assert!(!d.panel.overlaps(&l.columns()[1]), "{window:?}");
+            }
+            // Das Schiff in der Mitte bleibt sichtbar.
+            assert!(right <= 0.5 * window[0] - 0.05 * window[1], "{window:?} {right}");
         }
     }
 

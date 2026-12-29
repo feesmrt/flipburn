@@ -14,7 +14,8 @@ pub const AUFGABEN: [Aufgabe; 3] = [
     Aufgabe {
         titel: "Lebenszeichen",
         auftrag: "Bring die Nase in Bewegung, auf das Ziel zu. Ändere dazu, was deine Funktion \
-                  zurückgibt, speichere und drücke eine Richtungstaste (5 bis 9).",
+                  zurückgibt, speichere und klicke unten eine Richtung an, etwa PROGRAD (ohne \
+                  Terminal: Tasten 5 bis 9).",
         tipps: [
             "Die letzte Zeile der Funktion ist die Kraft deiner Düsen. Bei 0.0 sind sie aus.",
             "Probiere eine Zahl zwischen 0.0 und 1.0. Rust will eine Kommazahl, also mit Punkt: \
@@ -25,7 +26,8 @@ pub const AUFGABEN: [Aufgabe; 3] = [
     Aufgabe {
         titel: "Richtung",
         auftrag: "Das Ziel liegt mal auf der einen, mal auf der anderen Seite. Dreh jedes Mal in \
-                  die richtige Richtung. Probiere beide Seiten aus: Taste 9 und Umschalt+9.",
+                  die richtige Richtung. Probiere beide Seiten aus: RADIAL und mit Umschalt RADIAL IN \
+                  (ohne Terminal: Taste 9 und Umschalt+9).",
         tipps: [
             "Das Vorzeichen von s.winkel verrät die Seite: größer als 0.0 oder kleiner.",
             "Mit if und else gibst du je nach Seite etwas anderes zurück. Ein Vergleich sieht so \

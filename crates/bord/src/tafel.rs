@@ -72,6 +72,9 @@ pub struct Anzeige<'a> {
     pub werte: Option<(f64, f64)>,
     pub meldung: Option<&'a str>,
     pub datei: &'a str,
+    /// Im Terminal steht der Code daneben: Der Fehler kommt dann zuerst, ohne
+    /// Codezeile.
+    pub terminal: bool,
 }
 
 /// Text in der Größe `schrift`, der in die verlangte Fläche passt.
@@ -157,6 +160,11 @@ impl Sitzung {
         (self.tipps[offen] < AUFGABEN[offen].tipps.len()).then(|| self.tipps[offen] + 1)
     }
 
+    /// Offene Aufgabe und wie viele ihrer Tipps aufgedeckt sind.
+    pub fn aufgedeckt(&self) -> Option<(usize, usize)> {
+        self.pruefung.offen().map(|n| (n, self.tipps[n]))
+    }
+
     pub fn hinweis(&mut self, text: String) {
         self.hinweis = Some((text, HINWEIS));
     }
@@ -213,6 +221,14 @@ impl Sitzung {
         if let Some((nummer, _)) = self.banner {
             out.absatz(&format!("GESCHAFFT: {}!", AUFGABEN[nummer].titel), Ton::Banner, 1.25);
         }
+        let fehler = match a.zustand {
+            Some(Zustand::Fehler(f) | Zustand::Abgestuerzt(f)) => Some(f),
+            _ => None,
+        };
+        if let Some(f) = fehler.filter(|_| a.terminal) {
+            erklaere(&mut out, a, f, stufe);
+            out.luecke();
+        }
         if stufe < 2 {
             let haken: Vec<String> = AUFGABEN
                 .iter()
@@ -223,10 +239,6 @@ impl Sitzung {
                 .collect();
             out.teile(&haken, "  ", Ton::Leise, 1.0);
         }
-        let fehler = match a.zustand {
-            Some(Zustand::Fehler(f) | Zustand::Abgestuerzt(f)) => Some(f),
-            _ => None,
-        };
         let fehlt = matches!(a.zustand, Some(Zustand::Fehlt(..)) | None);
         let offen = self.pruefung.offen();
         match offen {
@@ -251,7 +263,8 @@ impl Sitzung {
         }
 
         match (a.zustand, fehler) {
-            (_, Some(f)) => erklaere(&mut out, a, f, stufe),
+            (_, Some(f)) if !a.terminal => erklaere(&mut out, a, f, stufe),
+            (_, Some(_)) => {}
             (Some(Zustand::Fehlt(_, befehl)), _) => {
                 out.luecke();
                 out.absatz(
@@ -310,7 +323,9 @@ impl Sitzung {
                 }
             }
             None => {
-                let text = if stumm {
+                let text = if a.terminal {
+                    "Sobald du eine Richtung anklickst, stehen hier s.winkel und s.drehrate."
+                } else if stumm {
                     "Noch antwortet kein Programm auf die Tasten 5 bis 9."
                 } else {
                     "Drücke 5 bis 9: Dann fragt das Schiff dein Programm."
@@ -331,7 +346,7 @@ fn erklaere(out: &mut Blatt, a: &Anzeige, f: &Fehler, stufe: u8) {
         None => f.title.clone(),
     };
     out.absatz(&titel, Ton::Fehler, 1.0);
-    if let Some(source) = &f.source {
+    if let Some(source) = f.source.as_ref().filter(|_| !a.terminal) {
         out.code(source);
     }
     out.absatz(&f.explanation, Ton::Text, 1.0);

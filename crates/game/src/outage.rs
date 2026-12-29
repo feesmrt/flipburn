@@ -6,6 +6,7 @@
 //!   `systemausfall`.
 //! - `FLIPBURN_PROGRAMME=<Ordner>`: Ablage der Programmdatei statt
 //!   `programme`.
+//! - Geschrieben wird im Bordterminal (`terminal`), Punkt öffnet es.
 //!
 //! Nur fürs Bild (`FLIPBURN_SCREENSHOT`), nachdem übersetzt ist:
 //! - `FLIPBURN_ABLAUF=5:6,9:40,-9:40`: Taste (mit Minus: Umschalt) und so
@@ -16,6 +17,7 @@ use crate::{
     Game, ScreenState, input,
     instruments::{self, AMBER, DIM, GROUND, ICE, RED, TEAL},
     ship_view::ShipCamera,
+    terminal::{self, Terminal},
     ui::{self, UiRoot},
 };
 use bevy::{prelude::*, text::FontSize};
@@ -45,22 +47,26 @@ pub fn requested() -> bool {
 #[derive(Resource)]
 pub struct Outage(Mutex<State>);
 
-struct State {
+pub struct State {
     /// Oder warum es keinen Bordcomputer gibt.
-    computer: Result<Bordcomputer, String>,
+    pub computer: Result<Bordcomputer, String>,
     /// Voller Pfad der Datei.
-    file: PathBuf,
-    session: Sitzung,
+    pub file: PathBuf,
+    /// Der Text im Terminal und die Datei dahinter.
+    pub datei: bord::Terminal,
+    pub session: Sitzung,
+    /// Der Konflikt wurde schon gemeldet.
+    warned: bool,
     generation: u64,
     journey: u64,
     /// Fehler beim Öffnen des Editors.
     opened: (Sender<String>, Receiver<String>),
     /// Das Bild darf entstehen.
-    settled: bool,
+    pub settled: bool,
 }
 
 impl Outage {
-    fn state(&mut self) -> &mut State {
+    pub fn state(&mut self) -> &mut State {
         self.0.get_mut().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -70,15 +76,22 @@ impl Outage {
 
     fn new() -> Self {
         let folder = std::env::var_os("FLIPBURN_PROGRAMME").map_or(FOLDER.into(), PathBuf::from);
+        Self::in_folder(folder)
+    }
+
+    pub fn in_folder(folder: PathBuf) -> Self {
         let computer = Bordcomputer::neu(&folder).map_err(|e| {
             eprintln!("Ordner {} nicht beschreibbar: {e}", folder.display());
             e.to_string()
         });
         let file = computer.as_ref().map_or_else(|_| folder.clone(), |c| c.datei().into());
         let file = std::path::absolute(&file).unwrap_or(file);
+        let datei = bord::Terminal::neu(&file);
         Self(Mutex::new(State {
             computer,
             file,
+            datei,
+            warned: false,
             session: Sitzung::default(),
             generation: 0,
             journey: 0,
@@ -118,7 +131,7 @@ impl State {
     }
 
     /// Startet den Editor, ohne zu warten; Fehler kommen über `opened`.
-    fn open(&self) {
+    pub fn open(&self) {
         let (file, errors) = (self.file.clone(), self.opened.0.clone());
         thread::spawn(move || {
             let (program, args) = bord::oeffnen_befehl(std::env::consts::OS, &file);
@@ -174,9 +187,11 @@ impl State {
                 self.check(voyage);
             }
         }
-        let tips = std::env::var("FLIPBURN_TIPPS").ok().and_then(|t| t.parse().ok()).unwrap_or(0);
-        for _ in 0..tips {
-            self.session.tipp();
+        // Mit Terminal deckt `connect` sie nach dem Öffnen auf.
+        if std::env::var_os("FLIPBURN_TERMINAL").is_none() {
+            for _ in 0..tips_wanted() {
+                self.session.tipp();
+            }
         }
     }
 }
@@ -201,11 +216,17 @@ pub struct OutagePlugin;
 
 impl Plugin for OutagePlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(Outage::new()).add_systems(Startup, setup).add_systems(
+        terminal::add_input(app);
+        app.insert_resource(Outage::new()).add_systems(Startup, (setup, terminal::setup));
+        app.add_systems(
             Update,
             (
-                (keys, connect).chain().after(input::keys).before(input::advance),
+                (keys, terminal::pointer, connect)
+                    .chain()
+                    .after(input::keys)
+                    .before(input::advance),
                 check.after(input::advance).before(instruments::update),
+                terminal::draw.after(check).before(instruments::update),
                 draw.after(check).after(instruments::update).after(ui::cameras),
             ),
         );
@@ -255,22 +276,53 @@ fn keys(
     keys: Res<ButtonInput<KeyCode>>,
     knobs: Query<(&Interaction, &Knob), Changed<Interaction>>,
     mut outage: ResMut<Outage>,
+    mut terminal: ResMut<Terminal>,
 ) {
+    if terminal.open {
+        return;
+    }
     let state = outage.state();
     let clicked = |knob| knobs.iter().any(|(i, &k)| *i == Interaction::Pressed && k == knob);
     if (keys.just_pressed(KeyCode::Digit3) || clicked(Knob::Tip)) && state.tips_shown() {
         state.session.tipp();
     }
-    if keys.just_pressed(KeyCode::Period) || clicked(Knob::Open) {
-        state.open();
+    if clicked(Knob::Open) {
+        terminal.show();
     }
 }
 
-fn connect(mut game: ResMut<Game>, mut outage: ResMut<Outage>) {
+pub fn connect(
+    mut game: ResMut<Game>,
+    mut outage: ResMut<Outage>,
+    mut terminal: ResMut<Terminal>,
+    mut pictured: Local<bool>,
+) {
     let state = outage.state();
     let voyage = game.voyage();
     state.connect(voyage);
     state.script(voyage);
+    state.datei.poll();
+    let conflict = state.datei.konflikt();
+    if conflict && !state.warned && !terminal.open {
+        state.session.hinweis("Die Datei wurde außen geändert: Öffne das Terminal (.)".into());
+    }
+    state.warned = conflict;
+    // Für die Bildhilfe, sobald übersetzt ist.
+    if state.settled && !*pictured {
+        *pictured = true;
+        if let (Some(_), Ok(wanted)) =
+            (std::env::var_os("FLIPBURN_SCREENSHOT"), std::env::var("FLIPBURN_TERMINAL"))
+        {
+            terminal::scene(&mut terminal, state, &wanted);
+            for _ in 0..tips_wanted() {
+                state.session.tipp();
+            }
+        }
+    }
+}
+
+fn tips_wanted() -> usize {
+    std::env::var("FLIPBURN_TIPPS").ok().and_then(|t| t.parse().ok()).unwrap_or(0)
 }
 
 fn check(time: Res<Time<Real>>, mut game: ResMut<Game>, mut outage: ResMut<Outage>) {
@@ -282,7 +334,7 @@ fn check(time: Res<Time<Real>>, mut game: ResMut<Game>, mut outage: ResMut<Outag
     state.check(game.voyage());
 }
 
-fn color(ton: Ton) -> Color {
+pub fn color(ton: Ton) -> Color {
     match ton {
         Ton::Text => ICE,
         Ton::Leise => DIM,
@@ -327,6 +379,7 @@ fn draw(
     screen: Res<ScreenState>,
     mut game: ResMut<Game>,
     mut outage: ResMut<Outage>,
+    terminal: Res<Terminal>,
     camera: Single<&Camera, With<ShipCamera>>,
     mut panel: Single<&mut Node, With<Panel>>,
     mut texts: Query<
@@ -350,7 +403,10 @@ fn draw(
 ) {
     let Some(window) = camera.logical_viewport_size() else { return };
     let voyage = game.voyage();
-    let shown = screen.0.view == ViewKind::Ship && !screen.0.help && voyage.crash().is_none();
+    let shown = screen.0.view == ViewKind::Ship
+        && !screen.0.help
+        && !terminal.open
+        && voyage.crash().is_none();
     let mut node = (**panel).clone();
     node.display = if shown { Display::Flex } else { Display::None };
     if !shown {
@@ -378,6 +434,7 @@ fn draw(
         werte: voyage.steering(),
         meldung: message.as_deref(),
         datei: &file,
+        terminal: false,
     };
     let inner = area.size[0] - 20.0 * s;
     let Satz { schrift, zeilen, .. } =
@@ -390,8 +447,8 @@ fn draw(
     let narrow = area.size[0] < 300.0 * s;
     let label = |knob| match knob {
         Knob::Tip => next.map_or("Keine Tipps".into(), |n| format!("Tipp {n}  (3)")),
-        Knob::Open if narrow => "Datei (.)".into(),
-        Knob::Open => "Datei öffnen  (.)".into(),
+        Knob::Open if narrow => "Code (.)".into(),
+        Knob::Open => "Programmieren (.)".into(),
     };
 
     for (mut text, mut font, mut tint, mut node, row, bg, title, status, knob) in &mut texts {

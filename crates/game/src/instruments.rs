@@ -83,13 +83,19 @@ pub struct InstrumentPlugin;
 impl Plugin for InstrumentPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "instruments.wgsl");
-        app.add_plugins(UiMaterialPlugin::<Instrument>::default()).init_resource::<Occupied>();
+        app.add_plugins(UiMaterialPlugin::<Instrument>::default())
+            .init_resource::<Occupied>()
+            .init_resource::<Covered>();
     }
 }
 
 /// Vom HUD belegte Flächen; Marken und Namen weichen aus.
 #[derive(Resource, Default)]
 pub struct Occupied(pub Vec<Rect>);
+
+/// Fläche des offenen Bordterminals: Was darunter läge, weicht oder ruht.
+#[derive(Resource, Default)]
+pub struct Covered(pub Option<Rect>);
 
 /// Material für ein einzelnes Zeichen.
 pub fn symbol(materials: &mut Assets<Instrument>, aim: Aim) -> MaterialNode<Instrument> {
@@ -422,7 +428,7 @@ pub fn update(
     mut game: ResMut<Game>,
     camera: Single<&Camera, With<ShipCamera>>,
     perf: Single<(&ComputedNode, &Visibility), (With<PerfPanel>, Without<Root>)>,
-    mut occupied: ResMut<Occupied>,
+    (mut occupied, covered): (ResMut<Occupied>, Res<Covered>),
     mut materials: ResMut<Assets<Instrument>>,
     mut root: Single<&mut Visibility, With<Root>>,
     mut texts: Query<(
@@ -497,14 +503,20 @@ pub fn update(
         .collect();
     occupied.0 = l.blocked(below, pill_texts.len());
     occupied.0.extend(panel);
-    if voyage.attitude_failed() && voyage.crash().is_none() {
+    if let Some(desk) = covered.0 {
+        occupied.0.push(desk);
+    } else if voyage.attitude_failed() && voyage.crash().is_none() {
         occupied.0.push(l.board());
     }
+    // Wo das Terminal aufhört; dort beginnen Meldungen und Absturzbericht.
+    let clear = covered.0.map_or(0.0, |c| c.min[0] + c.size[0]);
     let pulse = 0.5 + 0.5 * (time.elapsed_secs() * 3.5).sin();
 
     // Nach dem Aufschlag bleiben nur die Meldung und die Hilfe.
     let display = |block: Option<Block>| {
+        let under = |c: Rect| c.overlaps(&l.columns()[0]);
         let on = match block {
+            Some(Block::Left) if covered.0.is_some_and(under) => false,
             Some(Block::HelpPanel) => screen.0.help,
             Some(Block::Destroyed) => crash.is_some_and(|t| t >= REPORT_AFTER),
             _ => crash.is_none(),
@@ -519,8 +531,8 @@ pub fn update(
             Block::Left => left,
             Block::Right => right,
             Block::Destroyed => {
-                let w = l.window[0].min(720.0 * s);
-                let min = [0.5 * (l.window[0] - w), 0.8 * l.window[1]];
+                let w = (l.window[0] - clear).min(720.0 * s);
+                let min = [(0.5 * (l.window[0] - w)).max(clear), 0.8 * l.window[1]];
                 Rect { min, size: [w, 72.0 * s] }
             }
             Block::HelpPanel => Rect { min: [0.0, 0.14 * l.window[1]], size: [l.window[0], 0.0] },
@@ -617,6 +629,8 @@ pub fn update(
             let mut new = node.clone();
             new.display = display(None);
             new.bottom = Val::Px((l.window[1] - l.alerts_bottom() + 2.0) as f32);
+            new.left = Val::Px(clear as f32);
+            new.width = Val::Px((l.window[0] - clear) as f32);
             node.set_if_neq(new);
         } else if let Some(&Pill(index)) = pill {
             let mut new = node.clone();

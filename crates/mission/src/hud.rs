@@ -35,7 +35,7 @@ pub fn help(outage: bool) -> String {
         .replace("P: Autopilot", "P: Autopilot (gesperrt)")
         .replace("4: Orbit", "4: Orbit (gesperrt)");
     format!(
-        "Systemausfall: 3: nächster Tipp    Punkt: Datei öffnen    5 bis 9 fragt dein Programm\n\
+        "Systemausfall: 3: nächster Tipp    Punkt: programmieren (Esc: zurück)    5 bis 9 fragt dein Programm\n\
          {keys}"
     )
 }

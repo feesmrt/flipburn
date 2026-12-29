@@ -86,6 +86,19 @@ impl Bordcomputer {
         &self.datei
     }
 
+    /// Gerade im Spiel gespeichert: sofort übersetzen, nicht erst im nächsten
+    /// Takt.
+    pub fn gespeichert(&mut self, text: &str) {
+        self.inhalt = Some(normalisiere(text));
+        self.gelesen = Some(Instant::now());
+        self.beauftragen();
+    }
+
+    /// Der Quelltext, zu dem [`Self::zustand`] gerade einen Fehler meldet.
+    pub fn quelle(&self) -> Option<&str> {
+        self.fertig.as_ref().map(|f| f.0.as_str()).filter(|&q| self.inhalt.as_deref() == Some(q))
+    }
+
     /// Einmal je Bild; blockiert nicht. `true`, wenn sich Zustand oder
     /// Programm geändert haben.
     pub fn poll(&mut self) -> bool {
