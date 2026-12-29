@@ -22,16 +22,22 @@
 use crate::{
     Game, ScreenState, input,
     instruments::{self, AMBER, Covered, DIM, GROUND, ICE, Occupied, Power, RED, TEAL},
+    menu::{self, Menu, Options},
     ship_model,
     ship_view::ShipCamera,
     terminal::{self, Terminal},
     ui::{self, UiRoot},
 };
 use bevy::{prelude::*, text::FontSize};
-use bord::{BoardComputer, LINE_HEIGHT, Progress, Readout, RunState, Session, Sheet, System, Tone};
+use bord::{
+    BoardComputer, LINE_HEIGHT, Progress, Readout, RunState, Session, Sheet, System, Tone,
+    saves::{self, Learning},
+};
+use lang::t;
 use mission::{
     Controls, Systems, Voyage,
     burn::{self, End},
+    hud,
     layout::Layout,
     light,
     screen::{Rect, ViewKind},
@@ -162,6 +168,12 @@ impl Outage {
     /// `chapter` (ab 1) ersetzt den gespeicherten Fortschritt, ohne ihn zu
     /// überschreiben.
     pub fn with_chapter(folder: PathBuf, chapter: Option<usize>) -> Self {
+        Self(Mutex::new(State::new(folder, chapter)))
+    }
+}
+
+impl State {
+    fn new(folder: PathBuf, chapter: Option<usize>) -> Self {
         // Vor dem ersten Lesen: Alte Dateien ziehen auf die neuen Namen um. Sie
         // blieben sonst liegen, sobald daneben eine Vorlage entsteht; das gilt
         // auch für ein gewähltes Kapitel.
@@ -183,7 +195,7 @@ impl Outage {
         let stations = System::ALL.into_iter().map(|s| Station::new(s, &folder)).collect();
         let powered = session.is_solved(System::EmergencyPower, 0);
         let charged = session.is_done(System::EmergencyPower);
-        Self(Mutex::new(State {
+        Self {
             stations,
             active: session.current(),
             chapter: session.current(),
@@ -197,7 +209,96 @@ impl Outage {
             since_scan: SCAN,
             repeat: None,
             settled: false,
-        }))
+        }
+    }
+
+    /// Was zum Spielstand gehört.
+    pub fn collect(&self) -> std::io::Result<Learning> {
+        let documents = System::ALL.into_iter().map(|s| (s, &self.station(s).document));
+        Ok(Learning {
+            progress: self.session.progress(),
+            charge: self.charge,
+            active: self.active,
+            programs: saves::collect_programs(&self.folder, documents)?,
+        })
+    }
+
+    /// Falsch bei gewähltem Kapitel: Dann wird nichts von selbst gesichert.
+    pub fn persistent(&self) -> bool {
+        self.saved.is_some()
+    }
+
+    /// Alles neu aus dem Ordner, wie beim Programmstart. Die alten Übersetzer
+    /// und Texte fallen dabei weg und können nichts mehr einspielen.
+    fn reload(&mut self) {
+        let settled = self.settled;
+        *self = Self::new(self.folder.clone(), None);
+        self.settled = settled;
+    }
+
+    /// Ersetzt die Programme und den Fortschritt durch die eines Spielstands.
+    /// Scheitert das, gilt, was auf der Platte liegt.
+    pub fn restore(&mut self, learning: &Learning) -> std::io::Result<()> {
+        let (charge, active) = (self.charge, self.active);
+        // Vorher weg: Sie dürfen ihre Sicherungen nicht zurückschreiben.
+        self.stations.clear();
+        let result = saves::restore_programs(&self.folder, learning);
+        self.reload();
+        let (charge, active) = match result {
+            Ok(()) => (learning.charge, learning.active),
+            Err(_) => (charge, active),
+        };
+        self.charge = charge.clamp(LOW, FULL);
+        if self.session.is_unlocked(active) {
+            self.active = active;
+        }
+        result
+    }
+
+    /// Löscht Programme und Fortschritt und beginnt mit den Vorlagen.
+    pub fn erase(&mut self) -> std::io::Result<()> {
+        self.stations.clear();
+        let result = saves::erase(&self.folder);
+        self.reload();
+        result
+    }
+
+    /// Nach dem Umschalten der Sprache: Unveränderte Vorlagen wechseln mit, die
+    /// freien werden gleich neu übersetzt, der Scanner nennt sofort die neuen
+    /// Namen. Liefert, was nicht ging.
+    pub fn follow_language(&mut self) -> Vec<String> {
+        let mut failed = Vec::new();
+        for system in System::ALL {
+            let unlocked = self.session.is_unlocked(system);
+            let station = &mut self.stations[system.number()];
+            match station.document.follow_language() {
+                Ok(true) => {
+                    if let Ok(computer) = &mut station.computer
+                        && unlocked
+                    {
+                        computer.source_saved(&station.document.editor.text());
+                    }
+                }
+                Ok(false) => {}
+                Err(why) => failed.push(format!("{}: {why}", system.chapter().file)),
+            }
+            if let Ok(computer) = &mut station.computer {
+                computer.language_changed();
+            }
+        }
+        self.since_scan = SCAN;
+        failed
+    }
+
+    /// Ein freies Programm ist noch nicht übersetzt oder noch nicht im Schiff.
+    pub fn translating(&self) -> bool {
+        System::ALL.into_iter().filter(|&s| self.session.is_unlocked(s)).any(|s| {
+            let station = self.station(s);
+            station
+                .computer
+                .as_ref()
+                .is_ok_and(|c| c.translating() || station.generation != c.generation())
+        })
     }
 }
 
@@ -308,7 +409,12 @@ impl State {
         }
         self.saved = Some(progress);
         if let Err(e) = bord::save_progress(&self.folder, &progress) {
-            self.session.notice(format!("Fortschritt nicht gespeichert: {e}"));
+            self.session.notice_localized(|| {
+                t!(
+                    format!("Fortschritt nicht gespeichert: {e}"),
+                    format!("Progress not saved: {e}")
+                )
+            });
         }
     }
 
@@ -332,7 +438,7 @@ impl State {
     /// Die Zeilen der Batterieanzeige; Restzeit und Warnung rechnet das
     /// Programm des Spielers.
     pub fn battery(&self) -> [(String, Tone); 4] {
-        let comma = |x: f64| format!("{x:.1}").replace('.', ",");
+        let number = |x: f64| hud::decimal(x, 1);
         // Auf Zehntel, damit sich die Frage nicht in jedem Bild ändert.
         let charge = (self.charge * 10.0).floor() / 10.0;
         let program = self.station(System::EmergencyPower).program();
@@ -343,16 +449,19 @@ impl State {
         let hours = hours.and_then(|p| p.time_left(charge, CONSUMPTION)).filter(|&h| h != 0.0);
         let warning = hours.zip(program).and_then(|(h, p)| p.warning(h)) == Some(true);
         let supply = if self.session.is_done(System::EmergencyPower) {
-            ("Reaktor läuft".into(), Tone::Good)
+            (t!("Reaktor läuft", "Reactor running").into(), Tone::Good)
         } else {
-            (format!("Verbrauch {} kW", comma(CONSUMPTION)), Tone::Quiet)
+            let kw = number(CONSUMPTION);
+            (t!(format!("Verbrauch {kw} kW"), format!("Usage {kw} kW")), Tone::Quiet)
         };
+        let charge = number(charge);
+        let hours = hours.map_or("?".into(), number);
         [
-            (format!("BATTERIE {} kWh", comma(charge)), Tone::Text),
+            (t!(format!("BATTERIE {charge} kWh"), format!("BATTERY {charge} kWh")), Tone::Text),
             supply,
-            (format!("Reicht: {} h", hours.map_or("?".into(), comma)), Tone::Text),
+            (t!(format!("Reicht: {hours} h"), format!("Lasts: {hours} h")), Tone::Text),
             if warning {
-                ("WARNUNG: knapp!".into(), Tone::Problem)
+                (t!("WARNUNG: knapp!", "WARNING: low!").into(), Tone::Problem)
             } else {
                 (String::new(), Tone::Text)
             },
@@ -382,7 +491,7 @@ impl State {
                 Err(e) => format!("{program}: {e}"),
             };
             // Ohne Empfänger ist das Spiel schon zu.
-            let _ = errors.send(format!("Editor ließ sich nicht öffnen ({error})"));
+            let _ = errors.send(error);
         });
     }
 
@@ -501,16 +610,17 @@ pub struct OutagePlugin;
 impl Plugin for OutagePlugin {
     fn build(&self, app: &mut App) {
         terminal::add_input(app);
-        app.insert_resource(Outage::new())
+        app.init_resource::<Options>()
+            .insert_resource(Outage::new())
             .add_systems(
                 Startup,
                 (setup, setup_overlay, setup_engine, terminal::setup, terminal::chat::setup),
             )
-            .add_systems(Last, flush);
+            .add_systems(Last, flush.after(bevy::window::ExitSystems));
         app.add_systems(
             Update,
             (
-                (keys, terminal::pointer, connect)
+                (keys.run_if(menu::closed), terminal::pointer, connect)
                     .chain()
                     .after(input::keys)
                     .before(input::advance),
@@ -549,7 +659,7 @@ fn setup(mut commands: Commands) {
         .id();
     let row = || Node { justify_content: JustifyContent::SpaceBetween, ..default() };
     let head = commands.spawn((row(), ChildOf(panel))).id();
-    commands.spawn((line("BORDCOMPUTER"), Title, ChildOf(head)));
+    commands.spawn((line(""), Title, ChildOf(head)));
     commands.spawn((line(""), Status, ChildOf(head)));
     for i in 0..LINES {
         commands.spawn((line(""), BackgroundColor(Color::NONE), Line(i), ChildOf(panel)));
@@ -577,7 +687,10 @@ fn setup_overlay(mut commands: Commands) {
         overflow: Overflow::clip(),
         ..default()
     };
-    let battery = commands.spawn((node(), BackgroundColor(GROUND), Battery, UiRoot)).id();
+    let battery = commands
+        .spawn((node(), BackgroundColor(GROUND), Battery, UiRoot))
+        .insert(ui::BELOW_HUD)
+        .id();
     for i in 0..4 {
         commands.spawn((line(""), BatteryLine(i), ChildOf(battery)));
     }
@@ -630,6 +743,7 @@ fn engine(
     screen: Res<ScreenState>,
     mut game: ResMut<Game>,
     (power, mut occupied, covered): (Res<Power>, ResMut<Occupied>, Res<Covered>),
+    options: Res<Options>,
     camera: Single<&Camera, With<ShipCamera>>,
     mut boxes: Query<
         (&mut Node, &mut BackgroundColor, Option<&mut BorderColor>, Option<&Interaction>),
@@ -646,7 +760,7 @@ fn engine(
 ) {
     let Some(window) = camera.logical_viewport_size() else { return };
     let voyage = game.voyage();
-    let l = Layout::new([f64::from(window.x), f64::from(window.y)]);
+    let l = options.layout([f64::from(window.x), f64::from(window.y)]);
     let s = l.scale;
     let px = |v: f64| Val::Px(v as f32);
     let ship =
@@ -698,10 +812,10 @@ fn engine(
             occupied.0.push(Rect { min: r.min, size: r.size });
         }
     }
-    let comma = |x: f64| format!("{x:.1}").replace('.', ",");
     for (mut text, mut font, mut tint, row) in &mut texts {
         let Some(&GaugeLine(i)) = row else {
-            let wanted = if burning { "ABBRUCH  ," } else { "ZÜNDEN  ," };
+            let wanted =
+                if burning { t!("ABBRUCH  ,", "ABORT  ,") } else { t!("ZÜNDEN  ,", "IGNITE  ,") };
             let tone = if free { ICE } else { DIM.with_alpha(0.3) };
             set(&mut text, &mut font, &mut tint, wanted, l.font(10.5), tone);
             continue;
@@ -710,16 +824,33 @@ fn engine(
         let (wanted, size, tone) = match i {
             0 => {
                 let (state, tone) = match run.end {
-                    None => ("brennt", AMBER),
-                    Some(End::Done) => ("fertig", TEAL),
-                    Some(End::Abort) => ("abgebrochen", DIM),
-                    Some(End::Overheat) => ("ABGESCHALTET", RED),
+                    None => (t!("brennt", "burning"), AMBER),
+                    Some(End::Done) => (t!("fertig", "done"), TEAL),
+                    Some(End::Abort) => (t!("abgebrochen", "aborted"), DIM),
+                    Some(End::Overheat) => (t!("ABGESCHALTET", "SHUT DOWN"), RED),
                 };
-                (format!("TRIEBWERK · {state}"), 11.0, tone)
+                (t!(format!("TRIEBWERK · {state}"), format!("ENGINE · {state}")), 11.0, tone)
             }
-            1 => (format!("Tempo {} / {:.0} m/s", comma(run.gained), run.goal), 13.0, ICE),
-            2 => (format!("Temperatur {temperature:.0} °C"), 13.0, heat),
-            _ => (format!("Schub {:.0} %", run.thrust * 100.0), 13.0, ICE),
+            1 => {
+                let (gained, goal) = (hud::decimal(run.gained, 1), hud::grouped(run.goal, 0));
+                let line = t!(
+                    format!("Tempo {gained} / {goal} m/s"),
+                    format!("Speed {gained} / {goal} m/s")
+                );
+                (line, 13.0, ICE)
+            }
+            2 => {
+                let line = t!(
+                    format!("Temperatur {temperature:.0} °C"),
+                    format!("Temperature {temperature:.0} °C")
+                );
+                (line, 13.0, heat)
+            }
+            _ => {
+                let thrust = run.thrust * 100.0;
+                let line = t!(format!("Schub {thrust:.0} %"), format!("Thrust {thrust:.0}%"));
+                (line, 13.0, ICE)
+            }
         };
         set(&mut text, &mut font, &mut tint, &wanted, l.font(size), tone);
     }
@@ -785,8 +916,12 @@ pub fn connect(
         station.warned = now;
     }
     if let Some(file) = conflict {
-        let text = format!("{file} wurde außen geändert: Öffne das Terminal (.)");
-        state.session.notice(text);
+        state.session.notice_localized(|| {
+            t!(
+                format!("{file} wurde außen geändert: Öffne das Terminal (.)"),
+                format!("{file} was changed outside: open the terminal (.)")
+            )
+        });
     }
     // Ein neues Kapitel holt seinen Reiter nach vorn, aber nie mitten im
     // Schreiben.
@@ -822,27 +957,35 @@ fn tips_wanted() -> usize {
     std::env::var("FLIPBURN_TIPPS").ok().and_then(|t| t.parse().ok()).unwrap_or(0)
 }
 
-fn check(
+pub(crate) fn check(
     time: Res<Time<Real>>,
+    menu: Option<Res<Menu>>,
     mut game: ResMut<Game>,
     mut outage: ResMut<Outage>,
     mut power: ResMut<Power>,
 ) {
     let state = outage.state();
-    state.session.tick(time.delta_secs_f64());
+    // Bei offenem Menü steht auch die Zeit an Bord.
+    let dt = if menu::closed(menu) { time.delta_secs_f64() } else { 0.0 };
+    state.session.tick(dt);
     if let Ok(error) = state.open_errors.1.try_recv() {
-        state.session.notice(error);
+        state.session.notice_localized(|| {
+            t!(
+                format!("Editor ließ sich nicht öffnen ({error})"),
+                format!("Could not open the editor ({error})")
+            )
+        });
     }
     state.check(game.voyage());
-    state.scan(time.delta_secs_f64(), game.voyage());
+    state.scan(dt, game.voyage());
     state.save();
-    let now = state.electricity(time.delta_secs_f64());
+    let now = state.electricity(dt);
     (power.on, power.lights) = (now.on, now.lights);
 }
 
 /// Beim Beenden auch die letzte halbe Sekunde sichern. In `Last`: Das Fenster
 /// meldet das Ende erst nach `Update`.
-fn flush(mut outage: ResMut<Outage>, mut exit: MessageReader<AppExit>) {
+pub(crate) fn flush(mut outage: ResMut<Outage>, mut exit: MessageReader<AppExit>) {
     if exit.read().count() > 0 {
         for station in &mut outage.state().stations {
             station.document.back_up();
@@ -850,12 +993,13 @@ fn flush(mut outage: ResMut<Outage>, mut exit: MessageReader<AppExit>) {
     }
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn overlay(
     screen: Res<ScreenState>,
     mut game: ResMut<Game>,
     mut outage: ResMut<Outage>,
     (power, mut occupied): (Res<Power>, ResMut<Occupied>),
+    options: Res<Options>,
     camera: Single<&Camera, With<ShipCamera>>,
     mut boxes: Query<(&mut Node, Has<Story>), Or<(With<Battery>, With<Story>)>>,
     mut texts: Query<
@@ -865,7 +1009,7 @@ fn overlay(
 ) {
     let Some(window) = camera.logical_viewport_size() else { return };
     let state = outage.state();
-    let l = Layout::new([f64::from(window.x), f64::from(window.y)]);
+    let l = options.layout([f64::from(window.x), f64::from(window.y)]);
     let s = l.scale;
     let calm = !screen.0.help && game.voyage().crash().is_none();
     let message = state.session.message().filter(|_| calm);
@@ -901,7 +1045,8 @@ fn overlay(
         } else if let Some(&StoryLine(head)) = story_line {
             let Some(message) = message else { continue };
             if head {
-                ("BORDCOMPUTER · Klick: weiter", l.font(10.0), TEAL)
+                let head = t!("BORDCOMPUTER · Klick: weiter", "BOARD COMPUTER · Click: next");
+                (head, l.font(10.0), TEAL)
             } else {
                 (message, l.font(13.0), ICE)
             }
@@ -962,7 +1107,7 @@ fn draw(
     screen: Res<ScreenState>,
     mut game: ResMut<Game>,
     mut outage: ResMut<Outage>,
-    terminal: Res<Terminal>,
+    (terminal, options): (Res<Terminal>, Res<Options>),
     camera: Single<&Camera, With<ShipCamera>>,
     mut panel: Single<&mut Node, With<Panel>>,
     mut texts: Query<
@@ -996,7 +1141,7 @@ fn draw(
         panel.set_if_neq(node);
         return;
     }
-    let l = Layout::new([f64::from(window.x), f64::from(window.y)]);
+    let l = options.layout([f64::from(window.x), f64::from(window.y)]);
     let (s, area) = (l.scale, l.board());
     let px = |v: f64| Val::Px(v as f32);
     (node.left, node.top, node.width) = (px(area.min[0]), px(area.min[1]), px(area.size[0]));
@@ -1032,9 +1177,12 @@ fn draw(
     // Im winzigen Fenster passen die langen Namen nicht nebeneinander.
     let narrow = area.size[0] < 300.0 * s;
     let label = |knob| match knob {
-        Knob::Tip => next.map_or("Keine Tipps".into(), |n| format!("Tipp {n}  (3)")),
+        Knob::Tip => next.map_or_else(
+            || t!("Keine Tipps", "No hints").into(),
+            |n| t!(format!("Tipp {n}  (3)"), format!("Hint {n}  (3)")),
+        ),
         Knob::Open if narrow => "Code (.)".into(),
-        Knob::Open => "Programmieren (.)".into(),
+        Knob::Open => t!("Programmieren (.)", "Write code (.)").into(),
     };
 
     for (mut text, mut font, mut tint, mut node, row, bg, title, status, knob) in &mut texts {
@@ -1053,7 +1201,8 @@ fn draw(
                 }
             }
         } else if title.is_some() {
-            set(&mut text, &mut font, &mut tint, "BORDCOMPUTER", l.font(13.0), ICE);
+            let title = t!("BORDCOMPUTER", "BOARD COMPUTER");
+            set(&mut text, &mut font, &mut tint, title, l.font(13.0), ICE);
             new.margin.bottom = px(4.0 * s);
         } else if status.is_some() {
             set(&mut text, &mut font, &mut tint, word, l.font(13.0), color(tone));

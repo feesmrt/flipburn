@@ -8,7 +8,7 @@ use common::with_body_of;
 
 /// Was der Compiler zu diesem Rumpf sagt; `None`: Er übersetzt.
 fn try_it(system: System, name: &str, body: &str) -> Option<Problem> {
-    let source = with_body_of(system.chapter().template, name, body);
+    let source = with_body_of(system.chapter().template.get(), name, body);
     match compile_for(system, &source) {
         Ok(_) => None,
         Err(Abort::Problem(f)) => Some(*f),
@@ -719,4 +719,39 @@ fn rules_do_not_take_over_other_errors() {
         let e = try_it(N, name, body).unwrap();
         assert_eq!(e.title, title, "{body:?}: {e:#?}");
     }
+}
+
+/// Alle Fälle noch einmal auf Englisch: derselbe Baustein, ein anderer Titel
+/// und keine deutschen Reste. Der Rat im Code ist in beiden Sprachen gleich.
+#[test]
+fn beginner_mistakes_are_explained_in_english() {
+    lang::with(lang::Lang::English, || {
+        let mut wrong = Vec::new();
+        for case in CASES.iter().chain(SCANNER) {
+            let context = format!("{} {:?}", case.name, case.body);
+            let e = try_it(case.system, case.name, case.body).expect(&context);
+            if e.topic != Some(case.topic) || e.title == case.title {
+                wrong.push(format!("{context}: {} {:?}", e.title, e.topic));
+            }
+            // Was in Anführungszeichen steht, stammt vom Spieler.
+            let unquoted: String =
+                e.explanation.split('"').step_by(2).collect::<Vec<_>>().join(" ");
+            // Auch die Wörter aus seinem Code dürfen genannt werden.
+            let own: Vec<&str> = case.body.split_whitespace().collect();
+            for text in [&e.title, &unquoted] {
+                let rest: Vec<&str> = text
+                    .split_whitespace()
+                    .filter(|w| !own.contains(&w.trim_end_matches('.')))
+                    .collect();
+                let rest = rest.join(" ").replace("\"und\"", "").replace("\"oder\"", "");
+                if let Some(word) = common::german_leftover(&rest) {
+                    wrong.push(format!("{context}: {word}: {} / {}", e.title, e.explanation));
+                }
+                if !text.chars().all(|c| c.is_ascii() || "°×·÷".contains(c)) {
+                    wrong.push(format!("{context}: Zeichen in {text}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    });
 }

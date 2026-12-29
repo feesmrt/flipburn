@@ -1,6 +1,8 @@
 //! Bordsysteme, die der Spieler selbst in Rust schreibt: übersetzen mit
 //! `rustc` nach WebAssembly, ausführen mit `wasmi`, ohne Bevy.
 
+use lang::Text;
+
 mod board;
 mod colors;
 mod compile;
@@ -15,6 +17,7 @@ mod problem;
 mod program;
 mod progress;
 mod rules;
+pub mod saves;
 mod source_text;
 mod systems;
 mod tasks;
@@ -29,7 +32,7 @@ pub use conversation::{
 };
 pub use editor::{Editor, Extent, MAX_CHARS, Motion, Row, sanitize};
 pub use file::{Document, Jump};
-pub use lexicon::{LexiconEntry, Topic};
+pub use lexicon::{LexiconEntry, Phrases, Topic};
 pub use migration::migrate;
 pub use mission::scan::Object;
 pub use problem::Problem;
@@ -40,7 +43,7 @@ pub use tasks::{ATTITUDE, Check, Task};
 pub use tricks::{Trick, trick};
 
 /// Inhalt einer neuen `attitude.rs`.
-pub const TEMPLATE: &str = include_str!("template/attitude.rs");
+pub const TEMPLATE: Text = systems::template!("attitude.rs");
 /// Name der Datei, die der Spieler bearbeitet.
 pub const FILE: &str = "attitude.rs";
 /// Höhe der Tafel außerhalb des Texts (Rand, Titelzeile, Knöpfe) in

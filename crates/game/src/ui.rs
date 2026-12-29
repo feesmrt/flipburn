@@ -7,9 +7,11 @@
 use crate::{
     Game, ScreenState,
     instruments::{self, Instrument, Occupied, Power},
+    menu::Options,
     ship_view::{FOV_Y, Frame, ShipCamera},
 };
 use bevy::{prelude::*, text::FontSize};
+use lang::t;
 use mission::{
     hud,
     scene::{self, from_scene, project_marker, to_scene},
@@ -48,6 +50,10 @@ const ICON: f32 = 18.0;
 /// Platz dafür im Text.
 const ICON_SPACE: &str = "   ";
 
+/// Für Marken und Kästen, die unter den weichen Hinterlegungen des HUD liegen.
+/// Ohne Angabe entschiede der Zufall der Entity-Vergabe, wer über wem liegt.
+pub const BELOW_HUD: GlobalZIndex = GlobalZIndex(-1);
+
 fn absolute() -> Node {
     Node {
         position_type: PositionType::Absolute,
@@ -77,6 +83,7 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
             TextShadow { offset: Vec2::splat(1.0), color: Color::BLACK },
             mark,
             UiRoot,
+            BELOW_HUD,
         ));
     }
     // Zeichen der Richtungsmarken; ein Textknoten darf keine Kinder haben.
@@ -92,7 +99,7 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
             ..default()
         };
         let icon = instruments::symbol(&mut materials, aim);
-        commands.spawn((icon, node, Visibility::Hidden, MarkIcon(mark), UiRoot));
+        commands.spawn((icon, node, Visibility::Hidden, MarkIcon(mark), BELOW_HUD, UiRoot));
     }
 }
 
@@ -128,6 +135,7 @@ type Marks<'w, 's> = Query<
         &'static Mark,
         &'static mut Node,
         &'static mut Text,
+        &'static mut TextFont,
         &'static mut TextColor,
         &'static mut Visibility,
     ),
@@ -140,12 +148,17 @@ fn show(
     wanted: Mark,
     label: String,
     rgb: [f32; 3],
+    zoom: f32,
     place: impl FnOnce([f64; 2]) -> Option<[f64; 2]>,
 ) -> Option<Rect> {
-    let (_, mut node, mut text, mut color, mut visibility) =
+    let (_, mut node, mut text, mut font, mut color, mut visibility) =
         marks.iter_mut().find(|m| *m.0 == wanted)?;
-    let width = CHAR_WIDTH * f64::from(MARK_SIZE) * label.chars().count() as f64;
-    let size = [width, f64::from(MARK_SIZE) * 1.2];
+    let points = MARK_SIZE * zoom;
+    if font.font_size != FontSize::Px(points) {
+        font.font_size = FontSize::Px(points);
+    }
+    let width = CHAR_WIDTH * f64::from(points) * label.chars().count() as f64;
+    let size = [width, f64::from(points) * 1.2];
     let min = place(size)?;
     text.0 = label;
     color.0 = Color::srgb(rgb[0], rgb[1], rgb[2]);
@@ -161,7 +174,7 @@ pub fn markers(
     screen: Res<ScreenState>,
     frame: Res<Frame>,
     mut game: ResMut<Game>,
-    (occupied, power): (Res<Occupied>, Res<Power>),
+    (occupied, power, options): (Res<Occupied>, Res<Power>, Res<Options>),
     mut marks: Marks,
     mut icons: Query<(&MarkIcon, &mut Node, &mut Visibility), Without<Mark>>,
 ) {
@@ -176,6 +189,8 @@ pub fn markers(
     }
     let Some(window) = camera.logical_viewport_size() else { return };
     let size = [f64::from(window.x), f64::from(window.y)];
+    let zoom = options.zoom([window.x, window.y]);
+    let icon_size = ICON * zoom;
     let voyage = game.voyage();
     if voyage.crash().is_some() {
         return;
@@ -195,8 +210,8 @@ pub fn markers(
     let along = |aim| directions.iter().find(|m| m.aim == aim && m.visible);
     for (mark, aim, label) in [
         (Mark::Target, Aim::Target, target),
-        (Mark::Prograde, Aim::Prograde, "prograd".into()),
-        (Mark::Retrograde, Aim::Retrograde, "retrograd".into()),
+        (Mark::Prograde, Aim::Prograde, t!("prograd", "prograde").into()),
+        (Mark::Retrograde, Aim::Retrograde, t!("retrograd", "retrograde").into()),
     ] {
         let Some(found) = along(aim) else { continue };
         // Die Zielmarke zeigt von der Kamera aus auf den Körper.
@@ -209,16 +224,18 @@ pub fn markers(
         let dim = if marker.on_screen { 1.0 } else { 0.75 };
         let rgb = instruments::color(aim).to_srgba();
         let rgb = [rgb.red * dim, rgb.green * dim, rgb.blue * dim];
-        let placed = show(&mut marks, mark, label, rgb, |extent| {
+        let placed = show(&mut marks, mark, label, rgb, zoom, |extent| {
             let [x, y] = ndc_to_pixel(marker.ndc, size);
             // Im Bild liegt das Zeichen auf der Richtung.
-            let anchor = if marker.on_screen { 0.5 * f64::from(ICON) } else { 0.5 * extent[0] };
+            let anchor =
+                if marker.on_screen { 0.5 * f64::from(icon_size) } else { 0.5 * extent[0] };
             Some(place_mark([x - anchor, y - 0.5 * extent[1]], extent, size, &blocked))
         });
         for (icon, mut node, mut visibility) in &mut icons {
             if let Some(r) = placed.filter(|_| icon.0 == mark) {
                 node.left = Val::Px(r.min[0] as f32);
-                node.top = Val::Px(r.min[1] as f32 + 0.6 * MARK_SIZE - 0.5 * ICON);
+                node.top = Val::Px(r.min[1] as f32 + 0.6 * MARK_SIZE * zoom - 0.5 * icon_size);
+                (node.width, node.height) = (Val::Px(icon_size), Val::Px(icon_size));
                 *visibility = Visibility::Inherited;
             }
         }
@@ -248,7 +265,8 @@ pub fn markers(
     // Das Ziel trägt schon seine eigene Marke.
     for (body, center, radius) in visible.into_iter().filter(|v| v.0 != destination) {
         let label = hud::body_name(body).to_string();
-        let placed = show(&mut marks, Mark::Name(body), label, [0.75, 0.75, 0.8], |extent| {
+        let name = Mark::Name(body);
+        let placed = show(&mut marks, name, label, [0.75, 0.75, 0.8], zoom, |extent| {
             place_name(center, radius, extent, size, &blocked)
         });
         blocked.extend(placed);
@@ -259,8 +277,15 @@ pub fn markers(
 pub fn hud(
     mut game: ResMut<Game>,
     screen: Res<ScreenState>,
-    mut text: Single<&mut Text, With<Hud>>,
+    options: Res<Options>,
+    window: Single<&Window>,
+    hud: Single<(&mut Text, &mut TextFont), With<Hud>>,
 ) {
+    let (mut text, mut font) = hud.into_inner();
+    let size = FontSize::Px(HUD_SIZE * options.zoom([window.width(), window.height()]));
+    if font.font_size != size {
+        font.font_size = size;
+    }
     let wanted = match screen.0.view {
         ViewKind::Map => hud::panel(game.voyage(), screen.0.help),
         ViewKind::Ship => String::new(),

@@ -1,0 +1,685 @@
+//! Eine Reise verlustfrei speichern und laden.
+//!
+//! Geladen fliegt sie bitgleich weiter. Gespeichert wird, was sich nicht neu
+//! berechnen lässt. Nicht dabei: die Programme (Pilot, Helm, Triebwerk; die
+//! setzt das Spiel neu), ein neuer Flug in Planung, die Probe des
+//! Orbit-Autopiloten und [`Voyage::journey`]. Eine laufende Neuplanung startet
+//! beim Laden wieder.
+//!
+//! Beim Schreiben wird ohne `..` zerlegt, so meldet der Compiler neue Felder.
+//! Die Datei ist fremde Eingabe: Jeder Wert wird geprüft.
+
+use crate::{
+    Flight, FlightConfig, Planner, Systems, Voyage,
+    burn::{Burn, End, Engine},
+    flight::{date_in_range, parking_radius},
+    hud::{Cause, PlanFailure},
+    trail::{TRAIL_POINTS, Trail},
+    voyage::{
+        AUTOPILOT_HINT, ENGINE_HINT, HAND_HINT, HINT, HINT_TIME, HOT_HINT, LEVER, OUTAGE_HINT,
+        PROBE_CHUNK, READINGS, Reading, SUN_HINT, TRAIL_TICKS, hit_on, plan_path,
+    },
+};
+use lang::{Text, t};
+use serde_json::{Value, json};
+use sim::{
+    Aim, Assist, Body, ClockSnapshot, Insertion, ManualInput, Mode, Quat, SimClock, State, Track,
+    Vec3, Vessel, VesselSnapshot,
+    autopilot::{Plan, Target},
+    clock::TICKS_PER_SECOND,
+    impact::find_impact,
+    ship::Ship,
+    time::from_date,
+    vessel::{Activity, STEP_AUTO, coast_path},
+};
+
+/// Schrittversuche je Rechnung aus der Datei; ein echter Flug braucht wenige
+/// Tausend.
+const ATTEMPTS: u64 = 100_000;
+/// Längste Dauer eines Plans in s (10 Jahre).
+const MAX_PLAN: f64 = 3.2e8;
+/// Weiter reicht keine Vorschau, in s.
+const MAX_PREDICTION: f64 = 1.1e6;
+/// Takte, die `f64` noch exakt zählt.
+const MAX_TICKS: u64 = 1 << 53;
+/// Grenzen weit jenseits dessen, was ein Schiff erreicht.
+const MAX_POS: f64 = 1e17;
+const MAX_VEL: f64 = 1e8;
+const MAX_ACCEL: f64 = 1e3;
+
+const HINTS: [Text; 7] =
+    [HINT, SUN_HINT, OUTAGE_HINT, HAND_HINT, AUTOPILOT_HINT, ENGINE_HINT, HOT_HINT];
+const MODES: [Mode; 4] = [Mode::Coast, Mode::Manual, Mode::Autopilot, Mode::Orbit];
+const ENDS: [End; 3] = [End::Done, End::Abort, End::Overheat];
+const CAUSES: [Cause; 5] =
+    [Cause::StartDate, Cause::ArrivalDate, Cause::Invalid, Cause::NoConvergence, Cause::Aborted];
+
+impl Voyage {
+    /// Alles zum Weiterfliegen; `None` nach einem Absturz.
+    pub fn to_json(&self) -> Option<Value> {
+        let Voyage {
+            pending,
+            error,
+            flight,
+            origin,
+            plan_path: _, // aus dem Plan
+            vessel,
+            clock,
+            input,
+            new_flight: _,
+            replanning,
+            trail,
+            next_trail,
+            prediction,
+            prediction_age,
+            prediction_end,
+            coast_hit: _, // aus der Vorschau
+            plan_hit: _,  // aus dem Plan
+            probe: _,     // fliegt neu voraus
+            left_plan,
+            crash,
+            activity,
+            hint,
+            hint_text,
+            disturbed,
+            readings,
+            outage,
+            systems,
+            lever,
+            lever_dir,
+            journey: _,
+            engine,
+            program: _,
+            long_burn,
+        } = self;
+        if crash.is_some() || vessel.impact().is_some() {
+            return None;
+        }
+        // Von der Vorschau genügt der Anfang, der Rest rechnet sich gleich.
+        let coast = prediction_age.and_then(|age| {
+            let start = prediction.first()?;
+            Some(json!({ "age": age, "start": state(*start), "end": prediction_end }))
+        });
+        Some(json!({
+            "pending": config(*pending),
+            "error": error.map(failure),
+            "flight": flown(flight),
+            "origin": flown(origin),
+            "vessel": ship_state(vessel.snapshot()),
+            "clock": clock_state(clock.snapshot()),
+            "input": controls(*input),
+            "replanning": replanning.is_planning(),
+            "trail": trail.points.iter().map(|p| vec3(*p)).collect::<Vec<_>>(),
+            "next_trail": next_trail,
+            "prediction": coast,
+            "left_plan": left_plan,
+            "activity": burning_jets(*activity),
+            "hint": hint,
+            "hint_text": HINTS.iter().position(|h| h == hint_text).unwrap_or(0),
+            "disturbed": disturbed,
+            "readings": readings.iter().map(|r| reading(*r)).collect::<Vec<_>>(),
+            "outage": outage,
+            "systems": systems.map(free_keys),
+            "lever": lever,
+            "lever_dir": lever_dir,
+            "engine": engine_state(engine),
+            "long_burn": long_burn,
+        }))
+    }
+
+    /// Die gespeicherte Reise, ohne Programme.
+    pub fn from_json(v: &Value) -> Result<Voyage, String> {
+        let pending = read_config(field(v, "pending")?)?;
+        let flight = read_flight(field(v, "flight")?)?;
+        let origin = read_flight(field(v, "origin")?)?;
+        let ship = read_vessel(field(v, "vessel")?)?;
+        let clock = read_clock(field(v, "clock")?)?;
+
+        // Uhr und Schiff gehören zusammen: Sonst rechnet der nächste Schritt
+        // endlos nach.
+        let epoch = origin.plan.start.t;
+        if ship.epoch.to_bits() != epoch.to_bits() || clock.epoch.to_bits() != epoch.to_bits() {
+            return Err(t!(
+                "Spielstand: Uhr und Schiff passen nicht zum Flug",
+                "Save: clock and ship do not match the flight"
+            )
+            .into());
+        }
+        if clock.ticks < ship.ticks || clock.ticks - ship.ticks > STEP_AUTO {
+            return Err(t!(
+                "Spielstand: Uhr und Schiff laufen auseinander",
+                "Save: clock and ship have drifted apart"
+            )
+            .into());
+        }
+        let vessel = Vessel::restore(ship, ATTEMPTS)
+            .ok_or(t!("Spielstand: Plan nicht berechenbar", "Save: the plan cannot be computed"))?;
+
+        let next_trail = int(v, "next_trail", MAX_TICKS)?;
+        if next_trail <= clock.ticks || next_trail - clock.ticks > TRAIL_TICKS {
+            return Err(t!(
+                "Spielstand: next_trail passt nicht zur Uhr",
+                "Save: next_trail does not match the clock"
+            )
+            .into());
+        }
+        let points = list(v, "trail", TRAIL_POINTS - 1)?;
+        if points.is_empty() {
+            return Err(t!("Spielstand: trail ist leer", "Save: trail is empty").into());
+        }
+        let points =
+            points.iter().map(|p| read_vec3(p, "trail", MAX_POS)).collect::<Result<_, _>>()?;
+
+        let (mut prediction, mut prediction_age, mut prediction_end) =
+            (Vec::new(), None, clock.epoch);
+        if let Some(p) = optional(v, "prediction")? {
+            let start = read_state(field(p, "start")?)?;
+            let end = num(p, "end", start.t, start.t + MAX_PREDICTION)?;
+            let age = num(p, "age", 0.0, 1e9)?;
+            // Zu aufwendig: beim nächsten Bild neu.
+            if let Some(path) = coast_path(start, end, ATTEMPTS) {
+                (prediction, prediction_age, prediction_end) = (path, Some(age), end);
+            }
+        }
+        let coast_hit = find_impact(&prediction, |_| Vec3::ZERO);
+
+        // Die Probe hängt von keiner Eingabe ab.
+        let probe = (vessel.mode() == Mode::Orbit).then(|| {
+            let mut probe = vessel.clone();
+            probe.advance_to(probe.ticks() + PROBE_CHUNK * u64::from(TICKS_PER_SECOND));
+            probe
+        });
+
+        let error = optional(v, "error")?.map(read_failure).transpose()?;
+        let readings = list(v, "readings", READINGS)?.iter().map(read_reading);
+        let lever = match optional(v, "lever")? {
+            Some(_) => Some(num(v, "lever", LEVER.0, LEVER.1)?),
+            None => None,
+        };
+
+        let mut voyage = Voyage {
+            pending,
+            error,
+            plan_path: plan_path(&flight),
+            plan_hit: hit_on(&flight),
+            flight,
+            origin,
+            vessel,
+            clock: SimClock::restore(clock).ok_or_else(|| bad("clock"))?,
+            input: read_controls(field(v, "input")?)?,
+            new_flight: Planner::default(),
+            replanning: Planner::default(),
+            trail: Trail { points },
+            next_trail,
+            prediction,
+            prediction_age,
+            prediction_end,
+            coast_hit,
+            probe,
+            left_plan: boolean(v, "left_plan")?,
+            crash: None,
+            activity: read_jets(field(v, "activity")?)?,
+            hint: num(v, "hint", 0.0, HINT_TIME)?,
+            hint_text: HINTS[int(v, "hint_text", HINTS.len() as u64 - 1)? as usize],
+            disturbed: boolean(v, "disturbed")?,
+            readings: readings.collect::<Result<_, _>>()?,
+            outage: boolean(v, "outage")?,
+            systems: optional(v, "systems")?.map(read_keys).transpose()?,
+            lever,
+            lever_dir: num(v, "lever_dir", -1e6, 1e6)?,
+            journey: 0,
+            engine: read_engine(field(v, "engine")?)?,
+            program: None,
+            long_burn: boolean(v, "long_burn")?,
+        };
+        if boolean(v, "replanning")? {
+            voyage.start_replan();
+        }
+        Ok(voyage)
+    }
+}
+
+// Schreiben
+
+fn vec3(v: Vec3) -> Value {
+    let Vec3 { x, y, z } = v;
+    json!([x, y, z])
+}
+
+fn state(s: State) -> Value {
+    let State { t, pos, vel } = s;
+    json!({ "t": t, "pos": vec3(pos), "vel": vec3(vel) })
+}
+
+fn config(c: FlightConfig) -> Value {
+    let FlightConfig { date, g, destination } = c;
+    json!({ "date": date, "g": g, "destination": name(destination) })
+}
+
+fn plan(p: Plan) -> Value {
+    let Plan { start, accel, flip_time, boost, brake } = p;
+    json!({
+        "start": state(start),
+        "accel": accel,
+        "flip_time": flip_time,
+        "boost": vec3(boost),
+        "brake": vec3(brake),
+    })
+}
+
+/// Bahn und Warnungen rechnen sich aus dem Plan.
+fn flown(f: &Flight) -> Value {
+    let Flight { config: c, plan: p, track: _, warnings: _ } = f;
+    json!({ "config": config(*c), "plan": plan(*p) })
+}
+
+fn name(x: impl std::fmt::Debug) -> String {
+    format!("{x:?}")
+}
+
+fn controls(i: ManualInput) -> Value {
+    let ManualInput { throttle, rotate, translate, hold } = i;
+    json!({ "throttle": throttle, "rotate": vec3(rotate), "translate": vec3(translate), "hold": hold })
+}
+
+fn ship_state(s: VesselSnapshot) -> Value {
+    let VesselSnapshot {
+        epoch,
+        max_accel,
+        ticks,
+        pos,
+        vel,
+        attitude,
+        rates,
+        ship,
+        hold,
+        orbit,
+        axis,
+        mode,
+        input,
+        assist,
+        route,
+        failed,
+    } = s;
+    let Quat { w, x, y, z } = attitude;
+    let Ship { dry_mass, propellant, exhaust_velocity } = ship;
+    let orbit = orbit.map(|o| {
+        let Insertion { body, normal, radius } = o;
+        json!({ "body": name(body), "normal": vec3(normal), "radius": radius })
+    });
+    let assist = assist.map(|a| {
+        let Assist { aim, body } = a;
+        json!({ "aim": name(aim), "body": name(body) })
+    });
+    let route = route.map(|(p, target)| {
+        let Target { body, offset, velocity } = target;
+        let target =
+            json!({ "body": name(body), "offset": vec3(offset), "velocity": vec3(velocity) });
+        json!({ "plan": plan(p), "target": target })
+    });
+    json!({
+        "epoch": epoch,
+        "max_accel": max_accel,
+        "ticks": ticks,
+        "pos": vec3(pos),
+        "vel": vec3(vel),
+        "attitude": [w, x, y, z],
+        "rates": vec3(rates),
+        "dry_mass": dry_mass,
+        "propellant": propellant,
+        "exhaust_velocity": exhaust_velocity,
+        "hold": hold.map(state),
+        "orbit": orbit,
+        "axis": axis.map(vec3),
+        "mode": name(mode),
+        "input": controls(input),
+        "assist": assist,
+        "route": route,
+        "failed": failed,
+    })
+}
+
+fn clock_state(c: ClockSnapshot) -> Value {
+    let ClockSnapshot { epoch, ticks, remainder, level, paused, limit } = c;
+    json!({
+        "epoch": epoch,
+        "ticks": ticks,
+        "remainder": remainder,
+        "level": level,
+        "paused": paused,
+        "limit": limit,
+    })
+}
+
+fn burning_jets(a: Activity) -> Value {
+    let Activity { main, rcs, turn } = a;
+    json!({ "main": main, "rcs": vec3(rcs), "turn": vec3(turn) })
+}
+
+fn reading(r: Reading) -> Value {
+    let Reading { time, angle, rate, aid, spin, hold, stick } = r;
+    json!([time, angle, rate, aid, spin, hold, stick])
+}
+
+fn free_keys(s: Systems) -> Value {
+    let Systems { yaw, thrusters, hold, throttle, boost, aim, engine } = s;
+    json!({
+        "yaw": yaw,
+        "thrusters": thrusters,
+        "hold": hold,
+        "throttle": throttle,
+        "boost": boost,
+        "aim": aim,
+        "engine": engine,
+    })
+}
+
+fn run(b: Burn) -> Value {
+    let Burn { gained, goal, long, thrust, ticks, peak, end, rest } = b;
+    json!({
+        "gained": gained,
+        "goal": goal,
+        "long": long,
+        "thrust": thrust,
+        "ticks": ticks,
+        "peak": peak,
+        "end": end.map(name),
+        "rest": rest,
+    })
+}
+
+fn engine_state(e: &Engine) -> Value {
+    let Engine { temperature, burn, quiet, idle, locked, finished } = e;
+    json!({
+        "temperature": temperature,
+        "burn": burn.map(run),
+        "quiet": quiet,
+        "idle": idle,
+        "locked": locked,
+        "finished": finished.iter().map(|b| run(*b)).collect::<Vec<_>>(),
+    })
+}
+
+fn failure(f: PlanFailure) -> Value {
+    let PlanFailure { cause, replanning } = f;
+    json!({ "cause": name(cause), "replanning": replanning })
+}
+
+// Lesen
+
+fn bad(key: &str) -> String {
+    t!(format!("Spielstand: {key} ungültig"), format!("Save: {key} is invalid"))
+}
+
+fn field<'a>(v: &'a Value, key: &str) -> Result<&'a Value, String> {
+    v.get(key)
+        .ok_or_else(|| t!(format!("Spielstand: {key} fehlt"), format!("Save: {key} is missing")))
+}
+
+/// Das Feld muss da sein, darf aber `null` sein.
+fn optional<'a>(v: &'a Value, key: &str) -> Result<Option<&'a Value>, String> {
+    field(v, key).map(|x| (!x.is_null()).then_some(x))
+}
+
+fn within(x: &Value, key: &str, min: f64, max: f64) -> Result<f64, String> {
+    x.as_f64().filter(|n| (min..=max).contains(n)).ok_or_else(|| bad(key))
+}
+
+fn num(v: &Value, key: &str, min: f64, max: f64) -> Result<f64, String> {
+    within(field(v, key)?, key, min, max)
+}
+
+fn int(v: &Value, key: &str, max: u64) -> Result<u64, String> {
+    field(v, key)?.as_u64().filter(|n| *n <= max).ok_or_else(|| bad(key))
+}
+
+fn flag(x: &Value, key: &str) -> Result<bool, String> {
+    x.as_bool().ok_or_else(|| bad(key))
+}
+
+fn boolean(v: &Value, key: &str) -> Result<bool, String> {
+    flag(field(v, key)?, key)
+}
+
+fn list<'a>(v: &'a Value, key: &str, max: usize) -> Result<&'a [Value], String> {
+    let items = field(v, key)?.as_array().filter(|a| a.len() <= max);
+    items.map(Vec::as_slice).ok_or_else(|| bad(key))
+}
+
+/// Der Wert aus `all`, der so heißt.
+fn named<T: Copy + std::fmt::Debug>(v: &Value, key: &str, all: &[T]) -> Result<T, String> {
+    let text = field(v, key)?.as_str();
+    all.iter().copied().find(|x| Some(name(x).as_str()) == text).ok_or_else(|| bad(key))
+}
+
+fn read_vec3(x: &Value, key: &str, max: f64) -> Result<Vec3, String> {
+    match x.as_array().map(Vec::as_slice) {
+        Some([a, b, c]) => Ok(Vec3::new(
+            within(a, key, -max, max)?,
+            within(b, key, -max, max)?,
+            within(c, key, -max, max)?,
+        )),
+        _ => Err(bad(key)),
+    }
+}
+
+fn vector(v: &Value, key: &str, max: f64) -> Result<Vec3, String> {
+    read_vec3(field(v, key)?, key, max)
+}
+
+fn date(v: &Value, key: &str) -> Result<f64, String> {
+    // Die Uhr rundet ihre Grenze auf einen ganzen Takt auf.
+    num(v, key, from_date(1800, 1, 1), from_date(2050, 1, 1) + 1.0)
+}
+
+fn read_state(v: &Value) -> Result<State, String> {
+    Ok(State { t: date(v, "t")?, pos: vector(v, "pos", MAX_POS)?, vel: vector(v, "vel", MAX_VEL)? })
+}
+
+fn read_config(v: &Value) -> Result<FlightConfig, String> {
+    let destination = named(v, "destination", &Body::ALL)?;
+    parking_radius(destination).ok_or_else(|| bad("destination"))?;
+    Ok(FlightConfig {
+        date: num(v, "date", -1e13, 1e13)?,
+        g: num(v, "g", 1e-3, 10.0)?,
+        destination,
+    })
+}
+
+fn read_plan(v: &Value) -> Result<Plan, String> {
+    let plan = Plan {
+        start: read_state(field(v, "start")?)?,
+        accel: num(v, "accel", 1e-3, MAX_ACCEL)?,
+        flip_time: num(v, "flip_time", 0.0, 1e6)?,
+        boost: vector(v, "boost", MAX_VEL)?,
+        brake: vector(v, "brake", MAX_VEL)?,
+    };
+    let duration = plan.delta_v() / plan.accel + plan.flip_time;
+    if duration > MAX_PLAN {
+        return Err(bad("plan"));
+    }
+    Ok(plan)
+}
+
+fn read_flight(v: &Value) -> Result<Flight, String> {
+    let config = read_config(field(v, "config")?)?;
+    if !date_in_range(config.date) {
+        return Err(bad("date"));
+    }
+    let plan = read_plan(field(v, "plan")?)?;
+    let track = Track::from_plan_bounded(&plan, ATTEMPTS).ok_or_else(|| bad("plan"))?;
+    Flight::from_track(config, plan, track).map_err(|_| bad("plan"))
+}
+
+fn read_controls(v: &Value) -> Result<ManualInput, String> {
+    Ok(ManualInput {
+        throttle: num(v, "throttle", 0.0, 1.0)?,
+        rotate: vector(v, "rotate", 10.0)?,
+        translate: vector(v, "translate", 10.0)?,
+        hold: boolean(v, "hold")?,
+    })
+}
+
+fn read_vessel(v: &Value) -> Result<VesselSnapshot, String> {
+    let epoch = date(v, "epoch")?;
+    let ticks = int(v, "ticks", MAX_TICKS)?;
+    let t = epoch + ticks as f64 / f64::from(TICKS_PER_SECOND);
+    if t > from_date(2050, 1, 1) + 1.0 {
+        return Err(bad("ticks"));
+    }
+    let pos = vector(v, "pos", MAX_POS)?;
+    // In einem Körper gibt es kein Schiff, und im Mittelpunkt keine Schwere.
+    if Body::ALL.into_iter().any(|b| (pos - b.position(t)).length() < 0.99 * b.radius()) {
+        return Err(bad("pos"));
+    }
+    let attitude = match list(v, "attitude", 4)? {
+        [w, x, y, z] => Quat {
+            w: within(w, "attitude", -1.1, 1.1)?,
+            x: within(x, "attitude", -1.1, 1.1)?,
+            y: within(y, "attitude", -1.1, 1.1)?,
+            z: within(z, "attitude", -1.1, 1.1)?,
+        },
+        _ => return Err(bad("attitude")),
+    };
+    let Quat { w, x, y, z } = attitude;
+    if ((w * w + x * x + y * y + z * z) - 1.0).abs() > 1e-6 {
+        return Err(bad("attitude"));
+    }
+    let orbit = |o: &Value| -> Result<Insertion, String> {
+        let body = named(o, "body", &Body::ALL)?;
+        let normal = vector(o, "normal", 1.1)?;
+        if body == Body::Sun || (normal.length() - 1.0).abs() > 1e-6 {
+            return Err(bad("orbit"));
+        }
+        let radius = match optional(o, "radius")? {
+            Some(_) => Some(num(o, "radius", 1.0, 1e13)?),
+            None => None,
+        };
+        Ok(Insertion { body, normal, radius })
+    };
+    let assist = |a: &Value| -> Result<Assist, String> {
+        Ok(Assist { aim: named(a, "aim", &Aim::ALL)?, body: named(a, "body", &Body::ALL)? })
+    };
+    let route = |r: &Value| -> Result<(Plan, Target), String> {
+        let t = field(r, "target")?;
+        let target = Target {
+            body: named(t, "body", &Body::ALL)?,
+            offset: vector(t, "offset", 1e13)?,
+            velocity: vector(t, "velocity", MAX_VEL)?,
+        };
+        Ok((read_plan(field(r, "plan")?)?, target))
+    };
+    Ok(VesselSnapshot {
+        epoch,
+        max_accel: num(v, "max_accel", 1e-3, MAX_ACCEL)?,
+        ticks,
+        pos,
+        vel: vector(v, "vel", MAX_VEL)?,
+        attitude,
+        rates: vector(v, "rates", 100.0)?,
+        ship: Ship {
+            dry_mass: num(v, "dry_mass", 1.0, 1e12)?,
+            propellant: num(v, "propellant", 0.0, 1e12)?,
+            exhaust_velocity: num(v, "exhaust_velocity", 1.0, sim::C)?,
+        },
+        hold: optional(v, "hold")?
+            .map(|h| {
+                let h = read_state(h)?;
+                if h.t <= t { Ok(h) } else { Err(bad("hold")) }
+            })
+            .transpose()?,
+        orbit: optional(v, "orbit")?.map(orbit).transpose()?,
+        axis: optional(v, "axis")?.map(|a| read_vec3(a, "axis", 1.1)).transpose()?,
+        mode: named(v, "mode", &MODES)?,
+        input: read_controls(field(v, "input")?)?,
+        assist: optional(v, "assist")?.map(assist).transpose()?,
+        route: optional(v, "route")?.map(route).transpose()?,
+        failed: boolean(v, "failed")?,
+    })
+}
+
+fn read_clock(v: &Value) -> Result<ClockSnapshot, String> {
+    let epoch = date(v, "epoch")?;
+    // Die Uhr hat in einer Reise immer eine Grenze: das Ende der Bahndaten.
+    let limit = int(v, "limit", MAX_TICKS)?;
+    if epoch + limit as f64 / f64::from(TICKS_PER_SECOND) > from_date(2050, 1, 1) + 1.0 {
+        return Err(bad("limit"));
+    }
+    let remainder = num(v, "remainder", 0.0, 1.0)?;
+    if remainder >= 1.0 {
+        return Err(bad("remainder"));
+    }
+    Ok(ClockSnapshot {
+        epoch,
+        ticks: int(v, "ticks", limit)?,
+        remainder,
+        level: int(v, "level", sim::clock::WARP_LEVELS.len() as u64 - 1)? as usize,
+        paused: boolean(v, "paused")?,
+        limit: Some(limit),
+    })
+}
+
+fn read_jets(v: &Value) -> Result<Activity, String> {
+    Ok(Activity {
+        main: num(v, "main", 0.0, 1.0)?,
+        rcs: vector(v, "rcs", 1e6)?,
+        turn: vector(v, "turn", 1e6)?,
+    })
+}
+
+fn read_reading(v: &Value) -> Result<Reading, String> {
+    let n = |x| within(x, "readings", -1e12, 1e12);
+    let b = |x| flag(x, "readings");
+    match v.as_array().map(Vec::as_slice) {
+        Some([time, angle, rate, aid, spin, hold, stick]) => Ok(Reading {
+            time: n(time)?,
+            angle: n(angle)?,
+            rate: n(rate)?,
+            aid: b(aid)?,
+            spin: n(spin)?,
+            hold: b(hold)?,
+            stick: b(stick)?,
+        }),
+        _ => Err(bad("readings")),
+    }
+}
+
+fn read_keys(v: &Value) -> Result<Systems, String> {
+    Ok(Systems {
+        yaw: boolean(v, "yaw")?,
+        thrusters: boolean(v, "thrusters")?,
+        hold: boolean(v, "hold")?,
+        throttle: boolean(v, "throttle")?,
+        boost: boolean(v, "boost")?,
+        aim: boolean(v, "aim")?,
+        engine: boolean(v, "engine")?,
+    })
+}
+
+fn read_run(v: &Value) -> Result<Burn, String> {
+    Ok(Burn {
+        gained: num(v, "gained", 0.0, MAX_VEL)?,
+        goal: num(v, "goal", 0.0, MAX_VEL)?,
+        long: boolean(v, "long")?,
+        thrust: num(v, "thrust", 0.0, 1.0)?,
+        ticks: int(v, "ticks", MAX_TICKS)?,
+        peak: num(v, "peak", -300.0, 1e5)?,
+        end: optional(v, "end")?.map(|_| named(v, "end", &ENDS)).transpose()?,
+        rest: boolean(v, "rest")?,
+    })
+}
+
+fn read_failure(v: &Value) -> Result<PlanFailure, String> {
+    Ok(PlanFailure { cause: named(v, "cause", &CAUSES)?, replanning: boolean(v, "replanning")? })
+}
+
+fn read_engine(v: &Value) -> Result<Engine, String> {
+    Ok(Engine {
+        temperature: num(v, "temperature", -300.0, 1e5)?,
+        burn: optional(v, "burn")?.map(read_run).transpose()?,
+        quiet: int(v, "quiet", MAX_TICKS)?,
+        idle: int(v, "idle", MAX_TICKS)?,
+        locked: boolean(v, "locked")?,
+        finished: list(v, "finished", READINGS)?.iter().map(read_run).collect::<Result<_, _>>()?,
+    })
+}

@@ -7,9 +7,11 @@ mod input;
 mod instruments;
 mod keymap;
 mod map;
+mod menu;
 mod outage;
 mod perf;
 mod planets;
+mod play;
 mod scenario;
 mod screenshot;
 mod ship_model;
@@ -21,8 +23,9 @@ mod ui;
 use bevy::prelude::*;
 use mission::{
     Flight, FlightConfig, Focus, MapView, Voyage,
+    look::Look,
     scene::{CameraMode, OrbitCamera, to_scene},
-    screen::Screen,
+    screen::{Screen, ViewKind},
 };
 use sim::{AU, Body, Vec3 as DVec3, time::from_date};
 use std::sync::{Mutex, PoisonError};
@@ -61,25 +64,46 @@ pub struct ShipView {
 #[derive(Resource, Default)]
 pub struct ScreenState(pub Screen);
 
+/// Der Flug beim Programmstart.
+fn start_config() -> FlightConfig {
+    FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination: Body::Mars }
+}
+
+/// Die Reise, wie sie beim Programmstart beginnt.
+fn fresh_voyage(outage: bool) -> Result<Voyage, String> {
+    let config = start_config();
+    let flight = Flight::new(config).map_err(|e| mission::hud::error_text(config, e))?;
+    let mut voyage = Voyage::new(flight);
+    if outage {
+        voyage.start_outage();
+        // Schon das erste Bild ist gesperrt; `outage` gibt frei.
+        voyage.set_systems(Some(Default::default()));
+    }
+    Ok(voyage)
+}
+
+/// Ansicht und Kamera beim Programmstart.
+fn start_look(voyage: &Voyage) -> Look {
+    Look {
+        view: ViewKind::Ship,
+        orbit: OrbitCamera::sunlit(to_scene(-voyage.render_state().0.pos)),
+        camera: CameraMode::default(),
+        // 1,7 AE bis zum Rand des 720 Pixel hohen Startfensters.
+        map: MapView { center: DVec3::ZERO, metres_per_pixel: 1.7 * AU / 360.0 },
+        focus: Some(Focus::Body(Body::Sun)),
+    }
+}
+
 fn main() {
-    let config = FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination: Body::Mars };
-    let flight = match Flight::new(config) {
-        Ok(flight) => flight,
+    let failure = outage::requested();
+    let voyage = match fresh_voyage(failure) {
+        Ok(voyage) => voyage,
         Err(e) => {
             eprintln!("Fehler: {e}");
             std::process::exit(1);
         }
     };
-    let mut voyage = Voyage::new(flight);
-    let failure = outage::requested();
-    if failure {
-        voyage.start_outage();
-        // Schon das erste Bild ist gesperrt; `outage` gibt frei.
-        voyage.set_systems(Some(Default::default()));
-    }
-    let orbit = OrbitCamera::sunlit(to_scene(-voyage.render_state().0.pos));
-    // 1,7 AE bis zum Rand des 720 Pixel hohen Startfensters.
-    let map = MapView { center: DVec3::ZERO, metres_per_pixel: 1.7 * AU / 360.0 };
+    let look = start_look(&voyage);
 
     let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
@@ -92,6 +116,8 @@ fn main() {
         .insert(AssetId::default(), Font::from_bytes(FONT.to_vec()))
         .expect("die Standardschrift ist kein Asset mit Generation");
     app.add_plugins((
+        menu::MenuPlugin,
+        play::PlayPlugin,
         planets::PlanetPlugin,
         blast::BlastPlugin,
         instruments::InstrumentPlugin,
@@ -100,8 +126,8 @@ fn main() {
     ));
     app.insert_resource(ClearColor(Color::BLACK))
         .insert_resource(Game(Mutex::new(voyage)))
-        .insert_resource(View { map, focus: Some(Focus::Body(Body::Sun)), drag: None })
-        .insert_resource(ShipView { orbit, ..default() })
+        .insert_resource(View { map: look.map, focus: look.focus, drag: None })
+        .insert_resource(ShipView { orbit: look.orbit, ..default() })
         .insert_resource(ScreenState::default())
         .init_resource::<perf::Perf>()
         .insert_resource(ship_view::Frame::default())
@@ -124,10 +150,10 @@ fn main() {
         .add_systems(
             Update,
             (
-                input::keys,
-                input::steering,
-                input::mouse,
-                input::advance,
+                input::keys.run_if(menu::closed),
+                input::steering.run_if(menu::closed),
+                input::mouse.run_if(menu::closed),
+                input::advance.run_if(menu::closed),
                 ui::cameras,
                 ship_view::camera,
                 ship_view::ship,
@@ -140,7 +166,7 @@ fn main() {
                 ship_view::engine,
                 map::map,
                 map::labels,
-                (instruments::click, instruments::update).chain(),
+                (instruments::click.run_if(menu::closed), instruments::update).chain(),
                 ui::markers,
                 ui::hud,
             )

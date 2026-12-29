@@ -27,7 +27,7 @@ const EVERYTHING: Systems = Systems {
 
 /// Mit berichtigtem Fühler.
 fn code(body: &str) -> String {
-    let source = with_body_of(WORKS.chapter().template, "mean", SENSOR_FIX);
+    let source = with_body_of(WORKS.chapter().template.get(), "mean", SENSOR_FIX);
     with_body_of(&source, "thrust", body)
 }
 
@@ -41,7 +41,7 @@ fn voyage() -> Voyage {
 
 /// Mit dem verdrehten Fühler der Vorlage: Aufgabe 2 bleibt offen.
 fn raw_body(body: &str) -> String {
-    with_body_of(WORKS.chapter().template, "thrust", body)
+    with_body_of(WORKS.chapter().template.get(), "thrust", body)
 }
 
 /// Die ersten `n` Aufgaben sind geschafft.
@@ -92,7 +92,7 @@ fn wait_for(v: &mut Voyage) {
 #[test]
 fn the_template_compiles_runs_cold_and_solves_nothing() {
     let (mut s, mut v) = (session(0), voyage());
-    assert!(burn_run(&mut s, &mut v, WORKS.chapter().template, 30.0).is_none());
+    assert!(burn_run(&mut s, &mut v, WORKS.chapter().template.get(), 30.0).is_none());
     assert_eq!(s.open_task(WORKS), Some(0));
     assert!(board(&s).contains("gibt gerade keinen Schub"), "{}", board(&s));
     v.ignite();
@@ -115,7 +115,7 @@ fn every_task_is_solved_by_its_last_hint_one_after_another() {
     assert!(text.contains("29,2 m/s über dem Ziel"), "{text}");
 
     // Aufgabe 2: die Fehlersuche, geschafft schon beim Speichern.
-    let sensor_mean = with_body_of(WORKS.chapter().template, "mean", solution(WORKS, 1));
+    let sensor_mean = with_body_of(WORKS.chapter().template.get(), "mean", solution(WORKS, 1));
     s.load_program(load(WORKS, &sensor_mean));
     assert_eq!(s.open_task(WORKS), Some(2), "{}", board(&s));
 
@@ -206,7 +206,7 @@ fn mistakes_in_the_code_are_named() {
     assert!(f.explanation.contains("e.temperature"), "{f:#?}");
     let f = problem(&code("e.tempo"));
     assert!(f.explanation.contains("Schreibe e.speed"), "{f:#?}");
-    let f = problem(&WORKS.chapter().template.replace("pub fn thrust(", "pub fn schubb("));
+    let f = problem(&WORKS.chapter().template.get().replace("pub fn thrust(", "pub fn schubb("));
     assert_eq!(f.title, "Die Funktion thrust fehlt", "{f:#?}");
     let f = problem(&code("if e.speed < e.goal { 1 } else { 0.0 }"));
     assert!(f.line.is_some(), "{f:#?}");
@@ -221,7 +221,10 @@ fn the_texts_fit_and_old_progress_is_still_read() {
         all_texts.extend([a.title, a.instruction].into_iter().chain(a.tips));
     }
     for text in all_texts {
-        assert!(text.chars().all(|c| ok(c) || c == '\n'), "{text}");
+        for lang in lang::Lang::ALL {
+            let text = text.pick(lang);
+            assert!(text.chars().all(|c| ok(c) || c == '\n'), "{text}");
+        }
     }
     let dir = std::env::temp_dir().join(format!("flipburn-alt-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
@@ -232,7 +235,7 @@ fn the_texts_fit_and_old_progress_is_still_read() {
     fs::remove_dir_all(&dir).unwrap();
     assert_eq!(progress, [[true; 3], [true; 3], [true; 3], [false; 3], [false; 3]]);
     let s = Session::with_progress(progress);
-    assert_eq!((s.current(), s.message()), (WORKS, Some(chapter.intro)));
+    assert_eq!((s.current(), s.message()), (WORKS, Some(chapter.intro.get())));
 }
 
 #[test]
@@ -249,7 +252,7 @@ fn both_versions_of_each_trick_solve_the_task() {
     let k = bord::trick(WORKS, 1).unwrap();
     for body in [k.before_code, k.after_code] {
         let mut s = session(1);
-        s.load_program(load(WORKS, &with_body_of(WORKS.chapter().template, "mean", body)));
+        s.load_program(load(WORKS, &with_body_of(WORKS.chapter().template.get(), "mean", body)));
         assert!(s.is_solved(WORKS, 1), "{body}: {}", board(&s));
     }
 }

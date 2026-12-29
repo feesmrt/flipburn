@@ -1,7 +1,13 @@
 //! Außenansicht des Schiffs. Das Schiff steht im Ursprung; alle Rechnungen
 //! liegen in `mission`, hier wird nur nach `f32` gewandelt.
 
-use crate::{Game, ShipView, blast::Blast, environment, ship_model};
+use crate::{
+    Game, ShipView,
+    blast::Blast,
+    environment,
+    menu::{self, Menu, Options},
+    ship_model,
+};
 use bevy::{
     asset::RenderAssetUsages,
     core_pipeline::tonemapping::Tonemapping,
@@ -315,6 +321,7 @@ pub struct Firing(pub [f64; thrusters::COUNT]);
 /// Gasstöße der Steuerdüsen, in Echtzeit geglättet.
 pub fn puffs(
     time: Res<Time<Real>>,
+    menu: Option<Res<Menu>>,
     mut game: ResMut<Game>,
     firing: Option<Res<Firing>>,
     mut shown: Local<Option<[f64; thrusters::COUNT]>>,
@@ -322,7 +329,10 @@ pub fn puffs(
 ) {
     let target = firing.map_or_else(|| game.voyage().thruster_levels(), |f| f.0);
     let shown = shown.get_or_insert([0.0; thrusters::COUNT]);
-    thrusters::smooth(shown, &target, time.delta_secs_f64());
+    // Bei offenem Menü gibt es kein Nachleuchten: Nach dem Laden zeigte es
+    // sonst die alte Reise.
+    let dt = if menu::closed(menu) { time.delta_secs_f64() } else { 1e3 };
+    thrusters::smooth(shown, &target, dt);
     for (&Puff(index), mut transform, mut visibility) in &mut puffs {
         let Some((length, radius)) = thrusters::puff_shape(shown[index]) else {
             visibility.set_if_neq(Visibility::Hidden);
@@ -386,13 +396,14 @@ pub fn engine(
 /// dem Kameraabstand.
 pub fn shadows(
     frame: Res<Frame>,
+    options: Res<Options>,
     mut lights: Query<(&mut DirectionalLight, &mut CascadeShadowConfig)>,
     mut last: Local<Option<f64>>,
 ) {
     let distance = frame.pose.0.length();
     let range = scene::shadow_range(distance);
     for (mut light, _) in &mut lights {
-        light.shadow_maps_enabled = range.is_some();
+        light.shadow_maps_enabled = range.is_some() && options.settings.shadows;
     }
     let Some((near, far)) = range else { return };
     // Nur beim Zoomen neu, sonst bleibt das Raster der Karte ruhig.

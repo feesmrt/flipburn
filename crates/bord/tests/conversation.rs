@@ -41,7 +41,17 @@ fn every_task() -> impl Iterator<Item = (System, usize)> {
 /// „nie benutzt“.
 #[test]
 fn every_example_compiles() {
-    let folder = std::env::temp_dir().join(format!("flipburn-lexikon-{}", std::process::id()));
+    for lang in lang::Lang::ALL {
+        lang::with(lang, examples_in_one_language);
+    }
+}
+
+fn examples_in_one_language() {
+    let folder = std::env::temp_dir().join(format!(
+        "flipburn-lexikon-{}-{}",
+        std::process::id(),
+        lang::current().code()
+    ));
     fs::create_dir_all(&folder).unwrap();
     let mut source =
         "macro_rules! report { ($($t:tt)*) => { let _ = format!($($t)*); } }\n".to_string();
@@ -61,15 +71,21 @@ fn every_example_compiles() {
 
 #[test]
 fn entries_are_short_and_readable() {
+    for lang in lang::Lang::ALL {
+        lang::with(lang, entries_in_one_language);
+    }
+}
+
+fn entries_in_one_language() {
     for (i, topic) in Topic::ALL.into_iter().enumerate() {
         assert_eq!(topic as usize, i);
         let e = topic.entry();
-        assert!(!e.words.is_empty());
-        for text in [e.title, e.text, e.example] {
+        assert!(!e.words.get().is_empty());
+        for text in [e.title.get(), e.text.get(), e.example.get()] {
             assert!(readable_text(text), "{text}");
         }
         // Sätze enden mit Punkt und Leerzeichen oder am Ende; „!“ nur in report!.
-        let sentences = e.text.matches(". ").count() + 1;
+        let sentences = e.text.get().matches(". ").count() + 1;
         assert!(sentences <= 3, "{}", e.text);
     }
 }
@@ -84,9 +100,17 @@ fn solutions() -> Vec<String> {
 
 #[test]
 fn nothing_gives_away_a_solution() {
-    let mut all_texts: Vec<&str> =
-        Topic::ALL.into_iter().flat_map(|t| [t.entry().example, t.entry().text]).collect();
-    all_texts.extend(every_task().map(|(s, n)| s.chapter().tasks[n].approach_hint));
+    for lang in lang::Lang::ALL {
+        lang::with(lang, hints_in_one_language);
+    }
+}
+
+fn hints_in_one_language() {
+    let mut all_texts: Vec<&str> = Topic::ALL
+        .into_iter()
+        .flat_map(|t| [t.entry().example.get(), t.entry().text.get()])
+        .collect();
+    all_texts.extend(every_task().map(|(s, n)| s.chapter().tasks[n].approach_hint.get()));
     let solutions = solutions();
     assert_eq!(solutions.len(), TASKS);
     for text in all_texts {
@@ -131,6 +155,12 @@ fn blocks_in(code: &str) -> Vec<Topic> {
 
 #[test]
 fn every_task_names_what_its_solution_needs() {
+    for lang in lang::Lang::ALL {
+        lang::with(lang, needs_in_one_language);
+    }
+}
+
+fn needs_in_one_language() {
     for (system, n) in every_task() {
         let a = &system.chapter().tasks[n];
         assert!(!a.needs.is_empty(), "{}", a.title);
@@ -138,8 +168,12 @@ fn every_task_names_what_its_solution_needs() {
         for t in blocks_in(solution) {
             assert!(a.needs.contains(&t), "{}: {t:?} fehlt ({solution})", a.title);
         }
-        assert!(readable_text(a.approach_hint) && !a.approach_hint.is_empty(), "{}", a.title);
-        assert!(a.approach_hint.matches(['.', '?']).count() <= 2, "{}", a.approach_hint);
+        assert!(
+            readable_text(a.approach_hint.get()) && !a.approach_hint.get().is_empty(),
+            "{}",
+            a.title
+        );
+        assert!(a.approach_hint.get().matches(['.', '?']).count() <= 2, "{}", a.approach_hint);
     }
 }
 
@@ -178,7 +212,11 @@ fn everyday_questions_find_their_topic() {
         ("was ist //", Comment),
     ] {
         let a = answer(question, &warning());
-        assert_eq!(everything(&a).lines().next(), Some(topic.entry().title), "{question}: {a:?}");
+        assert_eq!(
+            everything(&a).lines().next(),
+            Some(topic.entry().title.get()),
+            "{question}: {a:?}"
+        );
         assert!(a.paragraphs.iter().any(|a| matches!(a, Paragraph::Code(_))), "{question}");
         assert!(!a.topics.contains(&topic), "{question}");
     }
@@ -242,8 +280,11 @@ fn everything_done_still_answers() {
 }
 
 fn one_problem() -> Problem {
-    let source =
-        common::with_body_of(System::EmergencyPower.chapter().template, "warning", "hours < 2,0");
+    let source = common::with_body_of(
+        System::EmergencyPower.chapter().template.get(),
+        "warning",
+        "hours < 2,0",
+    );
     match compile_for(System::EmergencyPower, &source) {
         Err(bord::Abort::Problem(f)) => *f,
         other => panic!("{other:?}"),
@@ -406,10 +447,18 @@ fn tricks_are_only_told_for_solved_tasks() {
 
 #[test]
 fn every_trick_is_readable() {
+    for lang in lang::Lang::ALL {
+        lang::with(lang, tricks_in_one_language);
+    }
+}
+
+fn tricks_in_one_language() {
     for (system, n) in every_task() {
         let k = trick(system, n).unwrap();
         assert!(
-            readable_text(k.title) && readable_text(k.text) && k.before_code != k.after_code,
+            readable_text(k.title.get())
+                && readable_text(k.text.get())
+                && k.before_code != k.after_code,
             "{}",
             k.title
         );
@@ -419,6 +468,12 @@ fn every_trick_is_readable() {
 /// Beide Fassungen bestehen die festen Testwerte.
 #[test]
 fn tricks_solve_the_first_two_chapters() {
+    for lang in lang::Lang::ALL {
+        lang::with(lang, trick_code_in_one_language);
+    }
+}
+
+fn trick_code_in_one_language() {
     for system in [System::EmergencyPower, System::ManualControl] {
         for (n, name) in common::FUNCTIONS[system.number()].iter().enumerate() {
             let k = trick(system, n).unwrap();

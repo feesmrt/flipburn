@@ -68,7 +68,7 @@ fn turning_and_braking_do_not_depend_on_frames_or_warp() {
 
 #[test]
 fn the_template_neither_turns_nor_brakes_nor_thrusts() {
-    let mut v = voyage(System::ManualControl.chapter().template);
+    let mut v = voyage(System::ManualControl.chapter().template.get());
     let keys = Controls { left: true, throttle: 1.0, ..Controls::default() };
     hold(&mut v, keys, 4.0, 1, 0.125);
     assert_eq!((v.vessel().rates(), v.throttle()), (Vec3::ZERO, 0.0));

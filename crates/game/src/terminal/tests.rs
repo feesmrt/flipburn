@@ -403,6 +403,7 @@ fn a_click_decides_where_to_type() {
         buttons: Vec::new(),
         font: 12.0,
         button_font: 11.0,
+        text: 1.0,
     };
     let chat = Some(rect(400.0));
     let plan = Plan { desk, text_x: 0.0, cw: 8.0, lh: 16.0, chat, overlay: false };
@@ -422,4 +423,43 @@ fn a_click_decides_where_to_type() {
     click_at(&mut s, 100.0);
     assert!(!s.terminal().asking);
     assert_eq!(s.text(), code);
+}
+
+#[test]
+fn the_buttons_fit_in_both_languages() {
+    use lang::Lang;
+    use mission::layout::{Layout, Readouts};
+    let folder = std::env::temp_dir().join(format!("flipburn-knoepfe-{}", std::process::id()));
+    let mut state = Outage::with_chapter(folder.clone(), Some(5));
+    let state = state.state();
+    for language in Lang::ALL {
+        lang::with(language, || {
+            let length = |k| label(k, state, false, false).chars().count();
+            let mut foot: Vec<usize> = FOOT.into_iter().map(length).collect();
+            foot.push(to_code().len());
+            let tabs: Vec<usize> =
+                System::ALL.map(Knob::TabButton).into_iter().map(length).collect();
+            let actions: Vec<usize> = [Knob::Need, Knob::Explain, Knob::AskTip, Knob::Trick]
+                .into_iter()
+                .map(length)
+                .collect();
+            for window in [[1280.0, 720.0], [1920.0, 1080.0], [800.0, 900.0], [640.0, 360.0]] {
+                let l = Layout::new(window);
+                let desk = l.desk(&foot, &tabs);
+                let fits = |n: usize, width: f64, font: f64| 0.6 * font * n as f64 <= width + 0.5;
+                for (&n, r) in foot.iter().zip(&desk.buttons) {
+                    assert!(fits(n, r.size[0], desk.button_font), "{n} {r:?} {window:?}");
+                }
+                for (&n, r) in tabs.iter().zip(&desk.tabs) {
+                    assert!(fits(n, r.size[0], desk.button_font), "{n} {r:?} {window:?}");
+                }
+                let area = l.talk(0.0, Readouts::Engine).unwrap_or_else(|| desk.over());
+                let t = l.talk_parts(area, &[], &[], &actions);
+                for (&n, r) in actions.iter().zip(&t.actions) {
+                    assert!(fits(n, r.size[0], t.button_font), "{n} {r:?} {window:?}");
+                }
+            }
+        });
+    }
+    let _ = fs::remove_dir_all(folder);
 }

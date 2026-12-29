@@ -7,7 +7,7 @@ pub const TRAIL_POINTS: usize = 4000;
 
 #[derive(Clone, Debug)]
 pub struct Trail {
-    points: Vec<Vec3>,
+    pub(crate) points: Vec<Vec3>,
 }
 
 impl Trail {

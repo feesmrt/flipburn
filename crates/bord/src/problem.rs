@@ -1,4 +1,4 @@
-//! Compiler- und Laufzeitfehler, für Einsteiger auf Deutsch erklärt.
+//! Compiler- und Laufzeitfehler, für Einsteiger erklärt.
 //!
 //! Die Zuordnung stützt sich auf Fehlercodes und Fundstellen; der Wortlaut der
 //! Meldungen ändert sich mit den Versionen von `rustc`.
@@ -7,6 +7,7 @@ use crate::{
     Abort, Missing, System, Topic, compile::TARGET, rules, source_text::SourceText,
     systems::Function,
 };
+use lang::{Text, t};
 use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -16,7 +17,7 @@ pub struct Problem {
     pub line: Option<u32>,
     /// Diese Codezeile.
     pub source: Option<String>,
-    /// Deutsche Erklärung.
+    /// Erklärung in der Sprache, die beim Erzeugen galt.
     pub explanation: String,
     /// Meldung des Compilers bzw. des Programms.
     pub original: String,
@@ -125,10 +126,13 @@ pub(crate) fn from_rustc(stderr: &str, source: &str, system: System) -> Abort {
     } else {
         let original = problem.first().map_or(stderr, |d| text(d, "message"));
         Problem::new(
-            "Fehler beim Übersetzen",
+            t!("Fehler beim Übersetzen", "Error while building"),
             None,
             source,
-            "Der Compiler konnte dein Programm nicht übersetzen. Seine Meldung steht darunter.",
+            t!(
+                "Der Compiler konnte dein Programm nicht übersetzen. Seine Meldung steht darunter.",
+                "The compiler could not build your program. Its message is shown below."
+            ),
             original,
         )
     };
@@ -163,32 +167,59 @@ fn frame_problem(diagnose: &Value, source: &str, system: System) -> Problem {
     let line = line.or(old.map(|a| a.1));
     let (title, explanation) = match text(&diagnose["code"], "code") {
         "E0425" | "E0423" if old.is_some() => (
-            format!("Die Funktion {name} fehlt"),
-            format!(
-                "An Bord sind die Namen englisch: Deine Funktion {} heißt jetzt {name}. Sie muss \
+            t!(format!("Die Funktion {name} fehlt"), format!("The function {name} is missing")),
+            t!(
+                format!(
+                    "An Bord sind die Namen englisch: Deine Funktion {} heißt jetzt {name}. Sie muss \
                  so beginnen: {signature}",
-                old.map_or("", |a| a.0)
+                    old.map_or("", |a| a.0)
+                ),
+                format!(
+                    "Your function {} is called {name} on board. It has to start like this: {signature}",
+                    old.map_or("", |a| a.0)
+                )
             ),
         ),
         "E0425" | "E0423" => (
-            format!("Die Funktion {name} fehlt"),
-            format!(
-                "Das Schiff sucht eine Funktion mit genau dem Namen „{name}“. Sie muss so \
+            t!(format!("Die Funktion {name} fehlt"), format!("The function {name} is missing")),
+            t!(
+                format!(
+                    "Das Schiff sucht eine Funktion mit genau dem Namen „{name}“. Sie muss so \
                  beginnen: {signature}"
+                ),
+                format!(
+                    "The ship looks for a function with exactly the name \"{name}\". It has to start \
+            like this: {signature}"
+                )
             ),
         ),
         "E0603" => (
-            format!("Vor {name} fehlt pub"),
-            format!(
-                "Ohne „pub“ (öffentlich) darf das Schiff deine Funktion nicht aufrufen. Schreibe: \
+            t!(format!("Vor {name} fehlt pub"), format!("pub is missing before {name}")),
+            t!(
+                format!(
+                    "Ohne „pub“ (öffentlich) darf das Schiff deine Funktion nicht aufrufen. Schreibe: \
                  {signature}"
+                ),
+                format!(
+                    "Without \"pub\" (public) the ship is not allowed to call your function. Write: \
+            {signature}"
+                )
             ),
         ),
         _ => (
-            format!("{name} sieht anders aus als erwartet"),
-            format!(
-                "Die erste Zeile deiner Funktion muss genau so lauten: {signature}. Die Namen in \
+            t!(
+                format!("{name} sieht anders aus als erwartet"),
+                format!("{name} looks different than expected")
+            ),
+            t!(
+                format!(
+                    "Die erste Zeile deiner Funktion muss genau so lauten: {signature}. Die Namen in \
                  der Klammer, die Arten dahinter und die Art hinter dem Pfeil müssen stimmen."
+                ),
+                format!(
+                    "The first line of your function must be exactly: {signature}. The names in the \
+            parentheses, their types, and the type after the arrow all have to match."
+                )
             ),
         ),
     };
@@ -236,28 +267,34 @@ fn explain(diagnose: &Value, span: &Value, source: &str, system: System) -> Prob
         || message.contains("`i32`");
 
     let mut topic = None;
-    let (title, explanation): (&str, String) = match code {
+    let (title, explanation): (Text, String) = match code {
         "E0308" | "E0317" if suggestion(diagnose, ";", "").is_some() => {
             line = suggestion(diagnose, ";", "").and_then(span_line);
             (
-                "Ein Semikolon zu viel",
-                "Die letzte Zeile ist die Antwort deiner Funktion. Mit „;“ am Ende wird der Wert \
-                 weggeworfen und es kommt nichts zurück. Lösche das Semikolon."
+                Text::new("Ein Semikolon zu viel", "One semicolon too many"),
+                t!("Die letzte Zeile ist die Antwort deiner Funktion. Mit „;“ am Ende wird der Wert \
+                 weggeworfen und es kommt nichts zurück. Lösche das Semikolon.", "The last line is the answer of your function. With \";\" at the end, the value is \
+            thrown away and nothing comes back. Delete the semicolon.")
                     .into(),
             )
         }
         "E0317" => (
-            "Beim if fehlt das else",
-            format!(
-                "Wenn ein if einen Wert liefern soll, muss es auch sagen, was sonst gilt. \
+            Text::new("Beim if fehlt das else", "The if is missing an else"),
+            t!(format!("Wenn ein if einen Wert liefern soll, muss es auch sagen, was sonst gilt. \
                  Ergänze: else {{ {} }}",
                 if label.contains("`bool`") {
                     "false"
                 } else {
                     let function = src.function(line.unwrap_or(1) as usize);
                     rules::placeholder_value(system, function.map_or("", |f| &f.name))
-                }
-            ),
+                }), format!("If an if should give a value, it also has to say what happens otherwise. Add: else \
+            {{ {} }}",
+                if label.contains("`bool`") {
+                    "false"
+                } else {
+                    let function = src.function(line.unwrap_or(1) as usize);
+                    rules::placeholder_value(system, function.map_or("", |f| &f.name))
+                })),
         ),
         "E0308" if label.contains("expected `()`") && message.contains("mismatched") => {
             let missing_return = system.chapter().functions.iter().find(|f| {
@@ -267,56 +304,56 @@ fn explain(diagnose: &Value, span: &Value, source: &str, system: System) -> Prob
             });
             if let Some(Function { signature, .. }) = missing_return {
                 (
-                    "Der Rückgabetyp fehlt",
-                    format!(
-                        "Hinter der Klammer muss stehen, was die Funktion liefert: {signature}"
-                    ),
+                    Text::new("Der Rückgabetyp fehlt", "The return type is missing"),
+                    t!(format!("Hinter der Klammer muss stehen, was die Funktion liefert: {signature}"), format!("After the parentheses you have to say what the function returns: {signature}")),
                 )
             } else {
                 (
-                    "Hier wird kein Wert erwartet",
-                    "An dieser Stelle darf nichts zurückkommen. Oft fehlt vor dem Wert ein \
-                     „return“, oder nach einem if fehlt das else."
+                    Text::new("Hier wird kein Wert erwartet", "No value is expected here"),
+                    t!("An dieser Stelle darf nichts zurückkommen. Oft fehlt vor dem Wert ein \
+                     „return“, oder nach einem if fehlt das else.", "Nothing may come back at this spot. Often a \"return\" is missing before the value, \
+            or an if is missing its else.")
                         .into(),
                 )
             }
         }
         "E0308" if integer && (label.contains("f64") || label.contains("floating")) => (
-            "Ganze Zahl statt Kommazahl",
-            format!(
-                "Rust unterscheidet ganze Zahlen und Kommazahlen. Hier wird eine Kommazahl \
+            Text::new("Ganze Zahl statt Kommazahl", "Whole number instead of a decimal"),
+            t!(format!("Rust unterscheidet ganze Zahlen und Kommazahlen. Hier wird eine Kommazahl \
                  gebraucht: Schreibe {} statt {name} (mit Punkt, nicht mit Komma).",
-                add_decimal_points(&name)
-            ),
+                add_decimal_points(&name)), format!("Rust treats whole numbers and decimal numbers as different. A decimal is needed \
+            here: write {} instead of {name} (with a point).",
+                add_decimal_points(&name))),
         ),
         "E0308" if label.contains("expected `bool`") => (
-            "Hier wird true oder false gebraucht",
+            Text::new("Hier wird true oder false gebraucht", "true or false is needed here"),
             if name.starts_with('"') {
-                "Ohne Anführungszeichen: true oder false. Mit Anführungszeichen ist es nur ein \
-                 Text."
+                t!("Ohne Anführungszeichen: true oder false. Mit Anführungszeichen ist es nur ein \
+                 Text.", "No quotation marks: true or false. With quotation marks it is just text.")
                     .into()
             } else {
-                "An dieser Stelle erwartet Rust wahr oder falsch: true, false oder einen Vergleich \
-                 wie degrees > 30.0."
+                t!("An dieser Stelle erwartet Rust wahr oder falsch: true, false oder einen Vergleich \
+                 wie degrees > 30.0.", "Rust expects true or false here: true, false, or a comparison such as degrees > \
+            30.0.")
                     .into()
             },
         ),
         "E0308" => (
-            "Die Typen passen nicht zusammen",
-            "Hier steht ein Wert von anderer Art, als Rust erwartet, zum Beispiel ein Text oder \
-             wahr/falsch statt einer Kommazahl (f64)."
+            Text::new("Die Typen passen nicht zusammen", "The types do not match"),
+            t!("Hier steht ein Wert von anderer Art, als Rust erwartet, zum Beispiel ein Text oder \
+             wahr/falsch statt einer Kommazahl (f64).", "This value is of a different type than Rust expects, for example text or true/false \
+            instead of a decimal number (f64).")
                 .into(),
         ),
-        "E0277" if integer => ("Kommazahl und ganze Zahl gemischt", {
+        "E0277" if integer => (Text::new("Kommazahl und ganze Zahl gemischt", "Decimals and whole numbers mixed"), {
             let digits = src
                 .line_range(line.unwrap_or(1) as usize)
                 .map(|i| &src.tokens[i])
                 .find(|s| is_integer(&s.text))
                 .map_or("2", |s| s.text.as_str());
-            format!(
-                "Rust rechnet und vergleicht Kommazahlen nur mit Kommazahlen. Schreibe \
-                     {digits}.0 statt {digits}."
-            )
+            t!(format!("Rust rechnet und vergleicht Kommazahlen nur mit Kommazahlen. Schreibe \
+                     {digits}.0 statt {digits}."), format!("Rust only calculates and compares decimal numbers with decimal numbers. Write \
+            {digits}.0 instead of {digits}."))
         }),
         "E0425" | "E0423" | "E0433" | "E0412" => {
             let sensor_lines = system == System::Attitude;
@@ -335,89 +372,94 @@ fn explain(diagnose: &Value, span: &Value, source: &str, system: System) -> Prob
                     _ => "e.",
                 };
                 topic = field(replacement).then_some(Topic::Fields);
-                format!("An Bord sind die Namen englisch: Schreibe {prefix}{replacement}.")
+                t!(format!("An Bord sind die Namen englisch: Schreibe {prefix}{replacement}."), format!("The names on board are different: write {prefix}{replacement}."))
             } else if sensor_lines && (name == "angle" || name == "turn_rate") {
                 topic = Some(Topic::Fields);
-                format!("Die Sensorwerte erreichst du über s: s.{name}")
+                t!(format!("Die Sensorwerte erreichst du über s: s.{name}"), format!("You reach the sensor values through s: s.{name}"))
             } else if engine && ["speed", "goal", "temperature"].contains(&name.as_str()) {
                 topic = Some(Topic::Fields);
-                format!("Die Werte des Triebwerks erreichst du über e: e.{name}")
+                t!(format!("Die Werte des Triebwerks erreichst du über e: e.{name}"), format!("You reach the values of the engine through e: e.{name}"))
             } else if name == "none" || name == "NONE" {
                 topic = Some(Topic::Optional);
-                "None schreibt man mit großem N.".into()
-            } else if ["null", "nil", "nichts"].contains(&small.as_str()) {
+                t!("None schreibt man mit großem N.", "None is written with a capital N.").into()
+            } else if ["null", "nil", "nichts", "nothing"].contains(&small.as_str()) {
                 topic = Some(Topic::Optional);
-                "Für „nichts“ gibt es in Rust None, mit großem N.".into()
+                t!("Für „nichts“ gibt es in Rust None, mit großem N.", "For \"nothing\", Rust has None, with a capital N.").into()
             } else if name == "True" || name == "False" {
                 topic = Some(Topic::Bool);
-                "true und false schreibt man klein.".into()
-            } else if ["an", "aus", "ja", "nein", "wahr", "falsch"].contains(&small.as_str()) {
+                t!("true und false schreibt man klein.", "true and false are written in lowercase.").into()
+            } else if ["an", "aus", "ja", "nein", "wahr", "falsch", "on", "off", "yes", "no"]
+                .contains(&small.as_str()) {
                 topic = Some(Topic::Bool);
-                "Für an und aus, ja und nein kennt Rust nur die Wörter true und false.".into()
+                t!("Für an und aus, ja und nein kennt Rust nur die Wörter true und false.", "For on and off, yes and no, Rust only knows the words true and false.").into()
             } else if let Some(correct) = same_name {
-                format!("Groß und klein zählt: Schreibe {correct}")
+                t!(format!("Groß und klein zählt: Schreibe {correct}"), format!("Upper and lower case matter: write {correct}"))
             } else {
-                "Ist er richtig geschrieben (Groß und klein zählt)? Eigene Namen musst du vorher \
-                 mit let anlegen."
+                t!("Ist er richtig geschrieben (Groß und klein zählt)? Eigene Namen musst du vorher \
+                 mit let anlegen.", "Is it spelled correctly (upper and lower case matter)? You have to create your own \
+            names with let first.")
                     .into()
             };
             topic = topic.or(Some(Topic::Variable));
-            ("Unbekannter Name", format!("Rust kennt „{name}“ nicht. {hint}"))
+            (Text::new("Unbekannter Name", "Unknown name"), t!(format!("Rust kennt „{name}“ nicht. {hint}"), format!("Rust does not know \"{name}\". {hint}")))
         }
         "E0609" | "E0610" | "E0560" | "E0026" if german_field(&name, system).is_some() => (
-            "Unbekanntes Feld",
-            format!(
-                "An Bord sind die Namen englisch: Schreibe {}",
-                german_field(&name, system).unwrap_or_default()
-            ),
+            Text::new("Unbekanntes Feld", "Unknown field"),
+            t!(format!("An Bord sind die Namen englisch: Schreibe {}",
+                german_field(&name, system).unwrap_or_default()), format!("The names on board are different: write {}",
+                german_field(&name, system).unwrap_or_default())),
         ),
         "" if message.contains("cannot find macro `melde`") => {
-            ("Unbekannter Name", "melde! heißt jetzt report! (melden).".into())
+            (Text::new("Unbekannter Name", "Unknown name"), t!("melde! heißt jetzt report! (melden).", "melde! is now called report!.").into())
         }
         "E0609" | "E0610" if miscased_field(&name, system).is_some() => (
-            "Unbekanntes Feld",
-            format!(
-                "Groß und klein zählt: Schreibe {}",
-                miscased_field(&name, system).unwrap_or_default()
-            ),
+            Text::new("Unbekanntes Feld", "Unknown field"),
+            t!(format!("Groß und klein zählt: Schreibe {}",
+                miscased_field(&name, system).unwrap_or_default()), format!("Upper and lower case matter: write {}",
+                miscased_field(&name, system).unwrap_or_default())),
         ),
         "E0609" | "E0610" if system == System::Scanner => (
-            "Unbekanntes Feld",
-            "Jedes Objekt hat genau zwei Werte: name und distance, etwa object.distance. Zahlen \
-             selbst haben keine Felder."
+            Text::new("Unbekanntes Feld", "Unknown field"),
+            t!("Jedes Objekt hat genau zwei Werte: name und distance, etwa object.distance. Zahlen \
+             selbst haben keine Felder.", "Every object has exactly two values: name and distance, such as object.distance. \
+            Numbers themselves have no fields.")
                 .into(),
         ),
         "E0609" | "E0610" if system == System::Engine => (
-            "Unbekanntes Feld",
-            "Das Triebwerk hat genau drei Werte: e.speed, e.goal und e.temperature. Zahlen selbst \
-             haben keine Felder."
+            Text::new("Unbekanntes Feld", "Unknown field"),
+            t!("Das Triebwerk hat genau drei Werte: e.speed, e.goal und e.temperature. Zahlen selbst \
+             haben keine Felder.", "The engine has exactly three values: e.speed, e.goal, and e.temperature. Numbers \
+            themselves have no fields.")
                 .into(),
         ),
         "E0609" | "E0610" if system != System::Attitude => (
-            "Unbekanntes Feld",
-            "Zahlen sowie true und false haben keine Felder: Schreibe den Namen ohne Punkt \
-             dahinter."
+            Text::new("Unbekanntes Feld", "Unknown field"),
+            t!("Zahlen sowie true und false haben keine Felder: Schreibe den Namen ohne Punkt \
+             dahinter.", "Numbers and true and false have no fields: write the name without a dot after it.")
                 .into(),
         ),
         "E0609" | "E0610" => (
-            "Unbekanntes Feld",
-            "Die Sensoren haben genau zwei Werte: s.angle und s.turn_rate. Zahlen selbst haben \
-             keine Felder."
+            Text::new("Unbekanntes Feld", "Unknown field"),
+            t!("Die Sensoren haben genau zwei Werte: s.angle und s.turn_rate. Zahlen selbst haben \
+             keine Felder.", "The sensors have exactly two values: s.angle and s.turn_rate. Numbers themselves \
+            have no fields.")
                 .into(),
         ),
         "E0384" => (
-            "Da fehlt ein mut",
-            "Ein Wert mit let bleibt fest. Willst du ihn später ändern, schreibe beim Anlegen \
-             „let mut“."
+            Text::new("Da fehlt ein mut", "A mut is missing"),
+            t!("Ein Wert mit let bleibt fest. Willst du ihn später ändern, schreibe beim Anlegen \
+             „let mut“.", "A value made with let stays fixed. If you want to change it later, write \"let \
+            mut\" when you create it.")
                 .into(),
         ),
         "unsafe_code" => {
-            ("unsafe ist an Bord verboten", "Dein Programm kommt ganz ohne unsafe aus.".into())
+            (Text::new("unsafe ist an Bord verboten", "unsafe is not allowed on board"), t!("Dein Programm kommt ganz ohne unsafe aus.", "Your program does not need unsafe at all.").into())
         }
         "" if message.contains("delimiter") => (
-            "Eine Klammer passt nicht",
-            "Zu jeder öffnenden Klammer { ( [ gehört genau eine schließende } ) ]. Hier fehlt \
-             eine oder es ist eine zu viel. Zähle von der markierten Zeile aus nach."
+            Text::new("Eine Klammer passt nicht", "A bracket does not match"),
+            t!("Zu jeder öffnenden Klammer { ( [ gehört genau eine schließende } ) ]. Hier fehlt \
+             eine oder es ist eine zu viel. Zähle von der markierten Zeile aus nach.", "Every opening bracket { ( [ needs exactly one closing } ) ]. Here one is missing or \
+            there is one too many. Count from the marked line.")
                 .into(),
         ),
         "" if message.starts_with("expected") && message.contains("`;`") => {
@@ -432,16 +474,16 @@ fn explain(diagnose: &Value, span: &Value, source: &str, system: System) -> Prob
                 return Problem::new(&r.title, line, source, r.explanation, original)
                     .with_topic(r.topic);
             }
-            ("Ein Semikolon fehlt", "Am Ende dieser Anweisung fehlt ein „;“.".into())
+            (Text::new("Ein Semikolon fehlt", "A semicolon is missing"), t!("Am Ende dieser Anweisung fehlt ein „;“.", "A \";\" is missing at the end of this statement.").into())
         }
         _ => (
-            "Fehler im Programm",
-            "Diesen Fehler kann ich noch nicht auf Deutsch erklären. Die Meldung des Compilers \
-             steht darunter."
+            Text::new("Fehler im Programm", "Error in the program"),
+            t!("Diesen Fehler kann ich noch nicht auf Deutsch erklären. Die Meldung des Compilers \
+             steht darunter.", "I cannot explain this error yet. The compiler's message is shown below.")
                 .into(),
         ),
     };
-    let topic = topic.or_else(|| match title {
+    let topic = topic.or_else(|| match title.de {
         "Ein Semikolon zu viel" | "Ein Semikolon fehlt" => Some(Topic::Semicolon),
         "Beim if fehlt das else" => {
             let has_else_if = line
@@ -458,7 +500,7 @@ fn explain(diagnose: &Value, span: &Value, source: &str, system: System) -> Prob
         "Eine Klammer passt nicht" => Some(Topic::Brackets),
         _ => None,
     });
-    Problem::new(title, line, source, explanation, original).with_topic(topic)
+    Problem::new(title.get(), line, source, explanation, original).with_topic(topic)
 }
 
 fn is_integer(text: &str) -> bool {

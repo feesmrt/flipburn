@@ -3,14 +3,20 @@
 
 use super::*;
 use bord::{Context, Conversation, Role, Session};
+use lang::{Text as Both, t};
 
 /// So viele Verlaufszeilen zeigt das Feld höchstens.
 const LINE_COUNT: usize = 96;
 
-const PLACEHOLDER_MAC: &str = "Frag mich etwas (Cmd+E)";
-const PLACEHOLDER_TEXT: &str = "Frag mich etwas (Strg+E)";
-const GREETING: &str = "Hallo, ich bin dein Bordcomputer. Ich sage dir, welche Bausteine du für eine \
-                     Aufgabe brauchst, und erkläre sie. Frag einfach in deinen Worten.";
+const PLACEHOLDER_MAC: Both = Both::new("Frag mich etwas (Cmd+E)", "Ask me something (Cmd+E)");
+const PLACEHOLDER_OTHER: Both = Both::new("Frag mich etwas (Strg+E)", "Ask me something (Ctrl+E)");
+const GREETING: Both = Both::new(
+    "Hallo, ich bin dein Bordcomputer. Ich sage dir, welche Bausteine du für eine Aufgabe \
+     brauchst, und erkläre sie. Frag einfach in deinen Worten.",
+    "Hello, I am your board computer. I tell you which building blocks you need for a task \
+     and explain them. Just ask in your own words.",
+);
+const YOU_NEED: Both = Both::new("Du brauchst:", "You need:");
 
 /// Fragt den Bordcomputer mit dem, was er gerade wissen muss, und holt die
 /// Antwort ins Bild.
@@ -181,6 +187,7 @@ pub fn draw(
     mut window: Single<&mut Window>,
     mut outage: ResMut<Outage>,
     mut terminal: ResMut<Terminal>,
+    options: Res<Options>,
     mut parts: Query<
         (
             &Part,
@@ -211,7 +218,7 @@ pub fn draw(
         }
         return;
     };
-    let l = Layout::new([f64::from(size.x), f64::from(size.y)]);
+    let l = options.layout([f64::from(size.x), f64::from(size.y)]);
     let s = l.scale;
     let mac = cfg!(target_os = "macos");
     let state = outage.state();
@@ -227,17 +234,17 @@ pub fn draw(
         .map_or(&[], |a| a.needs);
     let mut need_knobs: Vec<Option<Knob>> = needs.iter().map(|&t| Some(Knob::Topic(t))).collect();
     let mut need_lengths: Vec<usize> =
-        needs.iter().map(|t| t.entry().title.chars().count()).collect();
+        needs.iter().map(|t| t.entry().title.get().chars().count()).collect();
     if !needs.is_empty() {
         need_knobs.insert(0, None);
-        need_lengths.insert(0, "Du brauchst:".len());
+        need_lengths.insert(0, YOU_NEED.get().len());
     }
     let suggested: Vec<Topic> =
         terminal.talk.suggestions(system).iter().copied().filter(|t| !needs.contains(t)).collect();
     let suggestion_knobs: Vec<Option<Knob>> =
         suggested.iter().map(|&t| Some(Knob::Topic(t))).collect();
     let suggestion_lengths: Vec<usize> =
-        suggested.iter().map(|t| t.entry().title.chars().count()).collect();
+        suggested.iter().map(|t| t.entry().title.get().chars().count()).collect();
     let mut actions = vec![Knob::Need];
     actions.extend(problem.then_some(Knob::Explain));
     actions.push(Knob::AskTip);
@@ -255,7 +262,7 @@ pub fn draw(
     let lines = terminal.talk.lines(system, columns);
     let spaces = lines.is_empty();
     let lines = if spaces {
-        wrap(GREETING, columns)
+        wrap(GREETING.get(), columns)
             .lines()
             .map(|l| (l.to_string(), Role::BoardComputer))
             .collect::<Vec<_>>()
@@ -407,12 +414,12 @@ pub fn draw(
             Part::Title => {
                 let r = local(t.head);
                 at(&mut node, true, r.min[0], r.min[1]);
-                put("BORDCOMPUTER", t.font, TEAL);
+                put(t!("BORDCOMPUTER", "BOARD COMPUTER"), t.font, TEAL);
             }
             Part::Label => {
                 let r = label_at.unwrap_or(Rect { min: [0.0; 2], size: [0.0; 2] });
                 at(&mut node, label_at.is_some(), r.min[0], r.min[1] + 4.0 * s);
-                put("Du brauchst:", t.button_font, AMBER);
+                put(YOU_NEED.get(), t.button_font, AMBER);
             }
             Part::Line(i) => {
                 let line = texts.get(i);
@@ -435,10 +442,10 @@ pub fn draw(
             }
             Part::More => {
                 let below = first < limit;
-                let w = 0.6 * t.font * 17.0;
+                let w = 0.6 * t.font * (more_text().chars().count() + 1) as f64;
                 let r = local(t.view);
                 at(&mut node, below, r.min[0] + r.size[0] - w, r.min[1] + r.size[1] - lh + lift);
-                put(" mehr: Mausrad ↓", t.font, DIM);
+                put(more_text(), t.font, DIM);
             }
             Part::Input => {
                 place(&mut node, true, local(t.input));
@@ -457,8 +464,8 @@ pub fn draw(
             Part::InputText => {
                 at(&mut node, true, inset, input_y);
                 if shown.is_empty() {
-                    let hint = if mac { PLACEHOLDER_MAC } else { PLACEHOLDER_TEXT };
-                    put(hint, t.font, DIM.with_alpha(0.45));
+                    let hint = if mac { PLACEHOLDER_MAC } else { PLACEHOLDER_OTHER };
+                    put(hint.get(), t.font, DIM.with_alpha(0.45));
                 } else {
                     put(&visible, t.font, ICE);
                 }

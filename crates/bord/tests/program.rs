@@ -9,7 +9,7 @@ use std::time::Instant;
 
 #[test]
 fn template_compiles_and_does_nothing() {
-    let p = program(TEMPLATE);
+    let p = program(TEMPLATE.get());
     assert_eq!(p.steer(90.0, 0.0), Some(0.0));
     assert_eq!(p.problem(), None);
     assert_eq!(p.message(), None);
@@ -96,7 +96,7 @@ fn restart_revives_a_crashed_program() {
 #[test]
 fn cost_per_call() {
     let cases = [
-        ("leer", TEMPLATE.to_owned()),
+        ("leer", TEMPLATE.get().to_owned()),
         ("Regler", attitude_file("    s.angle * 0.1 - s.turn_rate * 0.5")),
         (
             "mit report!",

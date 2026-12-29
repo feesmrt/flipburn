@@ -1,5 +1,6 @@
 //! Leistungsanzeige: Auswertung der Bildzeiten und ihr Text.
 
+use lang::t;
 use std::collections::VecDeque;
 
 /// Zeitfenster für die langsamsten Bilder, in ms.
@@ -77,15 +78,21 @@ pub fn text(stats: Option<Stats>, info: &Info) -> String {
         Some(ms) => format!("{name:<6}{:>6.0} FPS{ms:>8.2} ms", 1000.0 / ms),
         None => format!("{name:<6}{:>6} FPS{:>8} ms", "-", "-"),
     };
-    let mut lines =
-        vec![frame("Bild", stats.map(|s| s.mean)), frame("1% low", stats.map(|s| s.low))];
+    let mut lines = vec![
+        frame(t!("Bild", "Frame"), stats.map(|s| s.mean)),
+        frame("1% low", stats.map(|s| s.low)),
+    ];
     let [width, height] = info.size;
     lines.push(format!("Pixel {width:>6} x {height}"));
     let gpu: String = info.gpu.chars().take(COLUMNS - 6).collect();
     lines.push(format!("GPU   {gpu}"));
-    let vsync = if info.vsync { "an, FPS gedeckelt" } else { "aus, ungebremst" };
+    let vsync = if info.vsync {
+        t!("an, FPS gedeckelt", "on, FPS capped")
+    } else {
+        t!("aus, ungebremst", "off, uncapped")
+    };
     lines.push(format!("Vsync {vsync}"));
-    lines.push("Shift+3: Vsync umschalten".into());
+    lines.push(t!("Shift+3: Vsync umschalten", "Shift+3: toggle VSync").into());
     lines.join("\n")
 }
 

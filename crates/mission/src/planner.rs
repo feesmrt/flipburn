@@ -1,6 +1,9 @@
 //! Planung in einem eigenen Thread, damit das Bild nicht stehen bleibt.
 
-use crate::{Flight, FlightConfig, hud::error_text};
+use crate::{
+    Flight, FlightConfig,
+    hud::{Cause, PlanFailure},
+};
 use sim::autopilot::PlanError;
 use std::{
     sync::mpsc::{Receiver, TryRecvError, channel},
@@ -41,14 +44,16 @@ impl Planner {
     }
 
     /// Blockiert nicht. Liefert jedes Ergebnis genau einmal, als Fehler den
-    /// Text für die Anzeige.
-    pub fn poll(&mut self) -> Option<Result<Flight, String>> {
+    /// Grund.
+    pub fn poll(&mut self) -> Option<Result<Flight, PlanFailure>> {
         let (config, receiver) = self.job.as_ref()?;
         let result = match receiver.try_recv() {
-            Ok(result) => result.map_err(|e| error_text(*config, e)),
+            Ok(result) => result.map_err(|e| PlanFailure::new(*config, e)),
             Err(TryRecvError::Empty) => return None,
             // Der Thread ist abgestürzt.
-            Err(TryRecvError::Disconnected) => Err("Planung abgebrochen".into()),
+            Err(TryRecvError::Disconnected) => {
+                Err(PlanFailure { cause: Cause::Aborted, replanning: false })
+            }
         };
         self.job = None;
         Some(result)
@@ -65,7 +70,7 @@ mod tests {
         FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination }
     }
 
-    fn wait(planner: &mut Planner) -> Result<Flight, String> {
+    fn wait(planner: &mut Planner) -> Result<Flight, PlanFailure> {
         for _ in 0..6000 {
             if let Some(result) = planner.poll() {
                 return result;

@@ -7,7 +7,7 @@
 //! - CPU und Arbeitsspeicher: `SystemInformationDiagnosticsPlugin` meldet 0,
 //!   weil Bevy `sysinfo` mit `apple-app-store` baut (ohne Prozessdaten).
 
-use crate::{outage::Outage, ui::UiRoot};
+use crate::{menu::Options, outage::Outage, ui::UiRoot};
 use bevy::{prelude::*, render::renderer::RenderAdapterInfo, text::FontSize, window::PresentMode};
 use mission::perf::{COLUMNS, FrameTimes, Info, text};
 
@@ -37,6 +37,10 @@ impl Perf {
     }
 }
 
+fn width(size: f32) -> Val {
+    Val::Px(0.6 * size * COLUMNS as f32 + 12.0)
+}
+
 pub fn setup(mut commands: Commands) {
     commands.spawn((
         Text::new(""),
@@ -47,7 +51,7 @@ pub fn setup(mut commands: Commands) {
             top: Val::Px(10.0),
             right: Val::Px(10.0),
             // Feste Breite (Fira Mono: 0,6 je Zeichen), damit nichts zappelt.
-            width: Val::Px(0.6 * SIZE * COLUMNS as f32 + 12.0),
+            width: width(SIZE),
             padding: UiRect::all(Val::Px(6.0)),
             ..default()
         },
@@ -64,30 +68,35 @@ pub fn update(
     time: Res<Time<Real>>,
     adapter: Res<RenderAdapterInfo>,
     cameras: Query<&Camera>,
-    mut window: Single<&mut Window>,
+    window: Single<&Window>,
     mut perf: ResMut<Perf>,
+    mut options: ResMut<Options>,
     outage: Option<Res<Outage>>,
-    panel: Single<(&mut Text, &mut Visibility), With<PerfPanel>>,
+    panel: Single<(&mut Text, &mut TextFont, &mut Node, &mut Visibility), With<PerfPanel>>,
 ) {
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     // Auf dem Mac kommt F3 oft nur mit fn an, daher auch 3.
     let pressed = keys.just_pressed(KeyCode::F3)
         // Im Systemausfall deckt die 3 den nächsten Tipp auf.
         || outage.is_none() && keys.just_pressed(KeyCode::Digit3);
-    let vsync = window.present_mode != PresentMode::AutoNoVsync;
+    // Die Einstellung gilt, auch die aus dem Menü; angewendet wird sie dort.
     if pressed && shift && perf.visible {
-        window.present_mode = if vsync { PresentMode::AutoNoVsync } else { PresentMode::AutoVsync };
+        options.change(|s| s.vsync = !s.vsync);
         perf.restart();
     } else if pressed && !shift {
-        perf.visible = !perf.visible;
+        options.change(|s| s.performance = !s.performance);
+    }
+    if perf.visible != options.settings.performance {
+        perf.visible = options.settings.performance;
         perf.restart();
-        // Ohne Anzeige läuft das Spiel immer mit Vsync.
-        if !perf.visible && !vsync {
-            window.present_mode = PresentMode::AutoVsync;
-        }
     }
 
-    let (mut label, mut visibility) = panel.into_inner();
+    let (mut label, mut font, mut node, mut visibility) = panel.into_inner();
+    let size = SIZE * options.zoom([window.width(), window.height()]);
+    if font.font_size != FontSize::Px(size) {
+        font.font_size = FontSize::Px(size);
+        node.width = width(size);
+    }
     let wanted = if perf.visible { Visibility::Inherited } else { Visibility::Hidden };
     visibility.set_if_neq(wanted);
     if !perf.visible {

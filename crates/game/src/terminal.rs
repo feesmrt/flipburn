@@ -20,6 +20,7 @@ use crate::{
     ScreenState,
     instruments::{AMBER, Covered, DIM, GROUND, ICE, Occupied, RED, TEAL},
     keymap::{EditCommand, Mods, compile},
+    menu::{Menu, Options},
     outage::{self, Outage, State},
     ship_view::ShipCamera,
     ui::UiRoot,
@@ -36,8 +37,9 @@ use bevy::{
     window::Ime,
 };
 use bord::{Readout, RunState, Shade, Sheet, System, Tone, Topic};
+use lang::t;
 use mission::{
-    layout::{self, Layout, Readouts},
+    layout::{self, Readouts},
     screen::{Rect, ViewKind},
 };
 use std::collections::HashSet;
@@ -131,6 +133,11 @@ impl Terminal {
         self.jump.reset();
     }
 
+    /// Eine stehende Meldung wegräumen.
+    pub fn forget_message(&mut self) {
+        self.message = None;
+    }
+
     /// Code oder Frage.
     pub fn focus(&mut self, asking: bool) {
         self.asking = asking;
@@ -144,6 +151,12 @@ impl Terminal {
         self.focus(false);
         self.chat_jump = true;
         self.jump.reset();
+    }
+
+    /// Alles vergessen außer den gedrückten Tasten: für eine andere Reise.
+    pub fn reset(&mut self) {
+        let (held, stuck) = (std::mem::take(&mut self.held), std::mem::take(&mut self.stuck));
+        *self = Self { held, stuck, ..Self::default() };
     }
 
     pub fn close(&mut self) {
@@ -224,7 +237,12 @@ pub fn apply(
                     editor.cut();
                 }
                 Ok(()) => {}
-                Err(e) => terminal.message = Some(format!("Zwischenablage geht nicht: {e}")),
+                Err(e) => {
+                    terminal.message = Some(t!(
+                        format!("Zwischenablage geht nicht: {e}"),
+                        format!("The clipboard is not working: {e}")
+                    ));
+                }
             }
         }
         E::Paste => {
@@ -233,7 +251,13 @@ pub fn apply(
             if let Some(Ok(text)) = clipboard.fetch_text().poll_result()
                 && !editor.paste(&text)
             {
-                terminal.message = Some("Der eingefügte Text war zu lang und ist gekürzt.".into());
+                terminal.message = Some(
+                    t!(
+                        "Der eingefügte Text war zu lang und ist gekürzt.",
+                        "The pasted text was too long and has been cut."
+                    )
+                    .into(),
+                );
             }
         }
         E::Undo => editor.undo(),
@@ -267,9 +291,28 @@ pub fn input(
     mut clipboard: Option<ResMut<Clipboard>>,
     mut terminal: ResMut<Terminal>,
     mut outage: ResMut<Outage>,
-    mut screen: ResMut<ScreenState>,
+    (mut screen, menu): (ResMut<ScreenState>, Option<Res<Menu>>),
 ) {
     let terminal = &mut *terminal;
+    // Das Menü hat die Tastatur; hier wird nur mitgezählt, was gedrückt ist.
+    if menu.is_some_and(|m| m.open) {
+        for event in keyboard.read() {
+            if event.state == ButtonState::Released {
+                terminal.held.remove(&event.key_code);
+                terminal.stuck.remove(&event.key_code);
+                terminal.alt_graph &= event.key_code != KeyCode::AltRight;
+            } else {
+                terminal.held.insert(event.key_code);
+            }
+        }
+        ime.clear();
+        if lost.read().count() > 0 {
+            terminal.held.clear();
+            terminal.stuck.clear();
+            terminal.alt_graph = false;
+        }
+        return;
+    }
     let state = outage.state();
     let mac = cfg!(target_os = "macos");
     let was_open = terminal.open;
@@ -423,30 +466,37 @@ fn label(knob: Knob, state: &State, mac: bool, asking: bool) -> String {
     let document = &state.tab().document;
     let question = document.has_conflict();
     match knob {
-        Knob::Save if mac => "Speichern und starten (Cmd+S)".into(),
-        Knob::Save => "Speichern und starten (Strg+S)".into(),
-        Knob::Topic(topic) => topic.entry().title.into(),
-        Knob::Need => "Was brauche ich?".into(),
-        Knob::Explain => "Erklär den Fehler".into(),
-        Knob::Trick => "Geht es kürzer?".into(),
-        Knob::Switch if asking => "Zum Code".into(),
-        Knob::Switch => "Fragen".into(),
+        Knob::Save if mac => t!("Speichern und starten (Cmd+S)", "Save and run (Cmd+S)").into(),
+        Knob::Save => t!("Speichern und starten (Strg+S)", "Save and run (Ctrl+S)").into(),
+        Knob::Topic(topic) => topic.entry().title.get().into(),
+        Knob::Need => t!("Was brauche ich?", "What do I need?").into(),
+        Knob::Explain => t!("Erklär den Fehler", "Explain the error").into(),
+        Knob::Trick => t!("Geht es kürzer?", "Can it be shorter?").into(),
+        Knob::Switch if asking => to_code().into(),
+        Knob::Switch => t!("Fragen", "Ask").into(),
         Knob::Tip | Knob::AskTip => {
             let next = state.session.next_tip(state.active);
-            next.map_or("Keine Tipps".into(), |n| format!("Tipp {n}"))
+            next.map_or_else(
+                || t!("Keine Tipps", "No hints").into(),
+                |n| t!(format!("Tipp {n}"), format!("Hint {n}")),
+            )
         }
         Knob::TabButton(system) => {
             let dirty = if state.station(system).document.is_unsaved() { " *" } else { "" };
             format!("{}{dirty}", system.chapter().name)
         }
-        Knob::Template => "Vorlage".into(),
-        Knob::Extern => "Extern öffnen".into(),
-        Knob::Close => "Schließen (Esc)".into(),
-        Knob::Yes if question => "Meinen Stand behalten".into(),
-        Knob::No if question => "Neuen Stand laden".into(),
-        Knob::Yes => "Ja, Vorlage".into(),
-        Knob::No => "Abbrechen".into(),
+        Knob::Template => t!("Vorlage", "Template").into(),
+        Knob::Extern => t!("Extern öffnen", "Open externally").into(),
+        Knob::Close => t!("Schließen (Esc)", "Close (Esc)").into(),
+        Knob::Yes if question => t!("Meinen Stand behalten", "Keep my version").into(),
+        Knob::No if question => t!("Neuen Stand laden", "Load the new version").into(),
+        Knob::Yes => t!("Ja, Vorlage", "Yes, template").into(),
+        Knob::No => t!("Abbrechen", "Cancel").into(),
     }
+}
+
+fn to_code() -> &'static str {
+    t!("Zum Code", "To code")
 }
 
 /// Knöpfe und Maus im Text.
@@ -506,9 +556,12 @@ pub fn pointer(
             Knob::Extern => {
                 if state.tab().document.is_unsaved() {
                     terminal.message = Some(
-                        "Außen siehst du den gespeicherten Stand. Das Ungespeicherte steht nur \
-                         hier."
-                            .into(),
+                        t!(
+                            "Außen siehst du den gespeicherten Stand. Das Ungespeicherte steht \
+                             nur hier.",
+                            "Outside you see the saved version. Unsaved changes exist only here."
+                        )
+                        .into(),
                     );
                 }
                 state.open(state.active);
@@ -605,7 +658,10 @@ pub fn mark(state: &mut State) -> Option<RunState> {
             Some(z) => f.line = Some(z as u32 + 1),
             // Lieber keine Zeile als eine falsche.
             None => {
-                f.title = format!("{} (gespeichert in Zeile {line})", f.title);
+                f.title = t!(
+                    format!("{} (gespeichert in Zeile {line})", f.title),
+                    format!("{} (line {line} when saved)", f.title)
+                );
                 f.line = None;
             }
         }
@@ -830,7 +886,7 @@ pub fn draw(
     mut game: ResMut<crate::Game>,
     mut outage: ResMut<Outage>,
     mut terminal: ResMut<Terminal>,
-    (mut covered, occupied): (ResMut<Covered>, Res<Occupied>),
+    (mut covered, occupied, options): (ResMut<Covered>, Res<Occupied>, Res<Options>),
     camera: Single<&Camera, With<ShipCamera>>,
     mut window: Single<&mut Window>,
     (mut panel, panel_id): (Single<&mut Node, With<Panel>>, Single<Entity, With<Panel>>),
@@ -887,7 +943,7 @@ pub fn draw(
         _ => None,
     };
 
-    let l = Layout::new([f64::from(window_size.x), f64::from(window_size.y)]);
+    let l = options.layout([f64::from(window_size.x), f64::from(window_size.y)]);
     let s = l.scale;
     // Unter allem, was die Leistungsanzeige oben rechts belegt.
     let below = occupied.0.iter().filter(|r| r.min[1] <= 10.0 && r.min[0] > 0.5 * l.window[0]);
@@ -901,11 +957,15 @@ pub fn draw(
     };
     let side = l.talk(below, readouts);
     let question = if state.tab().document.has_conflict() {
-        Some("Die Datei wurde außerhalb geändert. Welcher Stand soll gelten?")
+        Some(t!(
+            "Die Datei wurde außerhalb geändert. Welcher Stand soll gelten?",
+            "The file was changed outside the game. Which version should count?"
+        ))
     } else {
-        terminal.question.then_some(
+        terminal.question.then_some(t!(
             "Vorlage wiederherstellen? Sie ersetzt den ganzen Text. Rückgängig holt ihn zurück.",
-        )
+            "Restore the template? It replaces the whole text. Undo brings it back."
+        ))
     };
     // Über dem Code würde das Gespräch die Rückfrage verdecken.
     if side.is_none() && question.is_some() && terminal.asking {
@@ -927,7 +987,7 @@ pub fn draw(
         .collect();
     let mut foot_lengths = lengths(&foot);
     if side.is_none() {
-        foot_lengths[FOOT.len()] = "Zum Code".len();
+        foot_lengths[FOOT.len()] = to_code().len();
     }
     let desk = l.desk(&foot_lengths, &lengths(&tabs));
     let talk_area = side.or_else(|| terminal.asking.then(|| desk.over()));
@@ -1078,7 +1138,7 @@ pub fn draw(
     }
 
     // Unter dem Code: Erklärung, Aufgabe, Werte und Tipps.
-    let info_font = l.font(11.5).max(10.5);
+    let info_font = (l.font(11.5).max(10.5) * desk.text).max(9.5);
     let values = values.filter(|_| state.active == System::Attitude);
     let sheet = info_lines(terminal, state, status.as_ref(), values, desk.info.size[0], info_font);
     let heights: Vec<f64> =
@@ -1112,8 +1172,11 @@ pub fn draw(
     let name = state.tab().document.is_unsaved();
     let file = state.active.chapter().file;
     let (word, word_tone) = bord::status_word(status.as_ref());
-    let (word, word_color) =
-        if crashed { ("ZERSTÖRT · Esc, R", RED) } else { (word, outage::color(word_tone)) };
+    let (word, word_color) = if crashed {
+        (t!("ZERSTÖRT · Esc, R", "DESTROYED · Esc, R"), RED)
+    } else {
+        (word, outage::color(word_tone))
+    };
     let head_font = l.font(12.5).max(11.0);
 
     for (mut text, mut tf, mut tint, mut node, bg, head, status, row, line, more, ask, knob) in
@@ -1125,10 +1188,11 @@ pub fn draw(
             // Neben dem Zustandswort: im schmalen Fenster ohne Dateinamen.
             let space_left = (desk.head.size[0] / (0.6 * head_font)) as usize;
             let space_left = space_left.saturating_sub(word.chars().count() + 1);
-            let dirty = format!("{file} · ungespeichert");
+            let unsaved = t!("ungespeichert", "unsaved");
+            let dirty = format!("{file} · {unsaved}");
             let (wanted, color) = if name {
                 let fits = dirty.chars().count() <= space_left;
-                (if fits { dirty.as_str() } else { "ungespeichert" }, AMBER)
+                (if fits { dirty.as_str() } else { unsaved }, AMBER)
             } else {
                 (if file.len() <= space_left { file } else { "" }, ICE)
             };
@@ -1165,10 +1229,10 @@ pub fn draw(
             }
         } else if more.is_some() {
             let below = first < limit && question.is_none();
-            let w = 0.6 * info_font * 17.0;
+            let w = 0.6 * info_font * (more_text().chars().count() + 1) as f64;
             let pos = [desk.info.size[0] - w, desk.info.size[1] - more_height];
             at(&mut node, below, pos[0], pos[1]);
-            write(&mut text, &mut tf, &mut tint, " mehr: Mausrad ↓", info_font, AMBER);
+            write(&mut text, &mut tf, &mut tint, more_text(), info_font, AMBER);
         } else if ask.is_some() {
             at(&mut node, question.is_some(), 0.0, 4.0 * s);
             if let Some(q) = question {
@@ -1237,6 +1301,11 @@ pub fn draw(
     }
 }
 
+/// Der Hinweis, dass darunter noch etwas steht.
+fn more_text() -> &'static str {
+    t!(" mehr: Mausrad ↓", " more: wheel ↓")
+}
+
 /// Umbruch an Leerzeichen für die Rückfrage.
 fn wrap(text: &str, columns: usize) -> String {
     let mut out = String::new();
@@ -1288,6 +1357,7 @@ pub fn scene(terminal: &mut Terminal, state: &mut State, wanted: &str) {
 /// Die Systeme, die ohne Fenster laufen; `outage` hängt `draw` dazu.
 pub fn add_input(app: &mut App) {
     app.init_resource::<Terminal>()
+        .init_resource::<Options>()
         .add_message::<KeyboardInput>()
         .add_message::<KeyboardFocusLost>()
         .add_message::<Ime>()

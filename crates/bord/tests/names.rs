@@ -22,14 +22,14 @@ fn german_names_are_answered_with_the_english_one() {
         (H, "hold", "-drehrate * 1.0 + drehrat", "drehrat"),
         (S, "count", "objekte.len()", "objects"),
     ] {
-        let source = with_body_of(system.chapter().template, function, body);
+        let source = with_body_of(system.chapter().template.get(), function, body);
         let f = problem_in(system, &source);
         assert!(f.explanation.contains(advice), "{body}: {f:#?}");
     }
     for (system, old, new_name) in
         [(L, "ausrichten", "align"), (N, "hauptschalter", "main_switch"), (W, "schub", "thrust")]
     {
-        let template = system.chapter().template;
+        let template = system.chapter().template.get();
         let source = template.replace(&format!("pub fn {new_name}("), &format!("pub fn {old}("));
         let f = problem_in(system, &source);
         let hint = format!("{old} heißt jetzt {new_name}");
@@ -52,7 +52,7 @@ fn questions_work_with_old_and_new_words() {
         g.ask(question, &context);
         let fields = answer(question, &context);
         assert!(
-            format!("{:?}", fields.paragraphs).contains(Topic::Fields.entry().title),
+            format!("{:?}", fields.paragraphs).contains(Topic::Fields.entry().title.get()),
             "{question}: {:?}",
             fields.paragraphs
         );

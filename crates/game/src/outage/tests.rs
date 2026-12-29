@@ -80,7 +80,7 @@ fn with_body(source: &str, name: &str, body: &str) -> String {
 }
 
 fn hint(system: System, task: usize) -> &'static str {
-    let tip = system.chapter().tasks[task].tips[2];
+    let tip = system.chapter().tasks[task].tips[2].get();
     tip.split_once("durch: ").map_or(tip, |(_, code)| code)
 }
 
@@ -177,7 +177,7 @@ fn a_beginner_gets_through_all_five_chapters_from_fresh_templates() {
     settle(state, &mut v);
     for system in System::ALL {
         let chapter = system.chapter();
-        assert_eq!(fs::read_to_string(dir.0.join(chapter.file)).unwrap(), chapter.template);
+        assert_eq!(fs::read_to_string(dir.0.join(chapter.file)).unwrap(), chapter.template.get());
     }
     assert_eq!(open_tasks(state), [Some(0); 5]);
     assert!(!state.electricity(1.0).on);
@@ -233,7 +233,7 @@ fn a_beginner_gets_through_all_five_chapters_from_fresh_templates() {
     assert_eq!(v.throttle(), 0.0);
 
     let attitude = System::Attitude;
-    let body = |code: &str| with_body(attitude.chapter().template, "align", code);
+    let body = |code: &str| with_body(attitude.chapter().template.get(), "align", code);
     save(state, &mut v, attitude, &body("0.3"));
     // Ein fester Wert dreht irgendwann auch in die richtige Richtung.
     state.press(&mut v, "6", 60.0);
@@ -343,7 +343,7 @@ impl Play {
         }
         self.key(code, true);
         let mut game = self.app.world_mut().resource_mut::<Game>();
-        let seen = (game.voyage().mode(), game.voyage().hint());
+        let seen = (game.voyage().mode(), game.voyage().hint().map(lang::Text::get));
         self.key(code, false);
         seen
     }

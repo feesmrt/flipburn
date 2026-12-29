@@ -68,7 +68,7 @@ pub struct Burn {
     pub peak: f64,
     pub end: Option<End>,
     /// Das Programm hat im letzten Schritt 0.0 verlangt.
-    rest: bool,
+    pub(crate) rest: bool,
 }
 
 impl Burn {
@@ -85,17 +85,17 @@ impl Burn {
 /// Temperatur und Lauf des Haupttriebwerks.
 #[derive(Clone, Debug)]
 pub struct Engine {
-    temperature: f64,
+    pub(crate) temperature: f64,
     /// Der laufende oder letzte Lauf.
-    burn: Option<Burn>,
+    pub(crate) burn: Option<Burn>,
     /// So lange gibt das Programm am Ziel schon Ruhe, in Takten.
-    quiet: u64,
+    pub(crate) quiet: u64,
     /// Seit dem Ende des Laufs, in Takten.
-    idle: u64,
+    pub(crate) idle: u64,
     /// Nach einer Schutzabschaltung, bis es kühl genug ist.
-    locked: bool,
+    pub(crate) locked: bool,
     /// Beendete Läufe, die noch niemand abgeholt hat.
-    finished: Vec<Burn>,
+    pub(crate) finished: Vec<Burn>,
 }
 
 impl Default for Engine {

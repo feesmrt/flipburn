@@ -11,6 +11,7 @@ use crate::{
     save_progress,
     source_text::{Kind, SourceText},
 };
+use lang::t;
 use serde_json::Value;
 use std::{collections::BTreeMap, fs, io, io::Write, path::Path};
 
@@ -40,7 +41,7 @@ fn missing_block(system: System, text: &str) -> Option<String> {
     if text.trim().is_empty() || defines_fn(text, name) {
         return None;
     }
-    let lines: Vec<&str> = system.chapter().template.lines().collect();
+    let lines: Vec<&str> = system.chapter().template.get().lines().collect();
     let keyword = lines.iter().position(|l| l.starts_with(&format!("pub fn {name}(")))?;
     let from =
         (0..keyword).rev().take_while(|&i| lines[i].starts_with("//")).last().unwrap_or(keyword);
@@ -256,14 +257,19 @@ fn convert(system: System, text: &str) -> String {
     append_missing(system, &translate(system, text).unwrap_or_else(|_| text.into()))
 }
 
-/// Die aufgehobenen Stände eines Namens.
+/// Die aufgehobenen Stände eines Namens, wie [`set_aside`] sie benennt.
 pub(crate) fn kept_files(folder: &Path, file: &str) -> Vec<String> {
     let starts = [format!("{file}.vorher"), format!("{file}.sicherung.vorher")];
     fs::read_dir(folder)
         .into_iter()
         .flatten()
         .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|n| starts.iter().any(|a| n.starts_with(a)))
+        .filter(|n| {
+            starts.iter().filter_map(|a| n.strip_prefix(a.as_str())).any(|rest| {
+                rest.is_empty()
+                    || rest.strip_prefix('-').is_some_and(|number| number.parse::<u32>().is_ok())
+            })
+        })
         .collect()
 }
 
@@ -361,8 +367,13 @@ fn migrate_system(
     set_aside(&old, bytes.as_deref().unwrap_or_default())?;
     migrate_backup(system, &old, &edits, Some(text))?;
     if let Err(word) = translate(system, text) {
-        report.problems.push(format!(
-            "{name} behält die alten Namen, denn „{word}“ benutzt du schon selbst: Benenne um."
+        report.problems.push(t!(
+            format!(
+                "{name} behält die alten Namen, denn „{word}“ benutzt du schon selbst: Benenne um."
+            ),
+            format!(
+                "{name} keeps the old names, because you already use \"{word}\" yourself: rename it."
+            )
         ));
     }
     // Ab hier gilt die neue Datei.
@@ -391,19 +402,27 @@ pub fn migrate(folder: &Path, progress: &mut Progress) -> Vec<String> {
     for system in System::ALL {
         if let Err(e) = migrate_system(system, folder, progress, &mut report) {
             let name = old_file(system).unwrap_or_default();
-            report.problems.push(format!("{name} nicht umgestellt ({e})."));
+            report.problems.push(t!(
+                format!("{name} nicht umgestellt ({e})."),
+                format!("{name} was not converted ({e}).")
+            ));
         }
     }
     let mut notices = Vec::new();
     if report.migrated {
         notices.push(
-            "Dateien und Namen sind jetzt englisch, das Alte liegt als .vorher daneben.".into(),
+            t!(
+                "Dateien und Namen sind jetzt englisch, das Alte liegt als .vorher daneben.",
+                "Files and names are in English now; the old ones are kept next to them as .vorher."
+            )
+            .into(),
         );
     }
     if !report.edits.is_empty() {
-        notices.push(format!(
-            "Neu ist {}, deshalb ist dort Aufgabe 2 offen.",
-            report.edits.join(" und ")
+        let added = |between| report.edits.join(between);
+        notices.push(t!(
+            format!("Neu ist {}, deshalb ist dort Aufgabe 2 offen.", added(" und ")),
+            format!("New: {}, so task 2 is open again there.", added(" and "))
         ));
     }
     notices.extend(report.problems);

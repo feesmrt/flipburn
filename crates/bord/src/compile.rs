@@ -1,7 +1,8 @@
 //! Die Spielerdatei mit `rustc` nach wasm übersetzen, in einem eigenen
 //! Temp-Ordner und ohne Cargo.
 
-use crate::{Problem, System, problem};
+use crate::{Problem, System, problem, program::Fault};
+use lang::t;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -28,6 +29,41 @@ pub enum Abort {
     /// Mit dem Befehl, der hilft.
     MissingTool(Missing, String),
     Problem(Box<Problem>),
+}
+
+/// Ein Fehlschlag in Rohform. Erklärt wird er erst in [`Failure::explain`], so
+/// lässt sich die Erklärung nach einem Sprachwechsel neu erzeugen.
+#[derive(Clone, Debug)]
+pub(crate) enum Failure {
+    MissingTool(Missing, String),
+    /// Die JSON-Ausgabe von `rustc`.
+    Diagnostics {
+        stderr: String,
+        source: String,
+        system: System,
+    },
+    /// Übersetzt, aber nicht ladbar.
+    Load(Box<Fault>),
+    /// Nicht der Fehler des Spielers: der Grund.
+    Internal(String),
+    TooSlow,
+}
+
+impl Failure {
+    /// In der Sprache des Aufrufers.
+    pub(crate) fn explain(&self) -> Abort {
+        match self {
+            Self::MissingTool(what, command) => Abort::MissingTool(*what, command.clone()),
+            Self::Diagnostics { stderr, source, system } => {
+                problem::from_rustc(stderr, source, *system)
+            }
+            Self::Load(fault) => Abort::Problem(Box::new(fault.explain())),
+            Self::Internal(reason) => internal_error(reason),
+            Self::TooSlow => {
+                internal_error(t!("rustc braucht länger als 30 s", "rustc takes longer than 30 s"))
+            }
+        }
+    }
 }
 
 /// `rustc` aus `RUSTC`, dem Suchpfad oder dem Ordner von rustup.
@@ -57,7 +93,7 @@ pub fn compile(source: &str) -> Result<Vec<u8>, Abort> {
 
 /// Übersetzt den Quelltext der Datei eines Systems zu wasm.
 pub fn compile_for(system: System, source: &str) -> Result<Vec<u8>, Abort> {
-    compile_with(&find_rustc(), TARGET, system, source)
+    compile_with(&find_rustc(), TARGET, system, source).map_err(|f| f.explain())
 }
 
 pub(crate) fn compile_with(
@@ -65,8 +101,8 @@ pub(crate) fn compile_with(
     target: &str,
     system: System,
     source: &str,
-) -> Result<Vec<u8>, Abort> {
-    let folder = Folder::new().map_err(|e| internal_error(&e))?;
+) -> Result<Vec<u8>, Failure> {
+    let folder = Folder::new().map_err(internal)?;
     build(rustc, target, system, &normalize(source), &folder.0)
 }
 
@@ -81,14 +117,14 @@ fn build(
     system: System,
     source: &str,
     folder: &Path,
-) -> Result<Vec<u8>, Abort> {
+) -> Result<Vec<u8>, Failure> {
     let diagnostics = folder.join("meldungen.json");
     let write_files = || -> io::Result<fs::File> {
         fs::write(folder.join("frame.rs"), system.chapter().frame)?;
         fs::write(folder.join(system.chapter().file), source)?;
         fs::File::create(&diagnostics)
     };
-    let stderr = write_files().map_err(|e| internal_error(&e))?;
+    let stderr = write_files().map_err(internal)?;
     let mut command = Command::new(rustc);
     command
         .current_dir(folder)
@@ -109,28 +145,29 @@ fn build(
     }
     let mut child = command.spawn().map_err(|e| {
         if e.kind() == io::ErrorKind::NotFound {
-            Abort::MissingTool(Missing::Rustc, install_command().into())
+            Failure::MissingTool(Missing::Rustc, install_command().into())
         } else {
-            internal_error(&e)
+            internal(e)
         }
     })?;
     let started = Instant::now();
     let status = loop {
-        if let Some(status) = child.try_wait().map_err(|e| internal_error(&e))? {
+        if let Some(status) = child.try_wait().map_err(internal)? {
             break status;
         }
         if started.elapsed() > TIMEOUT {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(internal_error(&"rustc braucht länger als 30 s"));
+            return Err(Failure::TooSlow);
         }
         thread::sleep(Duration::from_millis(10));
     };
     if status.success() {
-        return fs::read(folder.join("program.wasm")).map_err(|e| internal_error(&e));
+        return fs::read(folder.join("program.wasm")).map_err(internal);
     }
-    let text = fs::read(&diagnostics).map_err(|e| internal_error(&e))?;
-    Err(problem::from_rustc(&String::from_utf8_lossy(&text), source, system))
+    let text = fs::read(&diagnostics).map_err(internal)?;
+    let stderr = String::from_utf8_lossy(&text).into_owned();
+    Err(Failure::Diagnostics { stderr, source: source.into(), system })
 }
 
 fn install_command() -> &'static str {
@@ -141,14 +178,20 @@ fn install_command() -> &'static str {
     }
 }
 
-fn internal_error(reason: &dyn std::fmt::Display) -> Abort {
+fn internal(error: io::Error) -> Failure {
+    Failure::Internal(error.to_string())
+}
+
+fn internal_error(reason: &str) -> Abort {
     Abort::Problem(Box::new(Problem {
-        title: "Übersetzen nicht möglich".into(),
+        title: t!("Übersetzen nicht möglich", "Cannot build your program").into(),
         line: None,
         source: None,
-        explanation: "Das liegt nicht an deinem Programm. Das Spiel konnte den Compiler nicht \
-                      ausführen."
-            .into(),
+        explanation: t!(
+            "Das liegt nicht an deinem Programm. Das Spiel konnte den Compiler nicht ausführen.",
+            "This is not your program's fault. The game could not run the compiler."
+        )
+        .into(),
         original: reason.to_string(),
         topic: None,
     }))
@@ -182,12 +225,16 @@ mod tests {
     #[test]
     fn missing_tools_name_the_command() {
         let system = System::Attitude;
-        let none = compile_with(Path::new("gibt-es-nicht-rustc"), TARGET, system, crate::TEMPLATE);
-        assert!(matches!(none, Err(Abort::MissingTool(Missing::Rustc, _))), "{none:?}");
+        let none =
+            compile_with(Path::new("gibt-es-nicht-rustc"), TARGET, system, crate::TEMPLATE.get());
+        assert!(matches!(none, Err(Failure::MissingTool(Missing::Rustc, _))), "{none:?}");
         // Ein bekanntes, hier nicht installiertes Ziel.
         let target = "wasm32-wasip1-threads";
-        let none = compile_with(&find_rustc(), target, system, crate::TEMPLATE);
-        let Err(Abort::MissingTool(Missing::Target, command)) = none else { panic!("{none:?}") };
+        let none = compile_with(&find_rustc(), target, system, crate::TEMPLATE.get());
+        let Err(Abort::MissingTool(Missing::Target, command)) = none.map_err(|f| f.explain())
+        else {
+            panic!("kein MissingTool")
+        };
         assert_eq!(command, "rustup target add wasm32-unknown-unknown");
     }
 }

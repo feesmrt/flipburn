@@ -5,4 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+lang = { path = "../lang" }
 sim = { path = "../sim" }
+# `float_roundtrip`: Spielstände müssen bitgenau zurückkommen.
+serde_json = { version = "1", features = ["float_roundtrip"] }

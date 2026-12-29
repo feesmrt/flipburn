@@ -3,18 +3,23 @@
 //! Gefüttert wird mit einem Messwert je Regelschritt, nicht je Bild; so hängt
 //! das Ergebnis nicht von Bildrate oder Zeitraffer ab.
 
+use lang::Text;
+
 use crate::Topic::{
     self, AndOr, Arithmetic, Bool, Brackets, Comparison, Debugging, ElseIf, Fields, Float, IfElse,
     List, Loops, Mut, Optional, OwnFunction, ReturnValue, Semicolon, Sign, Variable,
 };
 
+/// Steht im letzten Tipp vor dem Code.
+pub(crate) const CODE_LEAD: Text = Text::new("durch: ", "with: ");
+
 pub struct Task {
     /// Die Funktion, an der man dafür schreibt.
     pub function: &'static str,
-    pub title: &'static str,
-    pub instruction: &'static str,
+    pub title: Text,
+    pub instruction: Text,
     /// Werden einzeln aufgedeckt, der letzte zeigt fast die Lösung.
-    pub tips: [&'static str; 3],
+    pub tips: [Text; 3],
     /// Feste Testwerte, geprüft gleich nach dem Laden.
     pub(crate) cases: &'static [Case],
     /// Geschafft erst, wenn es auch im Flug gelingt.
@@ -22,7 +27,7 @@ pub struct Task {
     /// Die Bausteine, die man dafür braucht.
     pub needs: &'static [Topic],
     /// Stößt zum Denken an, ohne Code.
-    pub approach_hint: &'static str,
+    pub approach_hint: Text,
 }
 
 /// Was eine Funktion bei bestimmten Werten antworten soll.
@@ -36,7 +41,7 @@ pub(crate) enum Expect {
 }
 
 /// Eine feste Testliste: Name und Abstand.
-pub(crate) type TestList = &'static [(&'static str, f64)];
+pub(crate) type TestList = &'static [(Text, f64)];
 
 /// Ein Aufruf: Nummer der Funktion im System und ihre Werte.
 pub(crate) struct Case {
@@ -64,29 +69,53 @@ use Expect::{Equals, Negative, Object, Positive};
 pub(crate) const EMERGENCY_POWER: [Task; 3] = [
     Task {
         function: "main_switch",
-        title: "Hauptschalter",
-        instruction: "Das Schiff ist dunkel. Drücke den Punkt (.), ändere in main_switch (Hauptschalter) das false \
+        title: Text::new("Hauptschalter", "Main switch"),
+        instruction: Text::new(
+            "Das Schiff ist dunkel. Drücke den Punkt (.), ändere in main_switch (Hauptschalter) das false \
                   zu true und speichere mit Cmd+S (Windows und Linux: Strg+S).",
+            "The ship is dark. Press the period key (.), change false to true in main_switch, \
+            and save with Cmd+S (Windows and Linux: Ctrl+S).",
+        ),
         tips: [
-            "Zwischen { und } steht die Antwort der Funktion. Gerade antwortet sie false: Der \
+            Text::new(
+                "Zwischen { und } steht die Antwort der Funktion. Gerade antwortet sie false: Der \
              Schalter ist aus.",
-            "Für an und aus kennt Rust die beiden Wörter true und false, klein geschrieben.",
-            "Ersetze die Zeile false durch: true",
+                "The answer of the function goes between { and }. Right now it answers false: the \
+                switch is off.",
+            ),
+            Text::new(
+                "Für an und aus kennt Rust die beiden Wörter true und false, klein geschrieben.",
+                "For on and off, Rust has the two words true and false, written in lowercase.",
+            ),
+            Text::new("Ersetze die Zeile false durch: true", "Replace the line false with: true"),
         ],
         cases: &[case(0, 0.0, 0.0, Equals(1.0))],
         needs_flight: false,
         needs: &[ReturnValue, Bool],
-        approach_hint: "Was soll der Schalter antworten, damit Strom fließt: ja oder nein?",
+        approach_hint: Text::new(
+            "Was soll der Schalter antworten, damit Strom fließt: ja oder nein?",
+            "What should the switch answer so that power flows: yes or no?",
+        ),
     },
     Task {
         function: "time_left",
-        title: "Restzeit",
-        instruction: "time_left (Restzeit) soll ausrechnen, wie viele Stunden die Batterie reicht: charge (Ladung) ist, \
+        title: Text::new("Restzeit", "Time left"),
+        instruction: Text::new(
+            "time_left (Restzeit) soll ausrechnen, wie viele Stunden die Batterie reicht: charge (Ladung) ist, \
                   was drin ist, consumption (Verbrauch), was je Stunde weggeht.",
+            "time_left should work out how many hours the battery will last: charge is what is \
+            in it, consumption is what gets used every hour.",
+        ),
         tips: [
-            "Beispiel: Sind 12 in der Batterie und 3 gehen je Stunde weg, reicht sie 4 Stunden.",
-            "Das ist Teilen. In Rust teilt man mit dem Schrägstrich /.",
-            "charge / consumption",
+            Text::new(
+                "Beispiel: Sind 12 in der Batterie und 3 gehen je Stunde weg, reicht sie 4 Stunden.",
+                "Example: if there are 12 in the battery and 3 get used every hour, it lasts 4 hours.",
+            ),
+            Text::new(
+                "Das ist Teilen. In Rust teilt man mit dem Schrägstrich /.",
+                "That is division. In Rust you divide with the slash /.",
+            ),
+            Text::new("charge / consumption", "charge / consumption"),
         ],
         cases: &[
             case(1, 12.0, 3.0, Equals(4.0)),
@@ -95,19 +124,34 @@ pub(crate) const EMERGENCY_POWER: [Task; 3] = [
         ],
         needs_flight: false,
         needs: &[ReturnValue, Arithmetic],
-        approach_hint: "Wie würdest du es im Kopf rechnen, wenn 12 da sind und je Stunde 3 weggehen? \
+        approach_hint: Text::new(
+            "Wie würdest du es im Kopf rechnen, wenn 12 da sind und je Stunde 3 weggehen? \
                  Genau diese Rechnung schreibst du mit den beiden Namen.",
+            "How would you work it out in your head with 12 in the battery and 3 used every \
+            hour? Write exactly that calculation with the two names.",
+        ),
     },
     Task {
         function: "warning",
-        title: "Warnung",
-        instruction: "warning (Warnung) soll true antworten, wenn hours (Stunden, die die \
+        title: Text::new("Warnung", "Warning"),
+        instruction: Text::new(
+            "warning (Warnung) soll true antworten, wenn hours (Stunden, die die \
                   Batterie noch reicht) unter 2 liegt, sonst false.",
+            "warning should answer true when hours (how long the battery still lasts) is below \
+            2, and false otherwise.",
+        ),
         tips: [
-            "Du vergleichst hours mit einer Zahl. Rust will hier eine Kommazahl: 2.0 statt 2.",
-            "Kleiner als schreibt man <. Ein Vergleich ist selbst schon true oder false, du \
+            Text::new(
+                "Du vergleichst hours mit einer Zahl. Rust will hier eine Kommazahl: 2.0 statt 2.",
+                "You compare hours with a number. Rust wants a decimal number here: 2.0 instead of 2.",
+            ),
+            Text::new(
+                "Kleiner als schreibt man <. Ein Vergleich ist selbst schon true oder false, du \
              brauchst nicht einmal ein if.",
-            "hours < 2.0",
+                "Less than is written <. A comparison is already true or false by itself, you do not \
+                even need an if.",
+            ),
+            Text::new("hours < 2.0", "hours < 2.0"),
         ],
         cases: &[
             case(2, 0.5, 0.0, Equals(1.0)),
@@ -117,22 +161,39 @@ pub(crate) const EMERGENCY_POWER: [Task; 3] = [
         ],
         needs_flight: false,
         needs: &[Comparison, Float, Bool],
-        approach_hint: "Die Warnung ist eine Ja-Nein-Frage über hours. Wie würdest du sie in \
+        approach_hint: Text::new(
+            "Die Warnung ist eine Ja-Nein-Frage über hours. Wie würdest du sie in \
                  Worten stellen?",
+            "The warning is a yes-or-no question about hours. How would you ask it in words?",
+        ),
     },
 ];
 
 pub(crate) const MANUAL_CONTROL: [Task; 3] = [
     Task {
         function: "turn",
-        title: "Drehen",
-        instruction: "turn (drehen) soll 1.0 antworten, wenn nur left (links) gedrückt ist, -1.0, wenn nur right (rechts), \
+        title: Text::new("Drehen", "Turning"),
+        instruction: Text::new(
+            "turn (drehen) soll 1.0 antworten, wenn nur left (links) gedrückt ist, -1.0, wenn nur right (rechts), \
                   und 0.0, wenn keine oder beide gedrückt sind. Danach: Esc, dann A oder D.",
+            "turn should answer 1.0 when only left is pressed, -1.0 when only right is pressed, \
+            and 0.0 when neither or both are pressed. Then: Esc, then A or D.",
+        ),
         tips: [
-            "Mit if, else if und else unterscheidest du drei Fälle.",
-            "Am einfachsten zuerst der Fall für 0.0: Er gilt, wenn left == right ist, also \
+            Text::new(
+                "Mit if, else if und else unterscheidest du drei Fälle.",
+                "With if, else if, and else you can tell three cases apart.",
+            ),
+            Text::new(
+                "Am einfachsten zuerst der Fall für 0.0: Er gilt, wenn left == right ist, also \
              beide gedrückt oder beide nicht.",
-            "if left == right { 0.0 } else if left { 1.0 } else { -1.0 }",
+                "The easiest one first is the case for 0.0: it applies when left == right, so both \
+                are pressed or both are not.",
+            ),
+            Text::new(
+                "if left == right { 0.0 } else if left { 1.0 } else { -1.0 }",
+                "if left == right { 0.0 } else if left { 1.0 } else { -1.0 }",
+            ),
         ],
         cases: &[
             case(0, 1.0, 0.0, Equals(1.0)),
@@ -142,20 +203,36 @@ pub(crate) const MANUAL_CONTROL: [Task; 3] = [
         ],
         needs_flight: false,
         needs: &[IfElse, ElseIf, Comparison, AndOr, Float],
-        approach_hint: "Schreib dir die vier Möglichkeiten auf: nichts, nur links, nur rechts, \
+        approach_hint: Text::new(
+            "Schreib dir die vier Möglichkeiten auf: nichts, nur links, nur rechts, \
                  beide. Welche davon bekommen dieselbe Antwort?",
+            "Write down the four options: nothing, only left, only right, both. Which of them \
+            get the same answer?",
+        ),
     },
     Task {
         function: "hold",
-        title: "Anhalten mit H",
-        instruction: "hold (halten) soll gegen die Drehung steuern, die turn_rate (Drehrate) nennt, und bei 0.0 nichts tun. Dann zeig es im \
+        title: Text::new("Anhalten mit H", "Stop with H"),
+        instruction: Text::new(
+            "hold (halten) soll gegen die Drehung steuern, die turn_rate (Drehrate) nennt, und bei 0.0 nichts tun. Dann zeig es im \
                   Flug: Terminal mit Esc schließen, A etwa eine Sekunde drücken, dann H.",
+            "hold should push against the spin that turn_rate reports, and do nothing at 0.0. \
+            Then show it in flight: close the terminal with Esc, press A for about one second, \
+            then H.",
+        ),
         tips: [
-            "Das Vorzeichen von turn_rate sagt die Richtung. Deine Antwort braucht das andere \
+            Text::new(
+                "Das Vorzeichen von turn_rate sagt die Richtung. Deine Antwort braucht das andere \
              Vorzeichen.",
-            "Du kannst mit if vergleichen (turn_rate > 0.0) oder einfach turn_rate mit einem Minus \
+                "The sign of turn_rate tells you the direction. Your answer needs the opposite sign.",
+            ),
+            Text::new(
+                "Du kannst mit if vergleichen (turn_rate > 0.0) oder einfach turn_rate mit einem Minus \
              davor zurückgeben.",
-            "-turn_rate",
+                "You can compare with if (turn_rate > 0.0), or simply return turn_rate with a minus \
+                in front.",
+            ),
+            Text::new("-turn_rate", "-turn_rate"),
         ],
         cases: &[
             case(1, 5.0, 0.0, Negative),
@@ -166,19 +243,36 @@ pub(crate) const MANUAL_CONTROL: [Task; 3] = [
         ],
         needs_flight: true,
         needs: &[Sign, IfElse, Comparison],
-        approach_hint: "Das Schiff dreht sich in eine Richtung. In welche müssen die Düsen dann drücken?",
+        approach_hint: Text::new(
+            "Das Schiff dreht sich in eine Richtung. In welche müssen die Düsen dann drücken?",
+            "The ship is spinning one way. Which way do the thrusters have to push then?",
+        ),
     },
     Task {
         function: "throttle",
-        title: "Schubhebel",
-        instruction: "throttle (Schubhebel) soll lever (den Hebel) begrenzen: unter 0.0 gibt es 0.0, über 1.0 gibt es \
+        title: Text::new("Schubhebel", "Thrust lever"),
+        instruction: Text::new(
+            "throttle (Schubhebel) soll lever (den Hebel) begrenzen: unter 0.0 gibt es 0.0, über 1.0 gibt es \
                   1.0, dazwischen genau den Wert des Hebels. V und C kannst du nach Esc schon \
                   ausprobieren.",
+            "throttle should limit lever: below 0.0 it gives 0.0, above 1.0 it gives 1.0, and in \
+            between exactly the value of the lever. You can already try V and C after Esc.",
+        ),
         tips: [
-            "Wieder drei Fälle: zu klein, zu groß und passend.",
-            "Der erste Fall: if lever < 0.0 { 0.0 }. Danach kommt else if für zu groß und else \
+            Text::new(
+                "Wieder drei Fälle: zu klein, zu groß und passend.",
+                "Three cases again: too small, too big, and just right.",
+            ),
+            Text::new(
+                "Der erste Fall: if lever < 0.0 { 0.0 }. Danach kommt else if für zu groß und else \
              für den Rest.",
-            "if lever < 0.0 { 0.0 } else if lever > 1.0 { 1.0 } else { lever }",
+                "The first case: if lever < 0.0 { 0.0 }. After that comes else if for too big, and \
+                else for the rest.",
+            ),
+            Text::new(
+                "if lever < 0.0 { 0.0 } else if lever > 1.0 { 1.0 } else { lever }",
+                "if lever < 0.0 { 0.0 } else if lever > 1.0 { 1.0 } else { lever }",
+            ),
         ],
         cases: &[
             case(2, -0.5, 0.0, Equals(0.0)),
@@ -190,41 +284,76 @@ pub(crate) const MANUAL_CONTROL: [Task; 3] = [
         ],
         needs_flight: false,
         needs: &[IfElse, ElseIf, Comparison, Float],
-        approach_hint: "Es gibt drei Lagen für den Hebel. Was soll in jeder davon herauskommen?",
+        approach_hint: Text::new(
+            "Es gibt drei Lagen für den Hebel. Was soll in jeder davon herauskommen?",
+            "There are three situations for the lever. What should come out in each one?",
+        ),
     },
 ];
 
 pub const ATTITUDE: [Task; 3] = [
     Task {
         function: "align",
-        title: "Lebenszeichen",
-        instruction: "Bring die Nase in Bewegung, auf das Ziel zu. Ändere dazu, was deine Funktion \
+        title: Text::new("Lebenszeichen", "Signs of life"),
+        instruction: Text::new(
+            "Bring die Nase in Bewegung, auf das Ziel zu. Ändere dazu, was deine Funktion \
                   zurückgibt, speichere und klicke unten eine Richtung an, etwa PROGRAD (ohne \
                   Terminal: Tasten 5 bis 9).",
+            "Get the nose moving toward the target. To do that, change what your function \
+            returns, save, and click a direction below, for example PROGRADE (without the \
+            terminal: keys 5 to 9).",
+        ),
         tips: [
-            "Die letzte Zeile der Funktion ist die Kraft deiner Düsen. Bei 0.0 sind sie aus.",
-            "Probiere eine Zahl zwischen 0.0 und 1.0. Rust will eine Kommazahl, also mit Punkt: \
+            Text::new(
+                "Die letzte Zeile der Funktion ist die Kraft deiner Düsen. Bei 0.0 sind sie aus.",
+                "The last line of the function is the force of your thrusters. At 0.0 they are off.",
+            ),
+            Text::new(
+                "Probiere eine Zahl zwischen 0.0 und 1.0. Rust will eine Kommazahl, also mit Punkt: \
              1.0 statt 1.",
-            "Ersetze die Zeile 0.0 durch: 0.3",
+                "Try a number between 0.0 and 1.0. Rust wants a decimal number, so with a point: 1.0 \
+                instead of 1.",
+            ),
+            Text::new("Ersetze die Zeile 0.0 durch: 0.3", "Replace the line 0.0 with: 0.3"),
         ],
         cases: &[],
         needs_flight: true,
         needs: &[ReturnValue, Float],
-        approach_hint: "Welche Zahl steht gerade in der letzten Zeile, und was tun die Düsen bei \
+        approach_hint: Text::new(
+            "Welche Zahl steht gerade in der letzten Zeile, und was tun die Düsen bei \
                  dieser Zahl?",
+            "What number is in the last line right now, and what do the thrusters do with that \
+            number?",
+        ),
     },
     Task {
         function: "shortest_way",
-        title: "Sabotage im Kompass",
-        instruction: "Jemand hat shortest_way (kürzester Weg) verändert: Zwei Stellen sind falsch. Geh Zeile für \
+        title: Text::new("Sabotage im Kompass", "Sabotaged compass"),
+        instruction: Text::new(
+            "Jemand hat shortest_way (kürzester Weg) verändert: Zwei Stellen sind falsch. Geh Zeile für \
                   Zeile mit einem Beispiel durch, etwa 270: Was kommt heraus, was sollte es?",
+            "Someone changed shortest_way: two places are wrong. Go line \
+                     by line with an example like 270: what comes out, and what should?",
+        ),
         tips: [
-            "Nimm auch 170: Der Weg ist kurz genug, es sollte 170 bleiben. Welcher Block läuft \
+            Text::new(
+                "Nimm auch 170: Der Weg ist kurz genug, es sollte 170 bleiben. Welcher Block läuft \
              bei dir, und was macht er daraus?",
-            "Erst ab der Hälfte des Kreises ist der andere Weg kürzer. Und wer eine ganze Runde \
+                "Try 170 too: that is short enough and should stay 170. Which \
+                 block runs, and what does it do to it?",
+            ),
+            Text::new(
+                "Erst ab der Hälfte des Kreises ist der andere Weg kürzer. Und wer eine ganze Runde \
              zurückdreht, zieht 360 ab.",
-            "Ersetze den Inhalt durch: if degrees > 180.0 {\n    degrees - 360.0\n} else {\n    \
+                "The other way is only shorter past half a circle. To go back a \
+                 full turn, subtract 360.",
+            ),
+            Text::new(
+                "Ersetze den Inhalt durch: if degrees > 180.0 {\n    degrees - 360.0\n} else {\n    \
              degrees\n}",
+                "Replace the body with: if degrees > 180.0 {\n    degrees - 360.0\n} else {\n    \
+                degrees\n}",
+            ),
         ],
         cases: &[
             case(1, 270.0, 0.0, Equals(-90.0)),
@@ -236,58 +365,111 @@ pub const ATTITUDE: [Task; 3] = [
         ],
         needs_flight: false,
         needs: &[Debugging, IfElse, Comparison, Arithmetic, Float],
-        approach_hint: "Spiel Computer: Setz eine Zahl für degrees ein und lies Zeile für Zeile. Passt \
+        approach_hint: Text::new(
+            "Spiel Computer: Setz eine Zahl für degrees ein und lies Zeile für Zeile. Passt \
                  das Ergebnis zu dem, was der Kompass meint?",
+            "Play computer: put a number in for degrees and read line by line. Does the result \
+            match what the compass means?",
+        ),
     },
     Task {
         function: "align",
-        title: "Anhalten",
-        instruction: "Dreh zum Ziel und bleib dort stehen: 5 Sekunden lang höchstens 2° daneben \
+        title: Text::new("Anhalten", "Holding still"),
+        instruction: Text::new(
+            "Dreh zum Ziel und bleib dort stehen: 5 Sekunden lang höchstens 2° daneben \
                   und höchstens 0,5° je Sekunde Drehung. Wähle dafür eine Richtung, die nicht \
                   schon vor der Nase liegt.",
+            "Turn to the target and stay there: for 5 seconds, at most 2° off and at most 0.5° \
+            of rotation per second. Pick a direction that is not already right in front of the \
+            nose.",
+        ),
         tips: [
-            "Im Weltraum bremst nichts von selbst. Wer schwungvoll ankommt, fliegt vorbei: Du \
+            Text::new(
+                "Im Weltraum bremst nichts von selbst. Wer schwungvoll ankommt, fliegt vorbei: Du \
              musst rechtzeitig gegen die Drehung steuern, also mit s.turn_rate rechnen.",
-            "Rechne zwei Teile zusammen: Einer zieht zum Ziel (aus s.angle), einer bremst (aus \
+                "Nothing brakes by itself in space. If you arrive too fast, you fly past: you have \
+                to push against the spin in time, so use s.turn_rate in your math.",
+            ),
+            Text::new(
+                "Rechne zwei Teile zusammen: Einer zieht zum Ziel (aus s.angle), einer bremst (aus \
              s.turn_rate, mit Minus). Mit let force = ...; merkst du dir das Ergebnis.",
-            "let force = s.angle * 0.1 - s.turn_rate * 0.5;\nforce",
+                "Add up two parts: one pulls toward the target (from s.angle), one brakes (from \
+                s.turn_rate, with a minus). Use let force = ...; to remember the result.",
+            ),
+            Text::new(
+                "let force = s.angle * 0.1 - s.turn_rate * 0.5;\nforce",
+                "let force = s.angle * 0.1 - s.turn_rate * 0.5;\nforce",
+            ),
         ],
         cases: &[],
         needs_flight: true,
         needs: &[Fields, Arithmetic, Variable, Semicolon, Float],
-        approach_hint: "Beim Einparken lenkst du zum Ziel und bremst vorher ab. Welcher Messwert \
+        approach_hint: Text::new(
+            "Beim Einparken lenkst du zum Ziel und bremst vorher ab. Welcher Messwert \
                  sagt, wohin, und welcher, wie schnell?",
+            "When parking, you steer to the target and brake early. Which reading says where, \
+            and which says how fast?",
+        ),
     },
 ];
 
 pub(crate) const ENGINE: [Task; 3] = [
     Task {
         function: "thrust",
-        title: "Zündung",
-        instruction: "Gib in thrust (Schub) Schub, speichere, schließe mit Esc und drücke Komma (,) oder unten \
+        title: Text::new("Zündung", "Ignition"),
+        instruction: Text::new(
+            "Gib in thrust (Schub) Schub, speichere, schließe mit Esc und drücke Komma (,) oder unten \
                   den Knopf ZÜNDEN. Geschafft ab 5 m/s; X bricht ab.",
+            "Give some thrust in thrust, save, close with Esc, and press the comma key (,) or \
+            the Ignite button below. Reach 5 m/s to pass. X stops the burn.",
+        ),
         tips: [
-            "Die letzte Zeile ist die Antwort: So viel Schub will dein Programm. Bei 0.0 ist das \
+            Text::new(
+                "Die letzte Zeile ist die Antwort: So viel Schub will dein Programm. Bei 0.0 ist das \
              Triebwerk aus.",
-            "1.0 ist voller Schub, 0.5 halber. Rust will eine Kommazahl, mit Punkt.",
-            "Ersetze die Zeile 0.0 durch: 1.0",
+                "The last line is the answer: that is how much thrust your program wants. At 0.0 the \
+                engine is off.",
+            ),
+            Text::new(
+                "1.0 ist voller Schub, 0.5 halber. Rust will eine Kommazahl, mit Punkt.",
+                "1.0 is full thrust, 0.5 is half. Rust wants a decimal number, with a point.",
+            ),
+            Text::new("Ersetze die Zeile 0.0 durch: 1.0", "Replace the line 0.0 with: 1.0"),
         ],
         cases: &[],
         needs_flight: true,
         needs: &[ReturnValue, Float],
-        approach_hint: "Die Antwort ist der Schub. Wie viel soll es sein?",
+        approach_hint: Text::new(
+            "Die Antwort ist der Schub. Wie viel soll es sein?",
+            "The answer is the thrust. How much should it be?",
+        ),
     },
     Task {
         function: "mean",
-        title: "Sabotage im Fühler",
-        instruction: "Jemand hat mean (Mittelwert) verändert: Zwei Stellen sind falsch. Geh die Zeile mit \
+        title: Text::new("Sabotage im Fühler", "Sabotaged sensor"),
+        instruction: Text::new(
+            "Jemand hat mean (Mittelwert) verändert: Zwei Stellen sind falsch. Geh die Zeile mit \
                   Beispielen durch, etwa 10, 20, 30: Was kommt heraus, was sollte es?",
+            "Someone changed mean: two places are wrong. Go through the line with examples, such \
+            as 10, 20, 30: what comes out, and what should come out?",
+        ),
         tips: [
-            "Der Mittelwert von 10, 20 und 30 ist 20. Rechne die Zeile so, wie Rust sie \
+            Text::new(
+                "Der Mittelwert von 10, 20 und 30 ist 20. Rechne die Zeile so, wie Rust sie \
              rechnet: Punkt vor Strich.",
-            "Kommt jeder der drei Fühler genau einmal vor? Und was wird durch 3 geteilt, alles \
+                "The mean of 10, 20, and 30 is 20. Work out the line the way Rust does: multiply and \
+                divide come before plus and minus.",
+            ),
+            Text::new(
+                "Kommt jeder der drei Fühler genau einmal vor? Und was wird durch 3 geteilt, alles \
              oder nur ein Teil? Was in ( ) steht, wird zuerst gerechnet.",
-            "Ersetze die Zeile durch: (a + b + c) / 3.0",
+                "Does each of the three sensors appear exactly once? And what gets divided by 3, all \
+                of it or only one part? Whatever is in ( ) is calculated first.",
+            ),
+            Text::new(
+                "Ersetze die Zeile durch: (a + b + c) / 3.0",
+                "Replace the line with: (a + b + c) / 3.0",
+            ),
         ],
         cases: &[
             case3(1, 10.0, 20.0, 30.0, Equals(20.0)),
@@ -296,49 +478,95 @@ pub(crate) const ENGINE: [Task; 3] = [
         ],
         needs_flight: false,
         needs: &[Debugging, Arithmetic, Brackets, Float],
-        approach_hint: "Wie rechnest du im Kopf den Durchschnitt von drei Zahlen? Vergleich deine \
+        approach_hint: Text::new(
+            "Wie rechnest du im Kopf den Durchschnitt von drei Zahlen? Vergleich deine \
                  Schritte mit dem, was in der Zeile steht.",
+            "How do you work out the average of three numbers in your head? Compare your steps \
+            with what the line does.",
+        ),
     },
     Task {
         function: "thrust",
-        title: "Nicht überhitzen",
-        instruction: "Das Ziel ist weit, voller Schub überhitzt. Komm ohne Schutzabschaltung an und \
+        title: Text::new("Nicht überhitzen", "Do not overheat"),
+        instruction: Text::new(
+            "Das Ziel ist weit, voller Schub überhitzt. Komm ohne Schutzabschaltung an und \
                   gib am Ziel wieder 0.0 (Komma zündet).",
+            "The goal is far away, and full thrust overheats. Get there without an emergency \
+            shutdown, and return 0.0 again at the goal (comma ignites).",
+        ),
         tips: [
-            "Ist e.temperature hoch, nimm Schub zurück, etwa 0.7. Ab e.goal gibst du 0.0: \
+            Text::new(
+                "Ist e.temperature hoch, nimm Schub zurück, etwa 0.7. Ab e.goal gibst du 0.0: \
              Vergleiche dazu e.speed mit e.goal.",
-            "Mit && (und) prüfst du zwei Dinge: noch nicht am Ziel und noch kühl. „Noch kühl?“ \
+                "If e.temperature is high, ease off the thrust, for example to 0.7. From e.goal on, \
+                you return 0.0: compare e.speed with e.goal for that.",
+            ),
+            Text::new(
+                "Mit && (und) prüfst du zwei Dinge: noch nicht am Ziel und noch kühl. „Noch kühl?“ \
              passt in eine eigene kleine Funktion.",
-            "Ersetze den Inhalt durch: fn cool(e: &Engine) -> bool { e.temperature < 900.0 }\n\
+                "With && (and) you check two things: not at the goal yet, and still cool. The \
+                question \"still cool?\" fits into a small function of its own.",
+            ),
+            Text::new(
+                "Ersetze den Inhalt durch: fn cool(e: &Engine) -> bool { e.temperature < 900.0 }\n\
              if e.speed < e.goal && cool(e) { 1.0 }\n\
              else if e.speed < e.goal { 0.6 }\n\
              else { 0.0 }",
+                "Replace the body with: fn cool(e: &Engine) -> bool { e.temperature < 900.0 }\nif \
+                e.speed < e.goal && cool(e) { 1.0 }\nelse if e.speed < e.goal { 0.6 }\nelse { 0.0 }",
+            ),
         ],
         cases: &[],
         needs_flight: true,
         needs: &[Fields, IfElse, ElseIf, AndOr, OwnFunction, Comparison, Float],
-        approach_hint: "Voller Schub heizt stark, weniger Schub heizt weniger. Bei welcher \
+        approach_hint: Text::new(
+            "Voller Schub heizt stark, weniger Schub heizt weniger. Bei welcher \
                  Temperatur willst du zurücknehmen?",
+            "Full thrust heats a lot, less thrust heats less. At what temperature do you want to \
+            ease off?",
+        ),
     },
 ];
 
-const THREE_BODIES: TestList = &[("Erde", 0.04), ("Mond", 0.35), ("Mars", 78.0)];
-const REVERSED: TestList = &[("Mars", 78.0), ("Mond", 0.35), ("Erde", 0.04)];
-const NEAREST_IN_MIDDLE: TestList = &[("Venus", 40.0), ("Komet", 2.5), ("Saturn", 1280.0)];
-const SINGLE: TestList = &[("Mond", 0.35)];
-const ON_THE_LIMIT: TestList = &[("Sonde", 1.0)];
-const FIVE: TestList = &[("Erde", 0.5), ("A", 0.1), ("B", 3.0), ("Mond", 0.9), ("C", 9.0)];
+const EARTH: Text = Text::new("Erde", "Earth");
+const MOON: Text = Text::new("Mond", "Moon");
+const MARS: Text = Text::new("Mars", "Mars");
+const VENUS: Text = Text::new("Venus", "Venus");
+const COMET: Text = Text::new("Komet", "Comet");
+const SATURN: Text = Text::new("Saturn", "Saturn");
+const PROBE: Text = Text::new("Sonde", "Probe");
+const A: Text = Text::new("A", "A");
+const B: Text = Text::new("B", "B");
+const C: Text = Text::new("C", "C");
+const THREE_BODIES: TestList = &[(EARTH, 0.04), (MOON, 0.35), (MARS, 78.0)];
+const REVERSED: TestList = &[(MARS, 78.0), (MOON, 0.35), (EARTH, 0.04)];
+const NEAREST_IN_MIDDLE: TestList = &[(VENUS, 40.0), (COMET, 2.5), (SATURN, 1280.0)];
+const SINGLE: TestList = &[(MOON, 0.35)];
+const ON_THE_LIMIT: TestList = &[(PROBE, 1.0)];
+const FIVE: TestList = &[(EARTH, 0.5), (A, 0.1), (B, 3.0), (MOON, 0.9), (C, 9.0)];
 
 pub(crate) const SCANNER: [Task; 3] = [
     Task {
         function: "count",
-        title: "Wie viele?",
-        instruction: "count (Anzahl) soll sagen, wie viele Objekte in der Liste stehen. Eine Liste weiß \
+        title: Text::new("Wie viele?", "How many?"),
+        instruction: Text::new(
+            "count (Anzahl) soll sagen, wie viele Objekte in der Liste stehen. Eine Liste weiß \
                   selbst, wie lang sie ist.",
+            "count should say how many objects are in the list. A list knows its own length.",
+        ),
         tips: [
-            "Du fragst die Liste selbst: erst ihr Name, dann ein Punkt, dann die Frage.",
-            "Länge heißt auf Englisch length, in Rust kurz len. Dahinter gehören ( ).",
-            "Ersetze die Zeile 0 durch: objects.len()",
+            Text::new(
+                "Du fragst die Liste selbst: erst ihr Name, dann ein Punkt, dann die Frage.",
+                "You ask the list itself: first its name, then a dot, then the question.",
+            ),
+            Text::new(
+                "Länge heißt auf Englisch length, in Rust kurz len. Dahinter gehören ( ).",
+                "In Rust, length is called len for short. It is followed by ( ).",
+            ),
+            Text::new(
+                "Ersetze die Zeile 0 durch: objects.len()",
+                "Replace the line 0 with: objects.len()",
+            ),
         ],
         cases: &[
             list_case(0, THREE_BODIES, Equals(3.0)),
@@ -348,20 +576,39 @@ pub(crate) const SCANNER: [Task; 3] = [
         ],
         needs_flight: false,
         needs: &[List, ReturnValue],
-        approach_hint: "Du musst nicht selbst zählen. Was kann man eine Liste direkt fragen?",
+        approach_hint: Text::new(
+            "Du musst nicht selbst zählen. Was kann man eine Liste direkt fragen?",
+            "You do not have to count yourself. What can you ask a list directly?",
+        ),
     },
     Task {
         function: "nearby",
-        title: "In der Nähe",
-        instruction: "nearby (in der Nähe) zählt die Objekte mit distance (Abstand) unter 1.0 \
+        title: Text::new("In der Nähe", "Close by"),
+        instruction: Text::new(
+            "nearby (in der Nähe) zählt die Objekte mit distance (Abstand) unter 1.0 \
                   Millionen Kilometern. Geh die Liste mit for durch.",
+            "nearby counts the objects whose distance is below 1.0 million kilometers. Go \
+            through the list with for.",
+        ),
         tips: [
-            "Du brauchst einen Zähler (counter), der bei 0 beginnt: let mut counter = 0; Am Ende ist er \
+            Text::new(
+                "Du brauchst einen Zähler (counter), der bei 0 beginnt: let mut counter = 0; Am Ende ist er \
              die Antwort.",
-            "for object in objects { } geht die Liste durch. Darin fragst du mit if nach \
+                "You need a counter that starts at 0: let mut counter = 0; At the end it is the \
+                answer.",
+            ),
+            Text::new(
+                "for object in objects { } geht die Liste durch. Darin fragst du mit if nach \
              object.distance. counter += 1; zählt eins dazu.",
-            "Ersetze die Zeile 0 durch: let mut counter = 0;\nfor object in objects {\n    if \
+                "for object in objects { } goes through the list. Inside, you use if to ask about \
+                object.distance. counter += 1; adds one.",
+            ),
+            Text::new(
+                "Ersetze die Zeile 0 durch: let mut counter = 0;\nfor object in objects {\n    if \
              object.distance < 1.0 {\n        counter += 1;\n    }\n}\ncounter",
+                "Replace the line 0 with: let mut counter = 0;\nfor object in objects {\n    if \
+                object.distance < 1.0 {\n        counter += 1;\n    }\n}\ncounter",
+            ),
         ],
         cases: &[
             list_case(1, THREE_BODIES, Equals(2.0)),
@@ -372,21 +619,41 @@ pub(crate) const SCANNER: [Task; 3] = [
         ],
         needs_flight: false,
         needs: &[List, Loops, Variable, Mut, IfElse, Fields, Comparison, Float],
-        approach_hint: "Stell dir vor, du gehst einen Zettel Zeile für Zeile durch und machst Striche. \
+        approach_hint: Text::new(
+            "Stell dir vor, du gehst einen Zettel Zeile für Zeile durch und machst Striche. \
                  Wann machst du einen Strich?",
+            "Imagine going through a note line by line and making tally marks. When do you make \
+            a mark?",
+        ),
     },
     Task {
         function: "nearest",
-        title: "Das nächste",
-        instruction: "nearest liefert das nächste object als Some(object), sonst None.",
+        title: Text::new("Das nächste", "The nearest one"),
+        instruction: Text::new(
+            "nearest liefert das nächste object als Some(object), sonst None.",
+            "nearest gives the closest as Some(object), else None.",
+        ),
         tips: [
-            "Merk dir das bisher nächste Objekt und seinen Abstand. Kommt ein näheres, tausch \
+            Text::new(
+                "Merk dir das bisher nächste Objekt und seinen Abstand. Kommt ein näheres, tausch \
              beides aus.",
-            "Vor der Schleife: let mut closest = None; (das nächste) und let mut smallest = \
+                "Remember the closest object so far and its distance. When a closer one shows up, \
+                swap both.",
+            ),
+            Text::new(
+                "Vor der Schleife: let mut closest = None; (das nächste) und let mut smallest = \
              f64::INFINITY; (mehr als jeder Abstand).",
-            "Ersetze die Zeile None durch: let mut closest = None;\nlet mut smallest = \
+                "Before the loop: let mut closest = None; (the nearest one) and let mut smallest = \
+                f64::INFINITY; (more than any distance).",
+            ),
+            Text::new(
+                "Ersetze die Zeile None durch: let mut closest = None;\nlet mut smallest = \
              f64::INFINITY;\nfor object in objects {\n    if object.distance < smallest {\n        \
              smallest = object.distance; closest = Some(object);\n    }\n}\nclosest",
+                "Replace the line None with: let mut closest = None;\nlet mut smallest = \
+                f64::INFINITY;\nfor object in objects {\n    if object.distance < smallest {\n        \
+                smallest = object.distance; closest = Some(object);\n    }\n}\nclosest",
+            ),
         ],
         cases: &[
             list_case(2, THREE_BODIES, Object(Some(0))),
@@ -397,8 +664,12 @@ pub(crate) const SCANNER: [Task; 3] = [
         ],
         needs_flight: false,
         needs: &[List, Loops, Optional, Variable, Mut, IfElse, Fields, Comparison],
-        approach_hint: "Du suchst den kleinsten Wert auf einem Zettel, den du nur einmal lesen darfst. \
+        approach_hint: Text::new(
+            "Du suchst den kleinsten Wert auf einem Zettel, den du nur einmal lesen darfst. \
                  Was musst du dir dabei merken?",
+            "You are looking for the smallest value on a note you may read only once. What do \
+            you have to remember on the way?",
+        ),
     },
 ];
 

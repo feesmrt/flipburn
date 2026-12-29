@@ -39,7 +39,7 @@ fn board(s: &Session, system: System, values: Option<(f64, f64)>) -> String {
 fn corrected(system: System) -> String {
     let (name, body) =
         if system == ATTITUDE { ("shortest_way", COMPASS_FIX) } else { ("mean", SENSOR_FIX) };
-    with_body_of(system.chapter().template, name, body)
+    with_body_of(system.chapter().template.get(), name, body)
 }
 
 /// Schub bis zum Ziel, dann Ruhe.
@@ -78,9 +78,9 @@ fn running() -> Burn {
 fn the_sabotage_tasks_are_solved_by_their_last_hint() {
     for (system, name) in [(ATTITUDE, "shortest_way"), (WORKS, "mean")] {
         let mut s = session(system, [true, false, false]);
-        s.load_program(load(system, system.chapter().template));
+        s.load_program(load(system, system.chapter().template.get()));
         assert_eq!(s.open_task(system), Some(1));
-        let source = with_body_of(system.chapter().template, name, solution(system, 1));
+        let source = with_body_of(system.chapter().template.get(), name, solution(system, 1));
         s.load_program(load(system, &source));
         assert_eq!(s.open_task(system), Some(2), "{}", board(&s, system, None));
     }
@@ -115,7 +115,7 @@ fn each_single_error_is_not_enough() {
         ),
     ] {
         let mut s = session(system, [true, false, false]);
-        s.load_program(load(system, &with_body_of(system.chapter().template, name, body)));
+        s.load_program(load(system, &with_body_of(system.chapter().template.get(), name, body)));
         let text = board(&s, system, None);
         assert!(s.open_task(system) == Some(1) && text.contains(message), "{body}: {text}");
     }
@@ -143,9 +143,9 @@ fn task_two_counts_after_one_and_then_at_once() {
     s.burn_ended(&done(true));
     assert_eq!(s.open_task(WORKS), None);
     assert_eq!(s.take_solved(), [(WORKS, 2)]);
-    assert_eq!(s.message(), Some(WORKS.chapter().outro));
+    assert_eq!(s.message(), Some(WORKS.chapter().outro.get()));
     s.dismiss_message();
-    assert_eq!(s.message(), Some(System::Scanner.chapter().intro));
+    assert_eq!(s.message(), Some(System::Scanner.chapter().intro.get()));
     s.dismiss_message();
     assert_eq!(s.message(), None);
 }
@@ -153,7 +153,7 @@ fn task_two_counts_after_one_and_then_at_once() {
 #[test]
 fn task_three_needs_task_two_also_in_flight() {
     let mut s = session(ATTITUDE, [true, false, false]);
-    s.load_program(load(ATTITUDE, ATTITUDE.chapter().template));
+    s.load_program(load(ATTITUDE, ATTITUDE.chapter().template.get()));
     s.record_attitude(0.0, 40.0, 0.0, true);
     for i in 1..=60 {
         s.record_attitude(f64::from(i) * 0.125, 1.0, 0.0, true);
@@ -168,7 +168,7 @@ fn task_three_needs_task_two_also_in_flight() {
     assert_eq!(s.open_task(ATTITUDE), None);
 
     let mut s = session(WORKS, [true, false, false]);
-    s.load_program(load(WORKS, WORKS.chapter().template));
+    s.load_program(load(WORKS, WORKS.chapter().template.get()));
     s.burn_ended(&done(true));
     assert_eq!(s.open_task(WORKS), Some(1));
     assert!(!s.long_goal());
@@ -177,7 +177,7 @@ fn task_three_needs_task_two_also_in_flight() {
 #[test]
 fn the_board_shows_what_the_program_sees() {
     let mut s = session(ATTITUDE, [true, false, false]);
-    s.load_program(load(ATTITUDE, ATTITUDE.chapter().template));
+    s.load_program(load(ATTITUDE, ATTITUDE.chapter().template.get()));
     let text = board(&s, ATTITUDE, Some((-100.0, 0.0)));
     // 260 Grad auf dem Kompass, mit beiden Fehlern 620.
     assert!(text.contains("s.angle = +620.0") && text.contains("Kompass: 260.0"), "{text}");
@@ -187,7 +187,7 @@ fn the_board_shows_what_the_program_sees() {
 
     let mut s = session(WORKS, [true, false, false]);
     let set_burn = running();
-    s.load_program(load(WORKS, WORKS.chapter().template));
+    s.load_program(load(WORKS, WORKS.chapter().template.get()));
     s.set_burn(Some(set_burn), 300.0);
     let text = board(&s, WORKS, None);
     assert!(text.contains("e.temperature = 694"), "{text}");

@@ -1,5 +1,6 @@
 //! Ein Flug von der Erde zu einem Planeten.
 
+use lang::t;
 use sim::{
     AU, Body, G0, State, Track, Vec3,
     autopilot::{PLAN_MARGIN, Plan, PlanError, Target, flip_and_burn},
@@ -52,10 +53,10 @@ pub enum Phase {
 impl Phase {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Boost => "Schub",
-            Self::Flip => "Wende",
-            Self::Brake => "Bremsen",
-            Self::Arrived => "Ankunft",
+            Self::Boost => t!("Schub", "Boost"),
+            Self::Flip => t!("Wende", "Flip"),
+            Self::Brake => t!("Bremsen", "Braking"),
+            Self::Arrived => t!("Ankunft", "Arrival"),
         }
     }
 }
@@ -76,7 +77,7 @@ pub struct Flight {
     pub config: FlightConfig,
     pub plan: Plan,
     pub track: Track,
-    warnings: Vec<Warning>,
+    pub(crate) warnings: Vec<Warning>,
 }
 
 impl Flight {
@@ -102,7 +103,15 @@ impl Flight {
 
     /// Flug zu einem fertigen Plan, z. B. nach einer Neuplanung.
     pub fn from_plan(config: FlightConfig, plan: Plan) -> Result<Self, PlanError> {
-        let track = Track::from_plan(&plan);
+        Self::from_track(config, plan, Track::from_plan(&plan))
+    }
+
+    /// Wie [`Flight::from_plan`] mit schon gerechneter Bahn.
+    pub(crate) fn from_track(
+        config: FlightConfig,
+        plan: Plan,
+        track: Track,
+    ) -> Result<Self, PlanError> {
         if !date_in_range(track.end().t) {
             return Err(PlanError::InvalidInput);
         }

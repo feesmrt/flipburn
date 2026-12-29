@@ -36,8 +36,9 @@ pub fn problem_in(system: System, source: &str) -> Problem {
 
 /// Der letzte Tipp einer Aufgabe, ohne die Einleitung.
 pub fn solution(system: System, number: usize) -> &'static str {
-    let tip = system.chapter().tasks[number].tips[2];
-    tip.split_once("durch: ").map_or(tip, |(_, code)| code)
+    let tip = system.chapter().tasks[number].tips[2].get();
+    let lead = lang::t!("durch: ", "with: ");
+    tip.split_once(lead).map_or(tip, |(_, code)| code)
 }
 
 /// `source` mit diesem Rumpf für die Funktion `name`.
@@ -54,7 +55,7 @@ pub const FUNCTIONS: [[&str; 3]; 2] =
 /// Die Vorlage eines der ersten beiden Kapitel, die ersten `n` Aufgaben nach
 /// dem letzten Tipp gelöst.
 pub fn solved(system: System, n: usize) -> String {
-    let mut source = system.chapter().template.to_string();
+    let mut source = system.chapter().template.get().to_string();
     for (i, name) in FUNCTIONS[system.number()].iter().enumerate().take(n) {
         source = with_body_of(&source, name, solution(system, i));
     }
@@ -64,4 +65,99 @@ pub fn solved(system: System, n: usize) -> String {
 pub fn load(system: System, source: &str) -> Arc<Program> {
     let wasm = compile_for(system, source).unwrap_or_else(|e| panic!("{source}\n{e:#?}"));
     Arc::new(Program::load(system, &wasm, source).unwrap())
+}
+
+/// Deutsche Wörter, die in keinem englischen Text stehen dürfen. „die“, „war“,
+/// „man“, „so“ und „in“ fehlen: Die gibt es auch englisch.
+const GERMAN: &[&str] = &[
+    "der",
+    "das",
+    "den",
+    "dem",
+    "und",
+    "ist",
+    "nicht",
+    "du",
+    "dein",
+    "deine",
+    "ein",
+    "eine",
+    "einen",
+    "mit",
+    "wird",
+    "auf",
+    "zu",
+    "oder",
+    "wenn",
+    "noch",
+    "nur",
+    "bei",
+    "von",
+    "ich",
+    "kein",
+    "keine",
+    "zeile",
+    "fehler",
+    "aufgabe",
+    "tipp",
+    "kapitel",
+    "schreibe",
+    "schreib",
+    "erde",
+    "mond",
+    "sonde",
+    "komet",
+    "schub",
+    "triebwerk",
+    "programm",
+    "punkt",
+    "komma",
+    "zahl",
+    "wert",
+    "liste",
+    "schleife",
+    "klammer",
+    "heisst",
+    "fuer",
+    "ueber",
+    "achtung",
+    "fertig",
+    "geschafft",
+    "kniff",
+    "vor",
+    "tagen",
+    "gerade",
+    "eben",
+    "strg",
+    "lage",
+    "sollte",
+    "liefert",
+    "nach",
+    "erst",
+    "danach",
+    "jetzt",
+    "hier",
+    "dann",
+    "auch",
+    "wie",
+    "was",
+    "wo",
+    "beim",
+    "braucht",
+    "fehlt",
+    "antwort",
+    "datei",
+    "speichern",
+];
+
+/// Das erste deutsche Wort oder Sonderzeichen, falls der Text eines enthält.
+/// „was“ und „wo“ zählen nur groß am Satzanfang nicht: „was“ ist englisch.
+pub fn german_leftover(text: &str) -> Option<String> {
+    if let Some(c) = text.chars().find(|&c| "äöüÄÖÜß„“".contains(c)) {
+        return Some(c.to_string());
+    }
+    let words = text.split(|c: char| !c.is_alphanumeric() && c != '_');
+    words
+        .map(str::to_lowercase)
+        .find(|w| !["was"].contains(&w.as_str()) && GERMAN.contains(&w.as_str()))
 }

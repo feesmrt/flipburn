@@ -1,0 +1,514 @@
+//! Pausenmenü (Esc): Weiter, Speichern, Laden, Einstellungen, kompletter
+//! Neustart, Beenden. Zustand und Zeilen liegen in `mission::menu`, die Stände
+//! in `bord::saves`; hier werden Eingabe, Spiel und Zeichnen verbunden.
+//!
+//! Solange es offen ist, steht alles still: Die Systeme, die fliegen oder auf
+//! Eingaben hören, laufen nur bei [`closed`]. Die Tastatur gehört dem Menü.
+//!
+//! - `FLIPBURN_SPIELSTAENDE=<Ordner>`: Ablage der Stände statt `spielstaende`.
+//! - `FLIPBURN_EINSTELLUNGEN=<Datei>`: statt `einstellungen.json`.
+//!
+//! Nur fürs Bild (`FLIPBURN_SCREENSHOT`):
+//! `FLIPBURN_MENUE=haupt|speichern|laden|einstellungen|neustart`.
+
+mod draw;
+mod options;
+mod saving;
+
+pub use options::Options;
+
+use crate::{Game, instruments::MenuHint, outage::Outage, screenshot, terminal};
+use bevy::{
+    input::{
+        ButtonState, InputSystems,
+        keyboard::{Key, KeyboardFocusLost, KeyboardInput},
+        mouse::AccumulatedMouseScroll,
+    },
+    prelude::*,
+    window::ExitSystems,
+};
+use bord::saves::{self, SaveGame, Slot};
+use lang::Lang;
+use mission::menu::{self as logic, Action, Context, Page, Place, Screen, text};
+use std::{
+    collections::HashSet,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+const FOLDER: &str = "spielstaende";
+/// So oft wird festgehalten, was beim Beenden mit Cmd+Q geschrieben würde.
+const SNAPSHOT: Duration = Duration::from_secs(1);
+
+/// Bilder und Messungen schreiben nichts von selbst.
+pub(crate) fn picture() -> bool {
+    ["FLIPBURN_SCREENSHOT", "FLIPBURN_MESSEN"].iter().any(|v| std::env::var_os(v).is_some())
+}
+
+#[derive(Component, Clone, Copy, PartialEq)]
+pub struct Cell(pub usize, pub usize);
+
+/// Wo die Stände liegen.
+#[derive(Resource)]
+pub struct Store {
+    pub folder: PathBuf,
+    /// „Automatisch“ beim Beenden.
+    pub auto: bool,
+}
+
+#[derive(Resource, Default)]
+pub struct Menu {
+    pub open: bool,
+    pages: logic::Menu,
+    places: Vec<Place>,
+    outage: bool,
+    crashed: bool,
+    /// Die Sprache, in der alles Aufgehobene steht.
+    spoken: Lang,
+    /// Nach Laden und Neustart, bis die Programme übersetzt sind.
+    waiting: bool,
+    message: String,
+    problem: bool,
+    queue: Vec<Action>,
+    /// Die Plätze sind neu zu lesen.
+    stale: bool,
+    /// Seite, die nach dem Öffnen kommt; nur fürs Bild.
+    wanted: Option<Page>,
+    held: HashSet<KeyCode>,
+    /// Beim Schließen noch gedrückt: Sie zählen erst nach dem Loslassen.
+    stuck: HashSet<KeyCode>,
+}
+
+impl Menu {
+    fn context<'a>(&'a self, settings: &'a mission::settings::Settings) -> Context<'a> {
+        Context {
+            outage: self.outage,
+            crashed: self.crashed,
+            waiting: self.waiting,
+            places: &self.places,
+            settings,
+        }
+    }
+
+    pub fn screen(&self, settings: &mission::settings::Settings) -> Screen {
+        self.pages.screen(&self.context(settings))
+    }
+
+    pub fn cursor(&self) -> (usize, usize) {
+        self.pages.cursor()
+    }
+
+    /// Meldung am Fuß und ob sie ein Problem meldet.
+    pub fn message(&self) -> (&str, bool) {
+        (&self.message, self.problem)
+    }
+
+    pub fn show(&mut self, crashed: bool) {
+        self.open = true;
+        self.pages = logic::Menu::default();
+        (self.crashed, self.stale) = (crashed, true);
+        self.queue.clear();
+        self.say(String::new(), false);
+    }
+
+    fn close(&mut self) {
+        self.open = false;
+        self.waiting = false;
+        self.stuck = self.held.clone();
+    }
+
+    fn say(&mut self, message: String, problem: bool) {
+        (self.message, self.problem) = (message, problem);
+    }
+
+    /// Eine Wahl; Blättern geschieht gleich, der Rest in [`act`].
+    fn choose(&mut self, action: Action, settings: &mission::settings::Settings) {
+        let mut pages = std::mem::take(&mut self.pages);
+        let before = pages.page();
+        if let Some(action) = pages.choose(action, &self.context(settings)) {
+            self.queue.push(action);
+        }
+        if pages.page() != before {
+            self.say(String::new(), false);
+            self.stale = true;
+        }
+        self.pages = pages;
+    }
+
+    fn press(&mut self, key: logic::Key, settings: &mission::settings::Settings) {
+        let mut pages = std::mem::take(&mut self.pages);
+        let before = pages.page();
+        if let Some(action) = pages.press(key, &self.context(settings)) {
+            self.queue.push(action);
+        }
+        if pages.page() != before {
+            self.say(String::new(), false);
+            self.stale = true;
+        }
+        self.pages = pages;
+    }
+}
+
+/// Bedingung der Systeme, die bei offenem Menü ruhen.
+pub fn closed(menu: Option<Res<Menu>>) -> bool {
+    menu.is_none_or(|m| !m.open)
+}
+
+fn meaning(event: &KeyboardInput) -> Option<logic::Key> {
+    use logic::Key as K;
+    let key = match event.logical_key {
+        Key::ArrowUp => K::Up,
+        Key::ArrowDown => K::Down,
+        Key::ArrowLeft => K::Left,
+        Key::ArrowRight => K::Right,
+        Key::Enter if !event.repeat => K::Enter,
+        Key::Escape if !event.repeat => K::Back,
+        Key::Delete | Key::Backspace if !event.repeat => K::Delete,
+        _ => return None,
+    };
+    Some(key)
+}
+
+/// Esc öffnet; offen gehört die Tastatur dem Menü, und kein anderes System
+/// sieht sie oder das Mausrad. Läuft vor dem Terminal: Ist das offen, gehört
+/// Esc ihm, auch wenn es dabei schließt.
+#[allow(clippy::too_many_arguments)]
+pub fn input(
+    mut keyboard: MessageReader<KeyboardInput>,
+    mut lost: MessageReader<KeyboardFocusLost>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut logical: ResMut<ButtonInput<Key>>,
+    mut scroll: Option<ResMut<AccumulatedMouseScroll>>,
+    mut menu: ResMut<Menu>,
+    terminal: Option<Res<terminal::Terminal>>,
+    options: Res<Options>,
+    mut game: ResMut<Game>,
+) {
+    let was_open = menu.open;
+    let in_terminal = terminal.is_some_and(|t| t.open);
+    for event in keyboard.read() {
+        let code = event.key_code;
+        if event.state == ButtonState::Released {
+            menu.held.remove(&code);
+            menu.stuck.remove(&code);
+            continue;
+        }
+        menu.held.insert(code);
+        if menu.open {
+            if let Some(key) = meaning(event) {
+                menu.press(key, &options.settings);
+            }
+        } else if event.logical_key == Key::Escape
+            && !event.repeat
+            && !in_terminal
+            && !menu.stuck.contains(&code)
+        {
+            menu.show(game.voyage().crash().is_some());
+        }
+    }
+    if lost.read().count() > 0 {
+        menu.held.clear();
+        menu.stuck.clear();
+    }
+    if menu.open || was_open {
+        keys.reset_all();
+        logical.reset_all();
+        if let Some(scroll) = scroll.as_mut() {
+            scroll.delta = Vec2::ZERO;
+        }
+    } else {
+        for &key in &menu.stuck {
+            keys.reset(key);
+        }
+    }
+}
+
+/// Maus: die Knöpfe des Menüs und „Esc: Menü“ im HUD.
+#[allow(clippy::type_complexity)]
+fn clicks(
+    cells: Query<(&Interaction, &Cell), Changed<Interaction>>,
+    hint: Query<&Interaction, (With<MenuHint>, Changed<Interaction>)>,
+    mut menu: ResMut<Menu>,
+    terminal: Option<ResMut<terminal::Terminal>>,
+    options: Res<Options>,
+    mut game: ResMut<Game>,
+) {
+    if !menu.open {
+        if hint.iter().any(|&i| i == Interaction::Pressed) {
+            if let Some(mut terminal) = terminal
+                && terminal.open
+            {
+                terminal.close();
+            }
+            menu.show(game.voyage().crash().is_some());
+        }
+        return;
+    }
+    for (&interaction, &Cell(row, column)) in &cells {
+        let rows = menu.screen(&options.settings).rows;
+        let Some(item) = rows.get(row).and_then(|r| r.get(column)) else { continue };
+        match interaction {
+            Interaction::Hovered => menu.pages.select(row, column),
+            Interaction::Pressed => {
+                if let Some(action) = item.action {
+                    menu.pages.select(row, column);
+                    menu.choose(action, &options.settings);
+                    // Die Seite kann gewechselt haben.
+                    break;
+                }
+            }
+            Interaction::None => {}
+        }
+    }
+}
+
+fn quit(world: &mut World) {
+    world.resource_mut::<LastState>().done = true;
+    world.write_message(AppExit::Success);
+}
+
+fn perform(world: &mut World, action: Action) {
+    let outage = world.contains_resource::<Outage>();
+    let say = |world: &mut World, message: String, problem: bool| {
+        world.resource_mut::<Menu>().say(message, problem);
+    };
+    match action {
+        Action::Resume => {
+            let translating =
+                world.get_resource_mut::<Outage>().is_some_and(|mut o| o.state().translating());
+            let mut menu = world.resource_mut::<Menu>();
+            if menu.waiting && translating {
+                return;
+            }
+            menu.close();
+            // Der Klick auf „Weiter“ zieht nicht an der Kamera.
+            if let Some(mut buttons) = world.get_resource_mut::<ButtonInput<MouseButton>>() {
+                buttons.reset_all();
+            }
+        }
+        Action::Save(place) => {
+            let result = saving::save(world, place);
+            world.resource_mut::<Menu>().pages.after_save(result.is_ok());
+            match result {
+                Ok(crashed) => say(world, text::saved(place, crashed), false),
+                Err(why) => say(world, text::save_failed(&why), true),
+            }
+        }
+        Action::Load(place) => match saving::load(world, place) {
+            Ok(crashed) => {
+                let mut menu = world.resource_mut::<Menu>();
+                menu.pages.home();
+                (menu.waiting, menu.crashed) = (outage, false);
+                menu.say(text::loaded(place, crashed), false);
+            }
+            Err(message) => {
+                world.resource_mut::<Menu>().pages.back();
+                say(world, message, true);
+            }
+        },
+        Action::Delete(place) => {
+            let store = world.resource::<Store>().folder.clone();
+            let mode = if outage { saves::Mode::Outage } else { saves::Mode::Free };
+            let slot = if place == 0 { Slot::Auto } else { Slot::Number(place) };
+            let result = saves::delete_slot(&store, mode, slot);
+            world.resource_mut::<Menu>().pages.back();
+            match result {
+                Ok(()) => say(world, text::deleted(place), false),
+                Err(e) => say(world, text::delete_failed(&e.to_string()), true),
+            }
+        }
+        Action::Step(entry, forward) => {
+            let error = world.resource_mut::<Options>().change(|s| s.step(entry, forward));
+            let problem = error.is_some();
+            say(world, error.unwrap_or_default(), problem);
+        }
+        Action::Restart => {
+            let result = saving::restart(world);
+            let mut menu = world.resource_mut::<Menu>();
+            menu.pages.home();
+            (menu.waiting, menu.crashed) = (outage, false);
+            match result {
+                Ok(()) if outage => menu.say(text::ERASED.get().into(), false),
+                Ok(()) => menu.say(text::STARTED_AGAIN.get().into(), false),
+                Err(message) => menu.say(message, true),
+            }
+        }
+        Action::Quit => match saving::auto_save(world) {
+            Ok(()) => quit(world),
+            Err(why) => {
+                let mut menu = world.resource_mut::<Menu>();
+                let settings = mission::settings::Settings::default();
+                menu.choose(Action::Open(Page::QuitFailed), &settings);
+                menu.say(text::save_failed(&why), true);
+            }
+        },
+        Action::ForceQuit => quit(world),
+        // Blättern erledigt `mission::menu` selbst.
+        Action::Open(_) | Action::Back => {}
+    }
+    // Stände, Reise oder Programme können jetzt andere sein.
+    world.resource_mut::<Menu>().stale |= !matches!(action, Action::Step(..) | Action::Resume);
+    world.resource_mut::<LastState>().taken = None;
+}
+
+/// Nach dem Umschalten: was nicht in jedem Bild neu entsteht. Flug, Fortschritt
+/// und laufende Programme bleiben.
+fn follow_language(world: &mut World) {
+    let mut failed = Vec::new();
+    let mut outage = false;
+    if let Some(mut state) = world.get_resource_mut::<Outage>() {
+        failed = state.state().follow_language();
+        outage = true;
+    }
+    if let Some(mut terminal) = world.get_resource_mut::<terminal::Terminal>() {
+        terminal.forget_message();
+    }
+    let mut menu = world.resource_mut::<Menu>();
+    // „Weiter“ wartet, bis die getauschten Vorlagen übersetzt sind.
+    menu.waiting = outage && menu.open;
+    menu.stale = true;
+    if !failed.is_empty() {
+        menu.say(failed.join(" "), true);
+    }
+    world.resource_mut::<LastState>().taken = None;
+}
+
+/// Führt die Wahlen aus und hält nach, was das Menü anzeigt.
+pub fn act(world: &mut World) {
+    let queue = std::mem::take(&mut world.resource_mut::<Menu>().queue);
+    for action in queue {
+        perform(world, action);
+    }
+    let language = world.resource::<Options>().settings.language;
+    if world.resource::<Menu>().spoken != language {
+        options::speak(language);
+        world.resource_mut::<Menu>().spoken = language;
+        follow_language(world);
+    }
+    if !world.resource::<Menu>().open {
+        return;
+    }
+    if world.resource::<Menu>().stale {
+        let places = saving::places(world);
+        let outage = world.contains_resource::<Outage>();
+        let mut menu = world.resource_mut::<Menu>();
+        (menu.places, menu.stale) = (places, false);
+        menu.outage = outage;
+        if let Some(page) = world.resource_mut::<Menu>().wanted.take() {
+            let settings = world.resource::<Options>().settings.clone();
+            world.resource_mut::<Menu>().choose(Action::Open(page), &settings);
+        }
+    }
+    if world.resource::<Menu>().waiting {
+        let translating =
+            world.get_resource_mut::<Outage>().is_some_and(|mut o| o.state().translating());
+        world.resource_mut::<Menu>().waiting = translating;
+    }
+}
+
+/// Der zuletzt festgehaltene Stand. Cmd+Q auf dem Mac beendet ohne ein weiteres
+/// Bild: winit räumt nur noch die Welt ab, und dabei wird er geschrieben.
+#[derive(Resource)]
+pub struct LastState {
+    folder: PathBuf,
+    mode: saves::Mode,
+    game: Option<SaveGame>,
+    taken: Option<Instant>,
+    /// Schon gesichert oder bewusst nicht.
+    done: bool,
+}
+
+impl Drop for LastState {
+    fn drop(&mut self) {
+        if let Some(game) = self.game.take().filter(|_| !self.done)
+            && let Err(e) = saves::write_slot(&self.folder, self.mode, Slot::Auto, &game)
+        {
+            eprintln!("{}", text::save_failed(&e.to_string()));
+        }
+    }
+}
+
+/// Beim Beenden (auch Fenster schließen) nach „Automatisch“, sonst jede Sekunde
+/// festhalten. Nach den Fenstersystemen: Die melden das Ende erst in `Last`.
+fn keep(world: &mut World) {
+    let exiting = !world.resource::<Messages<AppExit>>().is_empty();
+    let last = world.resource::<LastState>();
+    let due = last.taken.is_none_or(|t| t.elapsed() >= SNAPSHOT);
+    if last.done {
+        return;
+    }
+    if exiting {
+        if let Err(why) = saving::auto_save(world) {
+            eprintln!("{}", text::save_failed(&why));
+        }
+        world.resource_mut::<LastState>().done = true;
+    } else if due {
+        let game = saving::snapshot(world);
+        let mode = saving::mode(world);
+        let mut last = world.resource_mut::<LastState>();
+        (last.mode, last.taken) = (mode, Some(Instant::now()));
+        // Gerade nicht zu haben: Der vorige gilt weiter.
+        if let Ok(game) = game {
+            last.game = game;
+        }
+    }
+}
+
+/// Alles außer dem Zeichnen; so läuft es auch ohne Fenster.
+pub fn add(app: &mut App, store: Store, options: Options) {
+    let last = LastState {
+        folder: store.folder.clone(),
+        mode: saves::Mode::Free,
+        game: None,
+        taken: None,
+        done: false,
+    };
+    app.insert_resource(Menu { spoken: options.settings.language, ..default() })
+        .insert_resource(store)
+        .insert_resource(options)
+        .insert_resource(last)
+        .add_message::<KeyboardInput>()
+        .add_message::<KeyboardFocusLost>()
+        .add_message::<AppExit>()
+        .add_systems(PreUpdate, input.after(InputSystems).before(terminal::input))
+        .add_systems(Update, (clicks, act).chain().before(crate::input::keys))
+        .add_systems(Last, keep.after(ExitSystems));
+}
+
+/// Für die Bildhilfe.
+fn open_for_picture(mut menu: ResMut<Menu>) {
+    let Ok(wanted) = std::env::var("FLIPBURN_MENUE") else { return };
+    if std::env::var_os("FLIPBURN_SCREENSHOT").is_none() {
+        return;
+    }
+    menu.show(false);
+    menu.wanted = match wanted.as_str() {
+        "speichern" => Some(Page::Save),
+        "laden" => Some(Page::Load),
+        "einstellungen" => Some(Page::Settings),
+        "neustart" => Some(Page::Restart),
+        _ => None,
+    };
+}
+
+pub struct MenuPlugin;
+
+impl Plugin for MenuPlugin {
+    fn build(&self, app: &mut App) {
+        let folder = std::env::var_os("FLIPBURN_SPIELSTAENDE").map_or(FOLDER.into(), PathBuf::from);
+        add(app, Store { folder, auto: !picture() }, Options::from_env());
+        // Erst nach `Startup`: Ein weiteres System dort änderte die Reihenfolge,
+        // in der HUD und Marken übereinander liegen.
+        app.add_systems(PostStartup, (draw::setup, open_for_picture.after(screenshot::setup)))
+            .add_systems(
+                Update,
+                (
+                    options::apply,
+                    draw::draw.after(act).after(crate::input::advance).after(crate::ui::cameras),
+                ),
+            );
+    }
+}
+
+#[cfg(test)]
+mod tests;

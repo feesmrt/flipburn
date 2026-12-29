@@ -51,7 +51,7 @@ fn watches_saves_and_keeps_the_last_working_program() {
     let mut computer = BoardComputer::new(&dir.0).unwrap();
     let file = dir.0.join(FILE);
     assert_eq!(computer.file(), file);
-    assert_eq!(fs::read_to_string(&file).unwrap(), TEMPLATE);
+    assert_eq!(fs::read_to_string(&file).unwrap(), TEMPLATE.get());
     assert_eq!(computer.status(), RunState::Compiled);
     wait(&mut computer, |c| c.status() == RunState::Running);
     assert_eq!((answer(&computer), computer.generation()), (Some(0.0), 1));

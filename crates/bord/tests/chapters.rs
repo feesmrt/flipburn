@@ -50,7 +50,7 @@ fn board(session: &Session, system: System) -> String {
 fn the_fresh_templates_compile_and_solve_nothing() {
     let mut s = Session::default();
     for system in System::ALL {
-        s.load_program(load(system, system.chapter().template));
+        s.load_program(load(system, system.chapter().template.get()));
         assert_eq!(s.open_task(system), Some(0), "{system:?}");
     }
 }
@@ -58,7 +58,7 @@ fn the_fresh_templates_compile_and_solve_nothing() {
 #[test]
 fn every_task_is_solved_by_its_last_hint_one_after_another() {
     let mut s = Session::with_progress(Progress::default());
-    assert_eq!(s.message(), Some(NOT.chapter().intro));
+    assert_eq!(s.message(), Some(NOT.chapter().intro.get()));
     s.dismiss_message();
     assert!(!s.is_unlocked(HAND));
     for n in 1..=3 {
@@ -66,9 +66,9 @@ fn every_task_is_solved_by_its_last_hint_one_after_another() {
         assert_eq!(s.open_task(NOT), (n < 3).then_some(n), "{}", board(&s, NOT));
     }
     assert!(s.is_done(NOT) && s.is_unlocked(HAND) && !s.is_unlocked(System::Attitude));
-    assert_eq!(s.message(), Some(NOT.chapter().outro));
+    assert_eq!(s.message(), Some(NOT.chapter().outro.get()));
     s.dismiss_message();
-    assert_eq!(s.message(), Some(HAND.chapter().intro));
+    assert_eq!(s.message(), Some(HAND.chapter().intro.get()));
     s.dismiss_message();
 
     s.load_program(load(HAND, &solved(HAND, 1)));
@@ -85,7 +85,7 @@ fn every_task_is_solved_by_its_last_hint_one_after_another() {
     assert_eq!(s.open_task(HAND), Some(2), "{}", board(&s, HAND));
     s.load_program(load(HAND, &solved(HAND, 3)));
     assert!(s.is_done(HAND) && s.is_unlocked(System::Attitude));
-    assert_eq!(s.message(), Some(HAND.chapter().outro));
+    assert_eq!(s.message(), Some(HAND.chapter().outro.get()));
 }
 
 #[test]
@@ -212,7 +212,7 @@ fn missing_and_mistyped_functions_are_named() {
     };
     for system in [NOT, HAND] {
         for name in FUNCTIONS[system.number()] {
-            let template = system.chapter().template;
+            let template = system.chapter().template.get();
             let renamed = template.replace(&format!("pub fn {name}("), &format!("pub fn {name}x("));
             let f = problem(system, &renamed);
             assert_eq!(f.title, format!("Die Funktion {name} fehlt"), "{f:#?}");
@@ -221,36 +221,39 @@ fn missing_and_mistyped_functions_are_named() {
             assert_eq!(problem(system, &private_item).title, format!("Vor {name} fehlt pub"));
         }
     }
-    let different = NOT.chapter().template.replace("charge: f64, consumption: f64", "charge: f64");
+    let different =
+        NOT.chapter().template.get().replace("charge: f64, consumption: f64", "charge: f64");
     let f = problem(NOT, &different);
     assert_eq!(f.title, "time_left sieht anders aus als erwartet", "{f:#?}");
     assert!(f.line.is_some() && !f.explanation.contains("align"), "{f:#?}");
 
-    let f = problem(NOT, &with_body_of(NOT.chapter().template, "main_switch", "True"));
+    let f = problem(NOT, &with_body_of(NOT.chapter().template.get(), "main_switch", "True"));
     assert!(f.explanation.contains("klein"), "{f:#?}");
-    let f = problem(NOT, &with_body_of(NOT.chapter().template, "main_switch", "1"));
+    let f = problem(NOT, &with_body_of(NOT.chapter().template.get(), "main_switch", "1"));
     assert_eq!(f.title, "Hier wird true oder false gebraucht", "{f:#?}");
-    let f =
-        problem(NOT, &with_body_of(NOT.chapter().template, "warning", "if hours < 2.0 { true }"));
+    let f = problem(
+        NOT,
+        &with_body_of(NOT.chapter().template.get(), "warning", "if hours < 2.0 { true }"),
+    );
     assert!(f.explanation.contains("else { false }"), "{f:#?}");
-    let f = problem(HAND, &with_body_of(HAND.chapter().template, "hold", "-drehrat"));
+    let f = problem(HAND, &with_body_of(HAND.chapter().template.get(), "hold", "-drehrat"));
     assert!(!f.explanation.contains("s.") && f.line.is_some(), "{f:#?}");
 }
 
 #[test]
 fn a_panic_names_the_line_of_its_own_file() {
-    let source = with_body_of(HAND.chapter().template, "hold", "panic!(\"nein\")");
+    let source = with_body_of(HAND.chapter().template.get(), "hold", "panic!(\"nein\")");
     let program = load(HAND, &source);
     assert_eq!(program.brake(1.0), None);
     let f = program.problem().unwrap();
     assert_eq!(f.source.as_deref(), Some("    panic!(\"nein\")"), "{f:#?}");
     // Zahlen ohne Wert legen nur dieses Programm lahm.
-    let program = load(HAND, &with_body_of(HAND.chapter().template, "throttle", "0.0 / 0.0"));
+    let program = load(HAND, &with_body_of(HAND.chapter().template.get(), "throttle", "0.0 / 0.0"));
     assert_eq!(program.lever(0.5), None);
     let f = program.problem().unwrap();
     assert!(f.original.contains("throttle(0.5)"), "{f:#?}");
     // Ein Programm antwortet nur für sein System.
-    assert_eq!(load(NOT, NOT.chapter().template).brake(1.0), None);
+    assert_eq!(load(NOT, NOT.chapter().template.get()).brake(1.0), None);
 }
 
 #[test]

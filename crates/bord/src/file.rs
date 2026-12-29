@@ -2,6 +2,7 @@
 //! und speichern, ohne dass dabei ein Stand verloren geht.
 
 use crate::{Editor, System, TEMPLATE, editor::sanitize};
+use lang::{Lang, Text, t};
 use serde_json::Value;
 use std::{
     fs, io,
@@ -17,7 +18,7 @@ const BACKUP_EVERY: Duration = Duration::from_millis(500);
 pub struct Document {
     pub editor: Editor,
     path: PathBuf,
-    template: &'static str,
+    template: Text,
     /// Stand des Texts in der Sicherungsdatei, falls es eine gibt.
     backed_up: Option<Vec<char>>,
     last_backup: Option<Instant>,
@@ -35,10 +36,22 @@ fn read_text(path: &Path) -> Option<Vec<char>> {
 }
 
 /// Ungespeichertes landet daneben, mit dem Stand der Datei, auf dem es beruht.
-fn backup_path(path: &Path) -> PathBuf {
+pub(crate) fn backup_path(path: &Path) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(".sicherung");
     name.into()
+}
+
+/// Inhalt der Sicherungsdatei.
+pub(crate) fn backup_json(base: &str, text: &str) -> String {
+    serde_json::json!({ "basis": base, "text": text }).to_string()
+}
+
+/// Basis und Text aus der Sicherungsdatei neben `path`, falls sie taugt.
+pub(crate) fn read_backup(path: &Path) -> Option<(String, String)> {
+    let bytes = fs::read(backup_path(path)).ok()?;
+    let json: Value = serde_json::from_slice(&bytes).ok()?;
+    Some((json["basis"].as_str()?.into(), json["text"].as_str()?.into()))
 }
 
 /// Über eine Temp-Datei daneben und Umbenennen.
@@ -55,7 +68,7 @@ pub(crate) fn write_atomic(target: &Path, text: &str) -> io::Result<()> {
 }
 
 /// Über eine Temp-Datei daneben und Umbenennen: Die Datei ist nie halb.
-fn save_text(path: &Path, text: &str) -> io::Result<()> {
+pub(crate) fn save_text(path: &Path, text: &str) -> io::Result<()> {
     let target = fs::canonicalize(path).unwrap_or_else(|_| path.into());
     // Was kein UTF-8 ist, ließe sich hier nicht getreu zurückschreiben.
     if fs::read(&target).is_ok_and(|b| std::str::from_utf8(&b).is_err()) {
@@ -70,9 +83,9 @@ impl Document {
         Self::with_template(path, TEMPLATE)
     }
 
-    pub fn with_template(path: impl Into<PathBuf>, template: &'static str) -> Self {
+    pub fn with_template(path: impl Into<PathBuf>, template: Text) -> Self {
         let path = path.into();
-        let on_disk = read_text(&path).unwrap_or_else(|| sanitize(template));
+        let on_disk = read_text(&path).unwrap_or_else(|| sanitize(template.get()));
         let mut editor = Editor::new(&on_disk.iter().collect::<String>());
         editor.go_to_task_function();
         let mut terminal = Self {
@@ -86,18 +99,45 @@ impl Document {
             last_read: None,
         };
         terminal.restore_backup();
+        // Scheitert das Schreiben, bleibt die alte Vorlage stehen; sie ist
+        // genauso gültig.
+        let _ = terminal.follow_language();
         terminal
+    }
+
+    /// Nach dem Umschalten der Sprache: Eine unveränderte Vorlage der anderen
+    /// Sprache wird durch die der aktuellen ersetzt und gespeichert. Eigener
+    /// Code, auch nur ein geändertes Zeichen, Ungespeichertes und Konflikte
+    /// bleiben, wie sie sind. `true`, wenn getauscht wurde. Bei einem
+    /// Schreibfehler bleiben Terminal und Datei unverändert.
+    pub fn follow_language(&mut self) -> Result<bool, String> {
+        self.sync();
+        if self.is_unsaved() || self.has_conflict() {
+            return Ok(false);
+        }
+        let wanted = self.template.get();
+        let other_template = Lang::ALL.into_iter().any(|l| {
+            let template = self.template.pick(l);
+            template != wanted && sanitize(template) == self.on_disk
+        });
+        if !other_template {
+            return Ok(false);
+        }
+        // Eine fehlende Datei entsteht hier nicht.
+        if self.path.exists() {
+            save_text(&self.path, wanted).map_err(|e| save_error(&e))?;
+        }
+        self.editor.replace_all(wanted);
+        self.on_disk = self.editor.chars().to_vec();
+        self.editor.go_to_task_function();
+        Ok(true)
     }
 
     /// Holt Ungespeichertes vom letzten Mal. Wurde die Datei inzwischen
     /// geändert, muss der Spieler entscheiden.
     fn restore_backup(&mut self) {
-        let Ok(bytes) = fs::read(backup_path(&self.path)) else { return };
-        let Ok(json) = serde_json::from_slice::<Value>(&bytes) else { return };
-        let (Some(base), Some(text)) = (json["basis"].as_str(), json["text"].as_str()) else {
-            return;
-        };
-        let (base, text) = (sanitize(base), sanitize(text));
+        let Some((base, text)) = read_backup(&self.path) else { return };
+        let (base, text) = (sanitize(&base), sanitize(&text));
         self.backed_up = Some(text.clone());
         if text == self.on_disk {
             self.back_up();
@@ -128,7 +168,7 @@ impl Document {
         }
         let text = self.editor.text();
         let base: String = self.on_disk.iter().collect();
-        let json = serde_json::json!({ "basis": base, "text": text }).to_string();
+        let json = backup_json(&base, &text);
         // Scheitert es, bleibt der Text im Terminal; der nächste Takt versucht
         // es wieder.
         if write_atomic(&backup, &json).is_ok() {
@@ -138,6 +178,13 @@ impl Document {
 
     pub fn is_unsaved(&self) -> bool {
         self.editor.chars() != self.on_disk
+    }
+
+    /// Für Spielstände: Basis und Text, solange etwas offen ist. Ein Konflikt
+    /// zählt auch dann, wenn der Text gerade der Basis gleicht.
+    pub(crate) fn open_edit(&self) -> Option<(String, String)> {
+        let open = self.is_unsaved() || self.has_conflict();
+        open.then(|| (self.on_disk.iter().collect(), self.editor.text()))
     }
 
     /// Der Spieler muss entscheiden, welcher Stand gilt.
@@ -189,17 +236,16 @@ impl Document {
     pub fn save(&mut self) -> Result<String, String> {
         self.sync();
         if self.has_conflict() {
-            return Err("Nicht gespeichert: Die Datei wurde außerhalb geändert. Entscheide erst, \
-                        welcher Stand gilt."
-                .into());
+            return Err(t!(
+                "Nicht gespeichert: Die Datei wurde außerhalb geändert. Entscheide erst, welcher \
+                 Stand gilt.",
+                "Not saved: the file was changed outside the game. First decide which version \
+                 counts."
+            )
+            .into());
         }
         let text = self.editor.text();
-        save_text(&self.path, &text).map_err(|e| {
-            format!(
-                "Speichern ging nicht ({e}). Dein Text bleibt im Terminal. Ist die Datei \
-                 schreibgeschützt oder von einem anderen Programm gesperrt?"
-            )
-        })?;
+        save_text(&self.path, &text).map_err(|e| save_error(&e))?;
         self.on_disk = self.editor.chars().to_vec();
         self.back_up();
         Ok(text)
@@ -207,8 +253,21 @@ impl Document {
 
     /// Die Vorlage als ein rückgängig machbarer Schritt.
     pub fn reset_to_template(&mut self) {
-        self.editor.replace_all(self.template);
+        self.editor.replace_all(self.template.get());
     }
+}
+
+fn save_error(e: &io::Error) -> String {
+    t!(
+        format!(
+            "Speichern ging nicht ({e}). Dein Text bleibt im Terminal. Ist die Datei \
+             schreibgeschützt oder von einem anderen Programm gesperrt?"
+        ),
+        format!(
+            "Saving failed ({e}). Your text stays in the terminal. Is the file read-only or \
+             locked by another program?"
+        )
+    )
 }
 
 /// Holt die Funktion der offenen Aufgabe ins Bild: beim Öffnen des Terminals,

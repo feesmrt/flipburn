@@ -2,7 +2,7 @@
 //! Meldungen. Nur Zeichnen; Werte aus `mission::hud` und `mission::lens`,
 //! Aufteilung aus `mission::layout`.
 
-use crate::{Game, ScreenState, perf::PerfPanel, ship_view::ShipCamera, ui::UiRoot};
+use crate::{Game, ScreenState, menu::Options, perf::PerfPanel, ship_view::ShipCamera, ui::UiRoot};
 use bevy::{
     asset::embedded_asset,
     prelude::*,
@@ -11,10 +11,11 @@ use bevy::{
     text::{FontSize, LetterSpacing},
     ui_render::prelude::{MaterialNode, UiMaterial, UiMaterialPlugin},
 };
+use lang::{Text as Both, t};
 use mission::{
     hud::{self, Instruments, Severity},
-    layout::{self, Layout},
-    lens,
+    layout, lens,
+    menu::text as menu_text,
     screen::{Rect, ViewKind},
 };
 use sim::{Aim, Mode};
@@ -30,13 +31,27 @@ pub const RED: Color = Color::srgb(1.0, 0.30, 0.37);
 const VIOLET: Color = Color::srgb(0.561, 0.659, 1.0);
 pub const GROUND: Color = Color::srgba(0.027, 0.075, 0.102, 0.86);
 /// Die fünf Knöpfe: Richtung, Gegenrichtung (Shift) und ihre Namen.
-const ASSISTS: [(Aim, Aim, [&str; 2]); layout::BUTTONS] = [
-    (Aim::Prograde, Aim::Prograde, ["PROGRAD", "PROGRAD"]),
-    (Aim::Retrograde, Aim::Retrograde, ["RETROGRAD", "RETROGRAD"]),
-    (Aim::Target, Aim::AntiTarget, ["ZIEL", "ZIEL WEG"]),
-    (Aim::Normal, Aim::AntiNormal, ["NORMAL", "ANTINORMAL"]),
-    (Aim::RadialOut, Aim::RadialIn, ["RADIAL", "RADIAL IN"]),
+const ASSISTS: [(Aim, Aim, [Both; 2]); layout::BUTTONS] = [
+    (Aim::Prograde, Aim::Prograde, [PROGRADE, PROGRADE]),
+    (Aim::Retrograde, Aim::Retrograde, [RETROGRADE, RETROGRADE]),
+    (
+        Aim::Target,
+        Aim::AntiTarget,
+        [Both::new("ZIEL", "TARGET"), Both::new("ZIEL WEG", "ANTITARGET")],
+    ),
+    (
+        Aim::Normal,
+        Aim::AntiNormal,
+        [Both::new("NORMAL", "NORMAL"), Both::new("ANTINORMAL", "ANTINORMAL")],
+    ),
+    (
+        Aim::RadialOut,
+        Aim::RadialIn,
+        [Both::new("RADIAL", "RADIAL"), Both::new("RADIAL IN", "RADIAL IN")],
+    ),
 ];
+const PROGRADE: Both = Both::new("PROGRAD", "PROGRADE");
+const RETROGRADE: Both = Both::new("RETROGRAD", "RETROGRADE");
 /// So viele Sekunden nach dem Aufschlag erscheint die Meldung; bis dahin gehört
 /// das Bild der Explosion.
 const REPORT_AFTER: f64 = 3.0;
@@ -139,6 +154,7 @@ pub enum Field {
     Mode,
     Next,
     Help,
+    Menu,
     TargetName,
     TargetDistance,
     TargetSpeed,
@@ -171,6 +187,13 @@ pub enum Block {
 
 #[derive(Component)]
 pub struct Lens;
+/// Der Knopf zum Pausenmenü neben „0: Hilfe“; er bleibt auch ohne Strom und
+/// nach einem Absturz.
+#[derive(Component)]
+pub struct MenuHint;
+/// Die übrigen Zeilen oben links.
+#[derive(Component)]
+pub struct Detail;
 #[derive(Component)]
 pub struct Backdrop(Block);
 #[derive(Component)]
@@ -233,13 +256,21 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
         |commands: &mut Commands, block, node| commands.spawn((node, block, ChildOf(root))).id();
     let top = block(&mut commands, Block::TopLeft, column(AlignItems::FlexStart));
     let row = Node { column_gap: Val::Px(12.0), ..default() };
-    let row = commands.spawn((row, ChildOf(top))).id();
+    let row = commands.spawn((row, Detail, ChildOf(top))).id();
     for (label, color) in [(L::Date, ICE), (L::Warp, TEAL), (L::Pause, AMBER)] {
         commands.spawn((text(label, 15.0, 0.0, 0.0, color), ChildOf(row)));
     }
-    commands.spawn((text(L::Mode, 12.0, 1.5, 4.0, DIM), ChildOf(top)));
-    commands.spawn((text(L::Next, 11.0, 0.0, 9.0, DIM), ChildOf(top)));
-    commands.spawn((text(L::Help, 10.0, 0.0, 3.0, DIM.with_alpha(0.7)), ChildOf(top)));
+    commands.spawn((text(L::Mode, 12.0, 1.5, 4.0, DIM), Detail, ChildOf(top)));
+    commands.spawn((text(L::Next, 11.0, 0.0, 9.0, DIM), Detail, ChildOf(top)));
+    let row = Node { column_gap: Val::Px(12.0), align_items: AlignItems::FlexEnd, ..default() };
+    let row = commands.spawn((row, ChildOf(top))).id();
+    commands.spawn((text(L::Help, 10.0, 0.0, 3.0, DIM.with_alpha(0.7)), Detail, ChildOf(row)));
+    let node = Node { border: UiRect::all(Val::Px(1.0)), ..default() };
+    let button = commands
+        .spawn((Button, node, BackgroundColor(Color::NONE), BorderColor::all(Color::NONE)))
+        .insert((MenuHint, ChildOf(row)))
+        .id();
+    commands.spawn((text(L::Menu, 10.0, 0.0, 0.0, DIM.with_alpha(0.7)), ChildOf(button)));
 
     let target = block(&mut commands, Block::Target, column(AlignItems::FlexEnd));
     commands.spawn((text(L::TargetName, 12.0, 1.5, 0.0, CORAL), ChildOf(target)));
@@ -370,23 +401,32 @@ fn content(label: Field, i: &Instruments, mode: Mode, help: &str) -> (String, Op
     let text = match label {
         L::Date => i.date.clone(),
         L::Warp => i.warp.clone(),
-        L::Pause if i.paused => "PAUSE".into(),
+        L::Pause if i.paused => t!("PAUSE", "PAUSED").into(),
         L::Mode => match i.phase {
             Some(phase) => format!("{} · {phase}", i.mode).to_uppercase(),
             None => i.mode.to_uppercase(),
         },
         L::Next => i.next_flight.clone(),
-        L::Help => "0: Hilfe".into(),
-        L::TargetName => format!("ZIEL  {}", i.target.name.to_uppercase()),
+        L::Help => t!("0: Hilfe", "0: help").into(),
+        L::Menu => menu_text::HINT.get().into(),
+        L::TargetName => {
+            let name = i.target.name.to_uppercase();
+            t!(format!("ZIEL  {name}"), format!("TARGET  {name}"))
+        }
         L::TargetDistance => i.target.distance.clone(),
-        L::TargetSpeed => format!("{} relativ", i.target.speed),
+        L::TargetSpeed => {
+            t!(format!("{} relativ", i.target.speed), format!("{} relative", i.target.speed))
+        }
         L::Speed => i.speed.clone(),
         L::SpeedName => i.speed_label.to_uppercase(),
         L::Thrust => i.engine.text.clone(),
         L::ThrustName if mode == Mode::Manual && i.engine != i.throttle => {
-            format!("SCHUB · REGLER {}", i.throttle.text)
+            t!(
+                format!("SCHUB · REGLER {}", i.throttle.text),
+                format!("THRUST · THROTTLE {}", i.throttle.text)
+            )
         }
-        L::ThrustName => "SCHUB".into(),
+        L::ThrustName => t!("SCHUB", "THRUST").into(),
         L::Angle => {
             return match assist {
                 Some(a) => (a.angle.clone(), Some(color(a.aim))),
@@ -396,23 +436,31 @@ fn content(label: Field, i: &Instruments, mode: Mode, help: &str) -> (String, Op
         L::Turn => match assist.and_then(|a| a.remaining.as_ref()) {
             Some(left) => format!("{} · {left}", i.rotation),
             None if i.hold => i.rotation.clone(),
-            None => format!("{} · Halten aus", i.rotation),
+            None => {
+                t!(format!("{} · Halten aus", i.rotation), format!("{} · Hold off", i.rotation))
+            }
         },
         L::Height => orbit.map(|o| o.altitude.clone()).unwrap_or_default(),
         L::HeightName => {
-            orbit.map(|o| format!("HÖHE · {}", o.body.to_uppercase())).unwrap_or_default()
+            let body = |o: &hud::OrbitInfo| o.body.to_uppercase();
+            orbit
+                .map(|o| t!(format!("HÖHE · {}", body(o)), format!("ALTITUDE · {}", body(o))))
+                .unwrap_or_default()
         }
         L::DeltaV => i.delta_v.text.clone(),
         L::DeltaVName => format!("DELTA-V · {}", i.propellant.text),
         L::Low => orbit
             .map(|o| match &o.apoapsis {
-                Some(high) => format!("tief {} · hoch {high}", o.periapsis),
-                None => format!("tief {}", o.periapsis),
+                Some(high) => t!(
+                    format!("tief {} · hoch {high}", o.periapsis),
+                    format!("low {} · high {high}", o.periapsis)
+                ),
+                None => t!(format!("tief {}", o.periapsis), format!("low {}", o.periapsis)),
             })
             .unwrap_or_default(),
         L::Period => orbit
             .map(|o| match o.apoapsis {
-                Some(_) => format!("Umlauf {}", o.period),
+                Some(_) => t!(format!("Umlauf {}", o.period), format!("Period {}", o.period)),
                 None => o.period.clone(),
             })
             .unwrap_or_default(),
@@ -445,7 +493,12 @@ pub fn update(
     mut game: ResMut<Game>,
     camera: Single<&Camera, With<ShipCamera>>,
     perf: Single<(&ComputedNode, &Visibility), (With<PerfPanel>, Without<Root>)>,
-    (mut occupied, covered, power): (ResMut<Occupied>, Res<Covered>, Res<Power>),
+    (mut occupied, covered, power, options): (
+        ResMut<Occupied>,
+        Res<Covered>,
+        Res<Power>,
+        Res<Options>,
+    ),
     mut materials: ResMut<Assets<Instrument>>,
     mut root: Single<&mut Visibility, With<Root>>,
     mut texts: Query<(
@@ -457,6 +510,7 @@ pub fn update(
         &mut TextColor,
         &mut Node,
         Option<&ChildOf>,
+        Has<Detail>,
     )>,
     mut parts: Query<
         (
@@ -471,6 +525,7 @@ pub fn update(
             Option<&mut BackgroundColor>,
             Option<&mut BorderColor>,
             Option<&MaterialNode<Instrument>>,
+            (Has<Detail>, Option<&Interaction>, Has<MenuHint>),
         ),
         Without<Style>,
     >,
@@ -485,7 +540,7 @@ pub fn update(
     if !shown {
         return;
     }
-    let l = Layout::new([f64::from(window.x), f64::from(window.y)]);
+    let l = options.layout([f64::from(window.x), f64::from(window.y)]);
     let s = l.scale;
     let voyage = game.voyage();
     let help = hud::help(voyage.attitude_failed());
@@ -532,6 +587,8 @@ pub fn update(
     let clear = covered.0.map_or(0.0, |c| c.min[0] + c.size[0]);
     let pulse = 0.5 + 0.5 * (time.elapsed_secs() * 3.5).sin();
 
+    let details = crash.is_none() && power.on;
+    let detail = if details { Display::Flex } else { Display::None };
     // Nach dem Aufschlag bleiben nur die Meldung und die Hilfe.
     let display = |block: Option<Block>| {
         let under = |c: Rect| c.overlaps(&l.columns()[0]);
@@ -539,6 +596,8 @@ pub fn update(
             Some(Block::Left) if covered.0.is_some_and(under) => false,
             Some(Block::HelpPanel) => screen.0.help,
             Some(Block::Destroyed) => crash.is_some_and(|t| t >= REPORT_AFTER),
+            // Er trägt den Knopf zum Menü; seine Zeilen verschwinden einzeln.
+            Some(Block::TopLeft) => true,
             _ => crash.is_none() && power.on,
         };
         if on { Display::Flex } else { Display::None }
@@ -561,10 +620,39 @@ pub fn update(
         }
     };
 
-    for (mut node, block, backdrop, lens_node, button, icon, stack, pill, bg, border, material) in
-        &mut parts
+    for (
+        mut node,
+        block,
+        backdrop,
+        lens_node,
+        button,
+        icon,
+        stack,
+        pill,
+        bg,
+        border,
+        material,
+        own,
+    ) in &mut parts
     {
-        if let Some(&block) = block {
+        let (is_detail, interaction, hint) = own;
+        if is_detail {
+            let mut new = node.clone();
+            new.display = detail;
+            node.set_if_neq(new);
+        } else if hint {
+            let mut new = node.clone();
+            new.padding = UiRect::axes(Val::Px((5.0 * s) as f32), Val::Px(0.0));
+            new.border_radius = BorderRadius::all(Val::Px((3.0 * s) as f32));
+            node.set_if_neq(new);
+            let hover = interaction.is_some_and(|&i| i != Interaction::None);
+            if let Some(mut bg) = bg {
+                bg.0 = if hover { ICE.with_alpha(0.16) } else { GROUND.with_alpha(0.5) };
+            }
+            if let Some(mut border) = border {
+                *border = BorderColor::all(ICE.with_alpha(0.25));
+            }
+        } else if let Some(&block) = block {
             let r = rect_of(block);
             let mut new = node.clone();
             new.display = display(Some(block));
@@ -575,7 +663,7 @@ pub fn update(
             let r = rect_of(block);
             let grow = [0.2 * r.size[0], 0.3 * r.size[1]];
             let mut new = node.clone();
-            new.display = display(Some(block));
+            new.display = if block == Block::TopLeft { detail } else { display(Some(block)) };
             node.set_if_neq(new);
             let min = [r.min[0] - grow[0], r.min[1] - grow[1]];
             place(&mut node, min, Some([r.size[0] + 2.0 * grow[0], r.size[1] + 2.0 * grow[1]]));
@@ -693,11 +781,16 @@ pub fn update(
     }
 
     for entity in &entities {
-        let Ok((style, label, mut text, mut font, mut spacing, mut tint, mut node, parent)) =
+        let Ok((style, label, mut text, mut font, mut spacing, mut tint, mut node, parent, own)) =
             texts.get_mut(entity)
         else {
             continue;
         };
+        if own {
+            let mut new = node.clone();
+            new.display = detail;
+            node.set_if_neq(new);
+        }
         let mut size = l.font(f64::from(style.size)) as f32;
         let parent = parent.map(ChildOf::parent);
         let mut margin = f64::from(style.gap) * s;
@@ -736,8 +829,8 @@ pub fn update(
             };
             if let Some(&AssistText(index)) = assist {
                 let (aim, name) = shown_aim(index);
-                if text.0 != name {
-                    text.0 = name.into();
+                if text.0 != name.get() {
+                    text.0 = name.get().into();
                 }
                 let c = if active == Some(aim) { ICE } else { DIM };
                 tint.set_if_neq(TextColor(c.with_alpha(alpha)));

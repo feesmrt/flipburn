@@ -113,7 +113,7 @@ fn the_template_is_one_undoable_step() {
     let dir = Folder::new("vorlage");
     let mut t = Document::new(dir.file());
     t.reset_to_template();
-    assert_eq!(t.editor.text(), TEMPLATE);
+    assert_eq!(t.editor.text(), TEMPLATE.get());
     assert!(t.is_unsaved());
     t.editor.undo();
     assert_eq!(t.editor.text(), "alt\n");

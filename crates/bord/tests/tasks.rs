@@ -17,7 +17,7 @@ const DEG: f64 = std::f64::consts::PI / 180.0;
 
 /// Der letzte Tipp der dritten Aufgabe.
 fn solution() -> String {
-    attitude_file(&format!("    {}", ATTITUDE[2].tips[2]))
+    attitude_file(&format!("    {}", ATTITUDE[2].tips[2].get()))
 }
 
 /// Die Fehlersuche (Aufgabe 2) ist schon gelöst.
@@ -80,7 +80,7 @@ fn last_hint_stops_cleanly() {
 #[test]
 fn template_solves_nothing() {
     for yaw in [180.0, 90.0, 0.0] {
-        assert_eq!(settle(TEMPLATE, yaw).2, None);
+        assert_eq!(settle(TEMPLATE.get(), yaw).2, None);
     }
 }
 
@@ -130,7 +130,7 @@ fn play(warp: u32, frame: f64) -> [bool; 3] {
     fly(&mut v, &mut check, 40.0, warp, frame);
     check = third();
 
-    load(&mut v, &mut check, &format!("    {}", ATTITUDE[2].tips[2]));
+    load(&mut v, &mut check, &format!("    {}", ATTITUDE[2].tips[2].get()));
     v.aim(Aim::Retrograde);
     fly(&mut v, &mut check, 60.0, warp, frame);
     [0, 1, 2].map(|i| check.is_solved(i))
@@ -169,10 +169,10 @@ fn texts_fit_the_font() {
     let ok = |text: &str| text.chars().all(|c| c.is_ascii() || "äöüÄÖÜß°×·„“".contains(c));
     for task in &ATTITUDE {
         for text in [task.title, task.instruction].into_iter().chain(task.tips) {
-            assert!(ok(text), "{text}");
+            assert!(ok(text.de) && ok(text.en), "{text}");
         }
     }
-    assert!(ok(TEMPLATE));
+    assert!(ok(TEMPLATE.de) && ok(TEMPLATE.en));
 }
 
 #[test]
@@ -217,7 +217,7 @@ fn both_versions_of_each_trick_solve_the_task() {
     let system = bord::System::Attitude;
     let k = bord::trick(system, 1).unwrap();
     for body in [k.before_code, k.after_code] {
-        let source = common::with_body_of(system.chapter().template, "shortest_way", body);
+        let source = common::with_body_of(system.chapter().template.get(), "shortest_way", body);
         let mut progress = bord::Progress::default();
         progress[0] = [true; 3];
         progress[1] = [true; 3];

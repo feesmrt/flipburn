@@ -1,0 +1,587 @@
+//! Das Menü mit echten Tastennachrichten und den Systemen des Spiels, ohne
+//! Fenster.
+
+use super::*;
+use crate::{
+    ScreenState, ShipView, View, fresh_voyage, input as control, instruments::Power,
+    keymap::tests::print_count, outage, ship_view::ShipCamera, ui::MapCamera,
+};
+use bevy::{input::InputPlugin, time::TimeUpdateStrategy};
+use bord::saves::SlotState;
+use mission::{screen::ViewKind, settings::Entry};
+use serde_json::{Value, json};
+use std::{fs, path::Path, sync::Mutex, thread};
+
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Self {
+        let path =
+            std::env::temp_dir().join(format!("flipburn-menue-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+struct Play {
+    // Vor dem Ordner: Beim Abräumen wird noch geschrieben.
+    app: App,
+    dir: Folder,
+}
+
+fn build(dir: &Path, lessons: bool, chapter: Option<usize>) -> App {
+    let look = crate::start_look(&fresh_voyage(lessons).unwrap());
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, InputPlugin))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(100)))
+        .insert_resource(Game(Mutex::new(fresh_voyage(lessons).unwrap())))
+        .insert_resource(View { map: look.map, focus: look.focus, drag: None })
+        .insert_resource(ShipView { orbit: look.orbit, ..default() })
+        .insert_resource(ScreenState::default())
+        .init_resource::<Power>();
+    let flight = (control::keys.run_if(closed), control::steering.run_if(closed));
+    if lessons {
+        app.insert_resource(Outage::with_chapter(dir.join("programme"), chapter));
+        terminal::add_input(&mut app);
+        app.add_systems(
+            Update,
+            (flight.0, flight.1, outage::connect, control::advance.run_if(closed), outage::check)
+                .chain(),
+        );
+        app.add_systems(Last, outage::flush.after(ExitSystems));
+    } else {
+        app.add_systems(Update, (flight.0, flight.1, control::advance.run_if(closed)).chain());
+    }
+    let store = Store { folder: dir.join("stände"), auto: true };
+    add(&mut app, store, Options::in_file(Some(dir.join("einstellungen.json"))));
+    app.add_systems(Update, options::apply);
+    app.update();
+    app
+}
+
+impl Play {
+    fn new(name: &str, lessons: bool) -> Self {
+        let dir = Folder::new(name);
+        let app = build(&dir.0, lessons, None);
+        Self { app, dir }
+    }
+
+    fn event(&mut self, code: KeyCode, key: Key, pressed: bool, repeat: bool) {
+        let mut event = print_count(code, key, None);
+        if !pressed {
+            event.state = ButtonState::Released;
+        }
+        event.repeat = repeat;
+        self.app.world_mut().write_message::<KeyboardInput>(event);
+        self.app.update();
+    }
+
+    fn down(&mut self, code: KeyCode, key: Key) {
+        self.event(code, key, true, false);
+    }
+
+    fn up(&mut self, code: KeyCode, key: Key) {
+        self.event(code, key, false, false);
+    }
+
+    fn tap(&mut self, code: KeyCode, key: Key) {
+        self.down(code, key.clone());
+        self.up(code, key);
+    }
+
+    fn esc(&mut self) {
+        self.tap(KeyCode::Escape, Key::Escape);
+    }
+
+    fn menu(&self) -> &Menu {
+        self.app.world().resource::<Menu>()
+    }
+
+    fn open(&self) -> bool {
+        self.menu().open
+    }
+
+    fn page(&self) -> Page {
+        self.menu().pages.page()
+    }
+
+    /// Eine Wahl wie per Klick.
+    fn choose(&mut self, action: Action) {
+        if !self.open() {
+            self.esc();
+        }
+        let settings = self.app.world().resource::<Options>().settings.clone();
+        self.app.world_mut().resource_mut::<Menu>().choose(action, &settings);
+        self.app.update();
+    }
+
+    fn message(&self) -> String {
+        self.menu().message().0.to_string()
+    }
+
+    /// Bis alle Programme übersetzt und im Schiff sind.
+    fn compiled(&mut self) {
+        let start = Instant::now();
+        loop {
+            self.app.update();
+            let busy = self
+                .app
+                .world_mut()
+                .get_resource_mut::<Outage>()
+                .is_some_and(|mut o| o.state().translating());
+            if !busy && !self.menu().waiting {
+                return;
+            }
+            assert!(start.elapsed() < Duration::from_secs(60), "rustc antwortet nicht");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn resume(&mut self) {
+        if self.app.world().contains_resource::<Outage>() {
+            self.compiled();
+        }
+        self.choose(Action::Resume);
+        assert!(!self.open());
+    }
+
+    fn fly(&mut self, frames: usize) {
+        for _ in 0..frames {
+            self.app.update();
+        }
+    }
+
+    fn flight(&mut self) -> Value {
+        self.app.world_mut().resource_mut::<Game>().voyage().to_json().unwrap()
+    }
+
+    fn clock(&mut self) -> f64 {
+        self.app.world_mut().resource_mut::<Game>().voyage().clock().time()
+    }
+
+    fn paused(&mut self) -> bool {
+        self.app.world_mut().resource_mut::<Game>().voyage().clock().is_paused()
+    }
+
+    fn learning(&mut self) -> bord::saves::Learning {
+        self.app.world_mut().resource_mut::<Outage>().state().collect().unwrap()
+    }
+
+    fn typed(&mut self, text: &str) {
+        let mut outage = self.app.world_mut().resource_mut::<Outage>();
+        outage.state().tab_mut().document.editor.type_text(text);
+    }
+
+    fn text(&mut self) -> String {
+        self.app.world_mut().resource_mut::<Outage>().state().tab_mut().document.editor.text()
+    }
+
+    fn slot(&self, lessons: bool, slot: Slot) -> SlotState {
+        let mode = if lessons { saves::Mode::Outage } else { saves::Mode::Free };
+        saves::read_slot(&self.dir.0.join("stände"), mode, slot)
+    }
+
+    fn program_file(&self) -> PathBuf {
+        let mut outage = Outage::with_chapter(self.dir.0.join("programme"), Some(1));
+        outage.state().tab_mut().file.clone()
+    }
+}
+
+fn space(s: &mut Play) {
+    s.tap(KeyCode::Space, Key::Space);
+}
+
+fn character(c: &str) -> Key {
+    Key::Character(c.into())
+}
+
+#[test]
+fn esc_opens_and_closes_and_does_not_flicker() {
+    let mut s = Play::new("esc", false);
+    assert!(!s.open());
+    s.down(KeyCode::Escape, Key::Escape);
+    assert!(s.open());
+    for _ in 0..5 {
+        s.event(KeyCode::Escape, Key::Escape, true, true);
+        assert!(s.open(), "gehalten flattert nicht");
+    }
+    s.up(KeyCode::Escape, Key::Escape);
+    s.esc();
+    assert!(!s.open());
+}
+
+#[test]
+fn esc_goes_back_from_subpages_and_questions() {
+    let mut s = Play::new("zurueck", false);
+    s.choose(Action::Open(Page::Load));
+    assert_eq!(s.page(), Page::Load);
+    s.esc();
+    assert!(s.open() && s.page() == Page::Main);
+    s.choose(Action::Open(Page::Restart));
+    // „Abbrechen“ ist vorausgewählt: Eingabe löscht nichts.
+    s.tap(KeyCode::Enter, Key::Enter);
+    assert!(s.open() && s.page() == Page::Main && s.message().is_empty());
+}
+
+#[test]
+fn esc_in_the_terminal_only_closes_the_terminal() {
+    let mut s = Play::new("terminal", true);
+    s.tap(KeyCode::Period, character("."));
+    assert!(s.app.world().resource::<terminal::Terminal>().open);
+    s.down(KeyCode::Escape, Key::Escape);
+    assert!(!s.app.world().resource::<terminal::Terminal>().open);
+    assert!(!s.open(), "derselbe Druck öffnet nicht das Menü");
+    s.event(KeyCode::Escape, Key::Escape, true, true);
+    assert!(!s.open());
+    s.up(KeyCode::Escape, Key::Escape);
+    s.esc();
+    assert!(s.open());
+}
+
+#[test]
+fn nothing_moves_and_no_key_gets_through_while_open() {
+    let mut s = Play::new("still", false);
+    s.fly(3);
+    s.esc();
+    let (flight, clock) = (s.flight(), s.clock());
+    let screen = s.app.world().resource::<ScreenState>().0;
+    space(&mut s);
+    for (code, c) in [(KeyCode::KeyT, "t"), (KeyCode::KeyM, "m"), (KeyCode::Digit0, "0")] {
+        s.tap(code, character(c));
+    }
+    s.app.world_mut().resource_mut::<AccumulatedMouseScroll>().delta = Vec2::new(0.0, 3.0);
+    s.fly(10);
+    assert_eq!(s.flight(), flight);
+    assert_eq!(s.clock(), clock);
+    assert_eq!(s.app.world().resource::<ScreenState>().0.view, screen.view);
+    assert!(!s.app.world().resource::<ScreenState>().0.help);
+    assert!(!s.paused());
+    s.esc();
+    s.fly(2);
+    assert!(s.clock() > clock);
+    // Die Pause des Spielers bleibt, wie sie war.
+    space(&mut s);
+    s.esc();
+    s.esc();
+    assert!(s.paused());
+}
+
+#[test]
+fn keys_held_across_the_menu_do_nothing_until_released() {
+    let mut s = Play::new("gehalten", false);
+    let pressed =
+        |s: &Play| s.app.world().resource::<ButtonInput<KeyCode>>().pressed(KeyCode::KeyV);
+    s.down(KeyCode::KeyV, character("v"));
+    assert!(pressed(&s));
+    s.esc();
+    assert!(!pressed(&s), "beim Öffnen gehalten");
+    s.esc();
+    s.event(KeyCode::KeyV, character("v"), true, true);
+    assert!(!pressed(&s), "nach dem Schließen noch gedrückt");
+    s.up(KeyCode::KeyV, character("v"));
+    s.down(KeyCode::KeyV, character("v"));
+    assert!(pressed(&s));
+    // Ohne Fokus kommt das Loslassen nie an.
+    s.esc();
+    s.app.world_mut().write_message(KeyboardFocusLost);
+    s.app.update();
+    s.esc();
+    s.down(KeyCode::KeyV, character("v"));
+    assert!(pressed(&s));
+}
+
+/// Kapitel 1 gelöst, die Batterie halb voll: ein Stand mit Fortschritt.
+fn advanced_save(s: &mut Play, place: u8) {
+    s.choose(Action::Save(place));
+    let SlotState::Used(mut game) = s.slot(true, Slot::Number(place)) else { panic!() };
+    let learning = game.learning.as_mut().unwrap();
+    learning.progress[0] = Default::default();
+    learning.progress[0].fill(true);
+    learning.charge = 21.5;
+    let folder = s.dir.0.join("stände");
+    saves::write_slot(&folder, saves::Mode::Outage, Slot::Number(place), &game).unwrap();
+}
+
+#[test]
+fn saving_and_loading_brings_everything_back() {
+    let mut s = Play::new("laden", true);
+    advanced_save(&mut s, 3);
+    s.choose(Action::Load(3));
+    assert!(s.message().starts_with("Geladen"), "{}", s.message());
+    s.resume();
+    // Fliegen, umschalten, tippen ohne zu speichern.
+    s.app.world_mut().resource_mut::<Game>().voyage().toggle_pause();
+    s.app.world_mut().resource_mut::<Game>().voyage().toggle_pause();
+    s.typed("// gemerkt\n");
+    s.tap(KeyCode::KeyT, character("t"));
+    s.fly(20);
+    s.esc();
+    let (flight, learning, code) = (s.flight(), s.learning(), s.text());
+    let view = s.app.world().resource::<ScreenState>().0.view;
+    s.choose(Action::Save(1));
+    assert!(s.message().starts_with("Gespeichert"), "{}", s.message());
+
+    s.resume();
+    s.typed("// spaeter\n");
+    let file = s.program_file();
+    fs::write(&file, "// anders\n").unwrap();
+    s.app.world_mut().resource_mut::<Game>().voyage().toggle_pause();
+    s.fly(20);
+    s.esc();
+    let (later_flight, later_code) = (s.flight(), s.text());
+    assert_ne!(later_flight, flight);
+
+    s.choose(Action::Load(1));
+    assert!(s.open(), "bleibt offen");
+    assert_eq!(s.flight(), flight);
+    assert_eq!(s.text(), code);
+    assert_eq!(s.learning(), learning);
+    assert_eq!(s.app.world().resource::<ScreenState>().0.view, view);
+    // Bis alles übersetzt ist, geht es nicht weiter.
+    s.esc();
+    assert!(s.open() && s.menu().waiting);
+    s.compiled();
+    assert_eq!(s.flight()["systems"], flight["systems"]);
+
+    // Was vorher war, liegt in „Automatisch“.
+    s.choose(Action::Load(0));
+    assert_eq!(s.flight(), later_flight);
+    assert_eq!(s.text(), later_code);
+    s.choose(Action::Load(0));
+    assert_eq!(s.flight(), flight, "„Automatisch“ tauscht");
+    assert_eq!(s.text(), code);
+}
+
+#[test]
+fn a_fresh_start_erases_the_code_but_keeps_the_saves() {
+    let mut s = Play::new("neustart", true);
+    let template = s.text();
+    s.typed("// mein Code\n");
+    fs::write(s.program_file(), "// mein Code\n").unwrap();
+    s.fly(5);
+    s.esc();
+    s.choose(Action::Save(2));
+    s.app.world_mut().resource_mut::<Game>().voyage().toggle_pause();
+    s.choose(Action::Restart);
+    assert!(s.open() && !s.message().is_empty());
+    assert_eq!(s.text(), template);
+    assert_eq!(fs::read_to_string(s.program_file()).unwrap(), template);
+    assert_eq!(s.flight(), fresh_voyage(true).unwrap().to_json().unwrap());
+    assert!(!s.paused());
+    assert!(matches!(s.slot(true, Slot::Number(2)), SlotState::Used(_)));
+    assert!(matches!(s.slot(true, Slot::Auto), SlotState::Empty), "kein Sichern dabei");
+}
+
+#[test]
+fn a_broken_save_changes_nothing() {
+    let mut s = Play::new("kaputt", true);
+    s.typed("// bleibt\n");
+    s.choose(Action::Save(1));
+    let SlotState::Used(good) = s.slot(true, Slot::Number(1)) else { panic!() };
+    let folder = s.dir.0.join("stände");
+    let mut bad = (*good).clone();
+    bad.flight = Some(json!({ "version": 1 }));
+    saves::write_slot(&folder, saves::Mode::Outage, Slot::Number(2), &bad).unwrap();
+    for entry in fs::read_dir(&folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.to_string_lossy().ends_with("-1.json") {
+            fs::write(path, "{").unwrap();
+        }
+    }
+    let (flight, code) = (s.flight(), s.text());
+    for place in [1, 2, 4] {
+        s.choose(Action::Load(place));
+        assert!(s.message().starts_with("Nicht geladen"), "{place}: {}", s.message());
+        assert_eq!(s.flight(), flight, "{place}");
+        assert_eq!(s.text(), code, "{place}");
+        assert!(matches!(s.slot(true, Slot::Auto), SlotState::Empty), "{place}");
+    }
+}
+
+#[test]
+fn programs_that_cannot_be_read_stop_saving_and_loading() {
+    let mut s = Play::new("unlesbar", true);
+    s.choose(Action::Save(1));
+    let file = s.program_file();
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    s.choose(Action::Save(2));
+    assert!(s.message().starts_with("Nicht gespeichert"), "{}", s.message());
+    assert!(matches!(s.slot(true, Slot::Number(2)), SlotState::Empty));
+    let flight = s.flight();
+    s.choose(Action::Load(1));
+    assert!(s.message().starts_with("Nicht geladen"), "{}", s.message());
+    assert_eq!(s.flight(), flight);
+    // Beenden fragt dann nach.
+    s.choose(Action::Open(Page::Main));
+    s.choose(Action::Quit);
+    assert_eq!(s.page(), Page::QuitFailed);
+    assert!(s.app.world().resource::<Messages<AppExit>>().is_empty());
+    s.choose(Action::ForceQuit);
+    assert!(!s.app.world().resource::<Messages<AppExit>>().is_empty());
+}
+
+#[test]
+fn closing_the_window_saves_only_what_is_worth_keeping() {
+    // Unberührter Lernmodus: nichts.
+    let mut s = Play::new("unberuehrt", true);
+    s.app.world_mut().write_message(AppExit::Success);
+    s.app.update();
+    assert!(matches!(s.slot(true, Slot::Auto), SlotState::Empty));
+    // Mit eigenem Code.
+    let mut s = Play::new("beruehrt", true);
+    s.typed("// meins\n");
+    s.app.world_mut().write_message(AppExit::Success);
+    s.app.update();
+    assert!(matches!(s.slot(true, Slot::Auto), SlotState::Used(_)));
+    // Normales Spiel: erst nach einer Minute Flug oder einer Änderung.
+    let mut s = Play::new("frei-neu", false);
+    s.app.world_mut().write_message(AppExit::Success);
+    s.app.update();
+    assert!(matches!(s.slot(false, Slot::Auto), SlotState::Empty));
+    let mut s = Play::new("frei", false);
+    s.tap(KeyCode::KeyM, character("m"));
+    s.choose(Action::Quit);
+    assert!(!s.app.world().resource::<Messages<AppExit>>().is_empty());
+    assert!(matches!(s.slot(false, Slot::Auto), SlotState::Used(_)));
+}
+
+#[test]
+fn quitting_without_another_frame_still_saves() {
+    // So endet Cmd+Q auf dem Mac: Die Welt wird nur noch abgeräumt.
+    let mut s = Play::new("cmdq", true);
+    s.typed("// meins\n");
+    s.app.world_mut().resource_mut::<LastState>().taken = None;
+    s.app.update();
+    assert!(matches!(s.slot(true, Slot::Auto), SlotState::Empty));
+    s.app.world_mut().clear_all();
+    assert!(matches!(s.slot(true, Slot::Auto), SlotState::Used(_)));
+}
+
+#[test]
+fn a_chosen_chapter_never_saves_on_its_own() {
+    let dir = Folder::new("kapitel");
+    let mut s = Play { app: build(&dir.0, true, Some(2)), dir };
+    s.typed("// meins\n");
+    s.app.world_mut().write_message(AppExit::Success);
+    s.app.update();
+    assert!(matches!(s.slot(true, Slot::Auto), SlotState::Empty));
+}
+
+#[test]
+fn a_destroyed_ship_is_saved_without_a_flight() {
+    let mut s = Play::new("frei-laden", false);
+    s.fly(10);
+    s.esc();
+    let flight = s.flight();
+    s.choose(Action::Save(1));
+    let folder = s.dir.0.join("stände");
+    let SlotState::Used(mut game) = s.slot(false, Slot::Number(1)) else { panic!() };
+    game.flight = None;
+    saves::write_slot(&folder, saves::Mode::Free, Slot::Number(2), &game).unwrap();
+    s.app.world_mut().resource_mut::<Game>().voyage().toggle_manual();
+    s.choose(Action::Load(1));
+    assert_eq!(s.flight(), flight);
+    s.choose(Action::Load(2));
+    assert_eq!(s.flight(), fresh_voyage(false).unwrap().to_json().unwrap());
+}
+
+#[test]
+fn settings_are_applied_and_saved() {
+    let mut s = Play::new("einstellen", false);
+    let camera = s.app.world_mut().spawn((ShipCamera, Msaa::Sample4)).id();
+    let map = s.app.world_mut().spawn((MapCamera, Msaa::Sample4)).id();
+    let window = s.app.world_mut().spawn(Window::default()).id();
+    s.choose(Action::Open(Page::Settings));
+    for entry in [Entry::Fullscreen, Entry::Vsync, Entry::Antialiasing] {
+        s.choose(Action::Step(entry, true));
+    }
+    s.app.update();
+    let settings = s.app.world().resource::<Options>().settings.clone();
+    let loaded = mission::settings::Settings::load(&s.dir.0.join("einstellungen.json"));
+    assert_eq!(loaded, settings);
+    let world = s.app.world();
+    let window = world.get::<Window>(window).unwrap();
+    assert!(!matches!(window.mode, bevy::window::WindowMode::Windowed));
+    assert_eq!(window.present_mode, bevy::window::PresentMode::AutoNoVsync);
+    for camera in [camera, map] {
+        assert_ne!(*world.get::<Msaa>(camera).unwrap(), Msaa::Sample4);
+    }
+    assert_eq!(s.app.world().resource::<ScreenState>().0.view, ViewKind::Ship);
+}
+
+#[test]
+fn code_that_does_not_compile_does_not_lock_the_menu() {
+    let mut s = Play::new("fehler", true);
+    fs::write(s.program_file(), "das ist kein Rust\n").unwrap();
+    s.compiled();
+    s.choose(Action::Save(1));
+    s.choose(Action::Load(1));
+    assert!(s.message().starts_with("Geladen"), "{}", s.message());
+    s.compiled();
+    s.esc();
+    assert!(!s.open());
+}
+
+#[test]
+fn the_hint_and_the_buttons_work_with_the_mouse() {
+    let mut s = Play::new("maus", false);
+    s.app.world_mut().spawn((MenuHint, Interaction::Pressed));
+    s.app.update();
+    assert!(s.open());
+    // Zeile 3 der Hauptseite: Einstellungen.
+    s.app.world_mut().spawn((Cell(3, 0), Interaction::Pressed));
+    s.app.update();
+    assert_eq!(s.page(), Page::Settings);
+}
+
+#[test]
+fn switching_the_language_keeps_progress_and_flight_and_waits_for_the_templates() {
+    let dir = Folder::new("sprache");
+    let app = build(&dir.0, true, Some(3));
+    let mut s = Play { app, dir };
+    s.compiled();
+    let attitude = bord::System::Attitude.chapter();
+    let file = s.dir.0.join("programme").join(attitude.file);
+    let own = s.dir.0.join("programme").join(bord::System::ManualControl.chapter().file);
+    let mine = format!("{}// meins\n", fs::read_to_string(&own).unwrap());
+    fs::write(&own, &mine).unwrap();
+    s.fly(10);
+    s.compiled();
+    s.choose(Action::Open(Page::Settings));
+    let (flight, progress) = (s.flight(), s.learning().progress);
+    // Die Sprache gilt in Tests je Thread; das Menü läuft in diesem.
+    lang::with(lang::Lang::English, || s.choose(Action::Step(Entry::Language, true)));
+    assert_eq!(fs::read_to_string(&file).unwrap(), attitude.template.en);
+    assert_eq!(fs::read_to_string(&own).unwrap(), mine, "eigener Code bleibt");
+    assert!(s.menu().waiting, "erst übersetzen, dann weiter");
+    s.choose(Action::Resume);
+    assert!(s.open());
+    s.compiled();
+    assert_eq!(s.learning().progress, progress);
+    assert_eq!(s.flight(), flight);
+    let saved = fs::read_to_string(s.dir.0.join("einstellungen.json")).unwrap();
+    assert!(saved.contains(r#""language":"en""#), "{saved}");
+}
+
+#[test]
+fn a_forced_language_is_only_saved_once_the_player_switches() {
+    let dir = Folder::new("erzwungen");
+    let path = dir.0.join("e.json");
+    let mut options = Options::in_file(Some(path.clone()));
+    options.force(lang::Lang::English);
+    assert_eq!(options.settings.language, lang::Lang::English);
+    let saved = || mission::settings::Settings::load(&path);
+    assert_eq!(options.change(|s| s.vsync = false), None);
+    assert_eq!((saved().language, saved().vsync), (lang::Lang::German, false));
+    options.change(|s| s.step(Entry::Language, true));
+    options.change(|s| s.step(Entry::Language, true));
+    assert_eq!(saved().language, lang::Lang::English, "selbst gewählt");
+}

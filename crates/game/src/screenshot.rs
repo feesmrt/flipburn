@@ -27,6 +27,9 @@
 //!   `FLIPBURN_TERMINAL=1|auswahl|konflikt|vorlage`: mit offenem Bordterminal.
 //!   Dazu `FLIPBURN_FRAGE`, siehe `terminal`.
 //! - `FLIPBURN_LEISTUNG=1`: mit der Leistungsanzeige (F3).
+//! - `FLIPBURN_MENUE=haupt|speichern|laden|einstellungen|neustart`: mit offenem
+//!   Pausenmenü. Stände und Einstellungen aus `FLIPBURN_SPIELSTAENDE` und
+//!   `FLIPBURN_EINSTELLUNGEN`, siehe `menu`.
 //! - `FLIPBURN_DUESEN=x,y,z,rx,ry,rz`: Steuerdüsen für Schub und Drehung im
 //!   Körpersystem, je -1 bis 1.
 //! - `FLIPBURN_OHNE=schiff,text`: blendet Schiff oder Schrift aus.
@@ -44,8 +47,8 @@ use crate::{
     Game, ScreenState, ShipView,
     blast::Blast,
     environment::Surroundings,
+    menu::Options,
     outage::Outage,
-    perf::Perf,
     planets::Maps,
     ship_model::{Model, ShipModel},
     ship_view::{Firing, Place, Plume, Puff, ShipCamera},
@@ -77,7 +80,7 @@ use std::collections::VecDeque;
 
 /// Bilder, bis Umgebung, Schatten und Belichtung stehen.
 const SETTLE: u32 = 60;
-const FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
+pub const FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
 /// So viele Bilder darf die GPU beim Messen zurückliegen.
 const IN_FLIGHT: usize = 2;
 
@@ -231,7 +234,7 @@ pub fn setup(
     mut images: ResMut<Assets<Image>>,
     mut window: Single<&mut Window>,
     mut screen: ResMut<ScreenState>,
-    mut perf: ResMut<Perf>,
+    mut options: ResMut<Options>,
     camera: Single<Entity, With<ShipCamera>>,
     map_camera: Single<Entity, With<MapCamera>>,
 ) {
@@ -301,7 +304,9 @@ pub fn setup(
         commands.insert_resource(Exploding(Blast { since, normal, velocity: DVec3::ZERO }));
     }
     screen.0.help = number("FLIPBURN_HILFE").is_some_and(|x| x > 0.0);
-    perf.visible = number("FLIPBURN_LEISTUNG").is_some_and(|x| x > 0.0);
+    if number("FLIPBURN_LEISTUNG").is_some_and(|x| x > 0.0) {
+        options.settings.performance = true;
+    }
     if std::env::var("FLIPBURN_ANSICHT").as_deref() == Ok("karte") {
         screen.0.view = ViewKind::Map;
     }
@@ -380,24 +385,22 @@ pub fn take(
     }
 }
 
+/// Schreibt ausgelesene Pixel im Format [`FORMAT`] als Bilddatei.
+pub fn store(data: &[u8], size: UVec2, path: &str) -> Result<(), String> {
+    let size = Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 };
+    let usage = RenderAssetUsages::MAIN_WORLD;
+    let image = Image::new(size, TextureDimension::D2, data.to_vec(), FORMAT, usage);
+    let image = image.try_into_dynamic().map_err(|e| e.to_string())?;
+    image.to_rgb8().save(path).map_err(|e| e.to_string())
+}
+
 fn save(
     read: On<ReadbackComplete>,
     mut commands: Commands,
     shot: Res<Shot>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    let size = Extent3d { width: shot.size.x, height: shot.size.y, depth_or_array_layers: 1 };
-    let image = Image::new(
-        size,
-        TextureDimension::D2,
-        read.data.clone(),
-        FORMAT,
-        RenderAssetUsages::MAIN_WORLD,
-    );
-    let saved = image
-        .try_into_dynamic()
-        .map_err(|e| e.to_string())
-        .and_then(|i| i.to_rgb8().save(&shot.path).map_err(|e| e.to_string()));
+    let saved = store(&read.data, shot.size, &shot.path);
     exit.write(match saved {
         Ok(()) => {
             info!("Bild gespeichert: {}", shot.path);

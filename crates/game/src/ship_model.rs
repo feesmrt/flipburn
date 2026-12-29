@@ -13,6 +13,7 @@ use bevy::{
     text::FontSize,
     world_serialization::{WorldAsset, WorldInstanceReady},
 };
+use lang::t;
 use mission::{
     screen::ViewKind,
     texture::{TextureKind, mip_chain, polish_metal},
@@ -36,10 +37,16 @@ type Chain = (AssetId<Image>, Vec<u8>, u32);
 
 enum Stage {
     Loading,
-    Filtering { tasks: Vec<Task<Chain>>, done: Vec<Chain> },
-    Uploading { frames: u32 },
+    Filtering {
+        tasks: Vec<Task<Chain>>,
+        done: Vec<Chain>,
+    },
+    Uploading {
+        frames: u32,
+    },
     Ready,
-    Failed,
+    /// Mit dem Pfad der Datei.
+    Failed(String),
 }
 
 #[derive(Resource)]
@@ -56,7 +63,7 @@ pub struct ShipModel {
 impl ShipModel {
     /// Fertig geladen oder endgültig gescheitert.
     pub fn settled(&self) -> bool {
-        matches!(self.stage, Stage::Ready | Stage::Failed)
+        matches!(self.stage, Stage::Ready | Stage::Failed(_))
     }
 
     /// Die Materialien der Außenhaut.
@@ -93,7 +100,7 @@ pub fn spawn(commands: &mut Commands, assets: &AssetServer, ship: Entity) {
         started: Instant::now(),
     });
     commands.spawn((
-        Text::new("Schiffsmodell wird geladen ..."),
+        Text::new(loading_text()),
         TextFont { font_size: FontSize::Px(14.0), ..default() },
         TextColor(Color::srgb(1.0, 0.75, 0.3)),
         Node {
@@ -177,6 +184,25 @@ fn ready(
     model.stage = Stage::Filtering { tasks, done: Vec::new() };
 }
 
+fn loading_text() -> &'static str {
+    t!("Schiffsmodell wird geladen ...", "Loading the ship model ...")
+}
+
+fn failed_text(path: &str) -> String {
+    t!(
+        format!(
+            "Schiffsmodell nicht geladen: {path}\nDie Datei fehlt oder ist beschädigt. \
+             Der Ordner assets muss neben dem Programm liegen\n(neu erzeugen: \
+             siehe README, tools/ship). Das Spiel läuft ohne Schiff weiter."
+        ),
+        format!(
+            "Ship model not loaded: {path}\nThe file is missing or damaged. \
+             The assets folder must be next to the program\n(to rebuild it: \
+             see README, tools/ship). The game runs on without a ship."
+        )
+    )
+}
+
 /// Bringt das Laden voran: Fehler melden, Mipmaps einsetzen, Modell zeigen.
 pub fn progress(
     mut model: ResMut<ShipModel>,
@@ -198,14 +224,10 @@ pub fn progress(
             };
             if let Some(error) = error {
                 let path = FileAssetReader::get_base_path().join("assets").join(FILE);
-                text.0 = format!(
-                    "Schiffsmodell nicht geladen: {}\nDie Datei fehlt oder ist beschädigt. \
-                     Der Ordner assets muss neben dem Programm liegen\n(neu erzeugen: \
-                     siehe README, tools/ship). Das Spiel läuft ohne Schiff weiter.",
-                    path.display()
-                );
-                eprintln!("Fehler: {}\nUrsache: {error}", text.0);
-                model.stage = Stage::Failed;
+                let path = path.display().to_string();
+                let german = lang::with(lang::Lang::German, || failed_text(&path));
+                eprintln!("Fehler: {german}\nUrsache: {error}");
+                model.stage = Stage::Failed(path);
             }
         }
         Stage::Filtering { tasks, done } => {
@@ -237,7 +259,15 @@ pub fn progress(
             model.stage = Stage::Ready;
         }
         Stage::Uploading { frames } => *frames -= 1,
-        Stage::Ready | Stage::Failed => {}
+        Stage::Ready | Stage::Failed(_) => {}
+    }
+    // Die Texte folgen der Sprache.
+    let wanted = match &model.stage {
+        Stage::Failed(path) => failed_text(path),
+        _ => loading_text().into(),
+    };
+    if text.0 != wanted {
+        text.0 = wanted;
     }
     let shown = screen.0.view == ViewKind::Ship && !matches!(model.stage, Stage::Ready);
     visibility.set_if_neq(if shown { Visibility::Inherited } else { Visibility::Hidden });

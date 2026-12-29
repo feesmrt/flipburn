@@ -15,7 +15,7 @@ fn o(name: &str, distance: f64) -> Object {
 
 /// Die Vorlage, die ersten `n` Aufgaben gelöst.
 fn solved(n: usize) -> String {
-    let mut source = SCAN.chapter().template.to_string();
+    let mut source = SCAN.chapter().template.get().to_string();
     for (i, name) in NAMES.iter().enumerate().take(n) {
         source = with_body_of(&source, name, solution(SCAN, i));
     }
@@ -47,7 +47,7 @@ fn board(s: &Session) -> String {
 fn the_scanner_is_chapter_five_and_the_template_solves_nothing() {
     assert_eq!((System::COUNT, SCAN.number()), (5, 4));
     let mut s = session(0);
-    s.load_program(load(SCAN, SCAN.chapter().template));
+    s.load_program(load(SCAN, SCAN.chapter().template.get()));
     assert_eq!(s.open_task(SCAN), Some(0));
     let text = board(&s);
     assert!(
@@ -67,7 +67,7 @@ fn every_task_is_solved_by_its_last_hint_one_after_another() {
         assert_eq!(s.open_task(SCAN), (n < 3).then_some(n), "{}", board(&s));
     }
     assert_eq!(s.take_solved(), [(SCAN, 0), (SCAN, 1), (SCAN, 2)]);
-    assert_eq!(s.message(), Some(SCAN.chapter().outro));
+    assert_eq!(s.message(), Some(SCAN.chapter().outro.get()));
     s.dismiss_message();
     assert_eq!(s.message(), None);
 }
@@ -132,7 +132,8 @@ fn a_reference_to_something_else_never_crashes() {
 
 #[test]
 fn an_index_behind_a_short_list_names_the_panic() {
-    let p = load(SCAN, &with_body_of(SCAN.chapter().template, "nearby", "objects[1].name.len()"));
+    let p =
+        load(SCAN, &with_body_of(SCAN.chapter().template.get(), "nearby", "objects[1].name.len()"));
     assert_eq!(p.nearby(&[o("Mond", 0.35)]), None);
     let f = p.problem().unwrap();
     assert!(f.explanation.contains("hinter das Ende einer Liste") && f.line.is_some(), "{f:#?}");
@@ -210,10 +211,15 @@ fn the_texts_fit() {
             all_texts.extend([a.title, a.instruction, a.approach_hint].into_iter().chain(a.tips));
         }
         for text in all_texts {
-            assert!(text.chars().all(|c| ok(c) || c == '\n'), "{text}");
+            for lang in lang::Lang::ALL {
+                let text = text.pick(lang);
+                assert!(text.chars().all(|c| ok(c) || c == '\n'), "{text}");
+            }
         }
     }
-    for line in SCAN.chapter().template.lines() {
-        assert!(line.chars().count() <= 58, "{line}");
+    for lang in lang::Lang::ALL {
+        for line in SCAN.chapter().template.pick(lang).lines() {
+            assert!(line.chars().count() <= 58, "{line}");
+        }
     }
 }

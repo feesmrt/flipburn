@@ -4,6 +4,8 @@
 //! Ein weiteres System braucht eine Variante in [`System`], sein [`Chapter`],
 //! eine Vorlage in `template/` und einen Rahmen in `frame/`.
 
+use lang::Text;
+
 use crate::tasks::{ATTITUDE, EMERGENCY_POWER, ENGINE, MANUAL_CONTROL, SCANNER, Task};
 
 /// In der Reihenfolge der Kapitel: Eines wird frei, wenn das vorige geschafft
@@ -44,19 +46,30 @@ pub(crate) struct Function {
 
 pub struct Chapter {
     /// Überschrift, auch der Reiter im Terminal.
-    pub name: &'static str,
+    pub name: Text,
     /// Name der Datei, die der Spieler bearbeitet.
     pub file: &'static str,
-    pub template: &'static str,
+    pub template: Text,
     pub(crate) frame: &'static str,
     pub(crate) functions: &'static [Function],
     pub tasks: &'static [Task; 3],
     /// Meldungen des Bordcomputers, je höchstens zwei Sätze.
-    pub intro: &'static str,
-    pub outro: &'static str,
+    pub intro: Text,
+    pub outro: Text,
     /// Auf der Tafel, wenn alles geschafft ist.
-    pub done_text: &'static str,
+    pub done_text: Text,
 }
+
+/// Die Vorlage in beiden Sprachen: derselbe Code, eigene Kommentare.
+macro_rules! template {
+    ($file:literal) => {
+        Text::new(
+            include_str!(concat!("template/", $file)),
+            include_str!(concat!("template/en/", $file)),
+        )
+    };
+}
+pub(crate) use template;
 
 macro_rules! frame {
     ($file:literal) => {
@@ -66,9 +79,9 @@ macro_rules! frame {
 
 static CHAPTERS: [Chapter; System::COUNT] = [
     Chapter {
-        name: "Notstrom",
+        name: Text::new("Notstrom", "Emergency Power"),
         file: "emergency_power.rs",
-        template: include_str!("template/emergency_power.rs"),
+        template: template!("emergency_power.rs"),
         frame: frame!("emergency_power.rs"),
         functions: &[
             Function {
@@ -91,15 +104,25 @@ static CHAPTERS: [Chapter; System::COUNT] = [
             },
         ],
         tasks: &EMERGENCY_POWER,
-        intro: "Guten Morgen. Alle meine Programme sind weg, ich laufe auf Batterie.",
-        outro: "Der Reaktor läuft wieder. Ich hatte mich schon fast ans Dunkle gewöhnt.",
-        done_text: "Alle drei Aufgaben geschafft: Das Schiff hat wieder Strom. Weiter geht es mit \
+        intro: Text::new(
+            "Guten Morgen. Alle meine Programme sind weg, ich laufe auf Batterie.",
+            "Good morning. All my programs are gone, and I am running on battery.",
+        ),
+        outro: Text::new(
+            "Der Reaktor läuft wieder. Ich hatte mich schon fast ans Dunkle gewöhnt.",
+            "The reactor is running again. I had almost gotten used to the dark.",
+        ),
+        done_text: Text::new(
+            "Alle drei Aufgaben geschafft: Das Schiff hat wieder Strom. Weiter geht es mit \
                     der Handsteuerung (im Terminal der Reiter „Handsteuerung“, Taste Punkt).",
+            "All three tasks done: the ship has power again. Next up is Manual Control (in the \
+            terminal, the \"Manual Control\" tab, period key).",
+        ),
     },
     Chapter {
-        name: "Handsteuerung",
+        name: Text::new("Handsteuerung", "Manual Control"),
         file: "manual_control.rs",
-        template: include_str!("template/manual_control.rs"),
+        template: template!("manual_control.rs"),
         frame: frame!("manual_control.rs"),
         functions: &[
             Function {
@@ -122,14 +145,24 @@ static CHAPTERS: [Chapter; System::COUNT] = [
             },
         ],
         tasks: &MANUAL_CONTROL,
-        intro: "Die Tasten sind noch da. Leider weiß keine Düse, was sie bedeuten.",
-        outro: "Du hast das Steuer zurück. Fahr vorsichtig, der Lack ist neu.",
-        done_text: "Alle drei Aufgaben geschafft. Nach Esc steuerst du selbst: A/D, W/S, Q/E, \
+        intro: Text::new(
+            "Die Tasten sind noch da. Leider weiß keine Düse, was sie bedeuten.",
+            "The keys are still there. Sadly, not one thruster knows what they mean.",
+        ),
+        outro: Text::new(
+            "Du hast das Steuer zurück. Fahr vorsichtig, der Lack ist neu.",
+            "You have the helm back. Drive carefully, the paint is new.",
+        ),
+        done_text: Text::new(
+            "Alle drei Aufgaben geschafft. Nach Esc steuerst du selbst: A/D, W/S, Q/E, \
                     I J K L U O, H, V/C, B und X. Weiter mit der Lageregelung (Reiter im \
                     Terminal).",
+            "All three tasks done. After Esc you steer yourself: A/D, W/S, Q/E, I J K L U O, H, \
+            V/C, B and X. Next up is Attitude Control (tab in the terminal).",
+        ),
     },
     Chapter {
-        name: "Lageregelung",
+        name: Text::new("Lageregelung", "Attitude Control"),
         file: crate::FILE,
         template: crate::TEMPLATE,
         frame: frame!("attitude.rs"),
@@ -148,15 +181,25 @@ static CHAPTERS: [Chapter; System::COUNT] = [
             },
         ],
         tasks: &ATTITUDE,
-        intro: "Die Nase findet ihr Ziel nicht mehr allein. Bring ihr bei, wie das geht.",
-        outro: "Das Schiff dreht wieder, wohin du willst. Gut gemacht.",
-        done_text: "Glückwunsch! Alle drei Aufgaben sind geschafft. Die Tasten 5 bis 9 richten \
+        intro: Text::new(
+            "Die Nase findet ihr Ziel nicht mehr allein. Bring ihr bei, wie das geht.",
+            "The nose no longer finds its target by itself. Teach it how.",
+        ),
+        outro: Text::new(
+            "Das Schiff dreht wieder, wohin du willst. Gut gemacht.",
+            "The ship turns where you want it again. Well done.",
+        ),
+        done_text: Text::new(
+            "Glückwunsch! Alle drei Aufgaben sind geschafft. Die Tasten 5 bis 9 richten \
                     mit deinem Programm aus. Weiter mit dem Triebwerk (Reiter im Terminal).",
+            "Congratulations! All three tasks are done. Keys 5 to 9 now align with your program. \
+            Next up is the engine (tab in the terminal).",
+        ),
     },
     Chapter {
-        name: "Triebwerk",
+        name: Text::new("Triebwerk", "Engine"),
         file: "engine.rs",
-        template: include_str!("template/engine.rs"),
+        template: template!("engine.rs"),
         frame: frame!("engine.rs"),
         functions: &[
             Function {
@@ -173,17 +216,28 @@ static CHAPTERS: [Chapter; System::COUNT] = [
             },
         ],
         tasks: &ENGINE,
-        intro: "Das Haupttriebwerk ist heil, nur sein Regler ist weg. Die Kühlung hat auch schon \
+        intro: Text::new(
+            "Das Haupttriebwerk ist heil, nur sein Regler ist weg. Die Kühlung hat auch schon \
                  bessere Tage gesehen.",
-        outro: "Gebrannt und nichts geschmolzen: Das Schiff fliegt wieder. Jetzt muss es nur noch \
+            "The main engine is fine, only its controller is gone. The cooling has seen better \
+            days too.",
+        ),
+        outro: Text::new(
+            "Gebrannt und nichts geschmolzen: Das Schiff fliegt wieder. Jetzt muss es nur noch \
                sehen können.",
-        done_text: "Alle drei Aufgaben geschafft: Das Schiff fliegt wieder, Komma zündet dein \
+            "Burned and nothing melted: the ship is flying again. Now it just needs to see.",
+        ),
+        done_text: Text::new(
+            "Alle drei Aufgaben geschafft: Das Schiff fliegt wieder, Komma zündet dein \
                     Programm. Weiter mit dem Scanner (Reiter im Terminal).",
+            "All three tasks done: the ship is flying again, and the comma key ignites your \
+            program. Next up is the scanner (tab in the terminal).",
+        ),
     },
     Chapter {
-        name: "Scanner",
+        name: Text::new("Scanner", "Scanner"),
         file: "scanner.rs",
-        template: include_str!("template/scanner.rs"),
+        template: template!("scanner.rs"),
         frame: frame!("scanner.rs"),
         functions: &[
             Function {
@@ -206,11 +260,22 @@ static CHAPTERS: [Chapter; System::COUNT] = [
             },
         ],
         tasks: &SCANNER,
-        intro: "Das Triebwerk läuft, aber ich bin blind. Der Scanner liefert Daten, nur liest \
+        intro: Text::new(
+            "Das Triebwerk läuft, aber ich bin blind. Der Scanner liefert Daten, nur liest \
                  sie keiner mehr.",
-        outro: "Ich sehe wieder, wer da draußen ist. Blind zu fliegen war nicht mein Ding.",
-        done_text: "Alle drei Aufgaben geschafft: Der Scanner läuft, und die Tafel zeigt, was er \
+            "The engine is running, but I am blind. The scanner delivers data, only nobody reads \
+            it anymore.",
+        ),
+        outro: Text::new(
+            "Ich sehe wieder, wer da draußen ist. Blind zu fliegen war nicht mein Ding.",
+            "I can see who is out there again. Flying blind was not my thing.",
+        ),
+        done_text: Text::new(
+            "Alle drei Aufgaben geschafft: Der Scanner läuft, und die Tafel zeigt, was er \
                     sieht. Weitere Kapitel kommen in einem späteren Stand.",
+            "All three tasks done: the scanner is running, and the board shows what it sees. \
+            More chapters will come in a later version.",
+        ),
     },
 ];
 

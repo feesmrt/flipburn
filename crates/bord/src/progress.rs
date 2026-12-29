@@ -9,7 +9,7 @@ pub const PROGRESS_FILE: &str = "fortschritt.json";
 /// Geschaffte Aufgaben je System, in der Reihenfolge von [`System::ALL`].
 pub type Progress = [[bool; 3]; System::COUNT];
 
-fn key(system: System) -> &'static str {
+pub(crate) fn key(system: System) -> &'static str {
     system.chapter().file.trim_end_matches(".rs")
 }
 
@@ -43,17 +43,35 @@ pub fn save_progress(folder: &Path, progress: &Progress) -> io::Result<()> {
     crate::file::write_atomic(&folder.join(PROGRESS_FILE), &Value::Object(json).to_string())
 }
 
+/// Alle Namen, unter denen in `folder` Programme des Spielers liegen können:
+/// die alten deutschen zuerst, je Name die Datei zuletzt.
+pub(crate) fn program_names(folder: &Path) -> Vec<String> {
+    let old = System::ALL.into_iter().filter_map(crate::migration::old_file);
+    old.chain(System::ALL.into_iter().map(|s| s.chapter().file))
+        .flat_map(|d| {
+            let variants = [format!("{d}.sicherung"), format!("{d}.alt")];
+            variants
+                .into_iter()
+                .chain(crate::migration::kept_files(folder, d))
+                .chain([d.to_string()])
+        })
+        .collect()
+}
+
+/// Ein Ordner, den [`start_over`] anlegt: `alt-<Zahl>` oder `alt-<Zahl>-<Zahl>`.
+pub(crate) fn is_old_folder(name: &str) -> bool {
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    name.strip_prefix("alt-").is_some_and(|rest| match rest.split_once('-') {
+        Some((time, count)) => number(time) && number(count),
+        None => number(rest),
+    })
+}
+
 /// Von vorn: Programme, Sicherungen und Fortschritt wandern nach
 /// `alt-<Zeit>`, gelöscht wird nichts. Liefert den Ordner, falls es etwas gab.
 pub fn start_over(folder: &Path, timestamp: u64) -> io::Result<Option<std::path::PathBuf>> {
-    let names: Vec<String> = System::ALL
+    let names: Vec<String> = program_names(folder)
         .into_iter()
-        .flat_map(|s| [Some(s.chapter().file), crate::migration::old_file(s)])
-        .flatten()
-        .flat_map(|d| {
-            let variants = [d.to_string(), format!("{d}.sicherung"), format!("{d}.alt")];
-            variants.into_iter().chain(crate::migration::kept_files(folder, d))
-        })
         .chain([PROGRESS_FILE.to_string()])
         .filter(|n| folder.join(n).exists())
         .collect();

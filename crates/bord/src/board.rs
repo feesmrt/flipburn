@@ -9,8 +9,9 @@ use crate::{
     program::{call_text, value},
     source_text::SourceText,
     systems::Kind,
-    tasks::{BrakeCheck, Case, Expect},
+    tasks::{BrakeCheck, CODE_LEAD, Case, Expect},
 };
+use lang::{Lang, Text, t};
 use mission::burn::{self, Burn, End};
 use std::{collections::VecDeque, path::Path, sync::Arc};
 
@@ -106,11 +107,13 @@ impl Sheet {
 /// Wort und Farbe rechts neben dem Titel.
 pub fn status_word(status: Option<&RunState>) -> (&'static str, Tone) {
     match status {
-        Some(RunState::Running) => ("LÄUFT", Tone::Good),
-        Some(RunState::Compiled) => ("ÜBERSETZE", Tone::Caution),
-        Some(RunState::Problem(_)) => ("FEHLER", Tone::Problem),
-        Some(RunState::Crashed(_)) => ("ABGESTÜRZT", Tone::Problem),
-        Some(RunState::MissingTool(..)) | None => ("ES FEHLT ETWAS", Tone::Caution),
+        Some(RunState::Running) => (t!("LÄUFT", "RUNNING"), Tone::Good),
+        Some(RunState::Compiled) => (t!("ÜBERSETZE", "COMPILING"), Tone::Caution),
+        Some(RunState::Problem(_)) => (t!("FEHLER", "ERROR"), Tone::Problem),
+        Some(RunState::Crashed(_)) => (t!("ABGESTÜRZT", "CRASHED"), Tone::Problem),
+        Some(RunState::MissingTool(..)) | None => {
+            (t!("ES FEHLT ETWAS", "SETUP NEEDED"), Tone::Caution)
+        }
     }
 }
 
@@ -136,26 +139,28 @@ pub struct Session {
     /// Die zuletzt geprüften Programme.
     programs: [Option<Arc<Program>>; System::COUNT],
     /// Was die festen Testwerte ergaben.
-    findings: [Option<String>; System::COUNT],
+    findings: [Option<Finding>; System::COUNT],
     /// Die Rechnung stimmt, es fehlt nur noch der Flug.
     awaiting_flight: [bool; System::COUNT],
     brake_check: BrakeCheck,
     /// Der laufende Lauf des Triebwerksprogramms.
     burn: Option<Burn>,
     temperature: f64,
-    /// Wie der letzte Lauf ausging.
-    report: Option<(Tone, String)>,
+    /// Der letzte beendete Lauf.
+    report: Option<Burn>,
     /// Meldungen des Bordcomputers, die noch nicht weggeklickt sind.
-    messages: VecDeque<&'static str>,
+    messages: VecDeque<Text>,
     /// Zuletzt geschaffte Aufgabe und Restzeit der Anzeige.
     banner: Option<((System, usize), f64)>,
-    notice: Option<(String, f64)>,
+    /// Je Sprache in der Reihenfolge von [`Lang::ALL`].
+    notice: Option<([String; 2], f64)>,
     /// Gerade geschafft, der Kniff dazu steht noch aus.
     newly_solved: Vec<(System, usize)>,
     /// Was der Scanner zuletzt gesehen hat.
     objects: Vec<Object>,
-    /// Was die Funktionen des Spielers dazu sagen, soweit geschafft.
-    answers: Vec<String>,
+    /// Was die Funktionen des Spielers dazu sagen, soweit geschafft: Name,
+    /// Art und Wert.
+    answers: Vec<(&'static str, Kind, f64)>,
 }
 
 /// Ein Abstand in Mio. km, gerundet, aber nie ganz ohne Stellen.
@@ -179,7 +184,9 @@ fn object_name(objects: &[Object], number: f64) -> String {
     match object {
         Some(o) => o.name.clone(),
         None if number == -1.0 => "None".into(),
-        None => "etwas, das nicht in der Liste steht".into(),
+        None => {
+            t!("etwas, das nicht in der Liste steht", "something that is not in the list").into()
+        }
     }
 }
 
@@ -199,10 +206,13 @@ fn list_mismatch(system: System, case: &Case, objects: &[Object], is: f64) -> Op
     }
     let list: Vec<String> = objects.iter().map(object_label).collect();
     let at = match list.is_empty() {
-        true => "Bei einer leeren Liste".into(),
-        false => format!("Bei {}", list.join(", ")),
+        true => t!("Bei einer leeren Liste", "With an empty list").into(),
+        false => t!(format!("Bei {}", list.join(", ")), format!("With {}", list.join(", "))),
     };
-    Some(format!("{at} sollte {} {expected} liefern, dein Programm liefert {is}.", f.name))
+    Some(t!(
+        format!("{at} sollte {} {expected} liefern, dein Programm liefert {is}.", f.name),
+        format!("{at}, {} should return {expected}, but your program returns {is}.", f.name)
+    ))
 }
 
 /// Steht in dieser Funktion ein `return` in einer `for` Schleife?
@@ -220,87 +230,155 @@ fn returns_inside_loop(source: &str, name: &str) -> bool {
     })
 }
 
-/// Die erste Abweichung von den festen Testwerten einer Aufgabe; `Err("")`,
+/// Eine Abweichung von den festen Testwerten. Der Satz dazu entsteht erst beim
+/// Anzeigen, in der dann gewählten Sprache.
+#[derive(Clone, Copy)]
+struct Finding {
+    system: System,
+    case: &'static Case,
+    is: f64,
+    returns_inside_loop: bool,
+    /// Die Aufgabe war schon geschafft.
+    warning: bool,
+}
+
+impl std::fmt::Debug for Finding {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text())
+    }
+}
+
+impl Finding {
+    fn text(&self) -> String {
+        let Self { system, case, is, .. } = *self;
+        let mut text = if system == System::Scanner {
+            let mut text = list_mismatch(system, case, &objects_of(case), is).unwrap_or_default();
+            if self.returns_inside_loop {
+                text.push(' ');
+                text += t!(
+                    "Achtung: return beendet die Funktion sofort, also schon beim ersten Treffer. \
+                     Geh erst alle durch und antworte nach der Schleife.",
+                    "Careful: return ends the function right away, so already at the first find. \
+                     Go through all of them first and answer after the loop."
+                );
+            }
+            text
+        } else {
+            let kind = system.chapter().functions[case.function].returns;
+            let expected = match case.expected {
+                Expect::Equals(x) => value(kind, x),
+                Expect::Negative => t!("eine Zahl unter 0.0", "a number below 0.0").into(),
+                Expect::Positive => t!("eine Zahl über 0.0", "a number above 0.0").into(),
+                Expect::Object(_) => String::new(),
+            };
+            let call = call_text(system, case.function, case.args);
+            let is = value(kind, is);
+            t!(
+                format!("{call} sollte {expected} liefern, dein Programm liefert {is}."),
+                format!("{call} should return {expected}, but your program returns {is}.")
+            )
+        };
+        if self.warning {
+            text = t!(format!("Achtung: {text}"), format!("Careful: {text}"));
+        }
+        text
+    }
+}
+
+/// Die Testliste mit den Namen der gewählten Sprache.
+fn objects_of(case: &Case) -> Vec<Object> {
+    case.list.iter().map(|&(name, distance)| Object { name: name.get().into(), distance }).collect()
+}
+
+/// Die erste Abweichung von den festen Testwerten einer Aufgabe; `Err(None)`,
 /// wenn das Programm gestorben ist.
-fn check_cases(system: System, number: usize, program: &Program) -> Result<(), String> {
+fn check_cases(system: System, number: usize, program: &Program) -> Result<(), Option<Finding>> {
     let chapter = system.chapter();
     for case in chapter.tasks[number].cases {
+        let finding = |is, returns_inside_loop| {
+            Some(Finding { system, case, is, returns_inside_loop, warning: false })
+        };
         if system == System::Scanner {
-            let objects: Vec<Object> = case
-                .list
-                .iter()
-                .map(|&(name, distance)| Object { name: name.into(), distance })
-                .collect();
+            let objects = objects_of(case);
             let Some(is) = program.call_list(case.function, &objects) else {
-                return Err(String::new());
+                return Err(None);
             };
-            let Some(mut text) = list_mismatch(system, case, &objects, is) else { continue };
-            if returns_inside_loop(&program.source(), chapter.functions[case.function].name) {
-                text += " Achtung: return beendet die Funktion sofort, also schon beim ersten \
-                         Treffer. Geh erst alle durch und antworte nach der Schleife.";
+            if list_mismatch(system, case, &objects, is).is_none() {
+                continue;
             }
-            return Err(text);
+            let name = chapter.functions[case.function].name;
+            return Err(finding(is, returns_inside_loop(&program.source(), name)));
         }
         let Some(is) = program.call_fn(case.function, case.args) else {
-            return Err(String::new());
+            return Err(None);
         };
-        let (fits, expected) = match case.expected {
-            Expect::Equals(x) => ((is - x).abs() <= 0.01, None),
-            Expect::Negative => (is < 0.0, Some("eine Zahl unter 0.0")),
-            Expect::Positive => (is > 0.0, Some("eine Zahl über 0.0")),
+        let fits = match case.expected {
+            Expect::Equals(x) => (is - x).abs() <= 0.01,
+            Expect::Negative => is < 0.0,
+            Expect::Positive => is > 0.0,
             Expect::Object(_) => continue,
         };
-        if fits {
-            continue;
+        if !fits {
+            return Err(finding(is, false));
         }
-        let kind = chapter.functions[case.function].returns;
-        let expected = match (expected, &case.expected) {
-            (Some(text), _) => text.to_string(),
-            (None, &Expect::Equals(x)) => value(kind, x),
-            _ => String::new(),
-        };
-        return Err(format!(
-            "{} sollte {expected} liefern, dein Programm liefert {}.",
-            call_text(system, case.function, case.args),
-            value(kind, is)
-        ));
     }
     Ok(())
 }
 
-/// Zahl mit Komma und einer Stelle.
+/// Zahl mit einer Stelle, deutsch mit Komma.
 fn format_decimal(x: f64) -> String {
-    format!("{x:.1}").replace('.', ",")
+    let text = format!("{x:.1}");
+    t!(text.replace('.', ","), text)
 }
 
 /// Wie ein Lauf ausging, mit Zahlen.
 fn burn_report(run: &Burn) -> (Tone, String) {
     let time_at = format_decimal(run.seconds());
-    let progress = format!("{} von {:.0} m/s", format_decimal(run.gained), run.goal);
+    let gained = format_decimal(run.gained);
+    let progress =
+        t!(format!("{gained} von {:.0} m/s", run.goal), format!("{gained} of {:.0} m/s", run.goal));
     let over = format_decimal(run.over());
     let too_far = run.over() > OVERSHOOT_LIMIT;
     match run.end {
         Some(End::Overheat) => {
             let along = if too_far {
-                format!("Da warst du schon {over} m/s über dem Ziel.")
+                t!(
+                    format!("Da warst du schon {over} m/s über dem Ziel."),
+                    format!("By then you were already {over} m/s over the goal.")
+                )
             } else {
-                format!("Erreicht waren {progress}.")
+                t!(format!("Erreicht waren {progress}."), format!("You had reached {progress}."))
             };
-            let text = format!("Schutzabschaltung bei 1000 °C nach {time_at} s. {along}");
+            let text = t!(
+                format!("Schutzabschaltung bei 1000 °C nach {time_at} s. {along}"),
+                format!("Safety shutdown at 1,000 °C after {time_at} s. {along}")
+            );
             (Tone::Problem, text)
         }
         _ if too_far => {
-            let text = format!("Bei {over} m/s über dem Ziel abgeschaltet, erlaubt sind 2,0.");
+            let text = t!(
+                format!("Bei {over} m/s über dem Ziel abgeschaltet, erlaubt sind 2,0."),
+                format!("Cut off at {over} m/s over the goal, 2.0 is allowed.")
+            );
             (Tone::Caution, text)
         }
         Some(End::Done) => {
             let hottest = run.peak;
             (
                 Tone::Good,
-                format!("Ziel erreicht: {progress} in {time_at} s, höchstens {hottest:.0} °C."),
+                t!(
+                    format!("Ziel erreicht: {progress} in {time_at} s, höchstens {hottest:.0} °C."),
+                    format!("Goal reached: {progress} in {time_at} s, {hottest:.0} °C at most.")
+                ),
             )
         }
-        _ => (Tone::Caution, format!("Abgebrochen bei {progress} nach {time_at} s.")),
+        _ => (
+            Tone::Caution,
+            t!(
+                format!("Abgebrochen bei {progress} nach {time_at} s."),
+                format!("Aborted at {progress} after {time_at} s.")
+            ),
+        ),
     }
 }
 
@@ -323,7 +401,7 @@ impl Session {
     pub fn burn_ended(&mut self, run: &Burn) {
         let system = System::Engine;
         self.burn = None;
-        self.report = Some(burn_report(run));
+        self.report = Some(*run);
         // Vorher gefragt: Ein Lauf schafft nicht Aufgabe 1 und 3 zugleich.
         let was = self.open_task(system);
         self.on_burn(run);
@@ -428,11 +506,7 @@ impl Session {
                 continue;
             }
             if let Some(x) = program.call_list(n, &self.objects) {
-                let reply = match f.returns {
-                    Kind::Optional => object_name(&self.objects, x),
-                    kind => value(kind, x),
-                };
-                self.answers.push(format!("{}: {reply}", f.name));
+                self.answers.push((f.name, f.returns, x));
             }
         }
     }
@@ -454,16 +528,14 @@ impl Session {
             }
             let outcome = check_cases(system, n, &program);
             if self.is_solved(system, n) {
-                if let Err(text) = outcome
-                    && !text.is_empty()
-                {
-                    self.findings[s].get_or_insert(format!("Achtung: {text}"));
+                if let Err(Some(finding)) = outcome {
+                    self.findings[s].get_or_insert(Finding { warning: true, ..finding });
                 }
                 continue;
             }
             match outcome {
-                Err(text) => {
-                    self.findings[s] = Some(text).filter(|t| !t.is_empty());
+                Err(finding) => {
+                    self.findings[s] = finding;
                     break;
                 }
                 Ok(()) if task.needs_flight => {
@@ -563,7 +635,7 @@ impl Session {
 
     /// Die älteste Meldung des Bordcomputers, die noch dasteht.
     pub fn message(&self) -> Option<&'static str> {
-        self.messages.front().copied()
+        self.messages.front().map(|m| m.get())
     }
 
     /// Weggeklickt.
@@ -572,11 +644,16 @@ impl Session {
     }
 
     pub fn notice(&mut self, text: String) {
-        self.notice = Some((text, NOTICE));
+        self.notice = Some(([text.clone(), text], NOTICE));
+    }
+
+    /// Wie [`Session::notice`], folgt aber dem Umschalten der Sprache.
+    pub fn notice_localized(&mut self, text: impl Fn() -> String) {
+        self.notice = Some((Lang::ALL.map(|l| lang::with(l, &text)), NOTICE));
     }
 
     pub fn start_notice(&mut self, text: String) {
-        self.notice = Some((text, START_NOTICE));
+        self.notice = Some(([text.clone(), text], START_NOTICE));
     }
 
     /// Ein Bild später.
@@ -637,7 +714,8 @@ impl Session {
     fn show_notice(&self, out: &mut Page) {
         if let Some((notice, _)) = &self.notice {
             out.gap();
-            out.clamped(notice, Tone::Caution, 1.0, 6);
+            let current = Lang::ALL.iter().position(|&l| l == lang::current()).unwrap_or(0);
+            out.clamped(&notice[current], Tone::Caution, 1.0, 6);
         }
     }
 
@@ -648,9 +726,14 @@ impl Session {
         let tasks = chapter.tasks;
         if let Some(((s, number), _)) = self.banner {
             let title = s.chapter().tasks[number].title;
-            out.paragraph(&format!("GESCHAFFT: {title}!"), Tone::Banner, 1.25);
+            let text = t!(format!("GESCHAFFT: {title}!"), format!("SOLVED: {title}!"));
+            out.paragraph(&text, Tone::Banner, 1.25);
             if !a.terminal && level < 2 {
-                out.paragraph("Dazu gibt es einen Kniff: Punkt (.) zeigt ihn.", Tone::Quiet, 1.0);
+                let text = t!(
+                    "Dazu gibt es einen Kniff: Punkt (.) zeigt ihn.",
+                    "There is a neat trick for this: the period key (.) shows it."
+                );
+                out.paragraph(text, Tone::Quiet, 1.0);
             }
         }
         // Im Terminal ganz oben: Unten läge ein Hinweis außerhalb des Bildes.
@@ -667,7 +750,9 @@ impl Session {
         }
         if level < 3 {
             out.gap();
-            let title = format!("Kapitel {}: {}", system.number() + 1, chapter.name);
+            let (number, name) = (system.number() + 1, chapter.name);
+            let title =
+                t!(format!("Kapitel {number}: {name}"), format!("Chapter {number}: {name}"));
             out.paragraph(&title, Tone::Title, 1.0);
         }
         if level < 2 {
@@ -686,17 +771,21 @@ impl Session {
         match open_task {
             Some(n) => {
                 out.gap();
-                let title = format!("Aufgabe {} von 3: {}", n + 1, tasks[n].title);
+                let (number, name) = (n + 1, tasks[n].title);
+                let title = t!(
+                    format!("Aufgabe {number} von 3: {name}"),
+                    format!("Task {number} of 3: {name}")
+                );
                 out.paragraph(&title, Tone::Title, 1.0);
                 let crowded =
                     level >= 3 && (problem.is_some() || self.tips[system.number()][n] > 0);
                 if !crowded && !missing {
-                    out.paragraph(tasks[n].instruction, Tone::Text, 1.0);
+                    out.paragraph(tasks[n].instruction.get(), Tone::Text, 1.0);
                 }
             }
             None => {
                 out.gap();
-                out.paragraph(chapter.done_text, Tone::Good, 1.0);
+                out.paragraph(chapter.done_text.get(), Tone::Good, 1.0);
             }
         }
 
@@ -710,24 +799,30 @@ impl Session {
             (_, Some(_)) => {}
             (Some(RunState::MissingTool(_, shell_command)), _) => {
                 out.gap();
-                out.paragraph(
+                let text = t!(
                     "Zum Übersetzen deines Programms fehlt etwas. Gib diesen Befehl in ein \
                      Terminal ein:",
-                    Tone::Text,
-                    1.0,
+                    "Something is missing to build your program. Type this command into a \
+                     terminal:"
                 );
+                out.paragraph(text, Tone::Text, 1.0);
                 out.code(shell_command);
-                out.paragraph("Danach geht es hier von selbst weiter.", Tone::Quiet, 1.0);
+                let text = t!(
+                    "Danach geht es hier von selbst weiter.",
+                    "After that, things continue here by themselves."
+                );
+                out.paragraph(text, Tone::Quiet, 1.0);
             }
             (None, _) => {
                 out.gap();
-                let reason = a.folder_problem.unwrap_or("unbekannter Fehler");
-                out.paragraph(
+                let reason = a.folder_problem.unwrap_or(t!("unbekannter Fehler", "unknown error"));
+                let text = t!(
                     "Der Ordner für dein Programm lässt sich nicht anlegen oder beschreiben. \
                      Starte das Spiel aus einem Ordner, in dem du schreiben darfst.",
-                    Tone::Caution,
-                    1.0,
+                    "The folder for your program cannot be created or written to. Start the game \
+                     from a folder where you are allowed to write."
                 );
+                out.paragraph(text, Tone::Caution, 1.0);
                 out.clamped(reason, Tone::Quiet, 0.85, 3);
             }
             _ => {
@@ -737,7 +832,7 @@ impl Session {
                     for (i, text) in
                         tasks[n].tips.iter().enumerate().take(shown_task).skip(first_index)
                     {
-                        tip(&mut out, i, text);
+                        tip(&mut out, i, text.get());
                     }
                 }
             }
@@ -760,7 +855,7 @@ impl Session {
         match a.system {
             System::Attitude | System::Engine => {
                 if let Some(findings) = &self.findings[s] {
-                    out.paragraph(findings, Tone::Caution, 1.0);
+                    out.paragraph(&findings.text(), Tone::Caution, 1.0);
                 }
                 if a.system == System::Engine {
                     self.engine(a, out);
@@ -772,17 +867,33 @@ impl Session {
             _ => {}
         }
         if let Some(findings) = &self.findings[s] {
-            out.paragraph(findings, Tone::Caution, 1.0);
+            out.paragraph(&findings.text(), Tone::Caution, 1.0);
         } else if self.awaiting_flight[s] {
-            out.paragraph("Die Rechnung stimmt. Jetzt im Flug: Esc, A, dann H.", Tone::Good, 1.0);
+            let text = t!(
+                "Die Rechnung stimmt. Jetzt im Flug: Esc, A, dann H.",
+                "The math is right. Now in flight: Esc, A, then H."
+            );
+            out.paragraph(text, Tone::Good, 1.0);
         }
         if a.system == System::Scanner && !self.objects.is_empty() {
             if !self.answers.is_empty() {
-                out.joined(&self.answers, "   ", Tone::Code, 1.0);
+                let answers: Vec<String> = self
+                    .answers
+                    .iter()
+                    .map(|&(name, kind, x)| {
+                        let reply = match kind {
+                            Kind::Optional => object_name(&self.objects, x),
+                            kind => value(kind, x),
+                        };
+                        format!("{name}: {reply}")
+                    })
+                    .collect();
+                out.joined(&answers, "   ", Tone::Code, 1.0);
             }
             // Wird es eng, gehen die Tipps vor.
             if level < 3 {
-                out.paragraph("Der Scanner sieht (Mio. km):", Tone::Quiet, 1.0);
+                let text = t!("Der Scanner sieht (Mio. km):", "The scanner sees (million km):");
+                out.paragraph(text, Tone::Quiet, 1.0);
                 let objects: Vec<String> = self.objects.iter().map(object_label).collect();
                 out.joined(&objects, "   ", Tone::Code, 1.0);
             }
@@ -808,24 +919,36 @@ impl Session {
                 ];
                 // Bei der Fehlersuche auch, was hineingeht.
                 if self.open_task(system) == Some(1) {
-                    values.push(format!("Kompass: {compass:.1}"));
+                    values.push(t!(
+                        format!("Kompass: {compass:.1}"),
+                        format!("Compass: {compass:.1}")
+                    ));
                 }
                 out.joined(&values, "   ", Tone::Code, 1.0);
                 if silent {
-                    out.paragraph(
+                    let text = t!(
                         "Kein Programm antwortet: Die Düsen bleiben aus.",
-                        Tone::Problem,
-                        1.0,
+                        "No program answers: the thrusters stay off."
                     );
+                    out.paragraph(text, Tone::Problem, 1.0);
                 }
             }
             None => {
                 let text = if a.terminal {
-                    "Sobald du eine Richtung anklickst, stehen hier s.angle und s.turn_rate."
+                    t!(
+                        "Sobald du eine Richtung anklickst, stehen hier s.angle und s.turn_rate.",
+                        "As soon as you click a direction, s.angle and s.turn_rate show up here."
+                    )
                 } else if silent {
-                    "Noch antwortet kein Programm auf die Tasten 5 bis 9."
+                    t!(
+                        "Noch antwortet kein Programm auf die Tasten 5 bis 9.",
+                        "No program answers keys 5 to 9 yet."
+                    )
                 } else {
-                    "Drücke 5 bis 9: Dann fragt das Schiff dein Programm."
+                    t!(
+                        "Drücke 5 bis 9: Dann fragt das Schiff dein Programm.",
+                        "Press 5 to 9: then the ship asks your program."
+                    )
                 };
                 out.paragraph(text, Tone::Quiet, 1.0);
             }
@@ -853,26 +976,41 @@ impl Session {
             ];
             if self.open_task(system) == Some(1) {
                 let [a, b, c] = sensor_mean;
-                values.push(format!("Fühler: {a:.0}, {b:.0}, {c:.0}"));
+                values.push(t!(
+                    format!("Fühler: {a:.0}, {b:.0}, {c:.0}"),
+                    format!("Sensors: {a:.0}, {b:.0}, {c:.0}")
+                ));
             }
             out.joined(&values, "   ", Tone::Code, 1.0);
             if silent {
-                let text = "Kein Programm antwortet: Das Triebwerk bleibt aus.";
+                let text = t!(
+                    "Kein Programm antwortet: Das Triebwerk bleibt aus.",
+                    "No program answers: the engine stays off."
+                );
                 out.paragraph(text, Tone::Problem, 1.0);
             } else if run.over() > OVERSHOOT_LIMIT {
-                let text = format!(
-                    "Schon {} m/s über dem Ziel. Komma bricht ab.",
-                    format_decimal(run.over())
+                let over = format_decimal(run.over());
+                let text = t!(
+                    format!("Schon {over} m/s über dem Ziel. Komma bricht ab."),
+                    format!("Already {over} m/s over the goal. The comma key aborts.")
                 );
                 out.paragraph(&text, Tone::Caution, 1.0);
             } else if run.thrust == 0.0 && run.gained < run.goal && run.peak < burn::WARM {
-                let text = "Dein Programm gibt gerade keinen Schub. Komma bricht ab.";
+                let text = t!(
+                    "Dein Programm gibt gerade keinen Schub. Komma bricht ab.",
+                    "Your program gives no thrust right now. The comma key aborts."
+                );
                 out.paragraph(text, Tone::Caution, 1.0);
             }
-        } else if let Some((tone, text)) = &self.report {
-            out.paragraph(text, *tone, 1.0);
+        } else if let Some(run) = &self.report {
+            let (tone, text) = burn_report(run);
+            out.paragraph(&text, tone, 1.0);
         } else if silent {
-            out.paragraph("Noch antwortet kein Programm auf Komma.", Tone::Quiet, 1.0);
+            let text = t!(
+                "Noch antwortet kein Programm auf Komma.",
+                "No program answers the comma key yet."
+            );
+            out.paragraph(text, Tone::Quiet, 1.0);
         }
         if let Some(message) = a.message {
             out.clamped(&format!("report!: {message}"), Tone::Text, 1.0, 2);
@@ -883,7 +1021,7 @@ impl Session {
 fn explain(out: &mut Page, a: &Readout, f: &Problem, level: u8) {
     out.gap();
     let title = match f.line {
-        Some(line) => format!("Zeile {line}: {}", f.title),
+        Some(line) => t!(format!("Zeile {line}: {}", f.title), format!("Line {line}: {}", f.title)),
         None => f.title.clone(),
     };
     out.paragraph(&title, Tone::Problem, 1.0);
@@ -892,8 +1030,12 @@ fn explain(out: &mut Page, a: &Readout, f: &Problem, level: u8) {
     }
     out.paragraph(&f.explanation, Tone::Text, 1.0);
     if a.has_program && matches!(a.status, Some(RunState::Problem(_))) {
-        let does = if a.system == System::Attitude { "steuert" } else { "läuft" };
-        let text = format!("Dein letztes laufendes Programm {does} weiter.");
+        let steers = a.system == System::Attitude;
+        let does = if steers { t!("steuert", "steering") } else { t!("läuft", "running") };
+        let text = t!(
+            format!("Dein letztes laufendes Programm {does} weiter."),
+            format!("Your last working program keeps {does}.")
+        );
         out.paragraph(&text, Tone::Caution, 1.0);
     }
     if level < 3 {
@@ -904,13 +1046,15 @@ fn explain(out: &mut Page, a: &Readout, f: &Problem, level: u8) {
 /// Der letzte Tipp ist (fast) Code und steht auch so da.
 fn tip(out: &mut Page, number: usize, text: &str) {
     out.gap();
-    let tip_label = format!("Tipp {}: ", number + 1);
+    let tip_label = t!(format!("Tipp {}: ", number + 1), format!("Hint {}: ", number + 1));
     if number < 2 {
         out.paragraph(&format!("{tip_label}{text}"), Tone::Text, 1.0);
         return;
     }
-    let (sheet, code) = text.split_once("durch: ").map_or(("", text), |(s, c)| (s, c));
-    let sheet = if sheet.is_empty() { String::new() } else { format!("{sheet}durch:") };
+    let lead = CODE_LEAD.get();
+    let (sheet, code) = text.split_once(lead).map_or(("", text), |(s, c)| (s, c));
+    let sheet =
+        if sheet.is_empty() { String::new() } else { format!("{sheet}{}", lead.trim_end()) };
     out.paragraph(&format!("{tip_label}{sheet}"), Tone::Text, 1.0);
     for line in code.lines() {
         out.code(line);

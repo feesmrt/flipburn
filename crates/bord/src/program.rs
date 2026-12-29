@@ -2,6 +2,7 @@
 //! Speicherzustand: Seine Antwort hängt nur von Winkel und Drehrate ab.
 
 use crate::{Object, Problem, System, systems::Kind};
+use lang::t;
 use sim::{Helm, Pilot};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use wasmi::{
@@ -53,7 +54,7 @@ struct Run {
     machine: Option<Machine>,
     /// Letzte Fragen und Antworten: Ein Bild fragt denselben Schritt mehrfach.
     cache: Vec<(Question, f64)>,
-    problem: Option<Problem>,
+    problem: Option<Fault>,
     message: Option<String>,
 }
 
@@ -133,7 +134,7 @@ impl Run {
             None => match Machine::new(&self.engine, &self.module, self.system) {
                 Ok(m) => m,
                 Err(error) => {
-                    self.problem = Some(runtime_problem(&error, None, &self.source, self.system));
+                    self.problem = Some(Fault::trap(&error, None, &self.source, self.system));
                     return None;
                 }
             },
@@ -168,19 +169,14 @@ impl Run {
                 Some(reply)
             }
             Ok(reply) => {
-                self.problem = Some(Problem::new(
-                    "Keine gültige Zahl",
-                    None,
-                    &self.source,
-                    "Dein Programm hat keine normale Zahl geliefert. Das passiert zum Beispiel, \
-                     wenn man durch 0.0 teilt oder die Wurzel aus einer negativen Zahl zieht.",
-                    format!("Rückgabe {reply} von {}", call_text(self.system, function, args)),
-                ));
+                let kind = FaultKind::NotFinite { reply, function, args };
+                let (source, system) = (self.source.clone(), self.system);
+                self.problem = Some(Fault { kind, source, system });
                 None
             }
             Err(error) => {
                 let panic_text = machine.store.data_mut().panic_text.take();
-                self.problem = Some(runtime_problem(&error, panic_text, &self.source, self.system));
+                self.problem = Some(Fault::trap(&error, panic_text, &self.source, self.system));
                 None
             }
         }
@@ -225,55 +221,134 @@ fn panic_line(panic_text: &str, file: &str) -> Option<u32> {
     rest.split(':').next()?.parse().ok()
 }
 
-fn runtime_problem(
-    error: &Error,
-    panic_text: Option<String>,
+/// Woran ein Programm gestorben ist, in Rohform: Erklärt wird erst beim
+/// Abfragen, in der dann gewählten Sprache.
+#[derive(Clone, Debug)]
+pub(crate) struct Fault {
+    kind: FaultKind,
+    source: String,
+    system: System,
+}
+
+#[derive(Clone, Debug)]
+enum FaultKind {
+    NotFinite { reply: f64, function: usize, args: [f64; 3] },
+    Trap { code: Option<TrapCode>, error: String, panic_text: Option<String> },
+}
+
+impl Fault {
+    fn trap(error: &Error, panic_text: Option<String>, source: &str, system: System) -> Self {
+        let kind =
+            FaultKind::Trap { code: error.as_trap_code(), error: error.to_string(), panic_text };
+        Self { kind, source: source.into(), system }
+    }
+
+    pub(crate) fn explain(&self) -> Problem {
+        let (source, system) = (self.source.as_str(), self.system);
+        match &self.kind {
+            &FaultKind::NotFinite { reply, function, args } => {
+                let call = call_text(system, function, args);
+                Problem::new(
+                    t!("Keine gültige Zahl", "Not a valid number"),
+                    None,
+                    source,
+                    t!(
+                        "Dein Programm hat keine normale Zahl geliefert. Das passiert zum \
+                         Beispiel, wenn man durch 0.0 teilt oder die Wurzel aus einer negativen \
+                         Zahl zieht.",
+                        "Your program did not return a normal number. This happens, for example, \
+                         when you divide by 0.0 or take the square root of a negative number."
+                    ),
+                    t!(format!("Rückgabe {reply} von {call}"), format!("{call} returned {reply}")),
+                )
+            }
+            FaultKind::Trap { code, error, panic_text } => {
+                trap_problem(*code, error, panic_text.as_deref(), source, system)
+            }
+        }
+    }
+}
+
+fn trap_problem(
+    code: Option<TrapCode>,
+    error: &str,
+    panic_text: Option<&str>,
     source: &str,
     system: System,
 ) -> Problem {
     if let Some(panic_text) = panic_text {
-        let message = panic_text.split_once('\n').map_or(panic_text.as_str(), |(_, m)| m);
-        let reason = if message.contains("index out of bounds") {
-            "Du greifst hinter das Ende einer Liste. Gezählt wird ab 0, und eine Liste kann \
-             kurz oder sogar leer sein."
-                .into()
+        let message = panic_text.split_once('\n').map_or(panic_text, |(_, m)| m);
+        let reason: String = if message.contains("index out of bounds") {
+            t!(
+                "Du greifst hinter das Ende einer Liste. Gezählt wird ab 0, und eine Liste kann \
+                 kurz oder sogar leer sein.",
+                "You are reaching past the end of a list. Counting starts at 0, and a list can \
+                 be short or even empty."
+            )
+            .into()
         } else if message.contains("divide by zero") || message.contains("divisor of zero") {
-            "Eine ganze Zahl wurde durch 0 geteilt.".into()
+            t!("Eine ganze Zahl wurde durch 0 geteilt.", "A whole number was divided by 0.").into()
         } else if message.contains("unwrap") {
-            "unwrap() hat keinen Wert gefunden.".into()
+            t!("unwrap() hat keinen Wert gefunden.", "unwrap() found no value.").into()
         } else {
-            format!("Die Meldung lautet: {message}")
+            t!(format!("Die Meldung lautet: {message}"), format!("The message says: {message}"))
         };
         return Problem::new(
-            "Programm abgebrochen (panic)",
-            panic_line(&panic_text, system.chapter().file),
+            t!("Programm abgebrochen (panic)", "Program stopped (panic)"),
+            panic_line(panic_text, system.chapter().file),
             source,
-            format!("Dein Programm hat sich selbst angehalten. {reason}"),
+            t!(
+                format!("Dein Programm hat sich selbst angehalten. {reason}"),
+                format!("Your program stopped itself. {reason}")
+            ),
             panic_text,
         );
     }
-    let (title, explanation) = match error.as_trap_code() {
+    let too_long = t!("Programm läuft zu lange", "Program runs too long");
+    let (title, explanation) = match code {
         Some(TrapCode::OutOfFuel) if system == System::Scanner => (
-            "Programm läuft zu lange",
-            "Dein Programm wird nicht fertig, wahrscheinlich eine Endlosschleife. Nimm for \
-             object in objects: Diese Schleife hört am Ende der Liste von selbst auf.",
+            too_long,
+            t!(
+                "Dein Programm wird nicht fertig, wahrscheinlich eine Endlosschleife. Nimm for \
+                 object in objects: Diese Schleife hört am Ende der Liste von selbst auf.",
+                "Your program never finishes, probably an endless loop. Use for object in \
+                 objects: this loop stops by itself at the end of the list."
+            ),
         ),
         Some(TrapCode::OutOfFuel) => (
-            "Programm läuft zu lange",
-            "Dein Programm wird nicht fertig, wahrscheinlich eine Endlosschleife. Es wird sehr \
-             oft aufgerufen und muss jedes Mal sofort antworten: Du brauchst hier keine Schleife.",
+            too_long,
+            t!(
+                "Dein Programm wird nicht fertig, wahrscheinlich eine Endlosschleife. Es wird \
+                 sehr oft aufgerufen und muss jedes Mal sofort antworten: Du brauchst hier keine \
+                 Schleife.",
+                "Your program never finishes, probably an endless loop. It is called very often \
+                 and has to answer right away every time: you do not need a loop here."
+            ),
         ),
         Some(TrapCode::StackOverflow | TrapCode::MemoryOutOfBounds) => (
-            "Zu tief verschachtelt",
-            "Meist ruft sich eine Funktion immer wieder selbst auf, oder eine Liste auf dem \
-             Stapel ist viel zu groß.",
+            t!("Zu tief verschachtelt", "Nested too deeply"),
+            t!(
+                "Meist ruft sich eine Funktion immer wieder selbst auf, oder eine Liste auf dem \
+                 Stapel ist viel zu groß.",
+                "Usually a function keeps calling itself, or a list on the stack is far too big."
+            ),
         ),
-        Some(TrapCode::GrowthOperationLimited) => {
-            ("Zu viel Speicher", "Dein Programm will mehr Speicher, als der Bordcomputer hat.")
-        }
-        _ => ("Programm abgestürzt", "Dein Programm ist unerwartet stehen geblieben."),
+        Some(TrapCode::GrowthOperationLimited) => (
+            t!("Zu viel Speicher", "Too much memory"),
+            t!(
+                "Dein Programm will mehr Speicher, als der Bordcomputer hat.",
+                "Your program wants more memory than the board computer has."
+            ),
+        ),
+        _ => (
+            t!("Programm abgestürzt", "Program crashed"),
+            t!(
+                "Dein Programm ist unerwartet stehen geblieben.",
+                "Your program stopped unexpectedly."
+            ),
+        ),
     };
-    Problem::new(title, None, source, explanation, error.to_string())
+    Problem::new(title, None, source, explanation, error)
 }
 
 impl Program {
@@ -284,13 +359,17 @@ impl Program {
     }
 
     pub fn load(system: System, wasm: &[u8], source: &str) -> Result<Self, Problem> {
+        Self::load_raw(system, wasm, source).map_err(|f| f.explain())
+    }
+
+    pub(crate) fn load_raw(system: System, wasm: &[u8], source: &str) -> Result<Self, Fault> {
         let source = crate::compile::normalize(source);
         let mut config = Config::default();
         config.consume_fuel(true);
         let engine = Engine::new(&config);
         let loaded = Module::new(&engine, wasm)
             .and_then(|module| Ok((Machine::new(&engine, &module, system)?, module)));
-        let (machine, module) = loaded.map_err(|e| runtime_problem(&e, None, &source, system))?;
+        let (machine, module) = loaded.map_err(|e| Fault::trap(&e, None, &source, system))?;
         let run = Run {
             system,
             engine,
@@ -382,7 +461,7 @@ impl Program {
 
     /// Der Fehler, an dem das Programm gestorben ist.
     pub fn problem(&self) -> Option<Problem> {
-        self.run().problem.clone()
+        self.run().problem.as_ref().map(Fault::explain)
     }
 
     /// Die letzte Ausgabe von `report!`.

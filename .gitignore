@@ -2,3 +2,6 @@
 *.csv
 # Programme des Spielers (Modus Systemausfall)
 programme/
+# Spielstände und Einstellungen
+spielstaende/
+einstellungen.json

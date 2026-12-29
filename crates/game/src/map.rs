@@ -1,8 +1,9 @@
 //! Karte. `MapView` liefert Pixel, die Bevy-Kamera bleibt unbewegt. Gizmos
 //! und `Text2d` erschienen auch in der 3D-Kamera, daher nur in der Karte.
 
-use crate::{Game, ScreenState, View, ui::MapCamera};
+use crate::{Game, ScreenState, View, menu::Options, ui::MapCamera};
 use bevy::{prelude::*, text::FontSize};
+use lang::t;
 use mission::{MapView, circle_points, clip_segment, hud, orbit_points, screen::ViewKind};
 use sim::{Body, Mode, Vec3 as DVec3};
 
@@ -20,7 +21,7 @@ pub fn setup(mut commands: Commands) {
     commands.spawn((Camera2d, Camera { is_active: false, order: 1, ..default() }, MapCamera));
     for target in Body::ALL.map(Some).into_iter().chain([None]) {
         commands.spawn((
-            Text2d::new(target.map_or("Schiff", hud::body_name)),
+            Text2d::new(name(target)),
             TextFont { font_size: FontSize::Px(14.0), ..default() },
             TextColor(target.map_or(ship_color(), |b| color(b, 1.0))),
             Transform::default(),
@@ -28,6 +29,10 @@ pub fn setup(mut commands: Commands) {
             Label(target),
         ));
     }
+}
+
+fn name(target: Option<Body>) -> &'static str {
+    target.map_or(t!("Schiff", "Ship"), hud::body_name)
 }
 
 pub fn rgb(body: Body) -> [f32; 3] {
@@ -152,16 +157,24 @@ pub fn labels(
     window: Single<&Window>,
     mut game: ResMut<Game>,
     view: Res<View>,
-    screen: Res<ScreenState>,
-    mut labels: Query<(&Label, &mut Transform, &mut Visibility)>,
+    (screen, options): (Res<ScreenState>, Res<Options>),
+    mut labels: Query<(&Label, &mut Transform, &mut Visibility, &mut TextFont, &mut Text2d)>,
 ) {
+    let zoom = options.zoom([window.width(), window.height()]);
     let in_map = screen.0.view == ViewKind::Map;
     let voyage = game.voyage();
     let map = &view.map;
     let half = [f64::from(window.width()) / 2.0, f64::from(window.height()) / 2.0];
     let t = voyage.clock().time();
     let ship = voyage.render_state().0.pos;
-    for (label, mut transform, mut visibility) in &mut labels {
+    for (label, mut transform, mut visibility, mut font, mut text) in &mut labels {
+        if text.0 != name(label.0) {
+            text.0 = name(label.0).into();
+        }
+        let size = FontSize::Px(14.0 * zoom);
+        if font.font_size != size {
+            font.font_size = size;
+        }
         // Schiff unter, Körper über dem Punkt, damit sie sich nicht decken.
         let (pos, offset, shown) = match label.0 {
             Some(body) => {

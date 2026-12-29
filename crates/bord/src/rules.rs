@@ -5,6 +5,7 @@ use crate::{
     System, Topic,
     source_text::{Function, Kind, SourceText, Token},
 };
+use lang::t;
 
 /// Was `rustc` gemeldet hat.
 pub(crate) struct Found<'a> {
@@ -119,9 +120,12 @@ fn increment(l: &RuleContext) -> Option<Rule> {
     let name = l.prev(i).filter(|s| s.kind == Kind::Word)?;
     l.is_syntax_error().then(|| {
         rule(
-            "In Rust gibt es kein ++",
+            t!("In Rust gibt es kein ++", "Rust has no ++"),
             Topic::Arithmetic,
-            format!("Eins dazuzählen schreibt man so: {} += 1;", name.text),
+            t!(
+                format!("Eins dazuzählen schreibt man so: {} += 1;", name.text),
+                format!("To add one, write: {} += 1;", name.text)
+            ),
         )
     })
 }
@@ -143,32 +147,51 @@ fn scanner(l: &RuleContext) -> Option<Rule> {
 
     if has("`length`") || code == "E0425" && name == "len" {
         return Some(rule(
-            "Die Länge heißt len()",
+            t!("Die Länge heißt len()", "The length is called len()"),
             Topic::List,
-            "Wie lang eine Liste ist, fragt man sie selbst mit len, mit Punkt davor und ( ) \
+            t!(
+                "Wie lang eine Liste ist, fragt man sie selbst mit len, mit Punkt davor und ( ) \
              dahinter: list.len()",
+                "To find out how long a list is, ask the list itself with len, with a dot before it \
+            and ( ) after it: list.len()"
+            ),
         ));
     }
     if code == "E0615" {
         return Some(rule(
-            "Hier fehlen die ( )",
+            t!("Hier fehlen die ( )", "The ( ) are missing here"),
             Topic::List,
-            format!("{name} ist eine Frage an die Liste, dahinter gehören Klammern: list.{name}()"),
+            t!(
+                format!(
+                    "{name} ist eine Frage an die Liste, dahinter gehören Klammern: list.{name}()"
+                ),
+                format!(
+                    "{name} is a question you ask the list, so it needs parentheses after it: \
+            list.{name}()"
+                )
+            ),
         ));
     }
     if unknown && matches!(name, "distance" | "name") {
         return Some(rule(
-            format!("{name} gehört zu einem Objekt"),
+            t!(format!("{name} gehört zu einem Objekt"), format!("{name} belongs to an object")),
             Topic::Fields,
-            format!("Sag dazu, von welchem Objekt: {item}.{name}"),
+            t!(
+                format!("Sag dazu, von welchem Objekt: {item}.{name}"),
+                format!("Say which object you mean: {item}.{name}")
+            ),
         ));
     }
     if unknown && l.current_line().any(|i| l.is(i, "for")) {
         return Some(rule(
-            "So geht for",
+            t!("So geht for", "How for works"),
             Topic::Loops,
-            "Nach for kommt ein neuer Name für den einzelnen Eintrag, nach in die Liste: for \
+            t!(
+                "Nach for kommt ein neuer Name für den einzelnen Eintrag, nach in die Liste: for \
              object in objects { }",
+                "After for comes a new name for the single entry, and after in comes the list: for \
+            object in objects { }"
+            ),
         ));
     }
     if unknown
@@ -177,76 +200,110 @@ fn scanner(l: &RuleContext) -> Option<Rule> {
         && l.current_line().any(|i| l.is(i, "name"))
     {
         return Some(rule(
-            "Namen sind Text",
+            t!("Namen sind Text", "Names are text"),
             Topic::Comparison,
-            format!("Text steht in Anführungszeichen: \"{name}\""),
+            t!(
+                format!("Text steht in Anführungszeichen: \"{name}\""),
+                format!("Text goes in quotation marks: \"{name}\"")
+            ),
         ));
     }
     if no_field && has("Option<") {
         return Some(rule(
-            "Vielleicht ist da nichts",
+            t!("Vielleicht ist da nichts", "There may be nothing there"),
             Topic::Optional,
-            "Das ist eine Option: Some mit Inhalt oder None. An den Inhalt kommst du erst, wenn \
+            t!(
+                "Das ist eine Option: Some mit Inhalt oder None. An den Inhalt kommst du erst, wenn \
              du gefragt hast, etwa mit if let Some(b) = closest { b.distance }. Oder du merkst dir \
              den Abstand in einem eigenen let mut.",
+                "This is an Option: Some with something inside, or None. You only get to the inside \
+            after you ask, for example with if let Some(b) = closest { b.distance }. Or keep \
+            the distance in a let mut of its own."
+            ),
         ));
     }
     if no_field && has("`&[Object]`") {
         return Some(rule(
-            "Die Liste selbst hat das nicht",
+            t!("Die Liste selbst hat das nicht", "The list itself does not have that"),
             Topic::Loops,
-            "name und distance hat nur jedes einzelne Objekt. Geh die Liste mit for durch und \
+            t!(
+                "name und distance hat nur jedes einzelne Objekt. Geh die Liste mit for durch und \
              frag darin das einzelne Objekt.",
+                "Only each single object has name and distance. Go through the list with for and ask \
+            the single object inside the loop."
+            ),
         ));
     }
     if code == "E0277" && has("is not an iterator") {
         return Some(rule(
-            "for braucht eine Liste",
+            t!("for braucht eine Liste", "for needs a list"),
             Topic::Loops,
-            "for geht die Liste selbst durch, nicht ihre Länge: for object in objects { }",
+            t!(
+                "for geht die Liste selbst durch, nicht ihre Länge: for object in objects { }",
+                "for goes through the list itself, not its length: for object in objects { }"
+            ),
         ));
     }
     if code == "E0369" && has("Object`")
         || code == "E0308" && has("expected `&Object`, found floating")
     {
         return Some(rule(
-            "Welchen Wert des Objekts?",
+            t!("Welchen Wert des Objekts?", "Which value of the object?"),
             Topic::Fields,
-            format!(
-                "Ein ganzes Objekt lässt sich nicht mit einer Zahl vergleichen. Meinst du \
+            t!(
+                format!(
+                    "Ein ganzes Objekt lässt sich nicht mit einer Zahl vergleichen. Meinst du \
                  {item}.distance?"
+                ),
+                format!(
+                    "You cannot compare a whole object with a number. Do you mean {item}.distance?"
+                )
             ),
         ));
     }
     if code == "E0308" && has("expected `Option<") && has("Object`") {
         let and_mark = if has("found `Object`") { "&" } else { "" };
         return Some(rule(
-            "Da fehlt Some",
+            t!("Da fehlt Some", "Some is missing"),
             Topic::Optional,
-            format!(
-                "Die Antwort ist eine Option. Ein Fund wird in Some(...) gepackt: \
+            t!(
+                format!(
+                    "Die Antwort ist eine Option. Ein Fund wird in Some(...) gepackt: \
                  Some({and_mark}{name}). Kein Fund ist None."
+                ),
+                format!(
+                    "The answer is an Option. Wrap what you found in Some(...): Some({and_mark}{name}). \
+            Nothing found is None."
+                )
             ),
         ));
     }
     if code == "E0308" && has("expected `&Object`, found `Object`") {
         return Some(rule(
-            "Da fehlt ein &",
+            t!("Da fehlt ein &", "A & is missing"),
             Topic::List,
-            format!(
-                "Du sollst nicht das Objekt selbst liefern, sondern einen Verweis darauf in der \
+            t!(
+                format!(
+                    "Du sollst nicht das Objekt selbst liefern, sondern einen Verweis darauf in der \
                  Liste: &{name}"
+                ),
+                format!(
+                    "Do not return the object itself, but a reference to it in the list: &{name}"
+                )
             ),
         ));
     }
     if code == "E0308" && has("expected `&Object`, found integer") {
         return Some(rule(
-            "Some braucht ein Objekt",
+            t!("Some braucht ein Objekt", "Some needs an object"),
             Topic::Optional,
-            "In Some gehört ein Objekt aus der Liste, keine Zahl: Some(object)",
+            t!(
+                "In Some gehört ein Objekt aus der Liste, keine Zahl: Some(object)",
+                "Some holds an object from the list, not a number: Some(object)"
+            ),
         ));
     }
-    let whole = "Anzahlen sind ganze Zahlen";
+    let whole = t!("Anzahlen sind ganze Zahlen", "Counts are whole numbers");
     // `{float} += {integer}`: Der Zähler begann mit Komma.
     if code == "E0277" && (has("to `{float}`") || has("{float} += {integer}")) {
         let counter = l.current_line().find(|&i| l.is(i, "+=")).and_then(|i| l.prev(i));
@@ -254,7 +311,10 @@ fn scanner(l: &RuleContext) -> Option<Rule> {
         return Some(rule(
             whole,
             Topic::Variable,
-            format!("Gezählt wird ohne Punkt. Fang so an: let mut {counter} = 0;"),
+            t!(
+                format!("Gezählt wird ohne Punkt. Fang so an: let mut {counter} = 0;"),
+                format!("You count without a point. Start like this: let mut {counter} = 0;")
+            ),
         ));
     }
     let mixed = has("{float}") && (has("{integer}") || has("`usize`"));
@@ -267,27 +327,39 @@ fn scanner(l: &RuleContext) -> Option<Rule> {
         let advice = match number_of {
             Some(z) => {
                 let without = z.text.trim_end_matches(".0");
-                format!("Schreibe {without} statt {}.", z.text)
+                t!(
+                    format!("Schreibe {without} statt {}.", z.text),
+                    format!("Write {without} instead of {}.", z.text)
+                )
             }
             None => {
                 // Markiert sein kann auch ein ganzer Ausdruck.
                 let word =
                     !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_');
                 let name = if word { name } else { "counter" };
-                format!("Fang beim Zählen ohne Punkt an: let mut {name} = 0;")
+                t!(
+                    format!("Fang beim Zählen ohne Punkt an: let mut {name} = 0;"),
+                    format!("Start counting without a point: let mut {name} = 0;")
+                )
             }
         };
         return Some(rule(
             whole,
             Topic::Variable,
-            format!("Anzahlen haben keinen Punkt. {advice}"),
+            t!(
+                format!("Anzahlen haben keinen Punkt. {advice}"),
+                format!("Counts have no point. {advice}")
+            ),
         ));
     }
     if code == "E0308" && has("expected `usize`, found `&[Object]`") {
         return Some(rule(
-            "Gefragt ist eine Zahl",
+            t!("Gefragt ist eine Zahl", "A number is wanted"),
             Topic::List,
-            "Hier steht die ganze Liste, die Antwort soll aber eine Anzahl sein.",
+            t!(
+                "Hier steht die ganze Liste, die Antwort soll aber eine Anzahl sein.",
+                "This is the whole list, but the answer should be a count."
+            ),
         ));
     }
     let inside_loop = l
@@ -297,10 +369,14 @@ fn scanner(l: &RuleContext) -> Option<Rule> {
         .any(|a| l.is(l.src.statement_start(a), "for"));
     if code == "E0308" && label.starts_with("expected `()`") && inside_loop {
         return Some(rule(
-            "In der Schleife geht der Wert verloren",
+            t!("In der Schleife geht der Wert verloren", "The value gets lost in the loop"),
             Topic::Loops,
-            "In der Schleife kommt keine Antwort heraus. Zum Zählen schreibst du counter += 1; \
+            t!(
+                "In der Schleife kommt keine Antwort heraus. Zum Zählen schreibst du counter += 1; \
              zum Merken etwa closest = Some(object); Die Antwort steht nach der Schleife.",
+                "No answer comes out of the loop. To count, write counter += 1; to remember \
+            something, for example closest = Some(object); The answer goes after the loop."
+            ),
         ));
     }
     // Die Schleife steht am Ende, danach kommt nichts mehr.
@@ -317,9 +393,12 @@ fn scanner(l: &RuleContext) -> Option<Rule> {
         let reply = l.src.locals(l.function).into_iter().next();
         let reply = reply.unwrap_or_else(|| "counter".into());
         return Some(rule(
-            "Nach der Schleife fehlt die Antwort",
+            t!("Nach der Schleife fehlt die Antwort", "The answer after the loop is missing"),
             Topic::ReturnValue,
-            format!("Schreibe unter die Schleife den Namen ohne Semikolon: {reply}"),
+            t!(
+                format!("Schreibe unter die Schleife den Namen ohne Semikolon: {reply}"),
+                format!("Below the loop, write the name without a semicolon: {reply}")
+            ),
         ));
     }
     None
@@ -350,11 +429,24 @@ fn decimal_comma(l: &RuleContext) -> Option<Rule> {
             && brackets_of.last() != Some(&true)
         {
             let (a, b) = (&a.text, &b.text);
-            return Some(rule(
-                "Komma statt Punkt",
-                Topic::Float,
-                format!("Rust schreibt Kommazahlen mit Punkt: {a}.{b} statt {a},{b}."),
-            ));
+            // Im Englischen trennt das Komma auch Tausender.
+            let group = b.split('.').next().map_or(0, str::len);
+            let thousands = group == 3 && lang::current() == lang::Lang::English;
+            let title = match thousands {
+                true => "No commas in numbers",
+                false => t!("Komma statt Punkt", "Comma instead of point"),
+            };
+            let explanation = match thousands {
+                true => format!(
+                    "Rust does not use commas in big numbers: write {a}{b}. Decimals use a point, \
+                     as in 2.5."
+                ),
+                false => t!(
+                    format!("Rust schreibt Kommazahlen mit Punkt: {a}.{b} statt {a},{b}."),
+                    format!("Rust writes decimal numbers with a point: {a}.{b}, not {a},{b}.")
+                ),
+            };
+            return Some(rule(title, Topic::Float, explanation));
         }
     }
     None
@@ -362,10 +454,14 @@ fn decimal_comma(l: &RuleContext) -> Option<Rule> {
 
 fn use_slash() -> Rule {
     rule(
-        "Zum Teilen nimmt man /",
+        t!("Zum Teilen nimmt man /", "Use / to divide"),
         Topic::Arithmetic,
-        "In Rust teilt man mit dem Schrägstrich /. Ein Doppelpunkt oder das Zeichen aus der Schule \
+        t!(
+            "In Rust teilt man mit dem Schrägstrich /. Ein Doppelpunkt oder das Zeichen aus der Schule \
          geht nicht.",
+            "In Rust you divide with the slash /. A colon or the division sign from school does \
+            not work."
+        ),
     )
 }
 
@@ -376,9 +472,9 @@ fn unicode_operators(l: &RuleContext) -> Option<Rule> {
     l.current_line().find_map(|i| match l.s(i)?.text.as_str() {
         "÷" => Some(use_slash()),
         "×" => Some(rule(
-            "Zum Malnehmen nimmt man *",
+            t!("Zum Malnehmen nimmt man *", "Use * to multiply"),
             Topic::Arithmetic,
-            "In Rust nimmt man mit dem Stern * mal.",
+            t!("In Rust nimmt man mit dem Stern * mal.", "In Rust you multiply with the star *."),
         )),
         _ => None,
     })
@@ -390,10 +486,10 @@ fn question_mark(l: &RuleContext) -> Option<Rule> {
         l.current_line().any(|i| l.is(i, "?")) && l.current_line().any(|i| l.is(i, ":"));
     (l.is_syntax_error() && both_texts).then(|| {
         rule(
-            "Dafür nimmt man if und else",
+            t!("Dafür nimmt man if und else", "Use if and else for this"),
             Topic::IfElse,
-            "Die Schreibweise mit ? und : gibt es in Rust nicht. Schreibe: if frage { 1.0 } else \
-             { 0.0 }",
+            t!("Die Schreibweise mit ? und : gibt es in Rust nicht. Schreibe: if frage { 1.0 } else \
+             { 0.0 }", "Rust has no ? and : like that. Write: if question { 1.0 } else { 0.0 }"),
         )
     })
 }
@@ -433,17 +529,18 @@ fn foreign_words(l: &RuleContext) -> Option<Rule> {
         let chars = match word {
             "elif" => {
                 return Some(rule(
-                    "„elif“ heißt in Rust else if",
+                    t!("„elif“ heißt in Rust else if", "\"elif\" is called else if in Rust"),
                     Topic::ElseIf,
-                    "Für eine weitere Frage schreibt man in Rust zwei Wörter: else if.",
+                    t!("Für eine weitere Frage schreibt man in Rust zwei Wörter: else if.", "For one more question, Rust uses two words: else if."),
                 ));
             }
             "then" if has_rhs => {
                 return Some(rule(
-                    "In Rust gibt es kein then",
+                    t!("In Rust gibt es kein then", "Rust has no then"),
                     Topic::IfElse,
-                    "Nach der Frage kommt gleich der Block in { }, auch nach else: if frage { } \
-                     else { }",
+                    t!("Nach der Frage kommt gleich der Block in { }, auch nach else: if frage { } \
+                     else { }", "The block in { } comes right after the question, and after else too: if question { \
+            } else { }"),
                 ));
             }
             "and" | "und" if has_rhs && has_lhs => "&&",
@@ -452,9 +549,9 @@ fn foreign_words(l: &RuleContext) -> Option<Rule> {
             _ => return None,
         };
         Some(rule(
-            format!("„{word}“ heißt in Rust {chars}"),
+            t!(format!("„{word}“ heißt in Rust {chars}"), format!("\"{word}\" is written {chars} in Rust")),
             Topic::AndOr,
-            format!("Rust benutzt dafür Zeichen. Schreibe {chars} statt {word}."),
+            t!(format!("Rust benutzt dafür Zeichen. Schreibe {chars} statt {word}."), format!("Rust uses symbols for this. Write {chars} instead of {word}.")),
         ))
     })
 }
@@ -474,9 +571,12 @@ fn reversed_operator(l: &RuleContext) -> Option<Rule> {
         }
     })?;
     Some(rule(
-        "Die Zeichen sind vertauscht",
+        t!("Die Zeichen sind vertauscht", "The symbols are the wrong way round"),
         Topic::Comparison,
-        format!("Erst kommt das Spitzzeichen, dann das =. Schreibe {spelled}"),
+        t!(
+            format!("Erst kommt das Spitzzeichen, dann das =. Schreibe {spelled}"),
+            format!("The angle bracket comes first, then the =. Write {spelled}")
+        ),
     ))
 }
 
@@ -494,13 +594,19 @@ fn single_operator(l: &RuleContext) -> Option<Rule> {
             _ => None,
         }
     })?;
-    let word = if chars == "&&" { "und" } else { "oder" };
+    let word = if chars == "&&" { t!("und", "and") } else { t!("oder", "or") };
     Some(rule(
-        format!("Hier braucht es {chars}"),
+        t!(format!("Hier braucht es {chars}"), format!("You need {chars} here")),
         Topic::AndOr,
-        format!(
-            "Zwei Fragen verbindet man mit doppeltem Zeichen: {chars} heißt {word}. Ein \
+        t!(
+            format!(
+                "Zwei Fragen verbindet man mit doppeltem Zeichen: {chars} heißt {word}. Ein \
              einzelnes bedeutet etwas anderes."
+            ),
+            format!(
+                "To join two questions, double the symbol: {chars} means {word}. A single one means \
+            something else."
+            )
         ),
     ))
 }
@@ -531,11 +637,17 @@ fn chained_comparison(l: &RuleContext) -> Option<Rule> {
                 let (m, op2) = (l.src.slice(a + 1, i), &l.s(i)?.text);
                 let y = l.src.slice(i + 1, rhs_end);
                 return Some(rule(
-                    "Nur ein Vergleich auf einmal",
+                    t!("Nur ein Vergleich auf einmal", "One comparison at a time"),
                     Topic::AndOr,
-                    format!(
-                        "Rust kann nicht drei Werte auf einmal vergleichen. Stelle zwei Fragen \
+                    t!(
+                        format!(
+                            "Rust kann nicht drei Werte auf einmal vergleichen. Stelle zwei Fragen \
                          und verbinde sie mit &&: {x} {op1} {m} && {m} {op2} {y}"
+                        ),
+                        format!(
+                            "Rust cannot compare three values at once. Ask two questions and join them with &&: \
+            {x} {op1} {m} && {m} {op2} {y}"
+                        )
                     ),
                 ));
             }
@@ -566,10 +678,14 @@ fn missing_braces(l: &RuleContext) -> Option<Rule> {
 
 fn braces_required() -> Rule {
     rule(
-        "Um die Werte gehören { }",
+        t!("Um die Werte gehören { }", "The values need { }"),
         Topic::IfElse,
-        "Nach if und nach else steht immer ein Block in { }, auch bei nur einem Wert: if frage \
+        t!(
+            "Nach if und nach else steht immer ein Block in { }, auch bei nur einem Wert: if frage \
          { 1.0 } else { 0.0 }",
+            "After if and after else there is always a block in { }, even for a single value: if \
+            question { 1.0 } else { 0.0 }"
+        ),
     )
 }
 
@@ -581,16 +697,24 @@ fn bad_call(l: &RuleContext) -> Option<Rule> {
     }
     match name {
         "melde" | "println" | "print" | "eprintln" => Some(rule(
-            "Nachrichten schreibt man mit report!",
+            t!("Nachrichten schreibt man mit report!", "Write messages with report!"),
             Topic::Report,
-            "Eine Nachricht ins Spiel schreibst du mit report!, mit Ausrufezeichen. Zum Beispiel: \
+            t!(
+                "Eine Nachricht ins Spiel schreibst du mit report!, mit Ausrufezeichen. Zum Beispiel: \
              report!(\"Hallo\");",
+                "You write a message into the game with report!, with an exclamation mark. For \
+            example: report!(\"Hello\");"
+            ),
         )),
         "min" | "max" | "abs" | "clamp" => Some(rule(
-            format!("{name} steht hinter der Zahl"),
+            t!(format!("{name} steht hinter der Zahl"), format!("{name} goes after the number")),
             Topic::Arithmetic,
-            "In Rust hängt man so etwas mit Punkt an die Zahl: price.min(9.0) ist die kleinere \
+            t!(
+                "In Rust hängt man so etwas mit Punkt an die Zahl: price.min(9.0) ist die kleinere \
              der beiden, price.max(1.0) die größere.",
+                "In Rust you attach this to the number with a dot: price.min(9.0) is the smaller of \
+            the two, price.max(1.0) the bigger one."
+            ),
         )),
         _ => None,
     }
@@ -610,11 +734,16 @@ fn assignment(l: &RuleContext) -> Option<Rule> {
             .unwrap_or(close);
         let fixed = format!("{} == {}", l.src.slice(keyword + 1, i), l.src.slice(i + 1, end));
         return Some(rule(
-            "Zum Vergleichen braucht es ==",
+            t!("Zum Vergleichen braucht es ==", "Use == to compare"),
             Topic::Comparison,
-            format!(
-                "Ein einzelnes = legt einen Wert ab, == fragt, ob zwei Werte gleich sind. \
+            t!(
+                format!(
+                    "Ein einzelnes = legt einen Wert ab, == fragt, ob zwei Werte gleich sind. \
                  Schreibe: {fixed}"
+                ),
+                format!(
+                    "A single = stores a value, == asks whether two values are equal. Write: {fixed}"
+                )
             ),
         ));
     }
@@ -628,12 +757,11 @@ fn assignment(l: &RuleContext) -> Option<Rule> {
     if l.function.params.contains(name) {
         return (l.found.code == "E0384").then(|| {
             rule(
-                format!("{name} lässt sich nicht ändern"),
+                t!(format!("{name} lässt sich nicht ändern"), format!("You cannot change {name}")),
                 Topic::Mut,
-                format!(
-                    "Was in der Klammer der Funktion steht, bleibt fest. Lege dir einen eigenen \
-                     Wert an, den du ändern darfst: let mut x = {name};"
-                ),
+                t!(format!("Was in der Klammer der Funktion steht, bleibt fest. Lege dir einen eigenen \
+                     Wert an, den du ändern darfst: let mut x = {name};"), format!("What is in the parentheses of the function stays fixed. Make your own value that \
+            you may change: let mut x = {name};")),
             )
         });
     }
@@ -644,18 +772,27 @@ fn assignment(l: &RuleContext) -> Option<Rule> {
     let is_literal = lhs.kind != Kind::Word || name == "true" || name == "false";
     if is_last || is_literal || *name == l.function.name {
         Some(rule(
-            "Die Antwort braucht kein =",
+            t!("Die Antwort braucht kein =", "The answer needs no ="),
             Topic::ReturnValue,
-            format!(
-                "Ein = legt einen Wert ab, es antwortet nicht. Schreibe nur den Wert in die letzte \
+            t!(
+                format!(
+                    "Ein = legt einen Wert ab, es antwortet nicht. Schreibe nur den Wert in die letzte \
                  Zeile: {value}"
+                ),
+                format!(
+                    "A = stores a value, it does not answer. Just write the value in the last line: \
+            {value}"
+                )
             ),
         ))
     } else if l.found.code == "E0425" {
         Some(rule(
-            "Beim neuen Namen fehlt let",
+            t!("Beim neuen Namen fehlt let", "A new name needs let"),
             Topic::Variable,
-            format!("Einen neuen Namen legst du mit let an: let {name} = {value};"),
+            t!(
+                format!("Einen neuen Namen legst du mit let an: let {name} = {value};"),
+                format!("You create a new name with let: let {name} = {value};")
+            ),
         ))
     } else {
         None
@@ -676,10 +813,11 @@ fn value_from_loop(l: &RuleContext) -> Option<Rule> {
         .any(|a| is_loop(l.src.statement_start(a)));
     (inside_area || l.current_line().any(is_loop)).then(|| {
         rule(
-            "Eine Schleife passt hier nicht",
+            t!("Eine Schleife passt hier nicht", "A loop does not fit here"),
             Topic::IfElse,
-            "Das Schiff fragt dein Programm von selbst immer wieder. Du brauchst nur eine Antwort \
-             für jetzt: Nimm if und else statt einer Schleife.",
+            t!("Das Schiff fragt dein Programm von selbst immer wieder. Du brauchst nur eine Antwort \
+             für jetzt: Nimm if und else statt einer Schleife.", "The ship asks your program again and again by itself. You only need one answer for \
+            right now: use if and else instead of a loop."),
         )
     })
 }
@@ -702,17 +840,26 @@ fn if_with_value(l: &RuleContext) -> Option<Rule> {
     }
     Some(if l.is(next, "if") {
         rule(
-            "Die if gehören zusammen",
+            t!("Die if gehören zusammen", "The ifs belong together"),
             Topic::ElseIf,
-            "Jedes if steht hier für sich, darum gehen die Werte verloren. Verbinde sie zu einer \
+            t!(
+                "Jedes if steht hier für sich, darum gehen die Werte verloren. Verbinde sie zu einer \
              Kette: Schreibe else if vor das zweite und am Ende else mit dem Wert für den Rest.",
+                "Each if stands on its own here, so the values get lost. Join them into a chain: \
+            write else if in front of the second one, and at the end else with the value for \
+            the rest."
+            ),
         )
     } else {
         rule(
-            "Der Wert im if geht verloren",
+            t!("Der Wert im if geht verloren", "The value in the if gets lost"),
             Topic::IfElse,
-            "Nach diesem if kommt noch etwas, darum zählt sein Wert nicht als Antwort. Schreibe \
+            t!(
+                "Nach diesem if kommt noch etwas, darum zählt sein Wert nicht als Antwort. Schreibe \
              den Rest in einen else Block oder setze return vor den Wert.",
+                "Something comes after this if, so its value does not count as the answer. Put the \
+            rest into an else block, or put return in front of the value."
+            ),
         )
     })
 }
@@ -722,10 +869,14 @@ fn arithmetic_with_bool(l: &RuleContext) -> Option<Rule> {
     let computed = l.current_line().any(|i| ["+", "-", "*", "/"].iter().any(|o| l.is(i, o)));
     (l.has_code(&["E0277", "E0369", "E0600"]) && bool_value && computed).then(|| {
         rule(
-            "Mit true und false rechnet man nicht",
+            t!("Mit true und false rechnet man nicht", "You cannot do math with true and false"),
             Topic::IfElse,
-            "true und false sind keine Zahlen. Frage mit if, was gilt, und gib dann eine Zahl \
+            t!(
+                "true und false sind keine Zahlen. Frage mit if, was gilt, und gib dann eine Zahl \
              zurück: if es_regnet { 1.0 } else { 0.0 }",
+                "true and false are not numbers. Ask with if which one it is, then give back a \
+            number: if is_raining { 1.0 } else { 0.0 }"
+            ),
         )
     })
 }
@@ -747,9 +898,14 @@ fn empty_body(l: &RuleContext, system: System) -> Option<Rule> {
     }
     let value = placeholder_value(system, &l.function.name);
     Some(rule(
-        "Die Funktion ist leer",
+        t!("Die Funktion ist leer", "The function is empty"),
         Topic::ReturnValue,
-        format!("Zwischen {{ und }} fehlt die Antwort. Schreibe zum Beispiel {value} hinein."),
+        t!(
+            format!("Zwischen {{ und }} fehlt die Antwort. Schreibe zum Beispiel {value} hinein."),
+            format!(
+                "The answer is missing between {{ and }}. For example, write {value} in there."
+            )
+        ),
     ))
 }
 
@@ -765,11 +921,17 @@ fn missing_tail(l: &RuleContext) -> Option<Rule> {
     }
     let name = l.src.locals(l.function).pop()?;
     Some(rule(
-        "Die letzte Zeile fehlt",
+        t!("Die letzte Zeile fehlt", "The last line is missing"),
         Topic::ReturnValue,
-        format!(
-            "Mit let merkst du dir den Wert nur. Schreibe darunter noch den Namen ohne Semikolon, \
+        t!(
+            format!(
+                "Mit let merkst du dir den Wert nur. Schreibe darunter noch den Namen ohne Semikolon, \
              dann ist er die Antwort: {name}"
+            ),
+            format!(
+                "let only stores the value. Below it, write the name without a semicolon, then it is \
+            the answer: {name}"
+            )
         ),
     ))
 }
@@ -785,10 +947,14 @@ pub(crate) fn two_answers(src: &SourceText, line: usize) -> Option<Rule> {
     let has_more = statement.iter().any(|s| ["let", "return", "="].iter().any(|t| s.is(t)));
     (starts_value(nearest) && !macro_call && !has_more).then(|| {
         rule(
-            "Zwei Antworten untereinander",
+            t!("Zwei Antworten untereinander", "Two answers, one below the other"),
             Topic::ReturnValue,
-            "Eine Funktion antwortet nur mit der letzten Zeile, hier stehen aber zwei Werte \
+            t!(
+                "Eine Funktion antwortet nur mit der letzten Zeile, hier stehen aber zwei Werte \
              untereinander. Lösche eine der beiden Zeilen.",
+                "A function only answers with its last line, but there are two values here, one \
+            below the other. Delete one of the two lines."
+            ),
         )
     })
 }

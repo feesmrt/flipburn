@@ -31,6 +31,11 @@ const DESK_MIN_WIDTH: f64 = 250.0;
 /// Breite des Gesprächsfelds höchstens, und so viele Zeichen und Verlaufszeilen
 /// braucht es neben der Linse mindestens.
 const TALK_WIDTH: f64 = 560.0;
+/// So weit bleibt die Bildmitte mit dem Schiff auch bei großen Anzeigen frei.
+const SHIP_CLEAR: f64 = 40.0;
+/// Unter diesem Maßstab schrumpfen die Kästen schneller als ihre Schrift, die
+/// eine Mindestgröße hat.
+const SMALLEST: f64 = 0.85;
 pub const TALK_CHARS: f64 = 30.0;
 pub const TALK_LINES: f64 = 5.0;
 
@@ -51,6 +56,8 @@ pub struct Desk {
     /// Schrift des Codes und der Knöpfe.
     pub font: f64,
     pub button_font: f64,
+    /// So viel größer als üblich ist die Schrift des Terminals.
+    pub text: f64,
 }
 
 impl Desk {
@@ -108,19 +115,115 @@ pub struct Layout {
     pub scale: f64,
     /// Mitte der Kurslinse.
     pub center: [f64; 2],
+    /// Schriftgröße im Terminal gegenüber der üblichen.
+    pub code: f64,
+}
+
+/// Aufteilung des Pausenmenüs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MenuBox {
+    pub panel: Rect,
+    pub title: Rect,
+    /// Erklärung unter dem Titel.
+    pub body: Rect,
+    /// Je Zeile der breite Knopf und die schmalen daneben.
+    pub rows: Vec<Vec<Rect>>,
+    /// Meldung am Fuß.
+    pub message: Rect,
+    pub font: f64,
+    pub title_font: f64,
+}
+
+/// Zeilen der Meldung am Fuß; ihr Platz bleibt immer frei, damit nichts springt.
+pub const MENU_MESSAGE_LINES: usize = 3;
+
+/// Maße des Menüs in Entwurfspunkten.
+const MENU_WIDTH: f64 = 580.0;
+const MENU_PAD: f64 = 18.0;
+const MENU_TITLE: f64 = 34.0;
+const MENU_LINE: f64 = 19.0;
+const MENU_ROW: f64 = 30.0;
+const MENU_FONT: f64 = 14.0;
+
+/// Der Maßstab, den das Fenster allein verlangt.
+fn wanted([w, h]: [f64; 2]) -> f64 {
+    let base = (w / 1280.0).min(h / 720.0);
+    if base > 1.0 { 1.0 + 0.6 * (base - 1.0) } else { base.max(0.85) }
+}
+
+/// Das Pausenmenü, mittig. `rows` nennt je Zeile die Längen der schmalen Knöpfe
+/// in Zeichen, `body` die Zeilen der Erklärung, `size` den eingestellten
+/// Maßstab. Es ist immer als Ganzes zu sehen.
+pub fn menu(window: [f64; 2], size: f64, rows: &[Vec<usize>], body: usize) -> MenuBox {
+    let [w, h] = window;
+    let body_height = if body > 0 { body as f64 * MENU_LINE + 8.0 } else { 0.0 };
+    let message_height = MENU_MESSAGE_LINES as f64 * MENU_LINE;
+    let height = 2.0 * MENU_PAD
+        + MENU_TITLE
+        + body_height
+        + rows.len() as f64 * (MENU_ROW + GAP)
+        + message_height;
+    let fits = ((w - 2.0 * MARGIN) / MENU_WIDTH).min((h - 2.0 * MARGIN) / height);
+    let m = (wanted(window) * size).min(fits).max(0.1);
+    let [width, height] = [MENU_WIDTH * m, height * m];
+    let panel = Rect { min: [0.5 * (w - width), 0.5 * (h - height)], size: [width, height] };
+    let (left, inner) = (panel.min[0] + MENU_PAD * m, width - 2.0 * MENU_PAD * m);
+    let line = |top: f64, height: f64| Rect { min: [left, top], size: [inner, height * m] };
+    let title = line(panel.min[1] + MENU_PAD * m, MENU_TITLE);
+    let body_rect = line(title.min[1] + title.size[1], body_height);
+    let mut top = body_rect.min[1] + body_rect.size[1];
+    let font = MENU_FONT * m;
+    let rows = rows
+        .iter()
+        .map(|extras| {
+            let widths: Vec<f64> =
+                extras.iter().map(|&n| (0.6 * MENU_FONT * n as f64 + 24.0) * m).collect();
+            let main = inner - widths.iter().map(|w| w + GAP * m).sum::<f64>();
+            let mut x = left;
+            let row = [main]
+                .into_iter()
+                .chain(widths)
+                .map(|w| {
+                    let r = Rect { min: [x, top], size: [w, MENU_ROW * m] };
+                    x += w + GAP * m;
+                    r
+                })
+                .collect();
+            top += (MENU_ROW + GAP) * m;
+            row
+        })
+        .collect();
+    let message = line(top, message_height);
+    MenuBox { panel, title, body: body_rect, rows, message, font, title_font: 20.0 * m }
 }
 
 impl Layout {
     /// Große Fenster wachsen gedämpft, kleine behalten lesbare Schrift, solange
     /// die Spalten hineinpassen.
     pub fn new(window: [f64; 2]) -> Self {
+        Self::scaled(window, 1.0, 1.0)
+    }
+
+    /// Ebenso mit den eingestellten Größen der Anzeigen (`size`) und der
+    /// Schrift im Terminal (`code`). Größer wird nur, was noch hineinpasst,
+    /// kleiner nichts unter die kleinste Schrift.
+    pub fn scaled(window: [f64; 2], size: f64, code: f64) -> Self {
         let [w, h] = window;
-        let base = (w / 1280.0).min(h / 720.0);
-        let wanted = if base > 1.0 { 1.0 + 0.6 * (base - 1.0) } else { base.max(0.85) };
         let fits = (w / (2.0 * (COLUMN + COLUMN_WIDTH) + 2.0 * MARGIN)).min(h / 620.0);
-        let scale = wanted.min(fits).clamp(0.6, 2.0);
+        let normal = wanted(window).min(fits).clamp(0.6, 2.0);
         let below = MARGIN + BUTTON[1] + 8.0 + HALF - 4.0;
-        Self { window, scale, center: [0.5 * w, h - below * scale] }
+        let scale = if size > 1.0 {
+            // Schmale und niedrige Fenster haben keine Luft nach oben: Terminal,
+            // Meldung und Anzeigen stießen sonst aneinander.
+            let mut limit = fits.min(2.0).min(w / 1100.0).min(h / 640.0);
+            if h >= 720.0 {
+                limit = limit.min((0.5 * h - SHIP_CLEAR - 1.0) / (below + LENS + 8.0));
+            }
+            (normal * size).min(limit).max(normal)
+        } else {
+            (normal * size).max(normal.min(SMALLEST))
+        };
+        Self { window, scale, center: [0.5 * w, h - below * scale], code }
     }
 
     /// Punkt mit dem Versatz in Entwurfspunkten von der Linsenmitte.
@@ -176,16 +279,41 @@ impl Layout {
     /// neben der Linse; die linke Spalte deckt es zu. `labels` und `tabs` sind
     /// die Längen der Beschriftungen von Knöpfen und Reitern in Zeichen.
     pub fn desk(&self, labels: &[usize], tabs: &[usize]) -> Desk {
+        let mut code = self.code;
+        loop {
+            let desk = self.desk_with(labels, tabs, code);
+            // Acht Zeilen mit 35 Spalten bleiben, sonst wird die Schrift kleiner.
+            if code <= 1.0
+                || desk.editor.size[1] >= 8.0 * 1.35 * desk.font
+                    && desk.editor.size[0] >= 35.0 * 0.6 * desk.font
+            {
+                return desk;
+            }
+            code = (code - 0.05).max(1.0);
+        }
+    }
+
+    fn desk_width(&self) -> f64 {
+        let beside = self.lens().min[0] - MARGIN - BOARD_GAP;
+        beside.min(DESK_WIDTH * self.scale).max(DESK_MIN_WIDTH.min(0.44 * self.window[0]))
+    }
+
+    /// Die Schrift des Codes bei `code`-facher Größe.
+    fn code_font(&self, code: f64) -> f64 {
+        let usual = (12.5 * self.scale).max(11.0);
+        if code == 1.0 { usual } else { (usual * code).max(9.5) }
+    }
+
+    fn desk_with(&self, labels: &[usize], tabs: &[usize], code: f64) -> Desk {
         let s = self.scale;
         let top_left = self.top_left();
         let top = top_left.min[1] + top_left.size[1] + BOARD_GAP;
         let bottom = self.button(0).min[1] - BOARD_GAP;
-        let beside = self.lens().min[0] - MARGIN - BOARD_GAP;
-        let width = beside.min(DESK_WIDTH * s).max(DESK_MIN_WIDTH.min(0.44 * self.window[0]));
+        let width = self.desk_width();
         let panel = Rect { min: [MARGIN, top], size: [width, bottom - top] };
         let pad = 8.0 * s;
         let (left, inner) = (MARGIN + pad, width - 2.0 * pad);
-        let font = (12.5 * s).max(11.0);
+        let font = self.code_font(code);
         let button_font = self.font(11.0);
 
         let gap = 5.0 * s;
@@ -209,7 +337,8 @@ impl Layout {
         let info = (0.38 * room).clamp(70.0, 250.0 * s);
         let editor = Rect { min: [left, body], size: [inner, room - info - gap] };
         let info = Rect { min: [left, editor.min[1] + editor.size[1] + gap], size: [inner, info] };
-        Desk { panel, tabs, head, editor, info, buttons, font, button_font }
+        let text = font / self.code_font(1.0);
+        Desk { panel, tabs, head, editor, info, buttons, font, button_font, text }
     }
 
     /// Höhe eines Knopfs in Terminal und Gespräch.
@@ -240,7 +369,10 @@ impl Layout {
     pub fn talk(&self, below: f64, shown: Readouts) -> Option<Rect> {
         let s = self.scale;
         let lens = self.lens();
-        let left = lens.min[0] + lens.size[0] + BOARD_GAP;
+        // Bei kleinen Anzeigen reicht das Terminal mit seiner Mindestbreite
+        // weiter nach rechts als die Linse.
+        let desk = MARGIN + self.desk_width();
+        let left = (lens.min[0] + lens.size[0]).max(desk) + BOARD_GAP;
         let width = (self.window[0] - MARGIN - left).min(TALK_WIDTH * s);
         let right = left + width;
         let bottom_of = |r: Rect| r.min[1] + r.size[1] + BOARD_GAP;
@@ -260,7 +392,9 @@ impl Layout {
             top = top.max(bottom_of(story));
         }
         let height = self.columns()[1].min[1] - BOARD_GAP - top;
-        let (font, button_font) = ((12.5 * s).max(11.0), self.font(11.0));
+        // Eine kleinere Schrift macht nirgends Platz, wo vorher keiner war: Dann
+        // passte die verschobene Anzeige des Triebwerks nicht mehr.
+        let (font, button_font) = (self.code_font(self.code.max(1.0)), self.font(11.0));
         let pad = 8.0 * s;
         // Kopf, zwei Zeilen Knöpfe, Eingabe und der Verlauf.
         let needed = 2.0 * pad
@@ -284,8 +418,26 @@ impl Layout {
         suggestions: &[usize],
         actions: &[usize],
     ) -> Talk {
+        let mut code = self.code;
+        loop {
+            let talk = self.talk_with(area, needs, suggestions, actions, code);
+            if code <= 1.0 || talk.view.size[1] >= TALK_LINES * talk.line {
+                return talk;
+            }
+            code = (code - 0.05).max(1.0);
+        }
+    }
+
+    fn talk_with(
+        &self,
+        area: Rect,
+        needs: &[usize],
+        suggestions: &[usize],
+        actions: &[usize],
+        code: f64,
+    ) -> Talk {
         let s = self.scale;
-        let (font, button_font) = ((12.5 * s).max(11.0), self.font(11.0));
+        let (font, button_font) = (self.code_font(code), self.font(11.0));
         let (pad, gap) = (8.0 * s, 5.0 * s);
         let line = (1.35 * font).round();
         let (left, inner) = (area.min[0] + pad, area.size[0] - 2.0 * pad);
@@ -389,7 +541,7 @@ impl Layout {
         let to = self.target(0.0).min[0] - BOARD_GAP;
         let width = (to - from).min(520.0 * self.scale);
         // Mittig, soweit es der Platz erlaubt.
-        let x = (0.5 * (self.window[0] - width)).clamp(from, to - width);
+        let x = (0.5 * (self.window[0] - width)).clamp(from, (to - width).max(from));
         Rect { min: [x, MARGIN], size: [width, 92.0 * self.scale] }
     }
 
@@ -426,12 +578,66 @@ mod tests {
         [700.0, 520.0],
     ];
 
+    /// Die einstellbaren Größen der Anzeigen und der Schrift im Terminal.
+    const SIZES: [f64; 7] = [0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4];
+    const CODES: [f64; 4] = [0.8, 1.0, 1.3, 1.6];
+
+    fn layouts(window: [f64; 2]) -> impl Iterator<Item = Layout> {
+        SIZES.into_iter().flat_map(move |s| CODES.map(|c| Layout::scaled(window, s, c)))
+    }
+
+    #[test]
+    fn sizes_change_the_scale_within_what_fits() {
+        let window = [1920.0, 1080.0];
+        let usual = Layout::new(window).scale;
+        assert_eq!(Layout::scaled(window, 1.0, 1.0), Layout::new(window));
+        assert!((Layout::scaled(window, 0.8, 1.0).scale - 0.8 * usual).abs() < 1e-12);
+        assert!((Layout::scaled(window, 1.2, 1.0).scale - 1.2 * usual).abs() < 1e-12);
+        assert!(Layout::scaled([1280.0, 720.0], 1.4, 1.0).scale > 1.1);
+        assert!((Layout::scaled([1280.0, 720.0], 0.8, 1.0).scale - 0.85).abs() < 1e-12);
+        // Im kleinsten Fenster ist in beide Richtungen Schluss.
+        for size in SIZES {
+            assert_eq!(Layout::scaled([640.0, 360.0], size, 1.0).scale, 0.6, "{size}");
+        }
+        let font = |code| Layout::scaled(window, 1.0, code).desk(&[29, 6], &[10]).font;
+        assert!((font(1.6) / font(1.0) - 1.6).abs() < 1e-9);
+        assert!((font(0.8) / font(1.0) - 0.8).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_menu_fits_every_window() {
+        let pages: [(usize, Vec<Vec<usize>>); 4] = [
+            (0, vec![vec![]; 6]),
+            (3, vec![vec![7]; 7]),
+            (0, vec![vec![1, 1]; 10]),
+            (6, vec![vec![]; 3]),
+        ];
+        let windows = many_windows().chain([[640.0, 360.0], [320.0, 200.0], [2560.0, 1440.0]]);
+        for window in windows {
+            for size in SIZES {
+                for (body, rows) in &pages {
+                    let m = menu(window, size, rows, *body);
+                    let all = Rect { min: [0.0; 2], size: window };
+                    assert!(inside(&m.panel, &all), "{window:?} {m:?}");
+                    let mut parts = vec![m.title, m.body, m.message];
+                    parts.extend(m.rows.concat());
+                    for (i, a) in parts.iter().enumerate() {
+                        assert!(inside(a, &m.panel), "{window:?} {a:?}");
+                        assert!(parts[i + 1..].iter().all(|b| !a.overlaps(b)), "{window:?} {a:?}");
+                    }
+                    if window[0] >= 640.0 && window[1] >= 360.0 {
+                        assert!(m.font >= 9.5, "{window:?} {size} {}", m.font);
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn fits_every_window() {
         assert_eq!(Layout::new([1280.0, 720.0]).scale, 1.0);
         assert!((Layout::new([2560.0, 1440.0]).scale - 1.6).abs() < 1e-12);
-        for window in WINDOWS {
-            let l = Layout::new(window);
+        for (window, l) in WINDOWS.into_iter().flat_map(|w| layouts(w).map(move |l| (w, l))) {
             let rects = l.blocked(0.0, 0);
             for r in &rects {
                 for i in 0..2 {
@@ -454,14 +660,15 @@ mod tests {
     #[test]
     fn board_keeps_clear_of_the_hud() {
         for window in WINDOWS.into_iter().chain([[1024.0, 640.0]]) {
-            let l = Layout::new(window);
-            let board = l.board();
-            assert!(board.size[0] >= 200.0 && board.size[1] >= 150.0, "{window:?} {board:?}");
-            for i in 0..2 {
-                assert!(board.min[i] >= 0.0 && board.min[i] + board.size[i] <= window[i]);
-            }
-            for r in l.blocked(0.0, 0) {
-                assert!(!board.overlaps(&r), "{window:?} {board:?} {r:?}");
+            for l in layouts(window) {
+                let board = l.board();
+                assert!(board.size[0] >= 200.0 && board.size[1] >= 150.0, "{window:?} {board:?}");
+                for i in 0..2 {
+                    assert!(board.min[i] >= 0.0 && board.min[i] + board.size[i] <= window[i]);
+                }
+                for r in l.blocked(0.0, 0) {
+                    assert!(!board.overlaps(&r), "{window:?} {board:?} {r:?}");
+                }
             }
         }
     }
@@ -471,58 +678,62 @@ mod tests {
         let labels = [29, 6, 7, 13, 15];
         let tabs = [10, 15, 14, 9];
         for window in WINDOWS.into_iter().chain([[1024.0, 640.0]]) {
-            let l = Layout::new(window);
-            let d = l.desk(&labels, &tabs);
-            let inside = |r: &Rect, outer: &Rect| {
-                (0..2).all(|i| {
-                    r.min[i] >= outer.min[i] - 1e-9
-                        && r.min[i] + r.size[i] <= outer.min[i] + outer.size[i] + 1e-9
-                })
-            };
-            assert!(inside(&d.panel, &Rect { min: [0.0; 2], size: window }), "{window:?}");
-            assert_eq!(d.tabs.len(), tabs.len());
-            let parts: Vec<Rect> = [d.head, d.editor, d.info]
-                .into_iter()
-                .chain(d.buttons.clone())
-                .chain(d.tabs.clone())
-                .collect();
-            for (i, a) in parts.iter().enumerate() {
-                assert!(inside(a, &d.panel), "{window:?} {a:?}");
-                assert!(parts[i + 1..].iter().all(|b| !a.overlaps(b)), "{window:?} {a:?}");
+            for l in layouts(window) {
+                let d = l.desk(&labels, &tabs);
+                let inside = |r: &Rect, outer: &Rect| {
+                    (0..2).all(|i| {
+                        r.min[i] >= outer.min[i] - 1e-9
+                            && r.min[i] + r.size[i] <= outer.min[i] + outer.size[i] + 1e-9
+                    })
+                };
+                assert!(inside(&d.panel, &Rect { min: [0.0; 2], size: window }), "{window:?}");
+                assert_eq!(d.tabs.len(), tabs.len());
+                let parts: Vec<Rect> = [d.head, d.editor, d.info]
+                    .into_iter()
+                    .chain(d.buttons.clone())
+                    .chain(d.tabs.clone())
+                    .collect();
+                for (i, a) in parts.iter().enumerate() {
+                    assert!(inside(a, &d.panel), "{window:?} {a:?}");
+                    assert!(parts[i + 1..].iter().all(|b| !a.overlaps(b)), "{window:?} {a:?}");
+                }
+                // Mindestens acht Zeilen mit 35 Spalten samt Zeilennummern.
+                assert!(d.editor.size[1] >= 8.0 * 1.3 * d.font, "{window:?} {d:?}");
+                assert!(d.editor.size[0] >= 35.0 * 0.6 * d.font, "{window:?} {d:?}");
+                for r in (0..BUTTONS).map(|i| l.button(i)).chain([l.top_left(), l.target(0.0)]) {
+                    assert!(!d.panel.overlaps(&r), "{window:?} {r:?}");
+                }
+                let right = d.panel.min[0] + d.panel.size[0];
+                // Ab 1024 Pixeln Breite bleibt die Linse ganz frei.
+                if window[0] >= 1024.0 {
+                    assert!(!d.panel.overlaps(&l.lens()), "{window:?}");
+                    assert!(!d.panel.overlaps(&l.columns()[1]), "{window:?}");
+                }
+                // Das Schiff in der Mitte bleibt sichtbar.
+                assert!(right <= 0.5 * window[0] - 0.05 * window[1], "{window:?} {right}");
             }
-            // Mindestens acht Zeilen mit 35 Spalten samt Zeilennummern.
-            assert!(d.editor.size[1] >= 8.0 * 1.3 * d.font, "{window:?} {d:?}");
-            assert!(d.editor.size[0] >= 35.0 * 0.6 * d.font, "{window:?} {d:?}");
-            for r in (0..BUTTONS).map(|i| l.button(i)).chain([l.top_left(), l.target(0.0)]) {
-                assert!(!d.panel.overlaps(&r), "{window:?} {r:?}");
-            }
-            let right = d.panel.min[0] + d.panel.size[0];
-            // Ab 1024 Pixeln Breite bleibt die Linse ganz frei.
-            if window[0] >= 1024.0 {
-                assert!(!d.panel.overlaps(&l.lens()), "{window:?}");
-                assert!(!d.panel.overlaps(&l.columns()[1]), "{window:?}");
-            }
-            // Das Schiff in der Mitte bleibt sichtbar.
-            assert!(right <= 0.5 * window[0] - 0.05 * window[1], "{window:?} {right}");
         }
     }
 
     #[test]
     fn story_and_battery_keep_clear() {
         for window in WINDOWS.into_iter().chain([[1024.0, 640.0]]) {
-            let l = Layout::new(window);
-            let (story, battery) = (l.story(), l.battery(0.0));
-            let fixed = [l.lens(), l.top_left(), l.target(0.0)];
-            for r in fixed.into_iter().chain(l.columns()).chain((0..BUTTONS).map(|i| l.button(i))) {
-                assert!(!battery.overlaps(&r), "{window:?} {battery:?} {r:?}");
-                // Im schmalen Fenster bleibt für die Meldung kaum Platz.
-                if window[0] >= 1024.0 {
-                    assert!(!story.overlaps(&r), "{window:?} {story:?} {r:?}");
+            for l in layouts(window) {
+                let (story, battery) = (l.story(), l.battery(0.0));
+                let fixed = [l.lens(), l.top_left(), l.target(0.0)];
+                for r in
+                    fixed.into_iter().chain(l.columns()).chain((0..BUTTONS).map(|i| l.button(i)))
+                {
+                    assert!(!battery.overlaps(&r), "{window:?} {battery:?} {r:?}");
+                    // Im schmalen Fenster bleibt für die Meldung kaum Platz.
+                    if window[0] >= 1024.0 {
+                        assert!(!story.overlaps(&r), "{window:?} {story:?} {r:?}");
+                    }
                 }
-            }
-            if window[0] >= 1024.0 {
-                assert!(story.size[0] >= 380.0, "{window:?} {story:?}");
-                assert!(!story.overlaps(&l.desk(&[29, 6], &[10]).panel), "{window:?}");
+                if window[0] >= 1024.0 {
+                    assert!(story.size[0] >= 380.0, "{window:?} {story:?}");
+                    assert!(!story.overlaps(&l.desk(&[29, 6], &[10]).panel), "{window:?}");
+                }
             }
         }
     }
@@ -530,26 +741,27 @@ mod tests {
     #[test]
     fn engine_display_and_ignition_keep_clear() {
         for window in WINDOWS.into_iter().chain([[1024.0, 640.0]]) {
-            let l = Layout::new(window);
-            let fixed: Vec<Rect> = [l.lens(), l.top_left(), l.target(0.0), l.board()]
-                .into_iter()
-                .chain(l.columns())
-                .chain((0..BUTTONS).map(|i| l.button(i)))
-                .collect();
-            for new in [l.ignition(), l.engine(0.0)] {
-                for i in 0..2 {
-                    assert!(new.min[i] >= 0.0 && new.min[i] + new.size[i] <= window[i]);
+            for l in layouts(window) {
+                let fixed: Vec<Rect> = [l.lens(), l.top_left(), l.target(0.0), l.board()]
+                    .into_iter()
+                    .chain(l.columns())
+                    .chain((0..BUTTONS).map(|i| l.button(i)))
+                    .collect();
+                for new in [l.ignition(), l.engine(0.0)] {
+                    for i in 0..2 {
+                        assert!(new.min[i] >= 0.0 && new.min[i] + new.size[i] <= window[i]);
+                    }
+                    for r in &fixed {
+                        assert!(!new.overlaps(r), "{window:?} {new:?} {r:?}");
+                    }
+                    assert!(!new.overlaps(&l.battery(0.0)), "{window:?} {new:?}");
+                    if window[0] >= 1024.0 {
+                        assert!(!new.overlaps(&l.desk(&[29, 6], &[10]).panel), "{window:?}");
+                        assert!(!new.overlaps(&l.story()), "{window:?}");
+                    }
                 }
-                for r in &fixed {
-                    assert!(!new.overlaps(r), "{window:?} {new:?} {r:?}");
-                }
-                assert!(!new.overlaps(&l.battery(0.0)), "{window:?} {new:?}");
-                if window[0] >= 1024.0 {
-                    assert!(!new.overlaps(&l.desk(&[29, 6], &[10]).panel), "{window:?}");
-                    assert!(!new.overlaps(&l.story()), "{window:?}");
-                }
+                assert!(!l.ignition().overlaps(&l.engine(0.0)), "{window:?}");
             }
-            assert!(!l.ignition().overlaps(&l.engine(0.0)), "{window:?}");
         }
     }
 
@@ -571,40 +783,42 @@ mod tests {
         let labels = [29, 6, 7, 13, 15];
         let tabs = [10, 15, 14, 9];
         for window in many_windows() {
-            let l = Layout::new(window);
-            let all = Rect { min: [0.0; 2], size: window };
-            for shown in [Readouts::None, Readouts::Battery, Readouts::Engine] {
-                for below in [0.0, 150.0] {
-                    let Some(talk) = l.talk(below, shown) else { continue };
-                    assert!(inside(&talk, &all), "{window:?} {talk:?}");
-                    let font = l.desk(&labels, &tabs).font;
-                    assert!(talk.size[0] >= TALK_CHARS * 0.6 * font, "{window:?} {talk:?}");
-                    let gauge = l.gauge(below, Some(talk));
-                    let mut others = vec![
-                        l.lens(),
-                        l.top_left(),
-                        l.target(below),
-                        l.desk(&labels, &tabs).panel,
-                        l.ignition(),
-                    ];
-                    others.extend(l.columns());
-                    others.extend((0..BUTTONS).map(|i| l.button(i)));
-                    if shown != Readouts::None {
-                        others.push(l.battery(below));
-                    }
-                    if shown == Readouts::Engine {
-                        others.push(gauge);
-                        assert!(inside(&gauge, &all), "{window:?} {gauge:?}");
-                        // Nur die verschobene: An ihrem Platz drängt sie mit
-                        // Leistungsanzeige in niedrigen Fenstern an die Batterie.
-                        if gauge != l.engine(below) {
-                            for r in [l.lens(), l.desk(&labels, &tabs).panel, l.battery(below)] {
-                                assert!(!gauge.overlaps(&r), "{window:?} {gauge:?} {r:?}");
+            for l in layouts(window) {
+                let all = Rect { min: [0.0; 2], size: window };
+                for shown in [Readouts::None, Readouts::Battery, Readouts::Engine] {
+                    for below in [0.0, 150.0] {
+                        let Some(talk) = l.talk(below, shown) else { continue };
+                        assert!(inside(&talk, &all), "{window:?} {talk:?}");
+                        let font = l.desk(&labels, &tabs).font;
+                        assert!(talk.size[0] >= TALK_CHARS * 0.6 * font, "{window:?} {talk:?}");
+                        let gauge = l.gauge(below, Some(talk));
+                        let mut others = vec![
+                            l.lens(),
+                            l.top_left(),
+                            l.target(below),
+                            l.desk(&labels, &tabs).panel,
+                            l.ignition(),
+                        ];
+                        others.extend(l.columns());
+                        others.extend((0..BUTTONS).map(|i| l.button(i)));
+                        if shown != Readouts::None {
+                            others.push(l.battery(below));
+                        }
+                        if shown == Readouts::Engine {
+                            others.push(gauge);
+                            assert!(inside(&gauge, &all), "{window:?} {gauge:?}");
+                            // Nur die verschobene: An ihrem Platz drängt sie mit
+                            // Leistungsanzeige in niedrigen Fenstern an die Batterie.
+                            if gauge != l.engine(below) {
+                                for r in [l.lens(), l.desk(&labels, &tabs).panel, l.battery(below)]
+                                {
+                                    assert!(!gauge.overlaps(&r), "{window:?} {gauge:?} {r:?}");
+                                }
                             }
                         }
-                    }
-                    for r in others {
-                        assert!(!talk.overlaps(&r), "{window:?} {shown:?} {talk:?} {r:?}");
+                        for r in others {
+                            assert!(!talk.overlaps(&r), "{window:?} {shown:?} {talk:?} {r:?}");
+                        }
                     }
                 }
             }
@@ -633,25 +847,30 @@ mod tests {
         let suggestions = [22, 9, 8, 19, 12];
         let actions = [16, 17, 6];
         for window in many_windows() {
-            let l = Layout::new(window);
-            let desk = l.desk(&[29, 6, 7, 13, 15, 8], &[10, 15, 14, 9]);
-            let area = l.talk(0.0, Readouts::Engine).unwrap_or_else(|| desk.over());
-            let t = l.talk_parts(area, &needs, &suggestions, &actions);
-            assert!(t.view.size[1] >= TALK_LINES * t.line, "{window:?} {t:?}");
-            assert!(t.font >= desk.font && t.button_font >= l.font(11.0));
-            let mut parts = vec![t.head, t.view, t.input];
-            parts.extend(t.actions.clone());
-            for (flow, top) in [(&t.needs, t.needs_top), (&t.suggestions, t.suggestions_top)] {
-                let Some(top) = top else { continue };
-                parts.extend(
-                    flow.places
-                        .iter()
-                        .map(|r| Rect { min: [t.left + r.min[0], top + r.min[1]], size: r.size }),
-                );
-            }
-            for (i, a) in parts.iter().enumerate() {
-                assert!(inside(a, &area), "{window:?} {a:?} {area:?}");
-                assert!(parts[i + 1..].iter().all(|b| !a.overlaps(b)), "{window:?} {a:?} {t:?}");
+            for l in layouts(window) {
+                let desk = l.desk(&[29, 6, 7, 13, 15, 8], &[10, 15, 14, 9]);
+                let area = l.talk(0.0, Readouts::Engine).unwrap_or_else(|| desk.over());
+                let t = l.talk_parts(area, &needs, &suggestions, &actions);
+                assert!(t.view.size[1] >= TALK_LINES * t.line, "{window:?} {t:?}");
+                assert!(t.font >= desk.font && t.button_font >= l.font(11.0));
+                let mut parts = vec![t.head, t.view, t.input];
+                parts.extend(t.actions.clone());
+                for (flow, top) in [(&t.needs, t.needs_top), (&t.suggestions, t.suggestions_top)] {
+                    let Some(top) = top else { continue };
+                    parts.extend(
+                        flow.places.iter().map(|r| Rect {
+                            min: [t.left + r.min[0], top + r.min[1]],
+                            size: r.size,
+                        }),
+                    );
+                }
+                for (i, a) in parts.iter().enumerate() {
+                    assert!(inside(a, &area), "{window:?} {a:?} {area:?}");
+                    assert!(
+                        parts[i + 1..].iter().all(|b| !a.overlaps(b)),
+                        "{window:?} {a:?} {t:?}"
+                    );
+                }
             }
         }
     }

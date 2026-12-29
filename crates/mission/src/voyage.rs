@@ -4,11 +4,13 @@
 use crate::{
     Flight, FlightConfig, Planner,
     burn::{self, Burn, End, Engine},
+    hud::PlanFailure,
     lens,
     scene::reference_body,
     thrusters,
     trail::Trail,
 };
+use lang::Text;
 use sim::{
     AU, Aim, Assist, Body, G0, Helm, Impact, ManualInput, Mode, Pilot, Quat, SimClock, State, Vec3,
     Vessel,
@@ -27,7 +29,7 @@ pub const MANUAL_WARP: u32 = 100;
 /// Längere Bilder (z. B. nach einem Hänger) zählen nur so lang, in s.
 const MAX_FRAME: f64 = 0.25;
 /// Abstand der Spurpunkte in Takten (64 s).
-const TRAIL_TICKS: u64 = 4096;
+pub(crate) const TRAIL_TICKS: u64 = 4096;
 /// Die Vorschau wird höchstens so oft neu gerechnet, in s Echtzeit.
 const PREDICTION_PERIOD: f64 = 0.25;
 /// Längste Vorschau ohne Antrieb in s.
@@ -35,7 +37,7 @@ const HORIZON: f64 = 10.0 * DAY;
 /// Voller Schubregler in so vielen Sekunden.
 const THROTTLE_TIME: f64 = 2.0;
 /// Anzeigedauer des Hinweises in s.
-const HINT_TIME: f64 = 3.0;
+pub(crate) const HINT_TIME: f64 = 3.0;
 
 /// Zum Aufschlag bleiben bei gebremstem Zeitraffer mindestens so viele
 /// Sekunden Echtzeit.
@@ -44,21 +46,25 @@ const REACTION_TIME: f64 = 10.0;
 /// und ihr Alter zusammen.
 const LOOKAHEAD: f64 = 1.0;
 /// So weit fliegt die Probe des Orbit-Autopiloten auf einmal voraus, in s.
-const PROBE_CHUNK: u64 = 40_000;
+pub(crate) const PROBE_CHUNK: u64 = 40_000;
 
 /// So viele Messwerte bleiben höchstens liegen, wenn niemand sie abholt.
-const READINGS: usize = 4096;
+pub(crate) const READINGS: usize = 4096;
 
-pub const HINT: &str = "Zum Steuern erst M drücken";
-pub const SUN_HINT: &str = "Um die Sonne ist kein Orbit möglich";
-pub const OUTAGE_HINT: &str = "Lageregelung ausgefallen";
-pub const HAND_HINT: &str = "Handsteuerung ausgefallen";
-pub const AUTOPILOT_HINT: &str = "Autopilot ausgefallen";
-pub const ENGINE_HINT: &str = "Triebwerk ausgefallen";
-pub const HOT_HINT: &str = "Triebwerk zu heiß: erst unter 600 °C wieder";
+pub const HINT: Text = Text::new("Zum Steuern erst M drücken", "Press M to take the controls");
+pub const SUN_HINT: Text =
+    Text::new("Um die Sonne ist kein Orbit möglich", "No orbit possible around the Sun");
+pub const OUTAGE_HINT: Text = Text::new("Lageregelung ausgefallen", "Attitude control is down");
+pub const HAND_HINT: Text = Text::new("Handsteuerung ausgefallen", "Manual control is down");
+pub const AUTOPILOT_HINT: Text = Text::new("Autopilot ausgefallen", "Autopilot is down");
+pub const ENGINE_HINT: Text = Text::new("Triebwerk ausgefallen", "Engine is down");
+pub const HOT_HINT: Text = Text::new(
+    "Triebwerk zu heiß: erst unter 600 °C wieder",
+    "Engine too hot: wait until it is below 600 °C",
+);
 /// So weit reicht der Schubhebel über 0 und 1 hinaus, wenn ein Programm ihn
 /// begrenzt.
-const LEVER: (f64, f64) = (-0.5, 1.5);
+pub(crate) const LEVER: (f64, f64) = (-0.5, 1.5);
 /// Neigung der Nase aus der Bahnebene am Anfang eines Systemausfalls.
 const OUTAGE_TILT: f64 = std::f64::consts::FRAC_PI_3;
 
@@ -143,55 +149,55 @@ pub struct Controls {
 pub struct Voyage {
     /// Auswahl für den nächsten Flug.
     pub pending: FlightConfig,
-    error: Option<String>,
+    pub(crate) error: Option<PlanFailure>,
     /// Der gezeigte Flug, nach einer Neuplanung der neue.
-    flight: Flight,
+    pub(crate) flight: Flight,
     /// Der Flug, mit dem die Reise begann; dorthin führt [`Voyage::restart`].
-    origin: Flight,
-    plan_path: Vec<Vec3>,
-    vessel: Vessel,
-    clock: SimClock,
-    input: ManualInput,
-    new_flight: Planner,
-    replanning: Planner,
-    trail: Trail,
-    next_trail: u64,
-    prediction: Vec<State>,
+    pub(crate) origin: Flight,
+    pub(crate) plan_path: Vec<Vec3>,
+    pub(crate) vessel: Vessel,
+    pub(crate) clock: SimClock,
+    pub(crate) input: ManualInput,
+    pub(crate) new_flight: Planner,
+    pub(crate) replanning: Planner,
+    pub(crate) trail: Trail,
+    pub(crate) next_trail: u64,
+    pub(crate) prediction: Vec<State>,
     /// Alter der Vorschau in s Echtzeit; `None` heißt neu rechnen.
-    prediction_age: Option<f64>,
+    pub(crate) prediction_age: Option<f64>,
     /// Ende der Vorschau und ihr erster Aufschlag.
-    prediction_end: f64,
-    coast_hit: Option<Impact>,
+    pub(crate) prediction_end: f64,
+    pub(crate) coast_hit: Option<Impact>,
     /// Erster Aufschlag auf der geplanten Bahn.
-    plan_hit: Option<Impact>,
+    pub(crate) plan_hit: Option<Impact>,
     /// Fliegt den Orbit-Autopiloten voraus: Er hängt von keiner Eingabe ab,
     /// die Probe ist also die Zukunft.
-    probe: Option<Vessel>,
+    pub(crate) probe: Option<Vessel>,
     /// Das Schiff hat den Plan für einen Orbit verlassen.
-    left_plan: bool,
-    crash: Option<Crash>,
-    activity: Activity,
-    hint: f64,
-    hint_text: &'static str,
+    pub(crate) left_plan: bool,
+    pub(crate) crash: Option<Crash>,
+    pub(crate) activity: Activity,
+    pub(crate) hint: f64,
+    pub(crate) hint_text: Text,
     /// Vor Planbeginn von Hand geflogen: der Plan passt nicht mehr, auch wenn
     /// das Schiff das erst nach dessen Beginn merken könnte.
-    disturbed: bool,
-    readings: Vec<Reading>,
+    pub(crate) disturbed: bool,
+    pub(crate) readings: Vec<Reading>,
     /// Die Reise hat mit [`Voyage::start_outage`] begonnen.
-    outage: bool,
+    pub(crate) outage: bool,
     /// Gesperrte und freie Tasten; `None`: alles eingebaut wie immer.
-    systems: Option<Systems>,
+    pub(crate) systems: Option<Systems>,
     /// Stellung des Schubhebels, `None`: Schub aus.
-    lever: Option<f64>,
+    pub(crate) lever: Option<f64>,
     /// Zuletzt gedrückte Richtung von V und C.
-    lever_dir: f64,
+    pub(crate) lever_dir: f64,
     /// Zählt Neustarts und neue Flüge.
-    journey: u64,
+    pub(crate) journey: u64,
     /// Temperatur und Lauf des Triebwerksprogramms.
-    engine: Engine,
-    program: Option<Arc<dyn burn::Program>>,
+    pub(crate) engine: Engine,
+    pub(crate) program: Option<Arc<dyn burn::Program>>,
     /// Die nächste Zündung bekommt das weite Ziel.
-    long_burn: bool,
+    pub(crate) long_burn: bool,
 }
 
 impl Voyage {
@@ -349,10 +355,11 @@ impl Voyage {
     pub fn hold(&self) -> bool {
         self.input.hold
     }
-    pub fn error(&self) -> Option<&str> {
-        self.error.as_deref()
+    /// Der letzte Planungsfehler in der aktuellen Sprache.
+    pub fn error(&self) -> Option<String> {
+        self.error.map(PlanFailure::text)
     }
-    pub fn hint(&self) -> Option<&'static str> {
+    pub fn hint(&self) -> Option<Text> {
         (self.hint > 0.0).then_some(self.hint_text)
     }
     pub fn crash(&self) -> Option<Crash> {
@@ -633,7 +640,7 @@ impl Voyage {
                 self.prediction_age = None;
             }
             // Das Schiff bleibt antriebslos, die Uhr läuft weiter.
-            Some(Err(error)) => self.error = Some(format!("Neuplanung: {error}")),
+            Some(Err(error)) => self.error = Some(PlanFailure { replanning: true, ..error }),
             None => {}
         }
     }
@@ -781,6 +788,11 @@ impl Voyage {
             return;
         }
         self.set_mode(Mode::Coast);
+        self.start_replan();
+    }
+
+    /// Plant aus der laufenden Bewegung neu; die Zeit steht solange.
+    pub(crate) fn start_replan(&mut self) {
         let (vessel, config) = (self.vessel.clone(), self.flight.config);
         let target: Target = self.flight.target();
         self.replanning.spawn(config, move || {
@@ -813,11 +825,11 @@ impl Voyage {
         self.probe = Some(probe);
     }
 
-    fn autopilot_hint(&self) -> &'static str {
+    fn autopilot_hint(&self) -> Text {
         if self.systems.is_some() { AUTOPILOT_HINT } else { OUTAGE_HINT }
     }
 
-    fn show_hint(&mut self, text: &'static str) {
+    fn show_hint(&mut self, text: Text) {
         self.hint = HINT_TIME;
         self.hint_text = text;
     }
@@ -1027,11 +1039,11 @@ impl Voyage {
     }
 }
 
-fn hit_on(flight: &Flight) -> Option<Impact> {
+pub(crate) fn hit_on(flight: &Flight) -> Option<Impact> {
     find_impact(flight.track.states(), |t| flight.plan.thrust(t))
 }
 
-fn plan_path(flight: &Flight) -> Vec<Vec3> {
+pub(crate) fn plan_path(flight: &Flight) -> Vec<Vec3> {
     flight.path(flight.plan.start.t, 8).1
 }
 
@@ -1221,7 +1233,7 @@ mod tests {
         go.send(()).unwrap();
         wait(&mut v);
         assert_eq!(v.mode(), Mode::Coast);
-        assert_eq!(v.error(), Some("Neuplanung: keine Flugbahn gefunden"));
+        assert_eq!(v.error().as_deref(), Some("Neuplanung: keine Flugbahn gefunden"));
         v.advance(0.1);
         assert!(v.clock.ticks() > ticks && v.exhaust() == 0.0);
     }

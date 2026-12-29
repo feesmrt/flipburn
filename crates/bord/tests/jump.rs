@@ -24,9 +24,9 @@ fn every_task_has_its_function_in_the_template() {
     for system in System::ALL {
         for a in system.chapter().tasks {
             let head_at = format!("pub fn {}(", a.function);
-            assert!(system.chapter().template.contains(&head_at), "{}", a.title);
+            assert!(system.chapter().template.get().contains(&head_at), "{}", a.title);
             let mut t = file();
-            t.editor.replace_all(system.chapter().template);
+            t.editor.replace_all(system.chapter().template.get());
             t.editor.go_to_function(a.function);
             assert_eq!(here(&t), a.function);
             t.editor.set_view_size(60, 8);

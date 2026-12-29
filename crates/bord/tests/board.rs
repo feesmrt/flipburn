@@ -58,6 +58,12 @@ fn problem() -> Problem {
 
 #[test]
 fn everything_stays_inside() {
+    for lang in lang::Lang::ALL {
+        lang::with(lang, everything_stays_inside_in_one_language);
+    }
+}
+
+fn everything_stays_inside_in_one_language() {
     let states = [
         RunState::Running,
         RunState::Compiled,
@@ -155,7 +161,7 @@ fn tips_count_per_task_and_success_is_shown() {
     // Aufgabe 2 gilt, sobald die Fehlersuche berichtigt ist.
     let system = System::Attitude;
     let compass = "if degrees > 180.0 { degrees - 360.0 } else { degrees }";
-    let source = common::with_body_of(system.chapter().template, "shortest_way", compass);
+    let source = common::with_body_of(system.chapter().template.get(), "shortest_way", compass);
     s.load_program(common::load(system, &source));
     s.record_attitude(0.125, -40.0, -2.0, true);
     for i in 0..60 {
@@ -191,6 +197,12 @@ fn errors_replace_tips_and_silence_is_named() {
 
 #[test]
 fn texts_fit_the_font() {
+    for lang in lang::Lang::ALL {
+        lang::with(lang, texts_fit_the_font_in_one_language);
+    }
+}
+
+fn texts_fit_the_font_in_one_language() {
     let a = Readout { status: Some(&RunState::Compiled), ..Readout::default() };
     let mut s = Session::default();
     for _ in 0..ATTITUDE[0].tips.len() {
@@ -231,6 +243,12 @@ fn in_the_terminal_the_error_comes_first_without_code_and_path() {
 
 #[test]
 fn every_chapter_fits_with_all_hints() {
+    for lang in lang::Lang::ALL {
+        lang::with(lang, every_chapter_fits_with_all_hints_in_one_language);
+    }
+}
+
+fn every_chapter_fits_with_all_hints_in_one_language() {
     let finding = "report!-Ausgabe ".repeat(30);
     for system in System::ALL {
         // Die Kapitel davor sind geschafft, dann je eine Aufgabe mehr.
@@ -255,7 +273,9 @@ fn every_chapter_fits_with_all_hints() {
                 let s = sheet(&session, &a, window);
                 assert!(s.height() <= h, "{system:?} {done} {window:?}");
                 assert!(s.lines.iter().all(|z| z.width(s.font_px) <= w + 1e-6));
-                let title = format!("Aufgabe {} von 3", done + 1);
+                let number = done + 1;
+                let title =
+                    lang::t!(format!("Aufgabe {number} von 3"), format!("Task {number} of 3"));
                 assert_eq!(text(&s).contains(&title), done < 3, "{}", text(&s));
                 // Ab der Startgröße steht ohne eigene Ausgaben alles da.
                 if window[0] >= 1280.0 {

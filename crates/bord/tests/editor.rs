@@ -347,7 +347,7 @@ fn umlauts_and_emoji_survive_any_editing() {
 
 #[test]
 fn starts_in_the_function_and_can_show_any_line() {
-    let mut e = Editor::new(bord::TEMPLATE);
+    let mut e = Editor::new(bord::TEMPLATE.get());
     e.go_to_task_function();
     e.set_view_size(60, 6);
     let (row, _) = e.row_column(e.cursor());

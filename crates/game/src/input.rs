@@ -1,6 +1,6 @@
 //! Tastatur, Maus und Uhr.
 
-use crate::{Game, ScreenState, ShipView, View};
+use crate::{Game, ScreenState, ShipView, View, menu::Options};
 use bevy::{
     input::mouse::{AccumulatedMouseScroll, MouseScrollUnit},
     prelude::*,
@@ -138,11 +138,12 @@ pub fn mouse(
     window: Single<&Window>,
     mut view: ResMut<View>,
     mut ship: ResMut<ShipView>,
-    screen: Res<ScreenState>,
+    (screen, options): (Res<ScreenState>, Res<Options>),
     knobs: Query<&Interaction>,
     mut on_knob: Local<bool>,
 ) {
     let cursor = window.cursor_position();
+    let sensitivity = options.mouse();
     // Ein Klick auf das HUD zieht nicht an der Kamera.
     if buttons.just_pressed(MouseButton::Left) {
         *on_knob = knobs.iter().any(|i| *i != Interaction::None);
@@ -151,9 +152,10 @@ pub fn mouse(
     if screen.0.view == ViewKind::Ship {
         view.drag = None;
         let pixels = matches!(scroll.unit, MouseScrollUnit::Pixel);
-        ship.orbit.zoom(zoom_steps(f64::from(scroll.delta.y), pixels));
+        ship.orbit.zoom(sensitivity * zoom_steps(f64::from(scroll.delta.y), pixels));
         if let (Some(from), Some(to)) = (ship.drag, held) {
-            ship.orbit.drag(f64::from(to.x - from.x), f64::from(to.y - from.y));
+            let d = to - from;
+            ship.orbit.drag(sensitivity * f64::from(d.x), sensitivity * f64::from(d.y));
         }
         ship.drag = held;
         return;
@@ -168,7 +170,7 @@ pub fn mouse(
         };
         // Fensterkoordinaten: Ursprung links oben, y nach unten.
         let px = [f64::from(c.x - window.width() / 2.0), f64::from(window.height() / 2.0 - c.y)];
-        view.map.zoom_at(px, base.powf(f64::from(scroll.delta.y)));
+        view.map.zoom_at(px, base.powf(sensitivity * f64::from(scroll.delta.y)));
     }
     if let (Some(from), Some(to)) = (view.drag, cursor)
         && from != to

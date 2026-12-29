@@ -1,9 +1,10 @@
-//! Texte der Anzeige. Nur ASCII, Umlaute und `° × ·`, damit jede Schrift
-//! genügt, die Deutsch kann.
+//! Texte der Anzeige in der gewählten Sprache. Nur ASCII, Umlaute und `° × ·`,
+//! damit jede Schrift genügt, die Deutsch kann.
 
 use crate::{
     FlightConfig, Voyage, Warning, flight::date_in_range, lens, orbit, scene::reference_body,
 };
+use lang::t;
 use sim::{
     AU, Aim, Body, C, Mode,
     attitude::{NOSE, time_left},
@@ -13,7 +14,7 @@ use sim::{
 };
 
 pub const HELP: &str = "Leertaste: Pause    Hoch/Runter: Zeitraffer    R: Neustart\n\
-1: Schiff    2: Karte    T: wechseln    0: Hilfe\n\
+1: Schiff    2: Karte    T: wechseln    0: Hilfe    Esc: Menü\n\
 F3 oder 3: Leistungsanzeige    dazu Shift: Vsync\n\
 Mausrad: Zoom    Ziehen: Schiffsansicht drehen, Karte verschieben\n\
 Tab / Shift+Tab: Fokus der Karte\n\
@@ -25,64 +26,178 @@ I/K: vor/zurück    J/L: links/rechts    U/O: hoch/runter\n\
 Neuer Flug: G/F Schub, Rechts/Links Datum (Shift: 30 Tage), Z Ziel, Enter\n\
 Planetenkarten: Solar System Scope, CC BY 4.0, bearbeitet";
 
+const HELP_EN: &str = "Space: pause    Up/Down: time warp    R: restart\n\
+1: ship    2: map    T: switch    0: help    Esc: menu\n\
+F3 or 3: performance    with Shift: VSync\n\
+Wheel: zoom    Drag: rotate the ship view, pan the map\n\
+Tab / Shift+Tab: map focus\n\
+M: manual control    P: autopilot    N: coast    4: orbit\n\
+Point the nose: 5 prograde, 6 retrograde, 7 target, 8 normal, 9 radial (Shift with 7 to 9: opposite)\n\
+A/D: yaw    W/S: pitch    Q/E: roll    H: hold rotation\n\
+V/C: more/less thrust    B: full    X: off\n\
+I/K: forward/back    J/L: left/right    U/O: up/down\n\
+New flight: G/F thrust, Right/Left date (Shift: 30 days), Z target, Enter\n\
+Planet maps: Solar System Scope, CC BY 4.0, edited";
+
 /// Die Hilfe; bei ausgefallener Lageregelung mit den Tasten dazu.
 pub fn help(outage: bool) -> String {
+    let help = t!(HELP, HELP_EN);
     if !outage {
-        return HELP.into();
+        return help.into();
     }
-    let keys = HELP
-        .replace("F3 oder 3: Leistungsanzeige", "F3: Leistungsanzeige")
-        .replace("P: Autopilot", "P: Autopilot (gesperrt)")
-        .replace("4: Orbit", "4: Orbit (gesperrt)");
-    format!(
-        "Systemausfall: 3: nächster Tipp    Punkt: programmieren (Esc: zurück)    Tasten kommen Kapitel für Kapitel wieder\n\
-         Komma: Triebwerksprogramm zünden / abbrechen (X bricht auch ab, V/C/B übernehmen)\n\
-         {keys}"
+    t!(
+        {
+            let keys = help
+                .replace("F3 oder 3: Leistungsanzeige", "F3: Leistungsanzeige")
+                .replace("P: Autopilot", "P: Autopilot (gesperrt)")
+                .replace("4: Orbit", "4: Orbit (gesperrt)");
+            format!(
+                "Systemausfall: 3: nächster Tipp    Punkt: programmieren (Esc: zurück)    Tasten kommen Kapitel für Kapitel wieder\n\
+                 Komma: Triebwerksprogramm zünden / abbrechen (X bricht auch ab, V/C/B übernehmen)\n\
+                 {keys}"
+            )
+        },
+        {
+            let keys = help
+                .replace("F3 or 3: performance", "F3: performance")
+                .replace("P: autopilot", "P: autopilot (locked)")
+                .replace("4: orbit", "4: orbit (locked)");
+            format!(
+                "System failure: 3: next hint    Period: write code (Esc: back)    Keys return chapter by chapter\n\
+                 Comma: ignite / abort the engine program (X aborts too, V/C/B take over)\n\
+                 {keys}"
+            )
+        }
     )
 }
 
 pub fn body_name(body: Body) -> &'static str {
     match body {
-        Body::Sun => "Sonne",
-        Body::Mercury => "Merkur",
+        Body::Sun => t!("Sonne", "Sun"),
+        Body::Mercury => t!("Merkur", "Mercury"),
         Body::Venus => "Venus",
-        Body::Earth => "Erde",
-        Body::Moon => "Mond",
+        Body::Earth => t!("Erde", "Earth"),
+        Body::Moon => t!("Mond", "Moon"),
         Body::Mars => "Mars",
         Body::Jupiter => "Jupiter",
         Body::Saturn => "Saturn",
         Body::Uranus => "Uranus",
-        Body::Neptune => "Neptun",
+        Body::Neptune => t!("Neptun", "Neptune"),
     }
 }
 
-fn date(t: f64) -> String {
+/// Der englische Name mit Artikel, wo einer steht.
+fn the(body: Body) -> &'static str {
+    match body {
+        Body::Sun => "the Sun",
+        Body::Moon => "the Moon",
+        _ => body_name(body),
+    }
+}
+
+/// „10.09.2035“ bzw. „10 Sep 2035“.
+pub fn date(t: f64) -> String {
+    const MONTHS: [&str; 12] =
+        ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let (y, m, d) = to_date(t);
-    format!("{y:04}-{m:02}-{d:02}")
+    t!(
+        format!("{d:02}.{m:02}.{y:04}"),
+        format!("{d} {} {y:04}", MONTHS[(m as usize).clamp(1, 12) - 1])
+    )
+}
+
+/// Datum im Text der Karte, deutsch nach ISO.
+fn map_date(t: f64) -> String {
+    let (y, m, d) = to_date(t);
+    t!(format!("{y:04}-{m:02}-{d:02}"), date(t))
+}
+
+/// Zahl im Text der Karte: deutsch mit Punkt und ohne Tausender.
+fn map_number(value: f64, digits: usize) -> String {
+    t!(format!("{value:.digits$}"), grouped(value, digits))
 }
 
 pub fn warning_text(warning: Warning) -> String {
     let Warning { body, distance } = warning;
     if body == Body::Sun {
-        let au = format!("{:.3}", distance / AU).replace('.', ",");
-        return format!("Warnung: Bahn nur {au} AE an der Sonne");
+        let au = decimal(distance / AU, 3);
+        return t!(
+            format!("Warnung: Bahn nur {au} AE an der Sonne"),
+            format!("Warning: path only {au} AU from the Sun")
+        );
     }
-    let at = match body {
-        Body::Venus | Body::Earth => "an der",
-        _ => "am",
-    };
-    format!("Warnung: Bahn nur {:.0} km {at} {}", distance / 1e3, body_name(body))
+    let km = distance / 1e3;
+    t!(
+        {
+            let at = match body {
+                Body::Venus | Body::Earth => "an der",
+                _ => "am",
+            };
+            format!("Warnung: Bahn nur {km:.0} km {at} {}", body_name(body))
+        },
+        format!("Warning: path only {} km from {}", grouped(km, 0), the(body))
+    )
+}
+
+/// Warum eine Planung scheiterte. Den Text gibt es erst beim Anzeigen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cause {
+    StartDate,
+    ArrivalDate,
+    Invalid,
+    NoConvergence,
+    Aborted,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlanFailure {
+    pub cause: Cause,
+    /// Beim Neuplanen des laufenden Flugs.
+    pub replanning: bool,
+}
+
+impl PlanFailure {
+    pub fn new(config: FlightConfig, error: PlanError) -> Self {
+        // `InvalidInput` steht bei gültigem Schub und Ziel für das Datum.
+        let date_problem =
+            error == PlanError::InvalidInput && config.g.is_finite() && config.g > 0.0;
+        let cause = match error {
+            _ if date_problem && date_in_range(config.date) => Cause::ArrivalDate,
+            _ if date_problem => Cause::StartDate,
+            PlanError::InvalidInput => Cause::Invalid,
+            PlanError::NoConvergence => Cause::NoConvergence,
+        };
+        Self { cause, replanning: false }
+    }
+
+    pub fn text(self) -> String {
+        let text = match self.cause {
+            Cause::StartDate => {
+                t!("Startdatum außerhalb 1800 bis 2050", "Start date outside 1800 to 2050")
+            }
+            Cause::ArrivalDate => {
+                t!("Ankunft außerhalb 1800 bis 2050", "Arrival outside 1800 to 2050")
+            }
+            Cause::Invalid => t!("ungültige Eingabe", "invalid input"),
+            Cause::NoConvergence => t!("keine Flugbahn gefunden", "no trajectory found"),
+            Cause::Aborted => t!("Planung abgebrochen", "Planning aborted"),
+        };
+        if self.replanning {
+            t!(format!("Neuplanung: {text}"), format!("Replanning: {text}"))
+        } else {
+            text.into()
+        }
+    }
+}
+
+impl PartialEq<&str> for PlanFailure {
+    fn eq(&self, other: &&str) -> bool {
+        self.text() == *other
+    }
 }
 
 pub fn error_text(config: FlightConfig, error: PlanError) -> String {
-    // `InvalidInput` steht bei gültigem Schub und Ziel für das Datum.
-    let date_problem = error == PlanError::InvalidInput && config.g.is_finite() && config.g > 0.0;
-    if date_problem {
-        let what = if date_in_range(config.date) { "Ankunft" } else { "Startdatum" };
-        format!("{what} außerhalb 1800 bis 2050")
-    } else {
-        error.to_string()
-    }
+    PlanFailure::new(config, error).text()
 }
 
 /// „auf der Erde“, „auf dem Mars“, „in der Sonne“.
@@ -95,8 +210,22 @@ fn on_body(body: Body) -> String {
     format!("{at} {}", body_name(body))
 }
 
-fn decimal(value: f64, digits: usize) -> String {
-    format!("{value:.digits$}").replace('.', ",")
+/// Die Meldung nach dem Aufschlag; `speed` samt Einheit.
+fn destroyed_line(body: Body, speed: &str) -> String {
+    t!(
+        format!("Zerstört: Aufschlag {} mit {speed}", on_body(body)),
+        format!("Destroyed: hit {} at {speed}", the(body))
+    )
+}
+
+fn crash_keys() -> &'static str {
+    t!("R: Neustart    Enter: neuer Flug", "R: restart    Enter: new flight")
+}
+
+/// Zahl mit festen Stellen, deutsch mit Komma.
+pub fn decimal(value: f64, digits: usize) -> String {
+    let text = format!("{value:.digits$}");
+    t!(text.replace('.', ","), text)
 }
 
 /// Zeitspanne in s, min, h oder Tagen.
@@ -106,15 +235,20 @@ fn span(seconds: f64) -> String {
         0..60 => format!("{whole} s"),
         60..3600 => format!("{}:{:02} min", whole / 60, whole % 60),
         3600..172_800 => format!("{} h", decimal(seconds / 3600.0, 1)),
-        _ => format!("{} Tage", decimal(seconds / DAY, 1)),
+        _ => {
+            let days = decimal(seconds / DAY, 1);
+            t!(format!("{days} Tage"), format!("{days} days"))
+        }
     }
 }
 
 fn height(metres: f64) -> String {
     if metres.abs() < 1e9 {
-        format!("{:.0} km", metres / 1e3)
+        let km = metres / 1e3;
+        t!(format!("{km:.0} km"), format!("{} km", grouped(km, 0)))
     } else {
-        format!("{} Mio. km", decimal(metres / 1e9, 2))
+        let millions = decimal(metres / 1e9, 2);
+        t!(format!("{millions} Mio. km"), format!("{millions} million km"))
     }
 }
 
@@ -130,25 +264,32 @@ fn orbit_now(voyage: &Voyage) -> Option<(Body, orbit::Orbit)> {
 /// Höhe, Umlaufzeit und Bahnpunkte.
 fn orbit_lines(voyage: &Voyage, line: &mut impl FnMut(&str)) {
     let Some((body, o)) = orbit_now(voyage) else { return };
-    let period = o.period.map_or_else(|| "Fluchtbahn".into(), |p| format!("Umlauf: {}", span(p)));
-    line(&format!("Höhe: {}    {period}", height(o.altitude)));
-    let low = format!("Bahn ({}): tiefster {}", body_name(body), height(o.periapsis));
-    match o.apoapsis {
-        Some(high) => line(&format!("{low}, höchster {}", height(high))),
+    let period = o.period.map_or_else(
+        || t!("Fluchtbahn", "Escape trajectory").into(),
+        |p| t!(format!("Umlauf: {}", span(p)), format!("Period: {}", span(p))),
+    );
+    let altitude = height(o.altitude);
+    line(&t!(format!("Höhe: {altitude}    {period}"), format!("Altitude: {altitude}    {period}")));
+    let (name, low) = (body_name(body), height(o.periapsis));
+    let low = t!(format!("Bahn ({name}): tiefster {low}"), format!("Orbit ({name}): low {low}"));
+    match o.apoapsis.map(height) {
+        Some(high) => line(&t!(format!("{low}, höchster {high}"), format!("{low}, high {high}"))),
         None => line(&low),
     }
 }
 
 fn mode_name(voyage: &Voyage) -> &'static str {
     if voyage.crash().is_some() {
-        return "zerstört";
+        return t!("zerstört", "destroyed");
     }
     match voyage.mode() {
-        Mode::Orbit if voyage.vessel().orbit_radius().is_some() => "im Orbit",
-        Mode::Orbit => "Orbit einschwenken",
-        Mode::Coast => "antriebslos",
-        Mode::Manual if voyage.engine().burning().is_some() => "Triebwerksprogramm",
-        Mode::Manual => "Handsteuerung",
+        Mode::Orbit if voyage.vessel().orbit_radius().is_some() => t!("im Orbit", "in orbit"),
+        Mode::Orbit => t!("Orbit einschwenken", "entering orbit"),
+        Mode::Coast => t!("antriebslos", "coasting"),
+        Mode::Manual if voyage.engine().burning().is_some() => {
+            t!("Triebwerksprogramm", "engine program")
+        }
+        Mode::Manual => t!("Handsteuerung", "manual control"),
         Mode::Autopilot => "Autopilot",
     }
 }
@@ -168,32 +309,47 @@ pub fn text(voyage: &Voyage) -> String {
     } else {
         String::new()
     };
-    let hold = if voyage.hold() { "an" } else { "aus" };
-    let mut out = format!(
-        "Datum: {}    Tag {:.2}, Plan bis Tag {:.2}\n\
-         Zeitraffer: {}x{pause}\n\
-         Modus: {}{phase}\n\
-         Abstand Erde: {:.3} Mio. km\n\
-         Abstand {name}: {:.3} Mio. km\n\
-         Geschwindigkeit rel. {name}: {:.1} km/s\n\
-         Funklaufzeit zur Erde: {:.2} min\n\
-         Schubregler: {:.0} %    Haupttriebwerk: {:.0} %\n\
-         Kursdrehung: {:+.2} Grad/s    Halten: {hold}\n\
-         Treibstoff: {:.1} t    Delta-v: {:.0} km/s\n",
-        date(t),
-        clock.elapsed() / DAY,
-        (flight.track.end().t - (t - clock.elapsed())) / DAY,
-        clock.warp(),
-        mode_name(voyage),
-        to_earth / 1e9,
-        (ship.pos - goal.pos).length() / 1e9,
-        (ship.vel - goal.vel).length() / 1e3,
-        to_earth / C / 60.0,
-        voyage.throttle() * 100.0,
-        voyage.exhaust() * 100.0,
-        voyage.heading_rate().to_degrees(),
-        vessel.ship().propellant / 1e3,
-        vessel.ship().delta_v() / 1e3,
+    let hold = if voyage.hold() { t!("an", "on") } else { t!("aus", "off") };
+    let today = map_date(t);
+    let day = map_number(clock.elapsed() / DAY, 2);
+    let last_day = map_number((flight.track.end().t - (t - clock.elapsed())) / DAY, 2);
+    let warp = map_number(f64::from(clock.warp()), 0);
+    let mode = mode_name(voyage);
+    let earth_distance = map_number(to_earth / 1e9, 3);
+    let distance = map_number((ship.pos - goal.pos).length() / 1e9, 3);
+    let speed = map_number((ship.vel - goal.vel).length() / 1e3, 1);
+    let delay = map_number(to_earth / C / 60.0, 2);
+    let throttle = map_number(voyage.throttle() * 100.0, 0);
+    let exhaust = map_number(voyage.exhaust() * 100.0, 0);
+    let turn = format!("{:+.2}", voyage.heading_rate().to_degrees());
+    let fuel = map_number(vessel.ship().propellant / 1e3, 1);
+    let delta_v = map_number(vessel.ship().delta_v() / 1e3, 0);
+    let mut out = t!(
+        format!(
+            "Datum: {today}    Tag {day}, Plan bis Tag {last_day}\n\
+             Zeitraffer: {warp}x{pause}\n\
+             Modus: {mode}{phase}\n\
+             Abstand Erde: {earth_distance} Mio. km\n\
+             Abstand {name}: {distance} Mio. km\n\
+             Geschwindigkeit rel. {name}: {speed} km/s\n\
+             Funklaufzeit zur Erde: {delay} min\n\
+             Schubregler: {throttle} %    Haupttriebwerk: {exhaust} %\n\
+             Kursdrehung: {turn} Grad/s    Halten: {hold}\n\
+             Treibstoff: {fuel} t    Delta-v: {delta_v} km/s\n"
+        ),
+        format!(
+            "Date: {today}    Day {day}, plan ends on day {last_day}\n\
+             Time warp: {warp}x{}\n\
+             Mode: {mode}{phase}\n\
+             Distance to Earth: {earth_distance} million km\n\
+             Distance to {name}: {distance} million km\n\
+             Speed rel. to {name}: {speed} km/s\n\
+             Signal delay to Earth: {delay} min\n\
+             Throttle: {throttle}%    Main engine: {exhaust}%\n\
+             Heading rate: {turn} deg/s    Hold: {hold}\n\
+             Propellant: {fuel} t    Delta-v: {delta_v} km/s\n",
+            if clock.is_paused() { " (paused)" } else { "" }
+        )
     );
     status(voyage, &mut out);
     out
@@ -208,68 +364,115 @@ fn status(voyage: &Voyage, out: &mut String) {
     };
     if let Some(crash) = voyage.crash() {
         let speed = decimal(crash.velocity.length() / 1e3, 1);
-        line(&format!("Zerstört: Aufschlag {} mit {speed} km/s", on_body(crash.body)));
-        line("R: Neustart    Enter: neuer Flug");
+        line(&destroyed_line(crash.body, &format!("{speed} km/s")));
+        line(crash_keys());
     } else {
         orbit_lines(voyage, &mut line);
         if voyage.orbit_doomed() {
-            line("Schub reicht nicht, Aufschlag droht");
+            line(doomed_text());
         }
         if let Some((body, left)) = voyage.collision() {
-            line(&format!("Kollisionskurs {}, Aufschlag in {}", body_name(body), span(left)));
+            line(&collision_text(body, left));
         }
         if vessel.ship().propellant <= 0.0 {
-            line("Tank leer");
+            line(empty_text());
         } else if voyage.delta_v_needed() > vessel.ship().delta_v() {
-            let needed = voyage.delta_v_needed() / 1e3;
-            line(&format!("Warnung: Treibstoff reicht nicht, Plan braucht noch {needed:.0} km/s"));
+            let needed = map_number(voyage.delta_v_needed() / 1e3, 0);
+            line(&t!(
+                format!("Warnung: {}", short_of_fuel(&needed)),
+                format!("Warning: {}", short_of_fuel(&needed))
+            ));
         }
         if vessel.arrived() {
-            line("Im Zielorbit");
+            line(arrived_text());
         }
         for warning in flight.warnings() {
             line(&warning_text(warning));
         }
     }
     if voyage.at_end_of_data() {
-        line("Ende der Bahndaten (2050) erreicht");
+        line(end_of_data_text());
     }
     if voyage.is_replanning() {
-        line("Plane Flug neu, die Zeit steht ...");
+        line(replanning_text());
     }
     if let Some(hint) = voyage.hint() {
-        line(hint);
+        line(hint.get());
     }
     line("");
-    line(&format!(
-        "Neuer Flug: Start {}, {:.2} g, Ziel {}",
-        date(pending.date),
-        pending.g,
-        body_name(pending.destination)
+    let (start, g) = (map_date(pending.date), map_number(pending.g, 2));
+    let goal = body_name(pending.destination);
+    line(&t!(
+        format!("Neuer Flug: Start {start}, {g} g, Ziel {goal}"),
+        format!("New flight: start {start}, {g} g, target {goal}")
     ));
     if voyage.is_planning() {
-        line("Plane neuen Flug ...");
+        line(planning_text());
     }
     if let Some(error) = voyage.error() {
-        line(&format!("Fehler: {error}"));
+        line(&failure_line(&error));
     }
 }
 
-/// Zahl mit Tausenderpunkt und Komma.
-fn grouped(value: f64, digits: usize) -> String {
+fn doomed_text() -> &'static str {
+    t!("Schub reicht nicht, Aufschlag droht", "Not enough thrust, impact ahead")
+}
+
+fn collision_text(body: Body, left: f64) -> String {
+    let (name, left) = (body_name(body), span(left));
+    t!(
+        format!("Kollisionskurs {name}, Aufschlag in {left}"),
+        format!("Collision course with {}, impact in {left}", the(body))
+    )
+}
+
+fn empty_text() -> &'static str {
+    t!("Tank leer", "Tank empty")
+}
+
+fn short_of_fuel(needed: &str) -> String {
+    t!(
+        format!("Treibstoff reicht nicht, Plan braucht noch {needed} km/s"),
+        format!("Not enough propellant, the plan still needs {needed} km/s")
+    )
+}
+
+fn arrived_text() -> &'static str {
+    t!("Im Zielorbit", "In target orbit")
+}
+
+fn end_of_data_text() -> &'static str {
+    t!("Ende der Bahndaten (2050) erreicht", "End of orbit data (2050) reached")
+}
+
+fn replanning_text() -> &'static str {
+    t!("Plane Flug neu, die Zeit steht ...", "Replanning, time is stopped ...")
+}
+
+fn planning_text() -> &'static str {
+    t!("Plane neuen Flug ...", "Planning a new flight ...")
+}
+
+fn failure_line(error: &str) -> String {
+    t!(format!("Fehler: {error}"), format!("Error: {error}"))
+}
+
+/// Zahl mit Tausendern: deutsch 1.234,5, englisch 1,234.5.
+pub fn grouped(value: f64, digits: usize) -> String {
     let text = format!("{:.digits$}", value.abs());
     let (whole, part) = text.split_once('.').unwrap_or((&text, ""));
     // Kein „-0“.
     let minus = value < 0.0 && text.bytes().any(|b| matches!(b, b'1'..=b'9'));
     let mut out = String::from(if minus { "-" } else { "" });
+    let (thousands, point) = t!(('.', ','), (',', '.'));
     for (i, c) in whole.chars().enumerate() {
         if i > 0 && (whole.len() - i) % 3 == 0 {
-            out.push('.');
+            out.push(thousands);
         }
         out.push(c);
     }
     if !part.is_empty() {
-        out.push(',');
+        out.push(point);
         out.push_str(part);
     }
     out
@@ -293,20 +496,21 @@ fn distance(metres: f64) -> String {
     if metres.abs() < 1e9 {
         format!("{} km", grouped(metres / 1e3, 0))
     } else {
-        format!("{} Mio. km", grouped(metres / 1e9, 3))
+        let millions = grouped(metres / 1e9, 3);
+        t!(format!("{millions} Mio. km"), format!("{millions} million km"))
     }
 }
 
 pub fn aim_name(aim: Aim) -> &'static str {
     match aim {
-        Aim::Prograde => "PROGRAD",
-        Aim::Retrograde => "RETROGRAD",
-        Aim::Target => "ZIEL",
-        Aim::AntiTarget => "VOM ZIEL WEG",
+        Aim::Prograde => t!("PROGRAD", "PROGRADE"),
+        Aim::Retrograde => t!("RETROGRAD", "RETROGRADE"),
+        Aim::Target => t!("ZIEL", "TARGET"),
+        Aim::AntiTarget => t!("VOM ZIEL WEG", "AWAY FROM TARGET"),
         Aim::Normal => "NORMAL",
         Aim::AntiNormal => "ANTINORMAL",
-        Aim::RadialOut => "RADIAL AUSSEN",
-        Aim::RadialIn => "RADIAL INNEN",
+        Aim::RadialOut => t!("RADIAL AUSSEN", "RADIAL OUT"),
+        Aim::RadialIn => t!("RADIAL INNEN", "RADIAL IN"),
     }
 }
 
@@ -403,17 +607,25 @@ pub fn instruments(voyage: &Voyage) -> Instruments {
     let destination = voyage.flight().config.destination;
     let goal = destination.state(ship.t);
     let reference = voyage.reference();
-    let (y, m, d) = to_date(clock.time());
     let full = Ship::default();
     let gauge = |text: String, share: f64| Gauge { text, share: share.clamp(0.0, 1.0) };
-    let percent = |x: f64| gauge(format!("{:.0} %", x * 100.0), x);
-    let at = match reference {
-        Body::Sun | Body::Venus | Body::Earth => "zur",
-        _ => "zum",
+    let percent = |x: f64| {
+        let whole = x * 100.0;
+        gauge(t!(format!("{whole:.0} %"), format!("{whole:.0}%")), x)
     };
+    let speed_label = t!(
+        {
+            let at = match reference {
+                Body::Sun | Body::Venus | Body::Earth => "zur",
+                _ => "zum",
+            };
+            format!("relativ {at} {}", body_name(reference))
+        },
+        format!("relative to {}", the(reference))
+    );
     let crash = voyage.crash();
     Instruments {
-        date: format!("{d:02}.{m:02}.{y:04}"),
+        date: date(clock.time()),
         warp: format!("{}×", grouped(f64::from(clock.warp()), 0)),
         paused: clock.is_paused(),
         mode: mode_name(voyage),
@@ -425,7 +637,7 @@ pub fn instruments(voyage: &Voyage) -> Instruments {
             speed: speed((ship.vel - goal.vel).length()),
         },
         speed: speed((ship.vel - reference.state(ship.t).vel).length()),
-        speed_label: format!("relativ {at} {}", body_name(reference)),
+        speed_label,
         throttle: percent(voyage.throttle()),
         engine: percent(voyage.exhaust()),
         delta_v: gauge(
@@ -439,34 +651,35 @@ pub fn instruments(voyage: &Voyage) -> Instruments {
         orbit: orbit_now(voyage).filter(|_| crash.is_none()).map(|(body, o)| OrbitInfo {
             body: body_name(body),
             altitude: distance(o.altitude),
-            periapsis: if o.periapsis < 0.0 { "unter Boden".into() } else { distance(o.periapsis) },
+            periapsis: if o.periapsis < 0.0 {
+                t!("unter Boden", "below ground").into()
+            } else {
+                distance(o.periapsis)
+            },
             apoapsis: o.apoapsis.map(distance),
-            period: o.period.map_or_else(|| "Fluchtbahn".into(), span),
+            period: o.period.map_or_else(|| t!("Fluchtbahn", "Escape trajectory").into(), span),
         }),
         assist: assist_info(voyage),
-        rotation: format!("Drehung {} °/s", grouped(vessel.rates().length().to_degrees(), 1)),
+        rotation: {
+            let rate = grouped(vessel.rates().length().to_degrees(), 1);
+            t!(format!("Drehung {rate} °/s"), format!("Rotation {rate}°/s"))
+        },
         hold: voyage.hold(),
         alerts: alerts(voyage),
         destroyed: crash.map(|c| {
             let speed = speed(c.velocity.length());
-            [
-                format!("Zerstört: Aufschlag {} mit {speed}", on_body(c.body)),
-                "R: Neustart    Enter: neuer Flug".into(),
-            ]
+            [destroyed_line(c.body, &speed), crash_keys().into()]
         }),
         hints: hints(voyage),
         // Bei ausgefallener Lageregelung stört die Zeile nur.
         next_flight: if voyage.attitude_failed() {
             String::new()
         } else {
-            format!(
-                "Neuer Flug: {} · {} g · {}",
-                {
-                    let (y, m, d) = to_date(pending.date);
-                    format!("{d:02}.{m:02}.{y:04}")
-                },
-                grouped(pending.g, 2),
-                body_name(pending.destination)
+            let (start, g) = (date(pending.date), grouped(pending.g, 2));
+            let goal = body_name(pending.destination);
+            t!(
+                format!("Neuer Flug: {start} · {g} g · {goal}"),
+                format!("New flight: {start} · {g} g · {goal}")
             )
         },
     }
@@ -477,7 +690,7 @@ fn assist_info(voyage: &Voyage) -> Option<AssistInfo> {
     let (ship, attitude) = voyage.render_state();
     let name = aim_name(assist.aim);
     let Some(dir) = assist.aim.direction(ship, assist.body) else {
-        let angle = format!("{name}: keine Richtung");
+        let angle = t!(format!("{name}: keine Richtung"), format!("{name}: no direction"));
         return Some(AssistInfo { aim: assist.aim, angle, remaining: None });
     };
     let angle = lens::angle_to_nose(dir, attitude);
@@ -486,11 +699,14 @@ fn assist_info(voyage: &Voyage) -> Option<AssistInfo> {
     let closing = voyage.vessel().rates().dot(axis);
     let limits = voyage.vessel().limits();
     // Wie lange ein fremdes Programm braucht, weiß niemand.
-    let remaining = (angle.to_degrees() >= 0.5 && !voyage.attitude_failed())
-        .then(|| format!("noch {}", span(time_left(angle, closing, limits).ceil())));
+    let remaining = (angle.to_degrees() >= 0.5 && !voyage.attitude_failed()).then(|| {
+        let left = span(time_left(angle, closing, limits).ceil());
+        t!(format!("noch {left}"), format!("{left} left"))
+    });
+    let degrees = grouped(angle.to_degrees(), 1);
     Some(AssistInfo {
         aim: assist.aim,
-        angle: format!("{}° bis {name}", grouped(angle.to_degrees(), 1)),
+        angle: t!(format!("{degrees}° bis {name}"), format!("{degrees}° to {name}")),
         remaining,
     })
 }
@@ -501,25 +717,23 @@ fn alerts(voyage: &Voyage) -> Vec<Alert> {
     let mut add = |severity, text: String| out.push(Alert { severity, text });
     if voyage.crash().is_none() {
         if let Some((body, left)) = voyage.collision() {
-            let text = format!("Kollisionskurs {}, Aufschlag in {}", body_name(body), span(left));
-            add(Severity::Critical, text);
+            add(Severity::Critical, collision_text(body, left));
         }
         if voyage.orbit_doomed() {
-            add(Severity::Critical, "Schub reicht nicht, Aufschlag droht".into());
+            add(Severity::Critical, doomed_text().into());
         }
         if vessel.ship().propellant <= 0.0 {
-            add(Severity::Critical, "Tank leer".into());
+            add(Severity::Critical, empty_text().into());
         } else if voyage.delta_v_needed() > vessel.ship().delta_v() {
             let needed = grouped(voyage.delta_v_needed() / 1e3, 0);
-            let text = format!("Treibstoff reicht nicht, Plan braucht noch {needed} km/s");
-            add(Severity::Warning, text);
+            add(Severity::Warning, short_of_fuel(&needed));
         }
         for warning in flight.warnings() {
             add(Severity::Warning, warning_text(warning));
         }
     }
     if let Some(error) = voyage.error() {
-        add(Severity::Warning, format!("Fehler: {error}"));
+        add(Severity::Warning, failure_line(&error));
     }
     // Stabil: innerhalb einer Stufe bleibt die Reihenfolge oben.
     out.sort_by_key(|a| a.severity);
@@ -530,26 +744,30 @@ fn hints(voyage: &Voyage) -> Vec<String> {
     let mut out = Vec::new();
     let mut add = |text: &str| out.push(text.to_string());
     if let Some(hint) = voyage.hint() {
-        add(hint);
+        add(hint.get());
     }
     if voyage.is_replanning() {
-        add("Plane Flug neu, die Zeit steht ...");
+        add(replanning_text());
     }
     if voyage.is_planning() {
-        add("Plane neuen Flug ...");
+        add(planning_text());
     }
     if voyage.crash().is_none() && voyage.vessel().arrived() {
-        add("Im Zielorbit");
+        add(arrived_text());
     }
     if voyage.at_end_of_data() {
-        add("Ende der Bahndaten (2050) erreicht");
+        add(end_of_data_text());
     }
     out
 }
 
 /// Der Text oben links der Karte.
 pub fn panel(voyage: &Voyage, help: bool) -> String {
-    let help = if help { self::help(voyage.attitude_failed()) } else { "0: Hilfe".into() };
+    let help = if help {
+        self::help(voyage.attitude_failed())
+    } else {
+        t!("0: Hilfe    Esc: Menü", "0: help    Esc: menu").into()
+    };
     text(voyage) + "\n" + &help
 }
 
@@ -590,7 +808,10 @@ mod tests {
         safe(HELP);
 
         let short = panel(&voyage, false);
-        assert!(short.starts_with(&text(&voyage)) && short.ends_with("\n0: Hilfe"), "{short}");
+        assert!(
+            short.starts_with(&text(&voyage)) && short.ends_with("\n0: Hilfe    Esc: Menü"),
+            "{short}"
+        );
         assert!(!short.contains("Leertaste"));
         assert!(panel(&voyage, true).ends_with(HELP));
 
