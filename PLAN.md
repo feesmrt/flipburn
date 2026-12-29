@@ -62,6 +62,15 @@ Umlaufbahnen folgen schon aus der Schwerkraft.
 - [x] HUD mit Kurslinse und Ausrichthilfen (Tasten 5 bis 9, Maus)
 - [ ] Luftwiderstand und Hitze, damit zu tiefe Bahnen absinken
 
+## Lernmodus „Systemausfall“
+Das Spiel bringt Rust bei: Ausgefallene Schiffssysteme werden mit eigenem Code
+neu gestartet.
+- [x] Bordcomputer (`bord`): Spielercode übersetzen und sicher ausführen
+- [x] Bordterminal im Spiel
+- [x] Kapitel 1 bis 4: Notstrom, Handsteuerung, Lageregelung, Triebwerk
+- [ ] Selbst durchspielen, danach Texte, Tipps und Schwierigkeit nachziehen
+- [ ] Kapitel 5 Sensoren und 6 Orbit
+
 ## 5. Spielbarer Kern
 - [ ] Andocken an einer Station
 - [ ] Belastung der Crew durch hohen Schub, Abwärme und Radiatoren

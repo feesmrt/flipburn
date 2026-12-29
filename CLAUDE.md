@@ -6,10 +6,11 @@ Aufbau und Tasten stehen in `README.md`, die nächsten Schritte in `PLAN.md`.
 
 ## Befehle
 
-- `cargo test -p sim -p mission -p cli` (etwa 1 Minute, ohne Bevy)
+- `cargo test -p sim -p mission -p cli -p bord` (etwa 1 Minute, ohne Bevy;
+  `bord` braucht `rustup target add wasm32-unknown-unknown`)
 - `cargo clippy --workspace --all-targets -- -D warnings`
 - `cargo fmt`
-- `cargo run --release -p game`
+- `cargo run --release -p game`, Lernmodus mit `-- systemausfall`
 
 ## Arbeitsweise
 
@@ -26,8 +27,10 @@ Aufbau und Tasten stehen in `README.md`, die nächsten Schritte in `PLAN.md`.
 
 - `sim`: Physik, nur SI und `f64`, heliozentrisch, Ekliptik J2000, keine
   Abhängigkeiten. `mission`: Logik und Kartenmathematik ohne Engine, getestet.
+  `bord`: Bordcomputer des Lernmodus ohne Engine (Spielercode mit rustc nach
+  WebAssembly, Editor, Kapitel und Aufgaben).
   `game`: dünne Bevy-Schicht (0.19.1), nur Eingabe und Zeichnen.
-- Neue Logik gehört nach `sim` oder `mission`, damit sie ohne Bevy testbar ist.
+- Neue Logik gehört nach `sim`, `mission` oder `bord`, damit sie ohne Bevy testbar ist.
 - Bis zur Grafik alles in `f64`; erst die fertigen Werte werden `f32`.
 
 ## Fallen, die schon Zeit gekostet haben
@@ -66,6 +69,12 @@ Aufbau und Tasten stehen in `README.md`, die nächsten Schritte in `PLAN.md`.
   (`blast_show.wgsl` setzt es ein), sonst kostet sie nah bis 39 ms.
 - Nicht dasselbe `target` für mehrere Arbeitskopien: Danach baute das
   Hauptverzeichnis mit veralteten Teilen.
+- Das Schiffsmodell liegt in Git LFS: Auch `git push --dry-run` lädt über den
+  Hook echte Dateien hoch.
+- Spielercode wird je Regelschritt gefragt, nie je Bild, und jeder Aufruf
+  beginnt mit demselben Speicher. Sonst hängt der Flug an der Bildrate.
+- Das offene Terminal leert `ButtonInput` nach dem Lesen. Neue Tasten müssen
+  über `ButtonInput` gehen, sonst lösen sie beim Tippen aus.
 - `scene::apparent` holt ferne Körper heran und gilt nur für das aktuelle Auge.
 
 ## Stand
@@ -87,6 +96,11 @@ Aufbau und Tasten stehen in `README.md`, die nächsten Schritte in `PLAN.md`.
   Gebrauchsspuren aus `tools/ship/surface.py`: an Screenshots geprüft.
 - Orbit und Absturz (Aufschlag in `sim::impact`, Taste 4, Explosion) und HUD mit
   Kurslinse: gegen Kepler nachgerechnet, vom Nutzer am Mac erfolgreich getestet.
+- Lernmodus „Systemausfall“ (Branch `rust-prototyp`): Bordterminal und Kapitel
+  1 bis 4 (Notstrom, Handsteuerung, Lageregelung, Triebwerk), Tests grün, an
+  Screenshots geprüft. Echte Tastatur, Maus und Verständlichkeit der Aufgaben
+  sind noch zu beurteilen. Entwurf für alle sechs Kapitel:
+  `docs/superpowers/specs/2026-12-29-kaltstart-design.md`.
 - Später: Ego-Perspektive im Cockpit, die in die Schiffsansicht umschaltet
   (`CameraMode::Cockpit` ist vorbereitet).
 - Bekannte Lücken: kein Luftwiderstand, kein Landen, der Autopilot weicht der
