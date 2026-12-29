@@ -17,6 +17,7 @@ pub mod noise;
 pub mod orbit;
 pub mod perf;
 pub mod planner;
+pub mod scan;
 pub mod scene;
 pub mod screen;
 pub mod sky;

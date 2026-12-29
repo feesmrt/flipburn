@@ -5,106 +5,107 @@
 //! zerschnitten. Lange Zeilen werden umbrochen statt waagrecht gerollt: Die
 //! Kommentare der Vorlage bleiben so auch im schmalen Fenster ganz lesbar.
 
-use crate::farben::{Farbe, farben};
+use crate::colors::{Shade, colors};
+use crate::source_text::SourceText;
 
 /// Mehr Zeichen nimmt Tippen und Einfügen nicht an.
-pub const HOECHSTENS: usize = 100_000;
-const STUFE: usize = 4;
-const SCHRITTE: usize = 500;
+pub const MAX_CHARS: usize = 100_000;
+const INDENT: usize = 4;
+const UNDO_LIMIT: usize = 500;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Bewegung {
-    Links,
-    Rechts,
-    WortLinks,
-    WortRechts,
-    Hoch,
-    Runter,
-    SeiteHoch,
-    SeiteRunter,
+pub enum Motion {
+    Left,
+    Right,
+    WordLeft,
+    WordRight,
+    Up,
+    Down,
+    PageUp,
+    PageDown,
     /// Erst zur Einrückung, dann ganz an den Anfang.
-    Pos1,
-    Ende,
-    Anfang,
-    Schluss,
+    Home,
+    LineEnd,
+    TextStart,
+    TextEnd,
 }
 
 /// Wie viel das Löschen mitnimmt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Umfang {
-    Zeichen,
-    Wort,
-    Zeile,
+pub enum Extent {
+    Char,
+    Word,
+    Line,
 }
 
 /// Womit sich ein Schritt zum Rückgängigmachen verlängern lässt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Art {
-    Tippen,
-    Zurueck,
-    Entfernen,
-    Einzeln,
+enum Kind {
+    Typing,
+    Backspace,
+    Delete,
+    Single,
 }
 
 #[derive(Clone, Debug)]
-struct Schritt {
-    bei: usize,
-    weg: Vec<char>,
-    neu: Vec<char>,
+struct Step {
+    at: usize,
+    removed: Vec<char>,
+    inserted: Vec<char>,
     /// Cursor und Anker davor und danach.
-    davor: (usize, usize),
-    danach: (usize, usize),
-    art: Art,
+    before: (usize, usize),
+    after: (usize, usize),
+    kind: Kind,
 }
 
-/// Eine Bildschirmzeile: das Stück `von..bis` des Texts, um `einzug` Spalten
+/// Eine Bildschirmzeile: das Stück `start..end` des Texts, um `indent` Spalten
 /// eingerückt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Reihe {
+pub struct Row {
     /// Zeilennummer ab 0.
-    pub zeile: usize,
-    pub von: usize,
-    pub bis: usize,
-    pub einzug: usize,
+    pub line: usize,
+    pub start: usize,
+    pub end: usize,
+    pub indent: usize,
     /// Erste bzw. letzte Reihe ihrer Zeile.
-    pub erste: bool,
-    pub letzte: bool,
+    pub is_first: bool,
+    pub is_last: bool,
 }
 
 #[derive(Clone, Debug)]
-struct Marke {
+struct Mark {
     /// Stand, zu dem die Fehlerzeile gehört.
-    quelle: Vec<char>,
-    zeile: usize,
+    source: Vec<char>,
+    line: usize,
     /// Beginn der Zeile im jetzigen Text; `None`: dort wurde geändert.
-    beginn: Option<usize>,
+    offset: Option<usize>,
 }
 
 #[derive(Clone, Debug)]
 pub struct Editor {
     text: Vec<char>,
     cursor: usize,
-    anker: usize,
-    zurueck: Vec<Schritt>,
-    vor: Vec<Schritt>,
+    anchor: usize,
+    undo_stack: Vec<Step>,
+    redo_stack: Vec<Step>,
     /// Der letzte Schritt darf noch wachsen.
-    offen: bool,
+    group_open: bool,
     /// Wunschspalte beim Hoch- und Runtergehen.
-    spalte: Option<usize>,
-    breite: usize,
-    hoehe: usize,
-    oben: usize,
-    reihen: Vec<Reihe>,
-    farben: Vec<Farbe>,
-    marke: Option<Marke>,
-    stand: u64,
+    column: Option<usize>,
+    width: usize,
+    height: usize,
+    top_row: usize,
+    rows: Vec<Row>,
+    colors: Vec<Shade>,
+    error_mark: Option<Mark>,
+    version: u64,
     /// Beim nächsten Festlegen der Größe steht der Cursor im unteren Drittel.
-    mittig: bool,
+    centered: bool,
 }
 
 /// Macht Eingefügtes harmlos: nur `\n` als Zeilenende, keine Tabs und
 /// Steuerzeichen.
-pub fn saeubern(text: &str) -> Vec<char> {
+pub fn sanitize(text: &str) -> Vec<char> {
     let mut out = Vec::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
@@ -115,7 +116,7 @@ pub fn saeubern(text: &str) -> Vec<char> {
                 }
             }
             '\n' => out.push('\n'),
-            '\t' => out.extend([' '; STUFE]),
+            '\t' => out.extend([' '; INDENT]),
             // Geschütztes Leerzeichen: sieht gleich aus, Rust mag es nicht.
             '\u{a0}' => out.push(' '),
             '\u{feff}' | '\u{f700}'..='\u{f8ff}' => {}
@@ -126,53 +127,53 @@ pub fn saeubern(text: &str) -> Vec<char> {
     out
 }
 
-fn wortzeichen(c: char) -> bool {
+fn word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// Teilt eine Zeile in Reihen von höchstens `breite` Spalten.
-fn umbrechen(zeile: &[char], breite: usize) -> Vec<(usize, usize, usize)> {
-    let breite = breite.max(8);
-    let rand = zeile.iter().take_while(|&&c| c == ' ').count().min(breite / 2);
+/// Teilt eine Zeile in Reihen von höchstens `width` Spalten.
+fn wrap_line(line: &[char], width: usize) -> Vec<(usize, usize, usize)> {
+    let width = width.max(8);
+    let hang = line.iter().take_while(|&&c| c == ' ').count().min(width / 2);
     let mut out = Vec::new();
-    let mut von = 0;
+    let mut start = 0;
     loop {
-        let einzug = if von == 0 { 0 } else { rand };
-        let platz = breite - einzug;
-        if zeile.len() - von <= platz {
-            out.push((von, zeile.len(), einzug));
+        let indent = if start == 0 { 0 } else { hang };
+        let space = width - indent;
+        if line.len() - start <= space {
+            out.push((start, line.len(), indent));
             return out;
         }
         // Möglichst hinter einem Leerzeichen trennen.
-        let bis = (von + platz / 2 + 1..=von + platz)
+        let end = (start + space / 2 + 1..=start + space)
             .rev()
-            .find(|&k| zeile[k - 1] == ' ')
-            .unwrap_or(von + platz);
-        out.push((von, bis, einzug));
-        von = bis;
+            .find(|&k| line[k - 1] == ' ')
+            .unwrap_or(start + space);
+        out.push((start, end, indent));
+        start = end;
     }
 }
 
 impl Editor {
-    pub fn neu(text: &str) -> Self {
+    pub fn new(text: &str) -> Self {
         let mut editor = Self {
-            text: saeubern(text),
+            text: sanitize(text),
             cursor: 0,
-            anker: 0,
-            zurueck: Vec::new(),
-            vor: Vec::new(),
-            offen: false,
-            spalte: None,
-            breite: 80,
-            hoehe: 20,
-            oben: 0,
-            reihen: Vec::new(),
-            farben: Vec::new(),
-            marke: None,
-            stand: 0,
-            mittig: false,
+            anchor: 0,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            group_open: false,
+            column: None,
+            width: 80,
+            height: 20,
+            top_row: 0,
+            rows: Vec::new(),
+            colors: Vec::new(),
+            error_mark: None,
+            version: 0,
+            centered: false,
         };
-        editor.ordnen();
+        editor.wrap_rows();
         editor
     }
 
@@ -180,18 +181,18 @@ impl Editor {
         self.text.iter().collect()
     }
 
-    pub fn zeichen(&self) -> &[char] {
+    pub fn chars(&self) -> &[char] {
         &self.text
     }
 
     /// Eine Farbe je Zeichen.
-    pub fn farben(&self) -> &[Farbe] {
-        &self.farben
+    pub fn colors(&self) -> &[Shade] {
+        &self.colors
     }
 
     /// Zählt jede Änderung des Texts und des Umbruchs.
-    pub fn stand(&self) -> u64 {
-        self.stand
+    pub fn version(&self) -> u64 {
+        self.version
     }
 
     pub fn cursor(&self) -> usize {
@@ -199,613 +200,645 @@ impl Editor {
     }
 
     /// Markierter Bereich.
-    pub fn auswahl(&self) -> Option<(usize, usize)> {
-        (self.cursor != self.anker)
-            .then(|| (self.cursor.min(self.anker), self.cursor.max(self.anker)))
+    pub fn selection(&self) -> Option<(usize, usize)> {
+        (self.cursor != self.anchor)
+            .then(|| (self.cursor.min(self.anchor), self.cursor.max(self.anchor)))
     }
 
-    pub fn reihen(&self) -> &[Reihe] {
-        &self.reihen
+    pub fn rows(&self) -> &[Row] {
+        &self.rows
     }
 
     /// Oberste sichtbare Reihe.
-    pub fn oben(&self) -> usize {
-        self.oben
+    pub fn top_row(&self) -> usize {
+        self.top_row
     }
 
-    pub fn zeilen(&self) -> usize {
-        self.reihen.last().map_or(1, |r| r.zeile + 1)
+    pub fn line_count(&self) -> usize {
+        self.rows.last().map_or(1, |r| r.line + 1)
     }
 
     /// Reihe und Spalte einer Textstelle.
-    pub fn lage(&self, stelle: usize) -> (usize, usize) {
-        let i = self.reihen.partition_point(|r| r.von <= stelle).saturating_sub(1);
-        let r = self.reihen[i];
-        (i, r.einzug + stelle.saturating_sub(r.von).min(r.bis - r.von))
+    pub fn row_column(&self, position: usize) -> (usize, usize) {
+        let i = self.rows.partition_point(|r| r.start <= position).saturating_sub(1);
+        let r = self.rows[i];
+        (i, r.indent + position.saturating_sub(r.start).min(r.end - r.start))
     }
 
     /// Textstelle zu Reihe und Spalte, auch außerhalb.
-    pub fn stelle(&self, reihe: usize, spalte: usize) -> usize {
-        let Some(r) = self.reihen.get(reihe) else { return self.text.len() };
+    pub fn position_at(&self, row: usize, column: usize) -> usize {
+        let Some(r) = self.rows.get(row) else { return self.text.len() };
         // Das Ende einer umbrochenen Reihe gehört schon zur nächsten.
-        let ende = if r.letzte { r.bis } else { r.bis.saturating_sub(1).max(r.von) };
-        (r.von + spalte.saturating_sub(r.einzug)).min(ende)
+        let limit = if r.is_last { r.end } else { r.end.saturating_sub(1).max(r.start) };
+        (r.start + column.saturating_sub(r.indent)).min(limit)
     }
 
     /// Größe des sichtbaren Felds in Spalten und Reihen.
-    pub fn ansicht(&mut self, breite: usize, hoehe: usize) {
-        if (breite, hoehe.max(1)) != (self.breite, self.hoehe) || self.mittig {
-            self.breite = breite;
-            self.hoehe = hoehe.max(1);
-            self.ordnen();
-            if std::mem::take(&mut self.mittig) {
-                self.oben = 0;
-                self.zeige_zeile(self.lage(self.cursor).0);
+    pub fn set_view_size(&mut self, width: usize, height: usize) {
+        if (width, height.max(1)) != (self.width, self.height) || self.centered {
+            self.width = width;
+            self.height = height.max(1);
+            self.wrap_rows();
+            if std::mem::take(&mut self.centered) {
+                self.top_row = 0;
+                self.scroll_to_row(self.row_column(self.cursor).0);
             }
-            self.zeige_cursor();
+            self.scroll_to_cursor();
         }
     }
 
     /// Rollt, falls nötig, so dass die Reihe mit etwas Nachlauf zu sehen ist.
-    fn zeige_zeile(&mut self, reihe: usize) {
-        if !(self.oben..self.oben + self.hoehe).contains(&reihe) {
-            self.oben = reihe.saturating_sub(self.hoehe * 2 / 3);
-            self.rollen(0);
+    fn scroll_to_row(&mut self, row: usize) {
+        if !(self.top_row..self.top_row + self.height).contains(&row) {
+            self.top_row = row.saturating_sub(self.height * 2 / 3);
+            self.scroll_by(0);
         }
     }
 
     /// Holt eine Zeile (ab 0) ins Bild, ohne den Cursor zu bewegen.
-    pub fn zeige(&mut self, zeile: usize) {
-        let reihe = self.reihen.partition_point(|r| r.zeile < zeile);
-        self.zeige_zeile(reihe.min(self.reihen.len() - 1));
+    pub fn scroll_to_line(&mut self, line: usize) {
+        let row = self.rows.partition_point(|r| r.line < line);
+        self.scroll_to_row(row.min(self.rows.len() - 1));
     }
 
-    /// Setzt den Cursor an das Ende der letzten Zeile im Rumpf der Funktion,
-    /// die der Spieler schreiben soll.
-    pub fn in_die_funktion(&mut self) {
-        let text = self.text();
-        let funktion = |l: &str| l.contains("fn ausrichten") || l.contains("fn schub(");
-        let Some(kopf) = text.lines().position(funktion) else { return };
-        // Die erste `}` ganz links danach schließt sie.
-        let Some(ende) = text.lines().skip(kopf + 1).position(|l| l.starts_with('}')) else {
+    /// Beim ersten Lesen einer Datei: in die Funktion, die man schreiben soll.
+    pub fn go_to_task_function(&mut self) {
+        self.go_to_function("align");
+        self.go_to_function("thrust");
+    }
+
+    /// Holt die Funktion `name` ins Bild und setzt den Cursor an das Ende der
+    /// letzten Zeile ihres Rumpfs. Steht er schon darin, bleibt er.
+    pub fn go_to_function(&mut self, name: &str) {
+        let src = SourceText::new(&self.text());
+        let s = &src.tokens;
+        let Some(found) = (1..s.len()).find(|&i| s[i - 1].is("fn") && s[i].is(name)) else {
             return;
         };
-        let davor: usize = text.lines().take(kopf + 1 + ende).map(|l| l.chars().count() + 1).sum();
-        self.setze(davor.saturating_sub(1), false);
-        self.mittig = true;
+        let Some(open) = (found..s.len()).find(|&i| s[i].is("{")) else { return };
+        let (head, close) = (s[open].line - 1, s.get(src.closing_brace(open)).map(|k| k.line - 1));
+        let lengths: Vec<usize> = self.text.split(|&c| c == '\n').map(<[char]>::len).collect();
+        let start = |z: usize| lengths[..z].iter().map(|l| l + 1).sum::<usize>();
+        // Ohne schließende Klammer gleich hinter die öffnende.
+        let close = close.unwrap_or(head + 1).min(lengths.len());
+        let last_line = close.saturating_sub(1).max(head);
+        let body = start(head + 1)..start(last_line) + lengths[last_line] + 1;
+        if !body.contains(&self.cursor) {
+            self.place_cursor(start(last_line) + lengths[last_line], false);
+        }
+        self.centered = true;
     }
 
     /// Mit dem Mausrad: der Cursor bleibt, wo er ist.
-    pub fn rollen(&mut self, reihen: isize) {
-        let letzte = self.reihen.len().saturating_sub(self.hoehe);
-        self.oben = self.oben.saturating_add_signed(reihen).min(letzte);
+    pub fn scroll_by(&mut self, rows: isize) {
+        let max_top = self.rows.len().saturating_sub(self.height);
+        self.top_row = self.top_row.saturating_add_signed(rows).min(max_top);
     }
 
-    fn zeige_cursor(&mut self) {
-        let (reihe, _) = self.lage(self.cursor);
-        self.oben = self.oben.min(reihe).max((reihe + 1).saturating_sub(self.hoehe));
-        self.oben = self.oben.min(self.reihen.len().saturating_sub(self.hoehe));
+    fn scroll_to_cursor(&mut self) {
+        let (row, _) = self.row_column(self.cursor);
+        self.top_row = self.top_row.min(row).max((row + 1).saturating_sub(self.height));
+        self.top_row = self.top_row.min(self.rows.len().saturating_sub(self.height));
     }
 
-    fn ordnen(&mut self) {
-        self.reihen.clear();
-        let mut beginn = 0;
-        for (zeile, inhalt) in self.text.split(|&c| c == '\n').enumerate() {
-            let stuecke = umbrechen(inhalt, self.breite);
-            let letzte = stuecke.len() - 1;
-            for (i, (von, bis, einzug)) in stuecke.into_iter().enumerate() {
-                self.reihen.push(Reihe {
-                    zeile,
-                    von: beginn + von,
-                    bis: beginn + bis,
-                    einzug,
-                    erste: i == 0,
-                    letzte: i == letzte,
+    fn wrap_rows(&mut self) {
+        self.rows.clear();
+        let mut offset = 0;
+        for (line, content) in self.text.split(|&c| c == '\n').enumerate() {
+            let tokens = wrap_line(content, self.width);
+            let is_last = tokens.len() - 1;
+            for (i, (start, end, indent)) in tokens.into_iter().enumerate() {
+                self.rows.push(Row {
+                    line,
+                    start: offset + start,
+                    end: offset + end,
+                    indent,
+                    is_first: i == 0,
+                    is_last: i == is_last,
                 });
             }
-            beginn += inhalt.len() + 1;
+            offset += content.len() + 1;
         }
-        self.farben = farben(&self.text);
-        self.stand += 1;
+        self.colors = colors(&self.text);
+        self.version += 1;
     }
 
-    fn zeilenanfang(&self, stelle: usize) -> usize {
-        self.text[..stelle].iter().rposition(|&c| c == '\n').map_or(0, |i| i + 1)
+    fn line_start(&self, position: usize) -> usize {
+        self.text[..position].iter().rposition(|&c| c == '\n').map_or(0, |i| i + 1)
     }
 
-    fn zeilenende(&self, stelle: usize) -> usize {
-        self.text[stelle..].iter().position(|&c| c == '\n').map_or(self.text.len(), |i| stelle + i)
+    fn line_end(&self, position: usize) -> usize {
+        self.text[position..]
+            .iter()
+            .position(|&c| c == '\n')
+            .map_or(self.text.len(), |i| position + i)
     }
 
-    /// Leerzeichen am Anfang der Zeile, die bei `anfang` beginnt.
-    fn einzug(&self, anfang: usize) -> usize {
-        self.text[anfang..].iter().take_while(|&&c| c == ' ').count()
+    /// Leerzeichen am Anfang der Zeile, die bei `start` beginnt.
+    fn indent_at(&self, start: usize) -> usize {
+        self.text[start..].iter().take_while(|&&c| c == ' ').count()
     }
 
-    fn wort_links(&self, mut i: usize) -> usize {
-        while i > 0 && !wortzeichen(self.text[i - 1]) {
+    fn word_left(&self, mut i: usize) -> usize {
+        while i > 0 && !word_char(self.text[i - 1]) {
             i -= 1;
         }
-        while i > 0 && wortzeichen(self.text[i - 1]) {
+        while i > 0 && word_char(self.text[i - 1]) {
             i -= 1;
         }
         i
     }
 
-    fn wort_rechts(&self, mut i: usize) -> usize {
+    fn word_right(&self, mut i: usize) -> usize {
         let n = self.text.len();
-        while i < n && !wortzeichen(self.text[i]) {
+        while i < n && !word_char(self.text[i]) {
             i += 1;
         }
-        while i < n && wortzeichen(self.text[i]) {
+        while i < n && word_char(self.text[i]) {
             i += 1;
         }
         i
     }
 
-    fn setze(&mut self, cursor: usize, waehlen: bool) {
+    fn place_cursor(&mut self, cursor: usize, select: bool) {
         self.cursor = cursor.min(self.text.len());
-        if !waehlen {
-            self.anker = self.cursor;
+        if !select {
+            self.anchor = self.cursor;
         }
-        self.offen = false;
+        self.group_open = false;
     }
 
-    pub fn bewege(&mut self, wohin: Bewegung, waehlen: bool) {
-        use Bewegung::*;
-        let senkrecht = matches!(wohin, Hoch | Runter | SeiteHoch | SeiteRunter);
+    pub fn move_cursor(&mut self, motion: Motion, select: bool) {
+        use Motion::*;
+        let vertical = matches!(motion, Up | Down | PageUp | PageDown);
         let c = self.cursor;
-        let ziel = match (wohin, self.auswahl()) {
-            (Links, Some((von, _))) if !waehlen => von,
-            (Rechts, Some((_, bis))) if !waehlen => bis,
-            (Links, _) => c.saturating_sub(1),
-            (Rechts, _) => c + 1,
-            (WortLinks, _) => self.wort_links(c),
-            (WortRechts, _) => self.wort_rechts(c),
-            (Pos1, _) => {
-                let anfang = self.zeilenanfang(c);
-                let text = anfang + self.einzug(anfang);
-                if c == text { anfang } else { text }
+        let target = match (motion, self.selection()) {
+            (Left, Some((start, _))) if !select => start,
+            (Right, Some((_, end))) if !select => end,
+            (Left, _) => c.saturating_sub(1),
+            (Right, _) => c + 1,
+            (WordLeft, _) => self.word_left(c),
+            (WordRight, _) => self.word_right(c),
+            (Home, _) => {
+                let start = self.line_start(c);
+                let text = start + self.indent_at(start);
+                if c == text { start } else { text }
             }
-            (Ende, _) => self.zeilenende(c),
-            (Anfang, _) => 0,
-            (Schluss, _) => self.text.len(),
-            (Hoch | Runter | SeiteHoch | SeiteRunter, _) => {
-                let (reihe, spalte) = self.lage(c);
-                let spalte = *self.spalte.get_or_insert(spalte);
-                let seite = self.hoehe.saturating_sub(1).max(1) as isize;
-                let weit = match wohin {
-                    Hoch => -1,
-                    Runter => 1,
-                    SeiteHoch => -seite,
-                    _ => seite,
+            (LineEnd, _) => self.line_end(c),
+            (TextStart, _) => 0,
+            (TextEnd, _) => self.text.len(),
+            (Up | Down | PageUp | PageDown, _) => {
+                let (row, column) = self.row_column(c);
+                let column = *self.column.get_or_insert(column);
+                let page = self.height.saturating_sub(1).max(1) as isize;
+                let delta = match motion {
+                    Up => -1,
+                    Down => 1,
+                    PageUp => -page,
+                    _ => page,
                 };
-                if matches!(wohin, SeiteHoch | SeiteRunter) {
-                    self.rollen(weit);
+                if matches!(motion, PageUp | PageDown) {
+                    self.scroll_by(delta);
                 }
-                match reihe.checked_add_signed(weit) {
+                match row.checked_add_signed(delta) {
                     None => 0,
-                    Some(r) if r >= self.reihen.len() => self.text.len(),
-                    Some(r) => self.stelle(r, spalte),
+                    Some(r) if r >= self.rows.len() => self.text.len(),
+                    Some(r) => self.position_at(r, column),
                 }
             }
         };
-        if !senkrecht {
-            self.spalte = None;
+        if !vertical {
+            self.column = None;
         }
-        self.setze(ziel, waehlen);
-        self.zeige_cursor();
+        self.place_cursor(target, select);
+        self.scroll_to_cursor();
     }
 
     /// Mausklick auf Reihe (ab 0 im ganzen Text) und Spalte.
-    pub fn klick(&mut self, reihe: usize, spalte: usize, waehlen: bool) {
-        let ziel = self.stelle(reihe, spalte);
-        self.spalte = None;
-        self.setze(ziel, waehlen);
-        self.zeige_cursor();
+    pub fn click(&mut self, row: usize, column: usize, select: bool) {
+        let target = self.position_at(row, column);
+        self.column = None;
+        self.place_cursor(target, select);
+        self.scroll_to_cursor();
     }
 
     /// Doppelklick: das Wort bzw. das einzelne Zeichen unter der Maus.
-    pub fn wort_waehlen(&mut self, reihe: usize, spalte: usize) {
-        let i = self.stelle(reihe, spalte);
-        let passt = |k: usize| self.text.get(k).is_some_and(|&c| wortzeichen(c));
-        let (mut von, mut bis) = (i, i);
-        if passt(i) || i > 0 && passt(i - 1) {
-            while von > 0 && passt(von - 1) {
-                von -= 1;
+    pub fn select_word(&mut self, row: usize, column: usize) {
+        let i = self.position_at(row, column);
+        let fits = |k: usize| self.text.get(k).is_some_and(|&c| word_char(c));
+        let (mut start, mut end) = (i, i);
+        if fits(i) || i > 0 && fits(i - 1) {
+            while start > 0 && fits(start - 1) {
+                start -= 1;
             }
-            while passt(bis) {
-                bis += 1;
+            while fits(end) {
+                end += 1;
             }
         } else if self.text.get(i).is_some_and(|&c| c != '\n') {
-            bis += 1;
+            end += 1;
         }
-        (self.anker, self.cursor, self.offen) = (von, bis, false);
+        (self.anchor, self.cursor, self.group_open) = (start, end, false);
     }
 
-    pub fn alles(&mut self) {
-        (self.anker, self.cursor, self.offen) = (0, self.text.len(), false);
+    pub fn select_all(&mut self) {
+        (self.anchor, self.cursor, self.group_open) = (0, self.text.len(), false);
     }
 
     /// Jede Änderung läuft hier durch.
-    fn anwenden(&mut self, bei: usize, weg: usize, neu: &[char]) -> Vec<char> {
-        let beginn = self.marke.as_ref().and_then(|m| m.beginn);
+    fn splice(&mut self, at: usize, count: usize, inserted: &[char]) -> Vec<char> {
+        let offset = self.error_mark.as_ref().and_then(|m| m.offset);
         // Wo die markierte Zeile danach beginnt, falls sie unberührt bleibt.
-        let danach = beginn.and_then(|beginn| {
-            let ende = self.zeilenende(beginn);
-            if bei > ende || bei == ende && weg == 0 && neu.first() == Some(&'\n') {
-                Some(beginn)
+        let after = offset.and_then(|offset| {
+            let marked_end = self.line_end(offset);
+            if at > marked_end || at == marked_end && count == 0 && inserted.first() == Some(&'\n')
+            {
+                Some(offset)
             } else {
-                (bei + weg <= beginn).then(|| beginn - weg + neu.len())
+                (at + count <= offset).then(|| offset - count + inserted.len())
             }
         });
-        let entfernt = self.text.splice(bei..bei + weg, neu.iter().copied()).collect();
-        if let Some(m) = &mut self.marke {
+        let removed = self.text.splice(at..at + count, inserted.iter().copied()).collect();
+        if let Some(m) = &mut self.error_mark {
             // Die Zeile muss noch für sich allein beginnen.
-            m.beginn = danach.filter(|&b| b == 0 || self.text.get(b - 1) == Some(&'\n'));
+            m.offset = after.filter(|&b| b == 0 || self.text.get(b - 1) == Some(&'\n'));
         }
-        entfernt
+        removed
     }
 
-    /// Ersetzt `von..bis` und setzt danach Cursor und Anker.
-    fn ersetze(&mut self, von: usize, bis: usize, neu: &[char], danach: (usize, usize), art: Art) {
-        if von == bis && neu.is_empty() {
+    /// Ersetzt `start..end` und setzt danach Cursor und Anker.
+    fn edit(
+        &mut self,
+        start: usize,
+        end: usize,
+        inserted: &[char],
+        after: (usize, usize),
+        kind: Kind,
+    ) {
+        if start == end && inserted.is_empty() {
             return;
         }
-        let davor = (self.cursor, self.anker);
-        let weg = self.anwenden(von, bis - von, neu);
-        (self.cursor, self.anker) = danach;
-        self.vor.clear();
-        self.spalte = None;
-        let angehaengt = self.offen
-            && self.zurueck.last_mut().is_some_and(|s| {
-                if s.art != art || s.danach != davor {
+        let before = (self.cursor, self.anchor);
+        let removed = self.splice(start, end - start, inserted);
+        (self.cursor, self.anchor) = after;
+        self.redo_stack.clear();
+        self.column = None;
+        let appended = self.group_open
+            && self.undo_stack.last_mut().is_some_and(|s| {
+                if s.kind != kind || s.after != before {
                     return false;
                 }
-                match art {
+                match kind {
                     // Ein neues Wort ist ein neuer Schritt.
-                    Art::Tippen
-                        if weg.is_empty()
-                            && s.bei + s.neu.len() == von
-                            && !(s.neu.last() == Some(&' ') && neu != [' ']) =>
+                    Kind::Typing
+                        if removed.is_empty()
+                            && s.at + s.inserted.len() == start
+                            && !(s.inserted.last() == Some(&' ') && inserted != [' ']) =>
                     {
-                        s.neu.extend_from_slice(neu);
+                        s.inserted.extend_from_slice(inserted);
                     }
-                    Art::Zurueck if von + weg.len() == s.bei => {
-                        s.bei = von;
-                        s.weg.splice(0..0, weg.iter().copied());
+                    Kind::Backspace if start + removed.len() == s.at => {
+                        s.at = start;
+                        s.removed.splice(0..0, removed.iter().copied());
                     }
-                    Art::Entfernen if von == s.bei => s.weg.extend_from_slice(&weg),
+                    Kind::Delete if start == s.at => s.removed.extend_from_slice(&removed),
                     _ => return false,
                 }
-                s.danach = danach;
+                s.after = after;
                 true
             });
-        if !angehaengt {
-            self.zurueck.push(Schritt { bei: von, weg, neu: neu.to_vec(), davor, danach, art });
-            if self.zurueck.len() > SCHRITTE {
-                self.zurueck.remove(0);
+        if !appended {
+            self.undo_stack.push(Step {
+                at: start,
+                removed,
+                inserted: inserted.to_vec(),
+                before,
+                after,
+                kind,
+            });
+            if self.undo_stack.len() > UNDO_LIMIT {
+                self.undo_stack.remove(0);
             }
         }
-        self.offen = art != Art::Einzeln;
-        self.ordnen();
-        self.zeige_cursor();
+        self.group_open = kind != Kind::Single;
+        self.wrap_rows();
+        self.scroll_to_cursor();
     }
 
     /// Ersetzt die Auswahl (oder nichts) und steht danach dahinter.
-    fn schreibe(&mut self, neu: &[char], art: Art) {
-        let (von, bis) = self.auswahl().unwrap_or((self.cursor, self.cursor));
-        let frei = HOECHSTENS.saturating_sub(self.text.len() - (bis - von));
-        let neu = &neu[..neu.len().min(frei)];
-        let ziel = von + neu.len();
-        self.ersetze(von, bis, neu, (ziel, ziel), art);
+    fn insert(&mut self, inserted: &[char], kind: Kind) {
+        let (start, end) = self.selection().unwrap_or((self.cursor, self.cursor));
+        let room = MAX_CHARS.saturating_sub(self.text.len() - (end - start));
+        let inserted = &inserted[..inserted.len().min(room)];
+        let target = start + inserted.len();
+        self.edit(start, end, inserted, (target, target), kind);
     }
 
     /// Getippte Zeichen.
-    pub fn tippe(&mut self, text: &str) {
-        let neu = saeubern(text);
-        if neu.is_empty() {
+    pub fn type_text(&mut self, text: &str) {
+        let inserted = sanitize(text);
+        if inserted.is_empty() {
             return;
         }
-        if neu == ['}'] && self.auswahl().is_none() && self.ausruecken_vor_klammer() {
+        if inserted == ['}'] && self.selection().is_none() && self.outdent_before_brace() {
             return;
         }
-        let art = if neu.len() == 1 && neu[0] != '\n' && self.auswahl().is_none() {
-            Art::Tippen
+        let kind = if inserted.len() == 1 && inserted[0] != '\n' && self.selection().is_none() {
+            Kind::Typing
         } else {
-            Art::Einzeln
+            Kind::Single
         };
-        self.schreibe(&neu, art);
+        self.insert(&inserted, kind);
     }
 
     /// Eine `}` am Zeilenanfang rückt auf die Höhe ihrer `{`.
-    fn ausruecken_vor_klammer(&mut self) -> bool {
-        let anfang = self.zeilenanfang(self.cursor);
-        if self.text[anfang..self.cursor].iter().any(|&c| c != ' ') {
+    fn outdent_before_brace(&mut self) -> bool {
+        let start = self.line_start(self.cursor);
+        if self.text[start..self.cursor].iter().any(|&c| c != ' ') {
             return false;
         }
-        let mut tiefe = 0;
-        let offen = (0..anfang).rev().find(|&i| {
-            if matches!(self.farben[i], Farbe::Kommentar | Farbe::Zeichenkette) {
+        let mut depth = 0;
+        let group_open = (0..start).rev().find(|&i| {
+            if matches!(self.colors[i], Shade::Comment | Shade::StringLit) {
                 return false;
             }
             match self.text[i] {
-                '}' => tiefe += 1,
-                '{' if tiefe == 0 => return true,
-                '{' => tiefe -= 1,
+                '}' => depth += 1,
+                '{' if depth == 0 => return true,
+                '{' => depth -= 1,
                 _ => {}
             }
             false
         });
-        let Some(offen) = offen else { return false };
-        let soll = self.einzug(self.zeilenanfang(offen));
-        if soll >= self.cursor - anfang {
+        let Some(group_open) = group_open else { return false };
+        let expected = self.indent_at(self.line_start(group_open));
+        if expected >= self.cursor - start {
             return false;
         }
-        let ziel = anfang + soll + 1;
-        self.ersetze(anfang + soll, self.cursor, &['}'], (ziel, ziel), Art::Einzeln);
+        let target = start + expected + 1;
+        self.edit(start + expected, self.cursor, &['}'], (target, target), Kind::Single);
         true
     }
 
     /// Neue Zeile, so weit eingerückt wie die vorige, nach `{` eine Stufe mehr.
-    pub fn neue_zeile(&mut self) {
-        let (von, bis) = self.auswahl().unwrap_or((self.cursor, self.cursor));
-        let anfang = self.zeilenanfang(von);
-        let davor = &self.text[anfang..von];
-        let basis = davor.iter().take_while(|&&c| c == ' ').count();
-        let oeffnet = davor.iter().rev().find(|&&c| c != ' ') == Some(&'{');
+    pub fn newline(&mut self) {
+        let (start, end) = self.selection().unwrap_or((self.cursor, self.cursor));
+        let line_start = self.line_start(start);
+        let before = &self.text[line_start..start];
+        let base = before.iter().take_while(|&&c| c == ' ').count();
+        let opens = before.iter().rev().find(|&&c| c != ' ') == Some(&'{');
         // Leerzeichen hinter dem Cursor gehen in der Einrückung auf.
-        let rest = bis + self.text[bis..].iter().take_while(|&&c| c == ' ').count();
-        let schliesst = self.text.get(rest) == Some(&'}');
-        let tiefe = if oeffnet {
-            basis + STUFE
-        } else if schliesst {
-            basis.saturating_sub(STUFE)
+        let rest = end + self.text[end..].iter().take_while(|&&c| c == ' ').count();
+        let closes = self.text.get(rest) == Some(&'}');
+        let depth = if opens {
+            base + INDENT
+        } else if closes {
+            base.saturating_sub(INDENT)
         } else {
-            basis
+            base
         };
-        let mut neu = vec!['\n'];
-        neu.extend(std::iter::repeat_n(' ', tiefe));
-        let ziel = von + neu.len();
-        if oeffnet && schliesst {
-            neu.push('\n');
-            neu.extend(std::iter::repeat_n(' ', basis));
+        let mut inserted = vec!['\n'];
+        inserted.extend(std::iter::repeat_n(' ', depth));
+        let target = start + inserted.len();
+        if opens && closes {
+            inserted.push('\n');
+            inserted.extend(std::iter::repeat_n(' ', base));
         }
-        if self.text.len() + neu.len() <= HOECHSTENS {
-            self.ersetze(von, rest, &neu, (ziel, ziel), Art::Einzeln);
+        if self.text.len() + inserted.len() <= MAX_CHARS {
+            self.edit(start, rest, &inserted, (target, target), Kind::Single);
         }
     }
 
-    pub fn loesche_zurueck(&mut self, umfang: Umfang) {
-        if let Some((von, bis)) = self.auswahl() {
-            return self.ersetze(von, bis, &[], (von, von), Art::Einzeln);
+    pub fn delete_backward(&mut self, extent_of: Extent) {
+        if let Some((start, end)) = self.selection() {
+            return self.edit(start, end, &[], (start, start), Kind::Single);
         }
         let c = self.cursor;
-        let anfang = self.zeilenanfang(c);
-        let von = match umfang {
-            Umfang::Zeichen => {
-                let spalte = c - anfang;
+        let line_start = self.line_start(c);
+        let start = match extent_of {
+            Extent::Char => {
+                let column = c - line_start;
                 // In der Einrückung eine ganze Stufe.
-                if spalte > 0 && self.text[anfang..c].iter().all(|&z| z == ' ') {
-                    anfang + (spalte - 1) / STUFE * STUFE
+                if column > 0 && self.text[line_start..c].iter().all(|&z| z == ' ') {
+                    line_start + (column - 1) / INDENT * INDENT
                 } else {
                     c.saturating_sub(1)
                 }
             }
-            Umfang::Wort => self.wort_links(c),
-            Umfang::Zeile if c > anfang => anfang,
-            Umfang::Zeile => c.saturating_sub(1),
+            Extent::Word => self.word_left(c),
+            Extent::Line if c > line_start => line_start,
+            Extent::Line => c.saturating_sub(1),
         };
-        let art = if umfang == Umfang::Zeichen { Art::Zurueck } else { Art::Einzeln };
-        self.ersetze(von, c, &[], (von, von), art);
+        let kind = if extent_of == Extent::Char { Kind::Backspace } else { Kind::Single };
+        self.edit(start, c, &[], (start, start), kind);
     }
 
-    pub fn entferne(&mut self, umfang: Umfang) {
-        if let Some((von, bis)) = self.auswahl() {
-            return self.ersetze(von, bis, &[], (von, von), Art::Einzeln);
+    pub fn delete_forward(&mut self, extent_of: Extent) {
+        if let Some((start, end)) = self.selection() {
+            return self.edit(start, end, &[], (start, start), Kind::Single);
         }
         let c = self.cursor;
-        let bis = match umfang {
-            Umfang::Zeichen => (c + 1).min(self.text.len()),
-            Umfang::Wort => self.wort_rechts(c),
-            Umfang::Zeile => self.zeilenende(c).max((c + 1).min(self.text.len())),
+        let end = match extent_of {
+            Extent::Char => (c + 1).min(self.text.len()),
+            Extent::Word => self.word_right(c),
+            Extent::Line => self.line_end(c).max((c + 1).min(self.text.len())),
         };
-        let art = if umfang == Umfang::Zeichen { Art::Entfernen } else { Art::Einzeln };
-        self.ersetze(c, bis, &[], (c, c), art);
+        let kind = if extent_of == Extent::Char { Kind::Delete } else { Kind::Single };
+        self.edit(c, end, &[], (c, c), kind);
     }
 
     /// Anfang und Ende der Zeilen, die die Auswahl berührt.
     fn block(&self) -> (usize, usize) {
-        let (von, mut bis) = self.auswahl().unwrap_or((self.cursor, self.cursor));
+        let (start, mut end) = self.selection().unwrap_or((self.cursor, self.cursor));
         // Wer bis an den Zeilenanfang zieht, meint die Zeile nicht mehr.
-        if bis > von && self.text[bis - 1] == '\n' {
-            bis -= 1;
+        if end > start && self.text[end - 1] == '\n' {
+            end -= 1;
         }
-        (self.zeilenanfang(von), self.zeilenende(bis))
+        (self.line_start(start), self.line_end(end))
     }
 
-    /// Ändert jede Zeile der Auswahl; `aendern` liefert für eine Zeile die
+    /// Ändert jede Zeile der Auswahl; `change` liefert für eine Zeile die
     /// Stelle, wie viel dort wegfällt und was hinzukommt.
-    fn je_zeile(&mut self, aendern: impl Fn(&[char]) -> (usize, usize, &'static str)) {
-        let (von, bis) = self.block();
-        let mut neu: Vec<char> = Vec::new();
-        let (mut cursor, mut anker) = (self.cursor, self.anker);
-        let (mut alt, mut jetzt) = (von, von);
-        for (i, zeile) in self.text[von..bis].split(|&c| c == '\n').enumerate() {
+    fn map_lines(&mut self, change: impl Fn(&[char]) -> (usize, usize, &'static str)) {
+        let (start, end) = self.block();
+        let mut inserted: Vec<char> = Vec::new();
+        let (mut cursor, mut anchor) = (self.cursor, self.anchor);
+        let (mut old, mut new_pos) = (start, start);
+        for (i, line) in self.text[start..end].split(|&c| c == '\n').enumerate() {
             if i > 0 {
-                neu.push('\n');
-                alt += 1;
-                jetzt += 1;
+                inserted.push('\n');
+                old += 1;
+                new_pos += 1;
             }
-            let (bei, weg, dazu) = aendern(zeile);
-            let dazu_laenge = dazu.chars().count();
-            neu.extend_from_slice(&zeile[..bei]);
-            neu.extend(dazu.chars());
-            neu.extend_from_slice(&zeile[bei + weg..]);
+            let (at, removed, added) = change(line);
+            let added_len = added.chars().count();
+            inserted.extend_from_slice(&line[..at]);
+            inserted.extend(added.chars());
+            inserted.extend_from_slice(&line[at + removed..]);
             // Cursor und Anker wandern mit ihrem Text.
-            for (stelle, alte) in [(&mut cursor, self.cursor), (&mut anker, self.anker)] {
-                if (alt..=alt + zeile.len()).contains(&alte) {
-                    let spalte = alte - alt;
-                    let spalte = if spalte < bei {
-                        spalte
+            for (position, previous) in [(&mut cursor, self.cursor), (&mut anchor, self.anchor)] {
+                if (old..=old + line.len()).contains(&previous) {
+                    let column = previous - old;
+                    let column = if column < at {
+                        column
                     } else {
-                        spalte.saturating_sub(weg).max(bei) + dazu_laenge
+                        column.saturating_sub(removed).max(at) + added_len
                     };
-                    *stelle = jetzt + spalte;
+                    *position = new_pos + column;
                 }
             }
-            alt += zeile.len();
-            jetzt += zeile.len() - weg + dazu_laenge;
+            old += line.len();
+            new_pos += line.len() - removed + added_len;
         }
         // Stellen hinter dem Block verschieben sich um die Längenänderung.
-        for (stelle, alte) in [(&mut cursor, self.cursor), (&mut anker, self.anker)] {
-            if alte > bis {
-                *stelle = alte - (bis - von) + neu.len();
+        for (position, previous) in [(&mut cursor, self.cursor), (&mut anchor, self.anchor)] {
+            if previous > end {
+                *position = previous - (end - start) + inserted.len();
             }
         }
-        if neu[..] != self.text[von..bis] && self.text.len() - (bis - von) + neu.len() <= HOECHSTENS
+        if inserted[..] != self.text[start..end]
+            && self.text.len() - (end - start) + inserted.len() <= MAX_CHARS
         {
-            self.ersetze(von, bis, &neu, (cursor, anker), Art::Einzeln);
+            self.edit(start, end, &inserted, (cursor, anchor), Kind::Single);
         }
     }
 
     /// Tab: vier Leerzeichen, mit Auswahl rücken deren Zeilen ein.
-    pub fn einruecken(&mut self) {
-        if self.auswahl().is_none() {
-            self.schreibe(&[' '; STUFE], Art::Einzeln);
+    pub fn indent(&mut self) {
+        if self.selection().is_none() {
+            self.insert(&[' '; INDENT], Kind::Single);
         } else {
-            self.je_zeile(|z| (0, 0, if z.is_empty() { "" } else { "    " }));
+            self.map_lines(|z| (0, 0, if z.is_empty() { "" } else { "    " }));
         }
     }
 
-    pub fn ausruecken(&mut self) {
-        self.je_zeile(|z| (0, z.iter().take(STUFE).take_while(|&&c| c == ' ').count(), ""));
+    pub fn outdent(&mut self) {
+        self.map_lines(|z| (0, z.iter().take(INDENT).take_while(|&&c| c == ' ').count(), ""));
     }
 
     /// Macht aus den Zeilen Kommentare oder nimmt die `//` wieder weg.
-    pub fn kommentar(&mut self) {
-        let (von, bis) = self.block();
-        let zeilen = || self.text[von..bis].split(|&c| c == '\n');
-        let einzug = |z: &[char]| z.iter().take_while(|&&c| c == ' ').count();
-        let voll = |z: &&[char]| einzug(z) < z.len();
-        let auskommentiert = zeilen().any(|z| voll(&z))
-            && zeilen().filter(voll).all(|z| z[einzug(z)..].starts_with(&['/', '/']));
-        let rand = zeilen().filter(voll).map(einzug).min().unwrap_or(0);
-        if auskommentiert {
-            self.je_zeile(|z| {
-                let n = einzug(z);
+    pub fn toggle_comment(&mut self) {
+        let (start, end) = self.block();
+        let lengths = || self.text[start..end].split(|&c| c == '\n');
+        let indent = |z: &[char]| z.iter().take_while(|&&c| c == ' ').count();
+        let full = |z: &&[char]| indent(z) < z.len();
+        let commented_out = lengths().any(|z| full(&z))
+            && lengths().filter(full).all(|z| z[indent(z)..].starts_with(&['/', '/']));
+        let hang = lengths().filter(full).map(indent).min().unwrap_or(0);
+        if commented_out {
+            self.map_lines(|z| {
+                let n = indent(z);
                 if !z[n..].starts_with(&['/', '/']) {
                     return (0, 0, "");
                 }
                 (n, 2 + usize::from(z.get(n + 2) == Some(&' ')), "")
             });
         } else {
-            self.je_zeile(|z| if einzug(z) < z.len() { (rand, 0, "// ") } else { (0, 0, "") });
+            self.map_lines(|z| if indent(z) < z.len() { (hang, 0, "// ") } else { (0, 0, "") });
         }
     }
 
     /// Der markierte Text, ohne Auswahl die ganze Zeile.
-    pub fn kopiere(&self) -> String {
-        let (von, bis) = self.auswahl().unwrap_or_else(|| {
-            let ende = self.zeilenende(self.cursor);
-            (self.zeilenanfang(self.cursor), (ende + 1).min(self.text.len()))
+    pub fn copy(&self) -> String {
+        let (start, end) = self.selection().unwrap_or_else(|| {
+            let end = self.line_end(self.cursor);
+            (self.line_start(self.cursor), (end + 1).min(self.text.len()))
         });
-        self.text[von..bis].iter().collect()
+        self.text[start..end].iter().collect()
     }
 
-    pub fn schneide_aus(&mut self) -> String {
-        let text = self.kopiere();
-        if self.auswahl().is_none() {
-            let anfang = self.zeilenanfang(self.cursor);
-            let ende = (self.zeilenende(self.cursor) + 1).min(self.text.len());
-            self.ersetze(anfang, ende, &[], (anfang, anfang), Art::Einzeln);
+    pub fn cut(&mut self) -> String {
+        let text = self.copy();
+        if self.selection().is_none() {
+            let start = self.line_start(self.cursor);
+            let next_line = (self.line_end(self.cursor) + 1).min(self.text.len());
+            self.edit(start, next_line, &[], (start, start), Kind::Single);
         } else {
-            self.loesche_zurueck(Umfang::Zeichen);
+            self.delete_backward(Extent::Char);
         }
         text
     }
 
     /// `false`: Der Text war zu lang und wurde gekürzt.
-    pub fn fuege_ein(&mut self, text: &str) -> bool {
-        let neu = saeubern(text);
-        let (von, bis) = self.auswahl().unwrap_or((self.cursor, self.cursor));
-        let passt = self.text.len() - (bis - von) + neu.len() <= HOECHSTENS;
-        if !neu.is_empty() {
-            self.schreibe(&neu, Art::Einzeln);
+    pub fn paste(&mut self, text: &str) -> bool {
+        let inserted = sanitize(text);
+        let (start, end) = self.selection().unwrap_or((self.cursor, self.cursor));
+        let fits = self.text.len() - (end - start) + inserted.len() <= MAX_CHARS;
+        if !inserted.is_empty() {
+            self.insert(&inserted, Kind::Single);
         }
-        passt
+        fits
     }
 
     /// Setzt den ganzen Text neu als einen Schritt; der Cursor bleibt möglichst
     /// in seiner Zeile und Spalte.
-    pub fn ersetze_alles(&mut self, text: &str) {
-        let neu = saeubern(text);
-        let vorn = self.text.iter().zip(&neu).take_while(|(a, b)| a == b).count();
-        let hinten = self.text[vorn..]
+    pub fn replace_all(&mut self, text: &str) {
+        let inserted = sanitize(text);
+        let prefix = self.text.iter().zip(&inserted).take_while(|(a, b)| a == b).count();
+        let suffix = self.text[prefix..]
             .iter()
             .rev()
-            .zip(neu[vorn..].iter().rev())
+            .zip(inserted[prefix..].iter().rev())
             .take_while(|(a, b)| a == b)
             .count();
-        let (alt_bis, neu_bis) = (self.text.len() - hinten, neu.len() - hinten);
-        let anfang = self.zeilenanfang(self.cursor);
-        let zeile = self.text[..anfang].iter().filter(|&&c| c == '\n').count();
-        let spalte = self.cursor - anfang;
-        let beginn: usize = neu.split(|&c| c == '\n').take(zeile).map(|z| z.len() + 1).sum();
-        let beginn = beginn.min(neu.len());
-        let laenge = neu[beginn..].iter().take_while(|&&c| c != '\n').count();
-        let ziel = beginn + spalte.min(laenge);
-        self.ersetze(vorn, alt_bis, &neu[vorn..neu_bis], (ziel, ziel), Art::Einzeln);
+        let (old_end, new_end) = (self.text.len() - suffix, inserted.len() - suffix);
+        let start = self.line_start(self.cursor);
+        let line = self.text[..start].iter().filter(|&&c| c == '\n').count();
+        let column = self.cursor - start;
+        let offset: usize = inserted.split(|&c| c == '\n').take(line).map(|z| z.len() + 1).sum();
+        let offset = offset.min(inserted.len());
+        let length = inserted[offset..].iter().take_while(|&&c| c != '\n').count();
+        let target = offset + column.min(length);
+        self.edit(prefix, old_end, &inserted[prefix..new_end], (target, target), Kind::Single);
     }
 
-    pub fn rueckgaengig(&mut self) {
-        let Some(s) = self.zurueck.pop() else { return };
-        self.anwenden(s.bei, s.neu.len(), &s.weg);
-        (self.cursor, self.anker) = s.davor;
-        self.vor.push(s);
-        self.nach_schritt();
+    pub fn undo(&mut self) {
+        let Some(s) = self.undo_stack.pop() else { return };
+        self.splice(s.at, s.inserted.len(), &s.removed);
+        (self.cursor, self.anchor) = s.before;
+        self.redo_stack.push(s);
+        self.after_step();
     }
 
-    pub fn wiederholen(&mut self) {
-        let Some(s) = self.vor.pop() else { return };
-        self.anwenden(s.bei, s.weg.len(), &s.neu);
-        (self.cursor, self.anker) = s.danach;
-        self.zurueck.push(s);
-        self.nach_schritt();
+    pub fn redo(&mut self) {
+        let Some(s) = self.redo_stack.pop() else { return };
+        self.splice(s.at, s.removed.len(), &s.inserted);
+        (self.cursor, self.anchor) = s.after;
+        self.undo_stack.push(s);
+        self.after_step();
     }
 
-    fn nach_schritt(&mut self) {
-        self.offen = false;
-        self.spalte = None;
-        self.ordnen();
-        self.zeige_cursor();
+    fn after_step(&mut self) {
+        self.group_open = false;
+        self.column = None;
+        self.wrap_rows();
+        self.scroll_to_cursor();
     }
 
-    /// Merkt die Fehlerzeile (ab 0) des Stands `quelle`; `None` löscht sie.
-    pub fn markiere(&mut self, fehler: Option<(&str, usize)>) {
-        let Some((quelle, zeile)) = fehler else {
-            self.marke = None;
+    /// Merkt die Fehlerzeile (ab 0) des Stands `source`; `None` löscht sie.
+    pub fn set_error_line(&mut self, problem: Option<(&str, usize)>) {
+        let Some((source, line)) = problem else {
+            self.error_mark = None;
             return;
         };
-        let quelle = saeubern(quelle);
-        let gleich = quelle == self.text;
-        let bekannt = self.marke.as_ref().is_some_and(|m| m.zeile == zeile && m.quelle == quelle);
+        let source = sanitize(source);
+        let same = source == self.text;
+        let known = self.error_mark.as_ref().is_some_and(|m| m.line == line && m.source == source);
         // Weicht der Text schon ab, steht die Zeile vielleicht woanders.
-        if bekannt && !gleich {
+        if known && !same {
             return;
         }
-        let beginn = gleich
-            .then(|| quelle.split(|&c| c == '\n').take(zeile).map(|z| z.len() + 1).sum::<usize>())
+        let offset = same
+            .then(|| source.split(|&c| c == '\n').take(line).map(|z| z.len() + 1).sum::<usize>())
             .filter(|&b| b <= self.text.len());
-        self.marke = Some(Marke { quelle, zeile, beginn });
+        self.error_mark = Some(Mark { source, line, offset });
     }
 
     /// Zeile (ab 0), in der der Fehler jetzt steht, falls das sicher ist.
-    pub fn fehlerzeile(&self) -> Option<usize> {
-        let m = self.marke.as_ref()?;
-        if m.quelle == self.text {
-            return Some(m.zeile);
+    pub fn error_line(&self) -> Option<usize> {
+        let m = self.error_mark.as_ref()?;
+        if m.source == self.text {
+            return Some(m.line);
         }
-        m.beginn.map(|b| self.text[..b].iter().filter(|&&c| c == '\n').count())
+        m.offset.map(|b| self.text[..b].iter().filter(|&&c| c == '\n').count())
     }
 }

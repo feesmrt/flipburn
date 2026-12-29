@@ -2,96 +2,97 @@
 //! Umbruch liegen in `bord`, die Aufteilung in `mission::layout`.
 
 use super::*;
-use bord::{Gespraech, Kontext, Rolle, Sitzung};
+use bord::{Context, Conversation, Role, Session};
 
 /// So viele Verlaufszeilen zeigt das Feld höchstens.
-const ZEILEN: usize = 96;
+const LINE_COUNT: usize = 96;
 
-const PLATZHALTER_MAC: &str = "Frag mich etwas (Cmd+E)";
-const PLATZHALTER: &str = "Frag mich etwas (Strg+E)";
-const GRUSS: &str = "Hallo, ich bin dein Bordcomputer. Ich sage dir, welche Bausteine du für eine \
+const PLACEHOLDER_MAC: &str = "Frag mich etwas (Cmd+E)";
+const PLACEHOLDER_TEXT: &str = "Frag mich etwas (Strg+E)";
+const GREETING: &str = "Hallo, ich bin dein Bordcomputer. Ich sage dir, welche Bausteine du für eine \
                      Aufgabe brauchst, und erkläre sie. Frag einfach in deinen Worten.";
 
 /// Fragt den Bordcomputer mit dem, was er gerade wissen muss, und holt die
 /// Antwort ins Bild.
-fn frage(
+fn question(
     terminal: &mut Terminal,
     state: &mut State,
-    was: impl FnOnce(&mut Gespraech, &Kontext, &mut Sitzung),
+    what: impl FnOnce(&mut Conversation, &Context, &mut Session),
 ) {
-    let fehler = match mark(state) {
-        Some(Zustand::Fehler(f) | Zustand::Abgestuerzt(f)) => Some(f),
+    let problem = match mark(state) {
+        Some(RunState::Problem(f) | RunState::Crashed(f)) => Some(f),
         _ => None,
     };
     let system = state.active;
-    let kontext = Kontext { system, aufgabe: state.session.offen(system), fehler: fehler.as_ref() };
-    was(&mut terminal.talk, &kontext, &mut state.session);
+    let context =
+        Context { system, task: state.session.open_task(system), problem: problem.as_ref() };
+    what(&mut terminal.talk, &context, &mut state.session);
     terminal.chat_jump = true;
 }
 
 /// Zu eben Geschafftem erscheint der Kniff von selbst, auch wenn das Terminal
 /// gerade zu ist.
-fn feiern(terminal: &mut Terminal, state: &mut State) {
-    for (system, nummer) in state.session.nimm_geschafft() {
-        terminal.talk.geschafft(system, nummer);
+fn celebrate(terminal: &mut Terminal, state: &mut State) {
+    for (system, number) in state.session.take_solved() {
+        terminal.talk.announce_solved(system, number);
         terminal.chat_jump |= system == state.active;
     }
 }
 
 /// Ein Knopf im Feld.
 pub(super) fn click(knob: Knob, terminal: &mut Terminal, state: &mut State) {
-    frage(terminal, state, |talk, kontext, sitzung| match knob {
-        Knob::Thema(thema) => talk.erklaere(thema, kontext),
-        Knob::Brauche => talk.was_brauche_ich(kontext),
-        Knob::Erklaere => talk.erklaere_fehler(kontext),
-        Knob::FrageTipp => talk.tipp(sitzung, kontext.system),
-        Knob::Kniff => talk.kniff(sitzung, kontext),
+    question(terminal, state, |talk, context, session| match knob {
+        Knob::Topic(topic) => talk.explain(topic, context),
+        Knob::Need => talk.ask_what_is_needed(context),
+        Knob::Explain => talk.explain_problem(context),
+        Knob::AskTip => talk.tip(session, context.system),
+        Knob::Trick => talk.trick(session, context),
         _ => {}
     });
 }
 
 /// Ein Tastenbefehl, während die Tastatur der Frage gehört.
 pub(super) fn command(
-    command: Eingabe,
+    command: EditCommand,
     terminal: &mut Terminal,
     state: &mut State,
     clipboard: Option<&mut Clipboard>,
 ) {
-    use Eingabe as E;
-    use bord::{Bewegung as B, Umfang};
+    use EditCommand as E;
+    use bord::{Extent, Motion as B};
     let talk = &mut terminal.talk;
     match command {
-        E::Text(text) => talk.tippe(&text),
-        E::NeueZeile if !talk.eingabe().trim().is_empty() => {
-            frage(terminal, state, |talk, kontext, _| talk.absenden(kontext));
+        E::Text(text) => talk.type_text(&text),
+        E::NewLine if !talk.input().trim().is_empty() => {
+            question(terminal, state, |talk, context, _| talk.submit(context));
         }
-        E::Zurueck(Umfang::Zeichen) => talk.loesche_zurueck(),
-        E::Zurueck(umfang) => {
+        E::Backspace(Extent::Char) => talk.delete_backward(),
+        E::Backspace(extent) => {
             // Erst die Leerzeichen, dann das Wort bzw. alles davor.
-            let davor: Vec<char> = talk.eingabe().chars().take(talk.cursor()).collect();
-            let leer = davor.iter().rev().take_while(|&&c| c == ' ').count();
-            let wort = davor.iter().rev().skip(leer).take_while(|&&c| c != ' ').count();
-            let weg = if umfang == Umfang::Wort { leer + wort } else { davor.len() };
-            (0..weg).for_each(|_| talk.loesche_zurueck());
+            let before: Vec<char> = talk.input().chars().take(talk.cursor()).collect();
+            let spaces = before.iter().rev().take_while(|&&c| c == ' ').count();
+            let word = before.iter().rev().skip(spaces).take_while(|&&c| c != ' ').count();
+            let count = if extent == Extent::Word { spaces + word } else { before.len() };
+            (0..count).for_each(|_| talk.delete_backward());
         }
-        E::Entfernen(_) => talk.entferne(),
-        E::Bewege(wohin, _) => match wohin {
-            B::Links | B::WortLinks => talk.links(),
-            B::Rechts | B::WortRechts => talk.rechts(),
-            B::Pos1 | B::Anfang => talk.anfang(),
-            B::Ende | B::Schluss => talk.ende(),
+        E::Delete(_) => talk.delete_forward(),
+        E::Move(where_to, _) => match where_to {
+            B::Left | B::WordLeft => talk.left(),
+            B::Right | B::WordRight => talk.right(),
+            B::Home | B::TextStart => talk.home(),
+            B::LineEnd | B::TextEnd => talk.end(),
             // Hoch und runter rollen den Verlauf.
-            B::Hoch => terminal.chat_scroll = terminal.chat_scroll.saturating_sub(1),
-            B::Runter => terminal.chat_scroll += 1,
-            B::SeiteHoch => terminal.chat_scroll = terminal.chat_scroll.saturating_sub(5),
-            B::SeiteRunter => terminal.chat_scroll += 5,
+            B::Up => terminal.chat_scroll = terminal.chat_scroll.saturating_sub(1),
+            B::Down => terminal.chat_scroll += 1,
+            B::PageUp => terminal.chat_scroll = terminal.chat_scroll.saturating_sub(5),
+            B::PageDown => terminal.chat_scroll += 5,
         },
-        E::Einfuegen => {
+        E::Paste => {
             if let Some(Ok(text)) = clipboard.and_then(|c| c.fetch_text().poll_result()) {
-                talk.tippe(&text);
+                talk.type_text(&text);
             }
         }
-        E::Schliessen => terminal.focus(false),
+        E::Close => terminal.focus(false),
         _ => {}
     }
 }
@@ -100,12 +101,12 @@ pub(super) fn command(
 pub fn scene(terminal: &mut Terminal, state: &mut State, wanted: &str) {
     terminal.focus(true);
     match wanted {
-        "brauche" => click(Knob::Brauche, terminal, state),
-        "fehler" => click(Knob::Erklaere, terminal, state),
-        "kniff" => click(Knob::Kniff, terminal, state),
+        "brauche" => click(Knob::Need, terminal, state),
+        "fehler" => click(Knob::Explain, terminal, state),
+        "kniff" => click(Knob::Trick, terminal, state),
         _ => match wanted.strip_prefix("tippen:") {
-            Some(text) => terminal.talk.tippe(text),
-            None => frage(terminal, state, |talk, kontext, _| talk.frage(wanted, kontext)),
+            Some(text) => terminal.talk.type_text(text),
+            None => question(terminal, state, |talk, context, _| talk.ask(wanted, context)),
         },
     }
 }
@@ -134,7 +135,7 @@ pub fn setup(mut commands: Commands) {
     };
     part(&mut commands, Part::Title, panel);
     part(&mut commands, Part::Label, panel);
-    for i in 0..ZEILEN {
+    for i in 0..LINE_COUNT {
         part(&mut commands, Part::Line(i), panel);
     }
     part(&mut commands, Part::More, panel);
@@ -145,10 +146,8 @@ pub fn setup(mut commands: Commands) {
         .id();
     part(&mut commands, Part::InputText, input);
     commands.spawn((absolute(), BackgroundColor(TEAL), Part::Cursor, ChildOf(input)));
-    let themen = Thema::ALLE.map(Knob::Thema);
-    for knob in
-        themen.into_iter().chain([Knob::Brauche, Knob::Erklaere, Knob::FrageTipp, Knob::Kniff])
-    {
+    let topics = Topic::ALL.map(Knob::Topic);
+    for knob in topics.into_iter().chain([Knob::Need, Knob::Explain, Knob::AskTip, Knob::Trick]) {
         spawn_knob(&mut commands, knob, panel);
     }
 }
@@ -156,16 +155,16 @@ pub fn setup(mut commands: Commands) {
 /// Ein Eintrag im rollbaren Teil.
 enum Item {
     /// Eine Zeile Knöpfe: Lage der ersten im Fluss.
-    Knobs(Zeile),
-    Line(String, Rolle),
+    Knobs(Line),
+    Line(String, Role),
 }
 
 /// Eine Zeile Knöpfe; `None` steht für „Du brauchst:“.
-type Zeile = Vec<(Option<Knob>, Rect)>;
+type Line = Vec<(Option<Knob>, Rect)>;
 
 /// Die Knöpfe eines Flusses nach Zeilen.
-fn rows(knobs: &[Option<Knob>], places: &[Rect]) -> Vec<(f64, Zeile)> {
-    let mut rows: Vec<(f64, Zeile)> = Vec::new();
+fn rows(knobs: &[Option<Knob>], places: &[Rect]) -> Vec<(f64, Line)> {
+    let mut rows: Vec<(f64, Line)> = Vec::new();
     for (&knob, &place) in knobs.iter().zip(places) {
         match rows.last_mut() {
             Some(row) if row.0 == place.min[1] => row.1.push((knob, place)),
@@ -200,7 +199,7 @@ pub fn draw(
     >,
 ) {
     let terminal = &mut *terminal;
-    feiern(terminal, outage.state());
+    celebrate(terminal, outage.state());
     let plan = terminal.plan.as_ref().and_then(|p| Some((p.chat?, p.overlay)));
     let (Some(size), Some((area, overlay))) = (camera.logical_viewport_size(), plan) else {
         for (&part, mut node, ..) in &mut parts {
@@ -217,51 +216,51 @@ pub fn draw(
     let mac = cfg!(target_os = "macos");
     let state = outage.state();
     let system = state.active;
-    let fehler = matches!(mark(state), Some(Zustand::Fehler(_) | Zustand::Abgestuerzt(_)));
-    let fragen = terminal.fragen;
+    let problem = matches!(mark(state), Some(RunState::Problem(_) | RunState::Crashed(_)));
+    let asking = terminal.asking;
 
     // Bausteine der offenen Aufgabe, darunter nur, was nicht schon dort steht.
-    let needs: &[Thema] = state
+    let needs: &[Topic] = state
         .session
-        .offen(system)
-        .and_then(|n| system.kapitel().aufgaben.get(n))
-        .map_or(&[], |a| a.braucht);
-    let mut need_knobs: Vec<Option<Knob>> = needs.iter().map(|&t| Some(Knob::Thema(t))).collect();
+        .open_task(system)
+        .and_then(|n| system.chapter().tasks.get(n))
+        .map_or(&[], |a| a.needs);
+    let mut need_knobs: Vec<Option<Knob>> = needs.iter().map(|&t| Some(Knob::Topic(t))).collect();
     let mut need_lengths: Vec<usize> =
-        needs.iter().map(|t| t.eintrag().titel.chars().count()).collect();
+        needs.iter().map(|t| t.entry().title.chars().count()).collect();
     if !needs.is_empty() {
         need_knobs.insert(0, None);
         need_lengths.insert(0, "Du brauchst:".len());
     }
-    let suggested: Vec<Thema> =
-        terminal.talk.vorschlaege(system).iter().copied().filter(|t| !needs.contains(t)).collect();
+    let suggested: Vec<Topic> =
+        terminal.talk.suggestions(system).iter().copied().filter(|t| !needs.contains(t)).collect();
     let suggestion_knobs: Vec<Option<Knob>> =
-        suggested.iter().map(|&t| Some(Knob::Thema(t))).collect();
+        suggested.iter().map(|&t| Some(Knob::Topic(t))).collect();
     let suggestion_lengths: Vec<usize> =
-        suggested.iter().map(|t| t.eintrag().titel.chars().count()).collect();
-    let mut actions = vec![Knob::Brauche];
-    actions.extend(fehler.then_some(Knob::Erklaere));
-    actions.push(Knob::FrageTipp);
-    let etwas_geschafft =
-        (0..system.kapitel().aufgaben.len()).any(|n| state.session.geschafft_in(system, n));
-    actions.extend(etwas_geschafft.then_some(Knob::Kniff));
+        suggested.iter().map(|t| t.entry().title.chars().count()).collect();
+    let mut actions = vec![Knob::Need];
+    actions.extend(problem.then_some(Knob::Explain));
+    actions.push(Knob::AskTip);
+    let something_solved =
+        (0..system.chapter().tasks.len()).any(|n| state.session.is_solved(system, n));
+    actions.extend(something_solved.then_some(Knob::Trick));
     let action_lengths: Vec<usize> =
-        actions.iter().map(|&k| label(k, state, mac, fragen).chars().count()).collect();
+        actions.iter().map(|&k| label(k, state, mac, asking).chars().count()).collect();
     let t = l.talk_parts(area, &need_lengths, &suggestion_lengths, &action_lengths);
 
     let cw = 0.6 * t.font;
     let lh = t.line;
     let lift = 0.5 * (lh - 1.2 * t.font);
     let columns = (t.view.size[0] / cw) as usize;
-    let lines = terminal.talk.zeilen(system, columns);
-    let empty = lines.is_empty();
-    let lines = if empty {
-        wrap(GRUSS, columns)
+    let lines = terminal.talk.lines(system, columns);
+    let spaces = lines.is_empty();
+    let lines = if spaces {
+        wrap(GREETING, columns)
             .lines()
-            .map(|l| (l.to_string(), Rolle::Bordcomputer))
+            .map(|l| (l.to_string(), Role::BoardComputer))
             .collect::<Vec<_>>()
     } else {
-        lines.into_iter().map(|z| (z.text, z.rolle)).collect()
+        lines.into_iter().map(|z| (z.text, z.role)).collect()
     };
 
     // Was rollt: die Bausteine, falls oben kein Platz ist, der Verlauf, die
@@ -281,9 +280,9 @@ pub fn draw(
     let before = items.len();
     let answer = lines
         .iter()
-        .rposition(|(text, rolle)| text.is_empty() && *rolle == Rolle::Bordcomputer)
+        .rposition(|(text, role)| text.is_empty() && *role == Role::BoardComputer)
         .map_or(0, |i| before + i + 1);
-    items.extend(lines.into_iter().map(|(text, rolle)| (lh, Item::Line(text, rolle))));
+    items.extend(lines.into_iter().map(|(text, role)| (lh, Item::Line(text, role))));
     if t.suggestions_top.is_none() {
         push_rows(&mut items, &suggestion_knobs, &t.suggestions.places);
     }
@@ -300,7 +299,7 @@ pub fn draw(
         })
         .map_or(0, |i| i + 1);
     if terminal.chat_jump {
-        terminal.chat_scroll = if empty { 0 } else { answer };
+        terminal.chat_scroll = if spaces { 0 } else { answer };
         terminal.chat_jump = false;
     }
     terminal.chat_scroll = terminal.chat_scroll.min(limit);
@@ -315,7 +314,7 @@ pub fn draw(
     let shift =
         |r: Rect, top: f64| local(Rect { min: [t.left + r.min[0], top + r.min[1]], size: r.size });
     let mut placed: Vec<(Knob, Rect)> = Vec::new();
-    let mut texts: Vec<(Rect, String, Rolle)> = Vec::new();
+    let mut texts: Vec<(Rect, String, Role)> = Vec::new();
     let mut label_at = None;
     let fixed = [
         (t.needs_top, &need_knobs, &t.needs.places),
@@ -346,9 +345,9 @@ pub fn draw(
                     }
                 }
             }
-            Item::Line(text, rolle) => {
+            Item::Line(text, role) => {
                 let r = Rect { min: [t.left, y], size: [t.view.size[0], lh] };
-                texts.push((local(r), text, rolle));
+                texts.push((local(r), text, role));
             }
         }
         y += height;
@@ -358,25 +357,25 @@ pub fn draw(
     }
 
     // Die Eingabezeile rollt waagerecht, der Cursor bleibt sichtbar.
-    let typed: Vec<char> = terminal.talk.eingabe().chars().collect();
+    let typed: Vec<char> = terminal.talk.input().chars().collect();
     let cursor = terminal.talk.cursor();
-    let preedit: Vec<char> = if fragen { terminal.preedit.chars().collect() } else { Vec::new() };
+    let preedit: Vec<char> = if asking { terminal.preedit.chars().collect() } else { Vec::new() };
     let mut shown = typed;
     shown.splice(cursor..cursor, preedit.iter().copied());
     let at_cursor = cursor + preedit.len();
     let inset = 6.0 * s;
     let width = (((t.input.size[0] - 2.0 * inset) / cw) as usize).max(2);
-    if at_cursor < terminal.chat_ab {
-        terminal.chat_ab = at_cursor;
-    } else if at_cursor >= terminal.chat_ab + width {
-        terminal.chat_ab = at_cursor + 1 - width;
+    if at_cursor < terminal.chat_offset {
+        terminal.chat_offset = at_cursor;
+    } else if at_cursor >= terminal.chat_offset + width {
+        terminal.chat_offset = at_cursor + 1 - width;
     }
-    terminal.chat_ab = terminal.chat_ab.min((shown.len() + 1).saturating_sub(width));
-    let ab = terminal.chat_ab;
-    let visible: String = shown.iter().skip(ab).take(width).collect();
+    terminal.chat_offset = terminal.chat_offset.min((shown.len() + 1).saturating_sub(width));
+    let from = terminal.chat_offset;
+    let visible: String = shown.iter().skip(from).take(width).collect();
     let input_y = 0.5 * (t.input.size[1] - 1.2 * t.font) - 1.0;
-    let cursor_x = inset + (at_cursor - ab) as f64 * cw;
-    let blink = (time.elapsed_secs_f64() - terminal.bewegt) % BLINKEN < 0.5 * BLINKEN
+    let cursor_x = inset + (at_cursor - from) as f64 * cw;
+    let blink = (time.elapsed_secs_f64() - terminal.moved) % BLINK < 0.5 * BLINK
         || std::env::var_os("FLIPBURN_SCREENSHOT").is_some();
     let font = t.font;
 
@@ -396,7 +395,7 @@ pub fn draw(
                 new.border_radius = BorderRadius::all(px(5.0 * s));
                 node.set_if_neq(new);
                 if let Some(mut border) = border {
-                    let edge = if fragen { TEAL } else { ICE.with_alpha(0.14) };
+                    let edge = if asking { TEAL } else { ICE.with_alpha(0.14) };
                     border.set_if_neq(BorderColor::all(edge));
                 }
                 if let Some(mut bg) = bg {
@@ -419,15 +418,15 @@ pub fn draw(
                 let line = texts.get(i);
                 let r = line.map_or(Rect { min: [0.0; 2], size: [0.0; 2] }, |l| l.0);
                 place(&mut node, line.is_some(), r);
-                let Some((_, wanted, rolle)) = line else { continue };
+                let Some((_, wanted, role)) = line else { continue };
                 // Der Text sitzt mittig in seiner Zeile.
                 let mut new = node.clone();
                 new.padding = UiRect::top(px(lift));
                 node.set_if_neq(new);
-                let (color, back) = match rolle {
-                    Rolle::Spieler => (AMBER, Color::NONE),
-                    Rolle::Bordcomputer => (ICE, Color::NONE),
-                    Rolle::Code => tone(Ton::Code),
+                let (color, back) = match role {
+                    Role::Player => (AMBER, Color::NONE),
+                    Role::BoardComputer => (ICE, Color::NONE),
+                    Role::Code => tone(Tone::Code),
                 };
                 put(wanted, font, color);
                 if let Some(mut bg) = bg {
@@ -448,7 +447,7 @@ pub fn draw(
                 new.border_radius = BorderRadius::all(px(4.0 * s));
                 node.set_if_neq(new);
                 if let Some(mut border) = border {
-                    let edge = if fragen { TEAL } else { ICE.with_alpha(0.3) };
+                    let edge = if asking { TEAL } else { ICE.with_alpha(0.3) };
                     border.set_if_neq(BorderColor::all(edge));
                 }
                 if let Some(mut bg) = bg {
@@ -458,7 +457,7 @@ pub fn draw(
             Part::InputText => {
                 at(&mut node, true, inset, input_y);
                 if shown.is_empty() {
-                    let hint = if mac { PLATZHALTER_MAC } else { PLATZHALTER };
+                    let hint = if mac { PLACEHOLDER_MAC } else { PLACEHOLDER_TEXT };
                     put(hint, t.font, DIM.with_alpha(0.45));
                 } else {
                     put(&visible, t.font, ICE);
@@ -466,13 +465,13 @@ pub fn draw(
             }
             Part::Cursor => {
                 let r = Rect { min: [cursor_x - 1.0, input_y], size: [2.0, 1.2 * t.font] };
-                place(&mut node, fragen && blink, r);
+                place(&mut node, asking && blink, r);
             }
         }
     }
 
     for (&knob, interaction, mut node, mut bg, mut border) in &mut knobs {
-        if !knob.im_gespraech() {
+        if !knob.in_conversation() {
             continue;
         }
         let r = placed.iter().find(|p| p.0 == knob).map(|p| p.1);
@@ -481,7 +480,7 @@ pub fn draw(
         new.border_radius = BorderRadius::all(px(4.0 * s));
         node.set_if_neq(new);
         let hover = *interaction != Interaction::None;
-        let need = matches!(knob, Knob::Thema(t) if needs.contains(&t));
+        let need = matches!(knob, Knob::Topic(t) if needs.contains(&t));
         let base = if need { TEAL.with_alpha(0.16) } else { ICE.with_alpha(0.05) };
         bg.set_if_neq(BackgroundColor(if hover { ICE.with_alpha(0.16) } else { base }));
         let edge = if need { TEAL.with_alpha(0.7) } else { ICE.with_alpha(0.3) };
@@ -489,7 +488,7 @@ pub fn draw(
     }
 
     // Beim Zusammensetzen erscheint das Auswahlfeld von macOS am Cursor.
-    if window.ime_enabled && fragen {
+    if window.ime_enabled && asking {
         let pos = Vec2::new(
             (t.input.min[0] + cursor_x) as f32,
             (t.input.min[1] + t.input.size[1]) as f32,

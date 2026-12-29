@@ -1,53 +1,67 @@
 #![allow(dead_code)]
 
-use bord::{Abbruch, Fehler, Programm, System, uebersetze, uebersetze_fuer};
+use bord::{Abort, Problem, Program, System, compile, compile_for};
 use std::sync::Arc;
 
-/// Eine Spielerdatei mit diesem Funktionsrumpf.
-pub fn datei(rumpf: &str) -> String {
-    format!("use crate::*;\n\npub fn ausrichten(s: &Sensoren) -> f64 {{\n{rumpf}\n}}\n")
+/// Die berichtigten Funktionen der beiden Fehlersuchen.
+pub const COMPASS_FIX: &str = "if degrees > 180.0 { degrees - 360.0 } else { degrees }";
+pub const SENSOR_FIX: &str = "(a + b + c) / 3.0";
+
+/// Eine Spielerdatei mit diesem Funktionsrumpf und berichtigtem Kompass.
+pub fn attitude_file(body: &str) -> String {
+    format!(
+        "use crate::*;\n\npub fn align(s: &Sensors) -> f64 {{\n{body}\n}}\n\n\
+         pub fn shortest_way(degrees: f64) -> f64 {{\n    {COMPASS_FIX}\n}}\n"
+    )
 }
 
-pub fn programm(quelle: &str) -> Arc<Programm> {
-    let wasm = uebersetze(quelle).unwrap_or_else(|e| panic!("{quelle}\n{e:#?}"));
-    Arc::new(Programm::laden(&wasm, quelle).unwrap())
+pub fn program(source: &str) -> Arc<Program> {
+    let wasm = compile(source).unwrap_or_else(|e| panic!("{source}\n{e:#?}"));
+    Arc::new(Program::take_external(&wasm, source).unwrap())
 }
 
-pub fn fehler(quelle: &str) -> Fehler {
-    match uebersetze(quelle) {
-        Err(Abbruch::Fehler(fehler)) => *fehler,
-        other => panic!("{quelle}\n{:?}", other.map(|w| w.len())),
+pub fn problem(source: &str) -> Problem {
+    match compile(source) {
+        Err(Abort::Problem(problem)) => *problem,
+        other => panic!("{source}\n{:?}", other.map(|w| w.len())),
+    }
+}
+
+pub fn problem_in(system: System, source: &str) -> Problem {
+    match compile_for(system, source) {
+        Err(Abort::Problem(problem)) => *problem,
+        other => panic!("{source}\n{:?}", other.map(|w| w.len())),
     }
 }
 
 /// Der letzte Tipp einer Aufgabe, ohne die Einleitung.
-pub fn loesung(system: System, nummer: usize) -> &'static str {
-    let tipp = system.kapitel().aufgaben[nummer].tipps[2];
-    tipp.split_once("durch: ").map_or(tipp, |(_, code)| code)
+pub fn solution(system: System, number: usize) -> &'static str {
+    let tip = system.chapter().tasks[number].tips[2];
+    tip.split_once("durch: ").map_or(tip, |(_, code)| code)
 }
 
-/// `quelle` mit diesem Rumpf für die Funktion `name`.
-pub fn mit_rumpf(quelle: &str, name: &str, rumpf: &str) -> String {
-    let start = quelle.find(&format!("pub fn {name}(")).unwrap_or_else(|| panic!("{name}"));
-    let auf = start + quelle[start..].find("{\n").unwrap() + 2;
-    let zu = auf + quelle[auf..].find("\n}").unwrap();
-    format!("{}    {rumpf}{}", &quelle[..auf], &quelle[zu..])
+/// `source` mit diesem Rumpf für die Funktion `name`.
+pub fn with_body_of(source: &str, name: &str, body: &str) -> String {
+    let start = source.find(&format!("pub fn {name}(")).unwrap_or_else(|| panic!("{name}"));
+    let open = start + source[start..].find("{\n").unwrap() + 2;
+    let close = open + source[open..].find("\n}").unwrap();
+    format!("{}    {body}{}", &source[..open], &source[close..])
 }
 
-pub const FUNKTIONEN: [[&str; 3]; 2] =
-    [["hauptschalter", "restzeit", "warnung"], ["drehen", "halten", "schubhebel"]];
+pub const FUNCTIONS: [[&str; 3]; 2] =
+    [["main_switch", "time_left", "warning"], ["turn", "hold", "throttle"]];
 
 /// Die Vorlage eines der ersten beiden Kapitel, die ersten `n` Aufgaben nach
 /// dem letzten Tipp gelöst.
-pub fn geloest(system: System, n: usize) -> String {
-    let mut quelle = system.kapitel().vorlage.to_string();
-    for (i, name) in FUNKTIONEN[system.nummer()].iter().enumerate().take(n) {
-        quelle = mit_rumpf(&quelle, name, loesung(system, i));
+pub fn solved(system: System, n: usize) -> String {
+    let mut source = system.chapter().template.to_string();
+    for (i, name) in FUNCTIONS[system.number()].iter().enumerate().take(n) {
+        source = with_body_of(&source, name, solution(system, i));
     }
-    quelle
+    source
 }
 
-pub fn lade(system: System, quelle: &str) -> Arc<Programm> {
-    let wasm = uebersetze_fuer(system, quelle).unwrap_or_else(|e| panic!("{quelle}\n{e:#?}"));
-    Arc::new(Programm::laden_als(system, &wasm, quelle).unwrap())
+pub fn load(system: System, source: &str) -> Arc<Program> {
+    let wasm = compile_for(system, source).unwrap_or_else(|e| panic!("{source}\n{e:#?}"));
+    Arc::new(Program::load(system, &wasm, source).unwrap())
 }

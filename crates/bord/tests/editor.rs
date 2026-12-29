@@ -1,39 +1,39 @@
 //! Das Bordterminal ohne Engine. `|` steht für den Cursor, `^` für den Anker
 //! einer Auswahl.
 
-use bord::{Bewegung, Editor, HOECHSTENS, Umfang};
+use bord::{Editor, Extent, MAX_CHARS, Motion};
 
-fn editor(mit_cursor: &str) -> Editor {
-    let zeichen: Vec<char> = mit_cursor.chars().collect();
-    let ohne: String = zeichen.iter().filter(|&&c| c != '|' && c != '^').collect();
-    let mut e = Editor::neu(&ohne);
-    let stelle = |m| {
-        zeichen
+fn editor(with_cursor: &str) -> Editor {
+    let chars: Vec<char> = with_cursor.chars().collect();
+    let without: String = chars.iter().filter(|&&c| c != '|' && c != '^').collect();
+    let mut e = Editor::new(&without);
+    let position = |m| {
+        chars
             .iter()
             .position(|&c| c == m)
-            .map(|i| i - zeichen[..i].iter().filter(|&&c| c == '|' || c == '^').count())
+            .map(|i| i - chars[..i].iter().filter(|&&c| c == '|' || c == '^').count())
     };
-    let cursor = stelle('|').unwrap_or(0);
-    e.bewege(Bewegung::Anfang, false);
-    for _ in 0..stelle('^').unwrap_or(cursor) {
-        e.bewege(Bewegung::Rechts, false);
+    let cursor = position('|').unwrap_or(0);
+    e.move_cursor(Motion::TextStart, false);
+    for _ in 0..position('^').unwrap_or(cursor) {
+        e.move_cursor(Motion::Right, false);
     }
     while e.cursor() < cursor {
-        e.bewege(Bewegung::Rechts, true);
+        e.move_cursor(Motion::Right, true);
     }
     while e.cursor() > cursor {
-        e.bewege(Bewegung::Links, true);
+        e.move_cursor(Motion::Left, true);
     }
     e
 }
 
-fn zeig(e: &Editor) -> String {
-    let mut out: Vec<char> = e.zeichen().to_vec();
-    let anker = e.auswahl().map(|(a, b)| if a == e.cursor() { b } else { a });
-    let mut marken = vec![(e.cursor(), '|')];
-    marken.extend(anker.map(|a| (a, '^')));
-    marken.sort_by_key(|m| m.0);
-    for (i, c) in marken.into_iter().rev() {
+fn show_text(e: &Editor) -> String {
+    let mut out: Vec<char> = e.chars().to_vec();
+    let anchor = e.selection().map(|(a, b)| if a == e.cursor() { b } else { a });
+    let mut markers_of = vec![(e.cursor(), '|')];
+    markers_of.extend(anchor.map(|a| (a, '^')));
+    markers_of.sort_by_key(|m| m.0);
+    for (i, c) in markers_of.into_iter().rev() {
         out.insert(i, c);
     }
     out.into_iter().collect()
@@ -50,10 +50,10 @@ fn newline_keeps_the_indent_and_adds_one_after_a_brace() {
         ("    ab|cd", "    ab\n    |cd"),
         ("    |x", "    \n    |x"),
     ];
-    for (vor, nach) in cases {
-        let mut e = editor(vor);
-        e.neue_zeile();
-        assert_eq!(zeig(&e), nach, "{vor}");
+    for (before, expected) in cases {
+        let mut e = editor(before);
+        e.newline();
+        assert_eq!(show_text(&e), expected, "{before}");
     }
 }
 
@@ -69,296 +69,300 @@ fn closing_brace_moves_out_and_nothing_closes_by_itself() {
         ),
         ("let a = |", "let a = }|"),
     ];
-    for (vor, nach) in cases {
-        let mut e = editor(vor);
-        e.tippe("}");
-        assert_eq!(zeig(&e), nach, "{vor}");
+    for (before, expected) in cases {
+        let mut e = editor(before);
+        e.type_text("}");
+        assert_eq!(show_text(&e), expected, "{before}");
     }
-    for klammer in ["{", "(", "[", "\"", "'"] {
+    for bracket in ["{", "(", "[", "\"", "'"] {
         let mut e = editor("|");
-        e.tippe(klammer);
-        assert_eq!(e.text(), klammer);
+        e.type_text(bracket);
+        assert_eq!(e.text(), bracket);
     }
 }
 
 #[test]
 fn tab_and_shift_tab_indent_the_selected_lines() {
     let mut e = editor("a|b");
-    e.einruecken();
-    assert_eq!(zeig(&e), "a    |b");
+    e.indent();
+    assert_eq!(show_text(&e), "a    |b");
     let mut e = editor("^eins\n\nzwei\n|drei");
-    e.einruecken();
-    assert_eq!(zeig(&e), "    ^eins\n\n    zwei\n|drei");
-    e.ausruecken();
-    assert_eq!(zeig(&e), "^eins\n\nzwei\n|drei");
+    e.indent();
+    assert_eq!(show_text(&e), "    ^eins\n\n    zwei\n|drei");
+    e.outdent();
+    assert_eq!(show_text(&e), "^eins\n\nzwei\n|drei");
     let mut e = editor("  a|b");
-    e.ausruecken();
-    assert_eq!(zeig(&e), "a|b");
-    e.ausruecken();
+    e.outdent();
+    assert_eq!(show_text(&e), "a|b");
+    e.outdent();
     assert_eq!(e.text(), "ab");
 }
 
 #[test]
 fn comments_toggle() {
     let mut e = editor("^    a\n\n        b|");
-    e.kommentar();
+    e.toggle_comment();
     assert_eq!(e.text(), "    // a\n\n    //     b");
-    e.kommentar();
+    e.toggle_comment();
     assert_eq!(e.text(), "    a\n\n        b");
     let mut e = editor("//x|");
-    e.kommentar();
-    assert_eq!(zeig(&e), "x|");
+    e.toggle_comment();
+    assert_eq!(show_text(&e), "x|");
 }
 
 #[test]
 fn backspace_takes_a_whole_indent_and_words() {
     let mut e = editor("        |a");
-    e.loesche_zurueck(Umfang::Zeichen);
-    assert_eq!(zeig(&e), "    |a");
+    e.delete_backward(Extent::Char);
+    assert_eq!(show_text(&e), "    |a");
     let mut e = editor("      |a");
-    e.loesche_zurueck(Umfang::Zeichen);
-    assert_eq!(zeig(&e), "    |a");
-    let mut e = editor("s.drehrate * 0.5|");
-    e.loesche_zurueck(Umfang::Wort);
-    assert_eq!(zeig(&e), "s.drehrate * 0.|");
-    e.loesche_zurueck(Umfang::Zeile);
-    assert_eq!(zeig(&e), "|");
-    e.loesche_zurueck(Umfang::Zeichen);
+    e.delete_backward(Extent::Char);
+    assert_eq!(show_text(&e), "    |a");
+    let mut e = editor("s.turn_rate * 0.5|");
+    e.delete_backward(Extent::Word);
+    assert_eq!(show_text(&e), "s.turn_rate * 0.|");
+    e.delete_backward(Extent::Line);
+    assert_eq!(show_text(&e), "|");
+    e.delete_backward(Extent::Char);
     let mut e = editor("|ab cd");
-    e.entferne(Umfang::Wort);
+    e.delete_forward(Extent::Word);
     assert_eq!(e.text(), " cd");
-    e.entferne(Umfang::Zeichen);
+    e.delete_forward(Extent::Char);
     assert_eq!(e.text(), "cd");
 }
 
 #[test]
 fn moving_and_selecting() {
-    use Bewegung::*;
-    let mut e = editor("    let kraft|\nx");
-    for (wohin, nach) in [
-        (Pos1, "    |let kraft\nx"),
-        (Pos1, "|    let kraft\nx"),
-        (WortRechts, "    let| kraft\nx"),
-        (WortRechts, "    let kraft|\nx"),
-        (WortLinks, "    let |kraft\nx"),
-        (Schluss, "    let kraft\nx|"),
-        (Hoch, "    let kraft\nx"),
-        (Anfang, "|    let kraft\nx"),
-        (Links, "|    let kraft\nx"),
+    use Motion::*;
+    let mut e = editor("    let force|\nx");
+    for (where_to, expected) in [
+        (Home, "    |let force\nx"),
+        (Home, "|    let force\nx"),
+        (WordRight, "    let| force\nx"),
+        (WordRight, "    let force|\nx"),
+        (WordLeft, "    let |force\nx"),
+        (TextEnd, "    let force\nx|"),
+        (Up, "    let force\nx"),
+        (TextStart, "|    let force\nx"),
+        (Left, "|    let force\nx"),
     ] {
-        e.bewege(wohin, false);
-        if wohin != Hoch {
-            assert_eq!(zeig(&e), nach, "{wohin:?}");
+        e.move_cursor(where_to, false);
+        if where_to != Up {
+            assert_eq!(show_text(&e), expected, "{where_to:?}");
         }
     }
-    e.bewege(Ende, true);
-    assert_eq!(zeig(&e), "^    let kraft|\nx");
-    e.bewege(Links, false);
-    assert_eq!(zeig(&e), "|    let kraft\nx");
+    e.move_cursor(LineEnd, true);
+    assert_eq!(show_text(&e), "^    let force|\nx");
+    e.move_cursor(Left, false);
+    assert_eq!(show_text(&e), "|    let force\nx");
     // Über eine kurze Zeile hinweg bleibt die Spalte.
     let mut e = editor("abcdef|\nx\nabcdefgh");
-    e.bewege(Runter, false);
-    e.bewege(Runter, false);
-    assert_eq!(zeig(&e), "abcdef\nx\nabcdef|gh");
+    e.move_cursor(Down, false);
+    e.move_cursor(Down, false);
+    assert_eq!(show_text(&e), "abcdef\nx\nabcdef|gh");
 }
 
 #[test]
 fn double_click_takes_the_word() {
     let mut e = editor("let drehrate_2 = ü;|");
-    e.wort_waehlen(0, 6);
-    assert_eq!(e.kopiere(), "drehrate_2");
-    e.wort_waehlen(0, 17);
-    assert_eq!(e.kopiere(), "ü");
-    e.wort_waehlen(0, 15);
-    assert_eq!(e.kopiere(), "=");
+    e.select_word(0, 6);
+    assert_eq!(e.copy(), "drehrate_2");
+    e.select_word(0, 17);
+    assert_eq!(e.copy(), "ü");
+    e.select_word(0, 15);
+    assert_eq!(e.copy(), "=");
 }
 
 #[test]
 fn undo_groups_words_and_deletions() {
     let mut e = editor("|");
     for c in "let ab".chars() {
-        e.tippe(&c.to_string());
+        e.type_text(&c.to_string());
     }
-    e.rueckgaengig();
+    e.undo();
     assert_eq!(e.text(), "let ");
-    e.rueckgaengig();
+    e.undo();
     assert_eq!(e.text(), "");
-    e.wiederholen();
-    e.wiederholen();
-    assert_eq!(zeig(&e), "let ab|");
-    e.loesche_zurueck(Umfang::Zeichen);
-    e.loesche_zurueck(Umfang::Zeichen);
-    e.rueckgaengig();
-    assert_eq!(zeig(&e), "let ab|");
+    e.redo();
+    e.redo();
+    assert_eq!(show_text(&e), "let ab|");
+    e.delete_backward(Extent::Char);
+    e.delete_backward(Extent::Char);
+    e.undo();
+    assert_eq!(show_text(&e), "let ab|");
     // Wer den Cursor bewegt, beginnt einen neuen Schritt.
-    e.tippe("c");
-    e.bewege(Bewegung::Links, false);
-    e.bewege(Bewegung::Rechts, false);
-    e.tippe("d");
-    e.rueckgaengig();
+    e.type_text("c");
+    e.move_cursor(Motion::Left, false);
+    e.move_cursor(Motion::Right, false);
+    e.type_text("d");
+    e.undo();
     assert_eq!(e.text(), "let abc");
     // Nach einer Änderung gibt es nichts zu wiederholen.
-    e.tippe("x");
-    e.wiederholen();
+    e.type_text("x");
+    e.redo();
     assert_eq!(e.text(), "let abcx");
 }
 
 #[test]
 fn pasted_text_is_made_harmless_and_limited() {
     let mut e = editor("|");
-    assert!(e.fuege_ein("a\r\n\tb\rc\u{0}\u{7}\u{a0}ö"));
+    assert!(e.paste("a\r\n\tb\rc\u{0}\u{7}\u{a0}ö"));
     assert_eq!(e.text(), "a\n    b\nc ö");
-    assert!(!e.fuege_ein(&"ü".repeat(HOECHSTENS)));
-    assert_eq!(e.zeichen().len(), HOECHSTENS);
-    e.tippe("x");
-    assert_eq!(e.zeichen().len(), HOECHSTENS);
-    e.rueckgaengig();
+    assert!(!e.paste(&"ü".repeat(MAX_CHARS)));
+    assert_eq!(e.chars().len(), MAX_CHARS);
+    e.type_text("x");
+    assert_eq!(e.chars().len(), MAX_CHARS);
+    e.undo();
     assert_eq!(e.text(), "a\n    b\nc ö");
 }
 
 #[test]
 fn copy_and_cut_work_on_the_selection_or_the_line() {
     let mut e = editor("ä^öü|x\nzwei");
-    assert_eq!(e.schneide_aus(), "öü");
-    assert_eq!(zeig(&e), "ä|x\nzwei");
-    assert_eq!(e.kopiere(), "äx\n");
-    assert_eq!(e.schneide_aus(), "äx\n");
-    assert_eq!(zeig(&e), "|zwei");
+    assert_eq!(e.cut(), "öü");
+    assert_eq!(show_text(&e), "ä|x\nzwei");
+    assert_eq!(e.copy(), "äx\n");
+    assert_eq!(e.cut(), "äx\n");
+    assert_eq!(show_text(&e), "|zwei");
 }
 
 #[test]
 fn long_lines_wrap_and_the_view_follows_the_cursor() {
     let mut e = editor("  // ein sehr langer Kommentar, der nicht in eine Zeile passt\nx|");
-    e.ansicht(20, 2);
-    let reihen = e.reihen().to_vec();
-    assert!(reihen.len() > 3 && reihen.iter().all(|r| r.einzug + r.bis - r.von <= 20));
-    assert!(reihen[1].einzug == 2 && !reihen[1].erste);
+    e.set_view_size(20, 2);
+    let rows = e.rows().to_vec();
+    assert!(rows.len() > 3 && rows.iter().all(|r| r.indent + r.end - r.start <= 20));
+    assert!(rows[1].indent == 2 && !rows[1].is_first);
     // Lückenlos.
-    for w in reihen.windows(2).filter(|w| w[0].zeile == w[1].zeile) {
-        assert_eq!(w[0].bis, w[1].von);
+    for w in rows.windows(2).filter(|w| w[0].line == w[1].line) {
+        assert_eq!(w[0].end, w[1].start);
     }
-    assert_eq!(e.lage(e.cursor()), (reihen.len() - 1, 1));
-    assert_eq!(e.oben(), reihen.len() - 2);
-    e.rollen(-100);
-    assert_eq!(e.oben(), 0);
-    e.rollen(100);
-    assert_eq!(e.oben(), reihen.len() - 2);
-    for _ in 0..reihen.len() {
-        e.bewege(Bewegung::Hoch, false);
+    assert_eq!(e.row_column(e.cursor()), (rows.len() - 1, 1));
+    assert_eq!(e.top_row(), rows.len() - 2);
+    e.scroll_by(-100);
+    assert_eq!(e.top_row(), 0);
+    e.scroll_by(100);
+    assert_eq!(e.top_row(), rows.len() - 2);
+    for _ in 0..rows.len() {
+        e.move_cursor(Motion::Up, false);
     }
-    assert_eq!((e.cursor(), e.oben()), (0, 0));
+    assert_eq!((e.cursor(), e.top_row()), (0, 0));
     // Jede Stelle findet sich über Reihe und Spalte wieder.
-    for i in 0..=e.zeichen().len() {
-        let (r, s) = e.lage(i);
-        assert_eq!(e.stelle(r, s), i);
+    for i in 0..=e.chars().len() {
+        let (r, s) = e.row_column(i);
+        assert_eq!(e.position_at(r, s), i);
     }
 }
 
 #[test]
 fn error_line_follows_edits_above_and_vanishes_when_touched() {
-    let quelle = "a\nb\nfehler\nd";
-    let neu = || {
-        let mut e = Editor::neu(quelle);
-        e.markiere(Some((quelle, 2)));
+    let source = "a\nb\nfehler\nd";
+    let marked = || {
+        let mut e = Editor::new(source);
+        e.set_error_line(Some((source, 2)));
         e
     };
-    let am = |e: &mut Editor, reihe, spalte| e.klick(reihe, spalte, false);
-    let mut e = neu();
-    assert_eq!(e.fehlerzeile(), Some(2));
-    am(&mut e, 0, 1);
-    e.neue_zeile();
-    assert_eq!(e.fehlerzeile(), Some(3));
-    e.loesche_zurueck(Umfang::Zeichen);
-    assert_eq!(e.fehlerzeile(), Some(2));
+    let click_at = |e: &mut Editor, row, column| e.click(row, column, false);
+    let mut e = marked();
+    assert_eq!(e.error_line(), Some(2));
+    click_at(&mut e, 0, 1);
+    e.newline();
+    assert_eq!(e.error_line(), Some(3));
+    e.delete_backward(Extent::Char);
+    assert_eq!(e.error_line(), Some(2));
     // Unterhalb und am Ende der Zeile vorbei ändert nichts.
-    am(&mut e, 3, 1);
-    e.tippe("x");
-    am(&mut e, 2, 6);
-    e.neue_zeile();
-    assert_eq!(e.fehlerzeile(), Some(2));
+    click_at(&mut e, 3, 1);
+    e.type_text("x");
+    click_at(&mut e, 2, 6);
+    e.newline();
+    assert_eq!(e.error_line(), Some(2));
     // In der Zeile: weg, erst der alte Stand bringt sie wieder.
-    am(&mut e, 2, 0);
-    e.tippe("y");
-    assert_eq!(e.fehlerzeile(), None);
+    click_at(&mut e, 2, 0);
+    e.type_text("y");
+    assert_eq!(e.error_line(), None);
     for _ in 0..10 {
-        e.rueckgaengig();
+        e.undo();
     }
-    e.markiere(Some((quelle, 2)));
-    assert_eq!((e.text().as_str(), e.fehlerzeile()), (quelle, Some(2)));
+    e.set_error_line(Some((source, 2)));
+    assert_eq!((e.text().as_str(), e.error_line()), (source, Some(2)));
     // Mit der Zeile davor verbunden: weg.
-    let mut e = neu();
-    am(&mut e, 2, 0);
-    e.loesche_zurueck(Umfang::Zeichen);
-    assert_eq!(e.fehlerzeile(), None);
+    let mut e = marked();
+    click_at(&mut e, 2, 0);
+    e.delete_backward(Extent::Char);
+    assert_eq!(e.error_line(), None);
     // Die Zeile selbst gelöscht: weg.
-    let mut e = neu();
-    am(&mut e, 2, 1);
-    e.schneide_aus();
-    assert_eq!(e.fehlerzeile(), None);
+    let mut e = marked();
+    click_at(&mut e, 2, 1);
+    e.cut();
+    assert_eq!(e.error_line(), None);
     // Ein Fehler zu einem anderen Stand wird nicht gezeigt.
-    let mut e = Editor::neu("anders");
-    e.markiere(Some((quelle, 2)));
-    assert_eq!(e.fehlerzeile(), None);
+    let mut e = Editor::new("anders");
+    e.set_error_line(Some((source, 2)));
+    assert_eq!(e.error_line(), None);
 }
 
 #[test]
 fn umlauts_and_emoji_survive_any_editing() {
-    let mut e = Editor::neu("// Grüße 🚀 aus Köln\nlet ä = \"ß\";");
-    e.ansicht(9, 3);
-    let mut zustand = 7u64;
+    let mut e = Editor::new("// Grüße 🚀 aus Köln\nlet ä = \"ß\";");
+    e.set_view_size(9, 3);
+    let mut status = 7u64;
     for _ in 0..4000 {
-        zustand = zustand.wrapping_mul(6364136223846793005).wrapping_add(1);
-        let zahl = (zustand >> 33) as usize;
-        let waehlen = zahl & 1 == 1;
-        match (zahl >> 1) % 16 {
-            0 => e.tippe("é"),
-            1 => e.neue_zeile(),
-            2 => e.loesche_zurueck(Umfang::Zeichen),
-            3 => e.entferne(Umfang::Wort),
-            4 => e.einruecken(),
-            5 => e.ausruecken(),
-            6 => e.kommentar(),
-            7 => e.rueckgaengig(),
-            8 => e.wiederholen(),
-            9 => e.bewege(Bewegung::Hoch, waehlen),
-            10 => e.bewege(Bewegung::Runter, waehlen),
-            11 => e.bewege(Bewegung::WortLinks, waehlen),
-            12 => e.bewege(Bewegung::Rechts, waehlen),
-            13 => e.klick(zahl % 7, zahl % 11, waehlen),
-            14 => e.tippe("}"),
-            _ => e.bewege(Bewegung::SeiteRunter, waehlen),
+        status = status.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let bits = (status >> 33) as usize;
+        let select = bits & 1 == 1;
+        match (bits >> 1) % 16 {
+            0 => e.type_text("é"),
+            1 => e.newline(),
+            2 => e.delete_backward(Extent::Char),
+            3 => e.delete_forward(Extent::Word),
+            4 => e.indent(),
+            5 => e.outdent(),
+            6 => e.toggle_comment(),
+            7 => e.undo(),
+            8 => e.redo(),
+            9 => e.move_cursor(Motion::Up, select),
+            10 => e.move_cursor(Motion::Down, select),
+            11 => e.move_cursor(Motion::WordLeft, select),
+            12 => e.move_cursor(Motion::Right, select),
+            13 => e.click(bits % 7, bits % 11, select),
+            14 => e.type_text("}"),
+            _ => e.move_cursor(Motion::PageDown, select),
         }
-        assert!(e.cursor() <= e.zeichen().len());
-        assert_eq!(e.farben().len(), e.zeichen().len());
-        e.markiere(Some(("x", 0)));
+        assert!(e.cursor() <= e.chars().len());
+        assert_eq!(e.colors().len(), e.chars().len());
+        e.set_error_line(Some(("x", 0)));
     }
-    e.bewege(Bewegung::Anfang, false);
-    e.tippe("z");
-    let endstand = e.text();
+    e.move_cursor(Motion::TextStart, false);
+    e.type_text("z");
+    let final_text = e.text();
     for _ in 0..1000 {
-        e.rueckgaengig();
+        e.undo();
     }
-    assert!(e.text() != endstand);
+    assert!(e.text() != final_text);
     for _ in 0..1000 {
-        e.wiederholen();
+        e.redo();
     }
-    assert_eq!(e.text(), endstand);
+    assert_eq!(e.text(), final_text);
 }
 
 #[test]
 fn starts_in_the_function_and_can_show_any_line() {
-    let mut e = Editor::neu(bord::VORLAGE);
-    e.in_die_funktion();
-    e.ansicht(60, 6);
-    let (reihe, _) = e.lage(e.cursor());
-    assert_eq!(e.kopiere(), "    0.0\n");
-    assert!((e.oben()..e.oben() + 6).contains(&reihe) && e.oben() + 6 > reihe + 1, "{}", e.oben());
-    e.zeige(0);
-    assert_eq!(e.oben(), 0);
-    e.zeige(e.zeilen() - 1);
-    assert!((e.oben()..e.oben() + 6).contains(&(e.reihen().len() - 1)));
-    let mut leer = Editor::neu("");
-    leer.in_die_funktion();
-    leer.zeige(99);
-    assert_eq!((leer.cursor(), leer.oben()), (0, 0));
+    let mut e = Editor::new(bord::TEMPLATE);
+    e.go_to_task_function();
+    e.set_view_size(60, 6);
+    let (row, _) = e.row_column(e.cursor());
+    assert_eq!(e.copy(), "    0.0\n");
+    assert!(
+        (e.top_row()..e.top_row() + 6).contains(&row) && e.top_row() + 6 > row + 1,
+        "{}",
+        e.top_row()
+    );
+    e.scroll_to_line(0);
+    assert_eq!(e.top_row(), 0);
+    e.scroll_to_line(e.line_count() - 1);
+    assert!((e.top_row()..e.top_row() + 6).contains(&(e.rows().len() - 1)));
+    let mut empty = Editor::new("");
+    empty.go_to_task_function();
+    empty.scroll_to_line(99);
+    assert_eq!((empty.cursor(), empty.top_row()), (0, 0));
 }
