@@ -9,17 +9,21 @@ use crate::{
     instruments::{self, Instrument, Occupied, Power},
     map::{MapCamera, MapScene},
     menu::Options,
+    outage::Outage,
     ship_view::{FOV_Y, Frame, ShipCamera},
 };
 use bevy::{prelude::*, text::FontSize};
+use bord::System;
 use lang::t;
 use mission::{
     hud,
+    map::chart::HARBOR,
     scene::{self, from_scene, project_marker, to_scene},
     screen::{
         LARGE_DISC, Rect, ViewKind, edge_arrow, hidden, min_pixels, ndc_to_pixel, pixel_angle,
         place_mark, place_name,
     },
+    station,
 };
 use sim::{Aim, Body};
 
@@ -36,6 +40,7 @@ pub enum Mark {
     Retrograde,
     Target,
     Name(Body),
+    Harbor,
 }
 
 const MARK_SIZE: f32 = 14.0;
@@ -60,7 +65,7 @@ fn absolute() -> Node {
 }
 
 pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) {
-    let marks = [Mark::Prograde, Mark::Retrograde, Mark::Target];
+    let marks = [Mark::Prograde, Mark::Retrograde, Mark::Target, Mark::Harbor];
     for mark in marks.into_iter().chain(Body::ALL.map(Mark::Name)) {
         commands.spawn((
             Text::new(""),
@@ -158,7 +163,7 @@ fn show(
     Some(Rect { min, size })
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn markers(
     camera: Single<&Camera, With<ShipCamera>>,
     screen: Res<ScreenState>,
@@ -166,6 +171,7 @@ pub fn markers(
     mut game: ResMut<Game>,
     (occupied, power, options): (Res<Occupied>, Res<Power>, Res<Options>),
     mut marks: Marks,
+    outage: Option<ResMut<Outage>>,
     mut icons: Query<(&MarkIcon, &mut Node, &mut Visibility), Without<Mark>>,
 ) {
     for (.., mut visibility) in &mut marks {
@@ -233,6 +239,51 @@ pub fn markers(
     }
 
     let angle = pixel_angle(FOV_Y, size[1]);
+    let harbor = voyage.station().state(ship.t).pos;
+    let distance = (harbor - ship.pos).length();
+    if distance <= station::MARK_RANGE {
+        let to = harbor - eye;
+        let marker = project(to_scene(to));
+        let scan = outage.is_none_or(|mut o| o.state().session.is_done(System::Scanner));
+        let behind = Body::ALL.into_iter().any(|b| {
+            station::behind(
+                eye - ship.pos,
+                harbor - ship.pos,
+                b.position(ship.t) - ship.pos,
+                b.radius(),
+            )
+        });
+        let label = station::mark_label(distance, scan);
+        let [r, g, b, _] = HARBOR;
+        let placed = if marker.on_screen && !behind {
+            let center = ndc_to_pixel(marker.ndc, size);
+            let seen = (station::RADIUS / to.length()).min(1.0).asin() / angle;
+            let radius = seen.max(4.0);
+            show(&mut marks, Mark::Harbor, label, [r, g, b], zoom, |extent| {
+                // Groß im Bild: über den Umriss, sonst verdeckte sie ihn.
+                if seen > 24.0 {
+                    let above = [center[0] - 0.5 * extent[0], center[1] - seen - extent[1]];
+                    return Some(place_mark(above, extent, size, &blocked));
+                }
+                // Liegt sie unter dem HUD, weicht die Marke aus wie die der
+                // Richtungen.
+                place_name(center, radius, extent, size, &blocked).or_else(|| {
+                    let wanted = [center[0] - 0.5 * extent[0], center[1] - 0.5 * extent[1]];
+                    Some(place_mark(wanted, extent, size, &blocked))
+                })
+            })
+        } else if !marker.on_screen && distance <= station::ARROW_RANGE {
+            let label = format!("{} {label}", edge_arrow(marker));
+            show(&mut marks, Mark::Harbor, label, [r, g, b], zoom, |extent| {
+                let [x, y] = ndc_to_pixel(marker.ndc, size);
+                let wanted = [x - 0.5 * extent[0], y - 0.5 * extent[1]];
+                Some(place_mark(wanted, extent, size, &blocked))
+            })
+        } else {
+            None
+        };
+        blocked.extend(placed);
+    }
     let mut visible: Vec<_> = Body::ALL
         .into_iter()
         .filter_map(|body| {

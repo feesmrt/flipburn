@@ -28,6 +28,7 @@ pub mod screen;
 pub mod settings;
 pub mod sky;
 pub mod sky_map;
+pub mod station;
 pub mod texture;
 pub mod thrusters;
 pub mod trail;

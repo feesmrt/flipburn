@@ -7,14 +7,12 @@ use crate::{
     environment,
     menu::{self, Menu, Options},
     ship_model,
+    station::StationShadow,
 };
 use bevy::{
     asset::RenderAssetUsages,
     core_pipeline::tonemapping::Tonemapping,
-    light::{
-        CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap,
-        NotShadowCaster, NotShadowReceiver,
-    },
+    light::{CascadeShadowConfig, DirectionalLightShadowMap, NotShadowCaster, NotShadowReceiver},
     mesh::{Indices, PrimitiveTopology},
     post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter},
     prelude::*,
@@ -392,32 +390,38 @@ pub fn engine(
     }
 }
 
-/// Eine Schattenkaskade eng um das Schiff je gerichtetem Licht; sie folgt nur
-/// dem Kameraabstand.
+/// Eine Schattenkaskade eng um das Schiff je gerichtetem Licht; die Sonne hat
+/// dazu welche für eine nahe Station.
 pub fn shadows(
     frame: Res<Frame>,
+    station: Res<StationShadow>,
     options: Res<Options>,
-    mut lights: Query<(&mut DirectionalLight, &mut CascadeShadowConfig)>,
+    mut lights: Query<(&mut DirectionalLight, &mut CascadeShadowConfig, Has<Sunlight>)>,
     mut last: Local<Option<f64>>,
 ) {
     let distance = frame.pose.0.length();
-    let range = scene::shadow_range(distance);
-    for (mut light, _) in &mut lights {
-        light.shadow_maps_enabled = range.is_some() && options.settings.shadows;
-    }
-    let Some((near, far)) = range else { return };
     // Nur beim Zoomen neu, sonst bleibt das Raster der Karte ruhig.
-    if last.is_none_or(|last| (last - distance).abs() > 0.5) {
-        *last = Some(distance);
-        let new = CascadeShadowConfigBuilder {
-            num_cascades: 1,
-            minimum_distance: near as f32,
-            maximum_distance: far as f32,
-            ..default()
-        }
-        .build();
-        for (_, mut cascades) in &mut lights {
-            *cascades = new.clone();
+    let held = match *last {
+        Some(last) if (last - distance).abs() <= 0.5 => last,
+        _ => distance,
+    };
+    *last = Some(held);
+    // Auch die Tiefe der Station nur in Schritten.
+    let station = station.0.map(|(depth, radius)| ((depth / 10.0).round() * 10.0, radius + 10.0));
+    let ship = scene::shadow_cascades(held, None);
+    let both = scene::shadow_cascades(held, station);
+    for (mut light, mut cascades, sun) in &mut lights {
+        let wanted = if sun { &both } else { &ship };
+        light.shadow_maps_enabled = wanted.is_some() && options.settings.shadows;
+        let Some(wanted) = wanted else { continue };
+        let new = CascadeShadowConfig {
+            bounds: wanted.bounds.iter().map(|&b| b as f32).collect(),
+            // Harte Grenze: Die Kaskade des Schiffs bleibt, wie sie allein wäre.
+            overlap_proportion: 0.0,
+            minimum_distance: wanted.near as f32,
+        };
+        if cascades.bounds != new.bounds || cascades.minimum_distance != new.minimum_distance {
+            *cascades = new;
         }
     }
 }

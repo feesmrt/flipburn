@@ -100,6 +100,7 @@ pub struct Press {
 pub fn focus_position(voyage: &Voyage, focus: Option<Focus>) -> Option<sim::Vec3> {
     focus.map(|f| match f {
         Focus::Ship => voyage.render_state().0.pos,
+        Focus::Station => voyage.station().state(voyage.clock().time()).pos,
         Focus::Body(body) => body.position(voyage.clock().time()),
     })
 }
@@ -527,15 +528,16 @@ pub fn panels(
     }
 
     let chosen = view.selected.and_then(|f| match f {
-        Focus::Body(body) => Some((f, body)),
+        Focus::Body(body) => Some((info::body(voyage, body, scan), body_color(body))),
+        Focus::Station => {
+            let [r, g, b, _] = chart::HARBOR;
+            Some((info::harbor(voyage, scan), [r, g, b]))
+        }
         Focus::Ship => None,
     });
-    let contents = [
-        info::flight(voyage, lesson),
-        info::orbit_panel(voyage),
-        chosen.map(|(_, body)| info::body(voyage, body, scan)),
-    ];
-    let choice = chosen.map_or(Choice::Hidden, |(f, _)| info::choice(voyage, f, lesson));
+    let color = chosen.as_ref().map(|c| c.1);
+    let contents = [info::flight(voyage, lesson), info::orbit_panel(voyage), chosen.map(|c| c.0)];
+    let choice = view.selected.map_or(Choice::Hidden, |f| info::choice(voyage, f, lesson));
 
     // Unten die Fußzeile, darüber links Flug und Bahn, rechts der Körper.
     let foot = 1.3 * f64::from(font(10.5)) + 6.0;
@@ -593,8 +595,7 @@ pub fn panels(
     }
     for (mut text, mut text_font, mut tint, title, cell, button, parent) in &mut texts {
         let (wanted, size) = if let Some(&PanelTitle(index)) = title {
-            if let (INFO, Some((_, body))) = (index, chosen) {
-                let [r, g, b] = body_color(body);
+            if let (INFO, Some([r, g, b])) = (index, color) {
                 tint.set_if_neq(TextColor(Color::srgb(r, g, b)));
             }
             (contents[index].as_ref().map(|p| p.title.clone()), 12.0)

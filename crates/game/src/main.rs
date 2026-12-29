@@ -3,6 +3,7 @@
 
 mod blast;
 mod environment;
+mod glb;
 mod input;
 mod instruments;
 mod keymap;
@@ -16,6 +17,7 @@ mod scenario;
 mod screenshot;
 mod ship_model;
 mod ship_view;
+mod station;
 mod terminal;
 mod textures;
 mod ui;
@@ -141,6 +143,7 @@ fn main() {
         .insert_resource(ScreenState::default())
         .init_resource::<perf::Perf>()
         .insert_resource(ship_view::Frame::default())
+        .init_resource::<station::StationShadow>()
         .insert_resource(ship_view::ambient())
         .insert_resource(ship_view::shadow_map())
         .add_systems(
@@ -178,6 +181,7 @@ fn main() {
                 ship_view::light,
                 ship_view::shine,
                 ship_view::engine,
+                station::place,
                 (map::camera, map::panels, planets::update_map, map::sky, map::draw).chain(),
                 (instruments::click.run_if(menu::closed), instruments::update).chain(),
                 ui::markers,
@@ -196,6 +200,7 @@ fn main() {
             Update,
             (
                 ship_model::progress,
+                (station::load, station::progress).chain(),
                 ship_view::shadows,
                 environment::update,
                 screenshot::hide.after(ship_model::progress).after(ship_view::puffs),

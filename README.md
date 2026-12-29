@@ -48,6 +48,33 @@ Ein Bild aus dem laufenden Spiel, danach beendet es sich (weitere Angaben in
 FLIPBURN_SCREENSHOT=$PWD/bild.png FLIPBURN_ABSTAND=150 FLIPBURN_SCHUB=1 cargo run --release -p game
 ```
 
+## Raumstationen
+
+Drei Stationen aus einem Baukasten in `tools/station`: `parts.py` (Teile mit
+genormten Anschlüssen), `stations.py` (Baulisten, eine neue Station ist ein
+neuer Eintrag), `check.py` (Anschlüsse, Durchdringungen, Dreiecke, Sonne,
+Andocken mit der echten `kestrel.glb`, drehender Ring, dazu die fertige
+`hafen1.glb`). Depot 2 und Werft 3 gibt es nur in Blender.
+
+```sh
+blender -b --factory-startup -P tools/station/export.py              # hafen1.glb, etwa 30 s
+blender -b --factory-startup -P tools/station/check.py               # ein paar Minuten
+blender -b --factory-startup -P tools/station/check.py -- --selftest # Gegenproben
+blender -b --factory-startup -P tools/station/shots.py -- --out bilder   # Bilder der .glb
+blender -b --factory-startup -P tools/station/build.py -- --save stationen.blend
+blender -b --factory-startup -P tools/station/render.py -- --out bilder  # alle Stationen
+```
+
+`export.py` schreibt `crates/game/assets/hafen1.glb` (Git LFS) selbst
+(`glb.py`), gleiche Quellen ergeben die gleiche Datei. Ursprung ist der
+Schwerpunkt bei einheitlicher Flächendichte, Achsen wie bei der Kestrel. Knoten:
+`hub.ring` (dreht um X) und `hub.dock_1` bis `hub.dock_4` (X = Anflugachse,
++Y im glTF = Schiffsnase). Die Oberflächen (`textures.py`, `surfaces.py`) sind
+drei kachelnde Sätze in Würfelprojektion, die Umgebungsverdeckung liegt in den
+Eckenfarben. Ändert sich die Geometrie, verschieben sich Schwerpunkt, Docks,
+Ring und Hüllradius: dann auch `mission::station` anpassen
+(`--docks datei.json` gibt die Zahlen aus).
+
 ## Planeten
 
 Planetenkarten: [Solar System Scope](https://www.solarsystemscope.com/textures/),
@@ -118,6 +145,16 @@ rechnet `mission::map` in `f64`, `game/src/map.rs` zeichnet nur.
 Flugziele sind Mars, Venus, Merkur und Jupiter. Die Flugtasten wirken in beiden
 Ansichten gleich.
 
+**Hafen 1** kreist auf der Starthöhe um die Erde; zu Beginn jedes Flugs steht
+er gut 1 km neben dem Schiff, abseits der Flugrichtung. Die Bahn ist fest
+(`sim::station`), ein antriebsloses Schiff driftet daher langsam dagegen (in
+10 Minuten höchstens wenige Meter). Die Schiffsansicht zeigt Modell und Marke
+mit Abstand, die Karte nahe der Erde Punkt, Name und Umlaufbahn; ein Klick
+öffnet Abstand und relatives Tempo, im Lernmodus erst mit Scanner. Andocken und
+Zusammenstoß gibt es noch nicht, man fliegt hindurch. Zum Prüfen setzt
+`FLIPBURN_HAFEN=x,y,z` das Schiff fürs Bild an diesen Ort im Stationssystem
+(Meter, x Ringachse, z zur Sonne).
+
 Die **Leistungsanzeige** (oben rechts) zeigt Bilder je Sekunde (letzte
 Sekunde), das Mittel der langsamsten 1 % aus 8 s, Pixelzahl und Grafikkarte.
 Mit Vsync deckelt der Bildschirm die FPS; die Reserve zeigt erst Shift+3.
@@ -135,7 +172,7 @@ misst.
 | Shift+3 (bei offener Anzeige) | Vsync aus / an |
 | Mausrad | Zoom |
 | Links ziehen | Kamera drehen (Karte: auch kippen) |
-| Klick (Karte) | Körper oder Schiff wählen |
+| Klick (Karte) | Körper, Schiff oder Hafen 1 wählen |
 | Tab / Shift+Tab | Fokus der Karte wechseln |
 | G / F | Schub in Schritten von 0,05 g (0,05 bis 1 g) |
 | Rechts / Links | Startdatum um 1 Tag, mit Shift um 30 |

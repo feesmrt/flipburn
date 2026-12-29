@@ -36,8 +36,8 @@ Fertig, wenn: Die Ankunft bei jedem Zeitraffer am selben Ort liegt. Belegt durch
 Fertig, wenn: Ein gestörter Flug trotzdem im Zielorbit ankommt.
 
 - [x] 3D-Karte mit Raster, Route, Umlaufbahn und Anklicken (`mission::map`);
-      Bediengefühl mit der Maus noch zu beurteilen. Asteroiden und Stationen
-      fehlen darin noch.
+      Bediengefühl mit der Maus noch zu beurteilen. Asteroiden fehlen darin
+      noch.
 
 ## 4. 3D-Ansicht
 Die Außenansicht des Schiffs ist die Hauptansicht, die Karte ist zweitrangig.
@@ -93,7 +93,9 @@ neu gestartet.
       OpenRouter
 
 ## 5. Spielbarer Kern
-- [ ] Andocken an einer Station
+- [x] Hafen 1 in der Erdumlaufbahn, in Schiffsansicht und Karte
+      (`sim::station`, `mission::station`); Aussehen in Bewegung noch zu beurteilen
+- [ ] Andocken an einer Station und Zusammenstoß mit ihr
 - [ ] Belastung der Crew durch hohen Schub, Abwärme und Radiatoren
 - [ ] Sensoren mit Lichtlaufzeit
 

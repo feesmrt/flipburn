@@ -101,11 +101,14 @@ fn shown(voyage: &Voyage) {
         .into_iter()
         .flatten()
         .chain([info::body(voyage, Body::Earth, true), info::body(voyage, Body::Moon, false)])
+        .chain([info::harbor(voyage, true), info::harbor(voyage, false)])
     {
         check(&panel.title);
         panel.rows.iter().for_each(|(a, b)| check(&format!("{a}: {b}")));
     }
     check(&info::footer(Some(Focus::Ship)));
+    check(&info::footer(Some(Focus::Station)));
+    check(&mission::station::mark_label(1234.0, true));
     check(&info::footer(None));
     let i = hud::instruments(voyage);
     check(

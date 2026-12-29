@@ -11,6 +11,7 @@ use crate::{
     orbit::{self, period},
     scene::{reference_body, soi_radius},
     screen::{LARGE_DISC, Rect, place_name},
+    station,
 };
 use lang::t;
 use sim::{AU, Body, Mode, State, Vec3};
@@ -23,12 +24,18 @@ pub const FLIP: Color = [0.93, 0.90, 1.0, 1.0];
 pub const SHIP: Color = [0.42, 1.0, 0.56, 1.0];
 pub const PREDICTION: Color = [1.0, 0.88, 0.32, 1.0];
 const PLAN: Color = [0.64, 0.58, 0.96, 1.0];
+/// Hafen 1: Bahn, Punkt und Name.
+pub const HARBOR: Color = [0.98, 0.76, 0.42, 1.0];
 const RED: Color = [1.0, 0.30, 0.37, 1.0];
 
 /// Ab so vielen Pixeln Radius ist ein Körper eine Scheibe statt ein Punkt.
 const DISC_PIXELS: f64 = 4.0;
 /// Näher am Punkt der Erde verschwindet der Mond.
 const MOON_PIXELS: f64 = 16.0;
+/// Ab diesem Bildradius ihrer Bahn um die Erde erscheint die Station.
+const HARBOR_PIXELS: f64 = 40.0;
+/// Näher am Schiff ist der Punkt der Station nicht für sich anklickbar.
+const HARBOR_APART: f64 = 4.0;
 /// Kürzere Routen auf dem Bild bekommen keine Schilder.
 const ROUTE_PIXELS: f64 = 50.0;
 /// Planeten, die so dicht an der Sonne kleben, bleiben ohne Namen.
@@ -837,6 +844,59 @@ impl Painter<'_> {
         self.names.push((0, name));
     }
 
+    /// Hafen 1 mit seiner Bahn, sobald man nah genug an der Erde ist. Punkt und
+    /// Name liegen beim Start fast auf dem Schiff; das Schiff geht vor.
+    fn harbor(&mut self) {
+        let s = self.scale();
+        let t = self.t;
+        let harbor = self.voyage.station();
+        let earth = Body::Earth.position(t);
+        if self.eye.radius(earth, harbor.radius()) < HARBOR_PIXELS * s {
+            return;
+        }
+        let chosen = self.style.selected == Some(Focus::Station);
+        let (width, strength) = if chosen { (1.8, 0.85) } else { (1.0, 0.45) };
+        let period = TAU / harbor.mean_motion();
+        let knots: Vec<f64> = (0..=ORBIT_KNOTS).map(|i| i as f64 / ORBIT_KNOTS as f64).collect();
+        let at = |u: f64| earth + harbor.relative(t - u * period).0;
+        self.line(&knots, at, width, |_| faded(HARBOR, strength));
+
+        let p = at(0.0);
+        let Some(px) = self.eye.project(p) else { return };
+        let [w, h] = self.eye.window;
+        if !((0.0..w).contains(&px[0]) && (0.0..h).contains(&px[1])) {
+            return;
+        }
+        let alpha = if covered(self.eye.pos, p, &self.occluders) { 0.35 } else { 1.0 };
+        let tint = faded(HARBOR, alpha);
+        let r = 4.0 * s;
+        let [x, y] = px;
+        let square = [[x - r, y - r], [x + r, y - r], [x + r, y + r], [x - r, y + r]];
+        self.chart.shapes.polygon(&square, tint);
+        self.dots.push(Rect { min: [x - r, y - r], size: [2.0 * r, 2.0 * r] });
+        let apart = self
+            .eye
+            .project(self.ship.pos)
+            .is_none_or(|ship| (ship[0] - x).hypot(ship[1] - y) >= HARBOR_APART * s);
+        if apart {
+            let target = Target { focus: Focus::Station, center: px, radius: 14.0 * s };
+            self.chart.targets.push(target);
+        }
+        if chosen {
+            self.brackets(px, 9.0 * s);
+        }
+        let name = Name {
+            text: station::name().into(),
+            center: px,
+            radius: 13.0 * s,
+            color: tint,
+            focus: Some(Focus::Station),
+            font: 13.0 * s,
+            below: false,
+        };
+        self.names.push((3, name));
+    }
+
     /// Verteilt die Namen nach Rang auf freie Plätze.
     fn place(&mut self) {
         let mut names = std::mem::take(&mut self.names);
@@ -917,6 +977,7 @@ pub fn draw(voyage: &Voyage, eye: &Eye, style: &Style) -> Chart {
     painter.conic();
     painter.bodies();
     painter.impact();
+    painter.harbor();
     painter.ship();
     painter.place();
     painter.chart
@@ -947,6 +1008,7 @@ mod tests {
         let mut cam = MapCam::new(Pose { distance, ..Pose::default() }, Some(focus));
         cam.settle(Some(match focus {
             Focus::Ship => voyage.render_state().0.pos,
+            Focus::Station => voyage.station().state(t).pos,
             Focus::Body(b) => b.position(t),
         }));
         let style = Style { scale: 1.0, selected: Some(focus), ..Style::default() };
@@ -1147,5 +1209,29 @@ mod tests {
         let near =
             |p: &[f32; 2]| (f64::from(p[0]) - ship[0]).hypot(f64::from(p[1]) - ship[1]) < 20.0;
         assert!(marks.iter().any(near), "keine Absturzbahn am Schiff");
+    }
+
+    #[test]
+    fn the_harbor_shows_near_the_earth_and_never_hides_the_ship() {
+        let voyage = voyage();
+        let find =
+            |chart: &Chart, focus| chart.labels.iter().find(|l| l.focus == Some(focus)).cloned();
+        // Weit draußen ist von der Bahn nichts zu sehen.
+        let far = look(&voyage, Focus::Body(Body::Sun), 3.6 * AU);
+        assert!(find(&far, Focus::Station).is_none());
+        for distance in [1.5e8, 3e7, 1e5] {
+            let chart = look(&voyage, Focus::Ship, distance);
+            let harbor = find(&chart, Focus::Station).unwrap();
+            let ship = find(&chart, Focus::Ship).unwrap();
+            assert_eq!(harbor.text, "Hafen 1");
+            assert!(!harbor.area.overlaps(&ship.area), "{distance}");
+            let middle = [0, 1].map(|i| harbor.area.min[i] + 0.5 * harbor.area.size[i]);
+            assert_eq!(chart.hit(middle), Some(Focus::Station));
+            let at = chart.targets.iter().find(|t| t.focus == Focus::Ship).unwrap().center;
+            assert_eq!(chart.hit(at), Some(Focus::Ship), "{distance}");
+        }
+        // Ganz nah liegen beide auseinander, der Punkt selbst ist anklickbar.
+        let near = look(&voyage, Focus::Station, 1e5);
+        assert!(near.targets.iter().any(|t| t.focus == Focus::Station));
     }
 }

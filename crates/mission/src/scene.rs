@@ -143,6 +143,49 @@ pub fn shadow_range(distance: f64) -> Option<(f64, f64)> {
     (distance <= SHADOW_LIMIT).then(|| ((distance - margin).max(0.5), distance + margin))
 }
 
+/// Kaskaden der Schattenkarte der Sonne: Beginn und ferne Grenzen, als Tiefe
+/// vor der Kamera.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cascades {
+    pub near: f64,
+    pub bounds: Vec<f64>,
+}
+
+/// Die Kaskade des Schiffs bleibt genau [`shadow_range`], eine Station bekommt
+/// eigene davor und dahinter. `station`: Tiefe ihrer Mitte entlang des Blicks
+/// und Hüllradius, `None`, wenn sie keine Schatten braucht. `None`: ohne
+/// Schatten.
+pub fn shadow_cascades(distance: f64, station: Option<(f64, f64)>) -> Option<Cascades> {
+    let ship = shadow_range(distance);
+    let station = station
+        .map(|(depth, radius)| ((depth - radius).max(0.5), depth + radius))
+        .filter(|(near, far)| far > near);
+    let (near, bounds) = match (ship, station) {
+        (None, None) => return None,
+        (Some((near, far)), None) => (near, vec![far]),
+        (None, Some((near, far))) => (near, vec![far]),
+        (Some((a, b)), Some((near, far))) => {
+            let mut bounds = Vec::with_capacity(3);
+            let mut first = a;
+            if near < a {
+                first = near;
+                // Ganz davor: Die Lücke ist eine eigene Kaskade, sonst würde
+                // die des Schiffs größer und gröber.
+                if far < a {
+                    bounds.push(far);
+                }
+                bounds.push(a);
+            }
+            bounds.push(b);
+            if far > b {
+                bounds.push(far);
+            }
+            (first, bounds)
+        }
+    };
+    Some(Cascades { near, bounds })
+}
+
 /// Bis zu diesem Abstand bleibt alles unverändert.
 const FAR_START: f64 = 5e4;
 /// Näher an die Kamera rückt keine entfernte Oberfläche. Liegt hinter dem
@@ -410,6 +453,33 @@ mod tests {
 
     fn close(a: Vec3, b: Vec3) -> bool {
         (a - b).length() < 1e-12
+    }
+
+    #[test]
+    fn station_shadows_leave_the_ship_cascade_alone() {
+        let ship = shadow_range(300.0).unwrap();
+        let alone = shadow_cascades(300.0, None).unwrap();
+        assert_eq!((alone.near, alone.bounds), (ship.0, vec![ship.1]));
+        // Die Kaskade, die mit der Tiefe des Schiffs endet und beginnt.
+        let has_ship = |c: &Cascades| {
+            let near = std::iter::once(c.near).chain(c.bounds.iter().copied());
+            near.zip(&c.bounds).any(|(a, &b)| (a, b) == ship)
+        };
+        for station in [(1300.0, 214.0), (100.0, 50.0), (200.0, 214.0), (800.0, 600.0)] {
+            let c = shadow_cascades(300.0, Some(station)).unwrap();
+            assert!(has_ship(&c), "{station:?}: {c:?}");
+            assert!(c.bounds.len() <= 3, "{c:?}");
+            assert!(c.near < c.bounds[0] && c.bounds.windows(2).all(|w| w[0] < w[1]), "{c:?}");
+            // Die ganze Station ist abgedeckt.
+            assert!(c.near <= (station.0 - station.1).max(0.5), "{c:?}");
+            assert!(*c.bounds.last().unwrap() >= station.0 + station.1, "{c:?}");
+        }
+        // Hinter der Kamera: nichts dazu.
+        assert_eq!(shadow_cascades(300.0, Some((-900.0, 214.0))), shadow_cascades(300.0, None));
+        // Weit vom Schiff weg zählt nur die Station.
+        let far = shadow_cascades(MAX_DISTANCE, Some((500.0, 214.0))).unwrap();
+        assert_eq!((far.near, far.bounds), (286.0, vec![714.0]));
+        assert_eq!(shadow_cascades(MAX_DISTANCE, None), None);
     }
 
     #[test]

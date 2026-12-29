@@ -101,6 +101,8 @@ Aufbau und Tasten stehen in `README.md`, die nächsten Schritte in `PLAN.md`.
   steigt: Wer die Umgebung ändert, zählt sie hoch.
 - Wolken und Wasser liegen als R8, Normalen als RG8 auf der Karte: Liest
   `planet.wgsl` mehr Kanäle, muss `planets::narrow` mit.
+- Auch Screenshot-Läufe laden den automatischen Spielstand: Für vergleichbare
+  Bilder und Messungen `FLIPBURN_SPIELSTAENDE` jedes Mal leeren.
 - `footprint` zählt nach dem Laden 20 bis 30 s lang freigegebene Puffer mit.
 
 ## Stand
@@ -150,6 +152,11 @@ Aufbau und Tasten stehen in `README.md`, die nächsten Schritte in `PLAN.md`.
   Neue Tasten gehören in die Hilfe, sonst schlägt ein Test fehl.
 - `bord::migration` stellt Spielerdateien mit den früheren deutschen Namen beim
   Start um (Alt bleibt als `.vorher`).
+- Hafen 1 (`sim::station`, `mission::station`, `game/src/station.rs`): in
+  Schiffsansicht und Karte, an Screenshots geprüft, Tests grün. Ringdrehung,
+  Vorbeiflug in Bewegung und Anklicken mit echter Maus sind noch zu beurteilen.
+  Kein Andocken, kein Zusammenstoß. Die Station hängt am Flugstart
+  (`voyage.origin`), Andockplätze prüft `hafen1_glb.rs` am Modell.
 - Später: Ego-Perspektive im Cockpit, die in die Schiffsansicht umschaltet
   (`CameraMode::Cockpit` ist vorbereitet).
 - Bekannte Lücken: kein Luftwiderstand, kein Landen, der Autopilot weicht der

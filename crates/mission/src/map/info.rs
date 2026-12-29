@@ -1,7 +1,7 @@
 //! Die Texte der Kartenfelder, erst beim Anzeigen erzeugt.
 
 use super::chart::{bound, en_route};
-use crate::{DESTINATIONS, Focus, Voyage, hud, orbit};
+use crate::{DESTINATIONS, Focus, Voyage, hud, orbit, station};
 use lang::t;
 use sim::{Body, C};
 
@@ -19,6 +19,7 @@ fn row(label: &str, value: impl Into<String>) -> (String, String) {
 pub fn name(focus: Focus) -> &'static str {
     match focus {
         Focus::Ship => t!("Schiff", "Ship"),
+        Focus::Station => station::name(),
         Focus::Body(body) => hud::body_name(body),
     }
 }
@@ -89,6 +90,22 @@ pub fn body(voyage: &Voyage, body: Body, scan: bool) -> Panel {
     }
 }
 
+/// Die angeklickte Station. Ohne `scan` sind Messwerte noch gesperrt.
+pub fn harbor(voyage: &Voyage, scan: bool) -> Panel {
+    let (ship, _) = voyage.render_state();
+    let state = voyage.station().state(ship.t);
+    let value = |v: String| if scan { v } else { t!("Scanner fehlt", "no scanner").into() };
+    let distance = station::distance_text((state.pos - ship.pos).length());
+    let speed = station::speed_text((state.vel - ship.vel).length());
+    Panel {
+        title: station::name().to_uppercase(),
+        rows: vec![
+            row(t!("Entfernung", "Distance"), value(distance)),
+            row(t!("Tempo relativ", "Relative speed"), value(speed)),
+        ],
+    }
+}
+
 /// Der Knopf „Als Ziel wählen“.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
@@ -143,6 +160,26 @@ mod tests {
         assert_eq!(earth.rows[0].1, "42.164 km");
         assert_eq!(earth.rows[2].1, "0,14 s");
         assert_eq!(body(&voyage, Body::Earth, false).rows[0].1, "Scanner fehlt");
+    }
+
+    #[test]
+    fn the_harbor_panel() {
+        let voyage = voyage();
+        let panel = harbor(&voyage, true);
+        assert_eq!(panel.title, "HAFEN 1");
+        assert_eq!(panel.rows[0].1, "1,0 km");
+        // Von Hand: Auf Kreisbahnen dreht der Versatz entlang der Bahn die
+        // Geschwindigkeit um n·s, der Versatz r nach außen ändert sie um n·r/2.
+        let (ship, _) = voyage.render_state();
+        let earth = Body::Earth.state(ship.t);
+        let (up, along) = ((ship.pos - earth.pos).normalize(), (ship.vel - earth.vel).normalize());
+        let off = voyage.station().state(ship.t).pos - ship.pos;
+        let n = std::f64::consts::TAU / 86_164.0;
+        let speed = n * off.dot(along).hypot(0.5 * off.dot(up));
+        assert_eq!(panel.rows[1].1, station::speed_text(speed));
+        assert_eq!(panel.rows[1].1, "0,04 m/s");
+        assert_eq!(harbor(&voyage, false).rows[1].1, "Scanner fehlt");
+        assert_eq!(choice(&voyage, Focus::Station, false), Choice::Hidden);
     }
 
     #[test]

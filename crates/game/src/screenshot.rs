@@ -15,6 +15,9 @@
 //!   Vorgabe 4), `FLIPBURN_PHASE` (Winkel Sonne–Körper–Standort in Grad, 30),
 //!   `FLIPBURN_BREITE` (Höhe über der Ekliptik in Grad, 0),
 //!   `FLIPBURN_SEITE` und `FLIPBURN_NEIGEN` (Blick in Grad daneben).
+//! - `FLIPBURN_HAFEN=x,y,z`: Standort nahe Hafen 1, in m im Körpersystem der
+//!   Station (x Ringachse, z zur Sonne); die Kamera blickt am Schiff vorbei
+//!   auf sie, `FLIPBURN_SEITE` und `FLIPBURN_NEIGEN` daneben.
 //! - `FLIPBURN_HIMMEL=zentrum|gegen|nebel1` bis `nebel4`: Blick an den
 //!   Himmel in diese Richtung, `FLIPBURN_SEITE` und `FLIPBURN_NEIGEN` daneben.
 //! - `FLIPBURN_ANSICHT=karte`: die Karte statt der Schiffsansicht. Dazu
@@ -56,6 +59,7 @@ use crate::{
     planets::Maps,
     ship_model::{Model, ShipModel},
     ship_view::{Firing, Place, Plume, Puff, ShipCamera},
+    station::StationModel,
     ui::UiRoot,
 };
 use bevy::{
@@ -162,6 +166,23 @@ fn place(game: &mut Game) -> Option<(State, Body)> {
     Some((State { t, pos, vel: body.state(t).vel + DVec3::Z }, body))
 }
 
+/// Standort nahe der Station nach `FLIPBURN_HAFEN` und die Richtung dorthin.
+fn harbor_spot(game: &mut Game) -> Option<(State, DVec3)> {
+    let text = std::env::var("FLIPBURN_HAFEN").ok()?;
+    let v: Vec<f64> = text.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    let [x, y, z] = v[..] else {
+        error!("FLIPBURN_HAFEN braucht x,y,z");
+        return None;
+    };
+    let voyage = game.voyage();
+    let t = voyage.render_state().0.t + 3600.0 * number("FLIPBURN_STUNDE").unwrap_or(0.0);
+    let harbor = voyage.station();
+    let there = harbor.state(t);
+    let offset = harbor.attitude(t).rotate(DVec3::new(x, y, z));
+    let state = State { pos: there.pos + offset, ..there };
+    Some((state, to_scene(offset).normalize()))
+}
+
 /// Der Körper aus `FLIPBURN_ORT`.
 fn body_at_spot() -> Option<Body> {
     let name = std::env::var("FLIPBURN_ORT").ok()?;
@@ -234,6 +255,7 @@ fn aside(toward: DVec3) -> DVec3 {
 fn chart_view(view: &mut View, game: &mut Game) {
     let focus = |name: &str| {
         let ship = name.eq_ignore_ascii_case("schiff").then_some(Focus::Ship);
+        let ship = ship.or(name.eq_ignore_ascii_case("hafen").then_some(Focus::Station));
         // Die deutschen Namen gelten in beiden Sprachen.
         let body = Body::ALL
             .into_iter()
@@ -296,6 +318,11 @@ pub fn setup(
             look = Some(aside(toward));
             view.orbit.distance = scene::MAX_DISTANCE;
         }
+    }
+    if let Some((state, away_from_it)) = harbor_spot(&mut game) {
+        commands.insert_resource(Place(state));
+        ship = state;
+        look = Some(aside(away_from_it));
     }
     let azimuth = number("FLIPBURN_AZIMUT").unwrap_or(30.0).to_radians();
     let height = number("FLIPBURN_HOEHE").unwrap_or(20.0).to_radians();
@@ -379,10 +406,12 @@ pub fn hide(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn take(
     mut commands: Commands,
     shot: Option<ResMut<Shot>>,
     model: Res<ShipModel>,
+    station: Option<Res<StationModel>>,
     maps: Res<Maps>,
     surroundings: Res<Surroundings>,
     time: Res<Time<Real>>,
@@ -390,7 +419,8 @@ pub fn take(
 ) {
     let Some(mut shot) = shot else { return };
     let waiting = outage.is_some_and(|o| !o.settled());
-    if waiting || !model.settled() || !maps.settled() || !surroundings.settled() {
+    let station = station.is_some_and(|s| s.settled());
+    if waiting || !station || !model.settled() || !maps.settled() || !surroundings.settled() {
         return;
     }
     shot.frame += 1;

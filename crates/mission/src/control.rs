@@ -7,12 +7,15 @@ use sim::Body;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Focus {
     Ship,
+    /// Hafen 1.
+    Station,
     Body(Body),
 }
 
-const CYCLE: [Focus; 11] = [
+const CYCLE: [Focus; 12] = [
     Focus::Body(Body::Sun),
     Focus::Ship,
+    Focus::Station,
     Focus::Body(Body::Earth),
     Focus::Body(Body::Mars),
     Focus::Body(Body::Mercury),
@@ -56,6 +59,8 @@ mod tests {
     fn cycles() {
         assert_eq!(cycle_focus(None, false), Focus::Body(Body::Sun));
         assert_eq!(cycle_focus(Some(Focus::Body(Body::Sun)), false), Focus::Ship);
+        assert_eq!(cycle_focus(Some(Focus::Ship), false), Focus::Station);
+        assert_eq!(cycle_focus(Some(Focus::Station), false), Focus::Body(Body::Earth));
         assert_eq!(cycle_focus(Some(Focus::Body(Body::Sun)), true), Focus::Body(Body::Neptune));
         assert_eq!(cycle_focus(Some(Focus::Body(Body::Neptune)), false), Focus::Body(Body::Sun));
         assert_eq!(next_destination(Body::Mars), Body::Venus);

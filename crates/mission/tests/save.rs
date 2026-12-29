@@ -421,3 +421,35 @@ fn hostile_values_are_rejected() {
         survive(&broken);
     }
 }
+
+/// Hafen 1 hängt am Flugstart: Neuplanung, Neustart und Laden verschieben sie
+/// nicht, ein neuer Flug beginnt wieder bei ihr.
+#[test]
+fn the_harbor_stays_where_the_journey_began() {
+    let mut v = voyage();
+    let harbor = v.station();
+    let start = v.render_state().0;
+    let off = (harbor.state(start.t).pos - start.pos).length();
+    assert!((900.0..1200.0).contains(&off), "{off}");
+    v.toggle_manual();
+    v.set_throttle(1.0);
+    warp(&mut v, 100);
+    frames(&mut v, 50);
+    v.coast();
+    v.autopilot();
+    wait(&mut v);
+    assert!(v.flight().plan.start.t > start.t);
+    assert_eq!(v.station(), harbor);
+    assert_eq!(reload(&v).station(), harbor);
+    v.restart();
+    assert_eq!(v.station(), harbor);
+    v.pending.date += 40.0 * 86_400.0;
+    v.plan_new();
+    while v.is_planning() {
+        thread::sleep(Duration::from_millis(5));
+        v.advance(0.0);
+    }
+    let start = v.render_state().0;
+    let off = (v.station().state(start.t).pos - start.pos).length();
+    assert!(v.station() != harbor && (900.0..1200.0).contains(&off), "{off}");
+}

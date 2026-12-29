@@ -7,13 +7,13 @@ use crate::{
     hud::PlanFailure,
     lens,
     scene::reference_body,
-    thrusters,
+    station, thrusters,
     trail::Trail,
 };
 use lang::Text;
 use sim::{
-    AU, Aim, Assist, Body, G0, Helm, Impact, ManualInput, Mode, Pilot, Quat, SimClock, State, Vec3,
-    Vessel,
+    AU, Aim, Assist, Body, G0, Helm, Impact, ManualInput, Mode, Pilot, Quat, SimClock, State,
+    Station, Vec3, Vessel,
     attitude::NOSE,
     autopilot::{Target, replan},
     clock::TICKS_PER_SECOND,
@@ -339,6 +339,13 @@ impl Voyage {
     pub fn flight(&self) -> &Flight {
         &self.flight
     }
+    /// Hafen 1 hängt am Flugstart, mit dem die Reise begann: Neuplanung und
+    /// Spielstand ändern an ihm nichts.
+    pub fn station(&self) -> Station {
+        let plan = &self.origin.plan;
+        Station::new(plan.start, station::start_offset(plan.start.pos, plan.phases()[0].1))
+    }
+
     pub fn vessel(&self) -> &Vessel {
         &self.vessel
     }

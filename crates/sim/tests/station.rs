@@ -1,0 +1,119 @@
+//! Hafen 1: Bahn, Lage, Ring und Drift eines antriebslosen Schiffs.
+
+use sim::{
+    Body, Quat, State, Vec3, Vessel,
+    autopilot::Target,
+    clock::TICKS_PER_SECOND,
+    ship::Ship,
+    station::{RING_PERIOD, Station},
+    time::{DAY, from_date},
+};
+use std::f64::consts::TAU;
+
+const R: f64 = 42_164e3;
+
+fn start(date: f64, angle: f64) -> State {
+    let side = Vec3::new(angle.cos(), angle.sin(), 0.0);
+    Target::circular_orbit(Body::Earth, R, side, Vec3::Z).state(date)
+}
+
+#[test]
+fn starts_at_the_offset_with_almost_the_same_velocity() {
+    for (date, angle) in [(from_date(2035, 9, 10), 0.3), (from_date(1987, 2, 1), 4.0)] {
+        let ship = start(date, angle);
+        for offset in [Vec3::new(1000.0, 0.0, 0.0), Vec3::new(-300.0, 900.0, -300.0)] {
+            let station = Station::new(ship, offset);
+            let s = station.state(date);
+            assert!((s.pos - ship.pos - offset).length() < 0.01);
+            // Kreisbahn: quer zum Radius, mit dem Tempo ihres Radius.
+            let (pos, vel) = station.relative(date);
+            assert!((pos.dot(vel) / (pos.length() * vel.length())).abs() < 1e-12);
+            assert!((vel.length() - (Body::Earth.mu() / pos.length()).sqrt()).abs() < 1e-6);
+            let speed = (s.vel - ship.vel).length();
+            assert!(speed > 0.0 && speed < 0.15, "{speed}");
+        }
+    }
+}
+
+#[test]
+fn circles_the_earth_with_the_period_of_kepler() {
+    let date = from_date(2035, 9, 10);
+    let station = Station::new(start(date, 1.0), Vec3::ZERO);
+    // Mit dem gerechneten Radius: Aus der heliozentrischen Differenz ist er
+    // nur auf Bruchteile eines Millimeters genau.
+    let period = TAU * (station.radius().powi(3) / Body::Earth.mu()).sqrt();
+    let (first, speed) = station.relative(date);
+    for k in [1.0, 100.0, 5000.0] {
+        let (pos, vel) = station.relative(date + k * period);
+        // Auch nach Jahren: nur die Rundung der Zeit selbst.
+        assert!((pos - first).length() < 0.01, "{k}: {}", (pos - first).length());
+        assert!((vel - speed).length() < 1e-5, "{k}");
+    }
+    let (half, _) = station.relative(date + 0.5 * period);
+    assert!((half + first).length() < 0.01);
+    assert!((first.length() - R).abs() < 0.01 && first.dot(speed).abs() < 1.0);
+    // Der Umlauf dreht wirklich und die Ableitung passt.
+    let h = 1.0;
+    let (a, _) = station.relative(date + 1000.0 - h);
+    let (b, _) = station.relative(date + 1000.0 + h);
+    let (_, vel) = station.relative(date + 1000.0);
+    assert!(((b - a) * (0.5 / h) - vel).length() < 1e-4);
+    // Heliozentrisch kommt die Erde dazu.
+    let s = station.state(date + DAY);
+    let earth = Body::Earth.state(date + DAY);
+    let (pos, vel) = station.relative(date + DAY);
+    assert_eq!((s.pos, s.vel), (earth.pos + pos, earth.vel + vel));
+}
+
+#[test]
+fn ring_axis_north_wings_to_the_sun() {
+    let date = from_date(2035, 9, 10);
+    let station = Station::new(start(date, 2.0), Vec3::ZERO);
+    for t in [date, date + 123.0, date + 200.0 * DAY] {
+        let q: Quat = station.attitude(t);
+        let axis = q.rotate(Vec3::new(1.0, 0.0, 0.0));
+        assert!((axis - Vec3::Z).length() < 1e-12);
+        let wings = q.rotate(Vec3::Z);
+        let sun = -station.state(t).pos.normalize();
+        assert!(wings.dot(sun) > 0.999_99, "{}", wings.dot(sun));
+    }
+}
+
+#[test]
+fn ring_turns_twice_a_minute() {
+    let date = from_date(2035, 9, 10);
+    let station = Station::new(start(date, 0.0), Vec3::ZERO);
+    assert_eq!(RING_PERIOD, 30.0);
+    assert_eq!(station.ring_angle(date), 0.0);
+    assert!((station.ring_angle(date + 7.5) - TAU / 4.0).abs() < 1e-6);
+    // Ganze Umläufe nach einem Jahr, auf Takte genau.
+    let year = 365.0 * DAY;
+    assert!(station.ring_angle(date + year).min(TAU - station.ring_angle(date + year)) < 1e-6);
+}
+
+/// Drift eines antriebslosen Schiffs, das genau an Ort und Tempo der Station
+/// startet; Zahlen im Entwurf (`--nocapture` zeigt sie).
+#[test]
+fn drift_of_a_coasting_ship() {
+    let mut worst = [0.0_f64; 2];
+    for (date, angle) in [
+        (from_date(2035, 9, 10), 0.3),
+        (from_date(2035, 9, 17), 2.0),
+        (from_date(2036, 3, 1), 4.5),
+        (from_date(2044, 6, 21), 1.0),
+    ] {
+        let station = Station::new(start(date, angle), Vec3::ZERO);
+        let mut ship = Vessel::new(station.state(date), Ship::default(), 0.3 * sim::G0);
+        for (i, minutes) in [10_u64, 60].into_iter().enumerate() {
+            let ticks = 60 * minutes * u64::from(TICKS_PER_SECOND);
+            ship.advance_to(ticks);
+            let now = ship.render_state(ticks).0;
+            let there = station.state(now.t);
+            let (d, v) = ((now.pos - there.pos).length(), (now.vel - there.vel).length());
+            println!("Drift {date} {angle}: {minutes} min {d:.3} m, {v:.5} m/s");
+            worst[i] = worst[i].max(d);
+        }
+    }
+    assert!(worst[0] < 10.0, "{worst:?}");
+    assert!(worst[1] < 100.0, "{worst:?}");
+}
