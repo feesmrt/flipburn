@@ -14,7 +14,7 @@ with the ship, `game/src/terminal.rs` draws the terminal.
 | `computer.rs` | watches a file and compiles it in the background |
 | `board.rs` | the session: progress, unlocking, the text of the board |
 | `problem.rs`, `rules.rs` | turn compiler and runtime errors into beginner explanations |
-| `lexicon.rs`, `conversation.rs`, `tricks.rs` | the ship computer |
+| `lexicon.rs`, `conversation.rs`, `tricks.rs` | the board computer |
 | `editor.rs`, `file.rs`, `colors.rs` | the text editor, the file behind it, highlighting |
 | `progress.rs`, `saves.rs`, `migration.rs` | progress, saved games, old German file names |
 

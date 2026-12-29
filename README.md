@@ -66,7 +66,7 @@ cargo run --release -p game -- outage
 ```
 
 The ship's systems have failed. You restore them chapter by chapter with small
-Rust functions, written in a terminal inside the game, with a ship computer that
+Rust functions, written in a terminal inside the game, with a board computer that
 explains but does not solve. No Rust knowledge needed.
 [More](docs/src/learning/chapters.md).
 
@@ -79,7 +79,7 @@ explains but does not solve. No Rust knowledge needed.
   [menu and saves](docs/src/guide/menu-and-saves.md)
 - Learning mode: [chapters](docs/src/learning/chapters.md),
   [terminal](docs/src/learning/terminal.md),
-  [ship computer](docs/src/learning/ship-computer.md)
+  [board computer](docs/src/learning/board-computer.md)
 - Developers: [architecture](docs/src/architecture.md),
   [physics](docs/src/physics/README.md), [rendering](docs/src/rendering/README.md),
   [learning mode internals](docs/src/internals/learning-mode.md),

@@ -69,7 +69,7 @@ turns the ship between runs and pictures cannot be compared.
 | `FLIPBURN_SEQUENCE=A:2,H:6,5:6` | key and seconds of flight, one after another (pictures only) |
 | `FLIPBURN_HINTS=<n>` | reveal hints |
 | `FLIPBURN_TERMINAL=1\|selection\|conflict\|template` | terminal open (with its own `FLIPBURN_PROGRAMS`) |
-| `FLIPBURN_QUESTION="text"` | ask the ship computer; `need`, `error`, `trick` press buttons, `type:text` leaves text in the line |
+| `FLIPBURN_QUESTION="text"` | ask the board computer; `need`, `error`, `trick` press buttons, `type:text` leaves text in the line |
 
 ### Folders and language (also outside picture mode)
 

@@ -38,7 +38,7 @@ to date with every change), the next steps in `PLAN.md`.
   dependencies. Only `menu::options::speak` calls `lang::set`.
 - `sim`: physics, SI and `f64` only, heliocentric, ecliptic J2000, no
   dependencies. `mission`: logic and the 3D map (`map`: camera, lines, names,
-  panels) without an engine, tested. `bord`: ship computer of the learning mode
+  panels) without an engine, tested. `bord`: board computer of the learning mode
   without an engine (player code with rustc to WebAssembly, editor, chapters and
   tasks). `game`: thin Bevy layer (0.19.1), only input and drawing.
 - New logic belongs in `sim`, `mission` or `bord`, so it is testable without Bevy.
@@ -141,7 +141,7 @@ to date with every change), the next steps in `PLAN.md`.
   tests green, checked on screenshots. Real keyboard, mouse and how
   understandable the tasks are still to be judged. Design of all six chapters:
   `docs/superpowers/specs/2026-12-29-kaltstart-design.md`.
-- Ship computer to ask (`bord::conversation`, `lexicon`, `rules`): fixed lexicon
+- Board computer to ask (`bord::conversation`, `lexicon`, `rules`): fixed lexicon
   without an LLM, tests green, checked on screenshots, keyboard and mouse still
   to be judged. An LLM is to hook in at `answer` later.
 - Bug hunts (chapter 3 `shortest_way`, chapter 4 `mean`) and chapter 5 scanner

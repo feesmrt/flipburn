@@ -8,7 +8,7 @@ about any game engine, so it can be tested quickly.
 | `crates/lang` | chosen language and two-language texts (`t!`, `Text`) | nothing |
 | `crates/sim` | physics: ephemerides, gravity, integrators, engine, attitude, autopilot, impact, station orbit | nothing |
 | `crates/mission` | flights, the running journey, map mathematics, HUD and help texts, layout, saves of the flight, numbers for the rendering | `lang`, `sim`, `serde_json` |
-| `crates/bord` | the learning mode: compile and run player code, tasks and chapters, editor, ship computer, saved games | `lang`, `mission`, `sim`, `wasmi`, `serde_json` |
+| `crates/bord` | the learning mode: compile and run player code, tasks and chapters, editor, board computer, saved games | `lang`, `mission`, `sim`, `wasmi`, `serde_json` |
 | `crates/cli` | console demo Earth to Mars | `lang`, `mission`, `sim` |
 | `crates/game` | the Bevy game: input and drawing | all of the above, `bevy` 0.19 |
 

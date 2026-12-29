@@ -9,7 +9,7 @@ The ship's systems have failed, and you are drifting near Earth. The board
 computer still runs on battery. You bring the systems back one chapter at a time
 by writing small Rust functions. You do not need to know Rust: every chapter
 starts with a template that explains what you need, and the
-[ship computer](ship-computer.md) answers questions.
+[board computer](board-computer.md) answers questions.
 
 Each chapter has three tasks, and every task has three hints.
 

@@ -1,4 +1,4 @@
-//! The ship computer of the learning mode: board systems that the player writes
+//! The board computer of the learning mode: board systems that the player writes
 //! in Rust, built with `rustc` to WebAssembly and run in `wasmi`, without Bevy.
 //! The `game` crate only forwards input and draws what this crate describes.
 //!

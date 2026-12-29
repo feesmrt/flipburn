@@ -27,7 +27,7 @@
 ## Learning mode
 
 - Five chapters exist. A sixth (sequences and orbit) is designed but not built.
-- The ship computer is **not** a language model. It answers from a fixed
+- The board computer is **not** a language model. It answers from a fixed
   lexicon and a set of rules.
 - Player programs are locked in while they run, but not while they are compiled:
   load only programs and saves you trust.

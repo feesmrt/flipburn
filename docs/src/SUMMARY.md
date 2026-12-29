@@ -20,7 +20,7 @@
 
 - [Story and chapters](learning/chapters.md)
 - [The terminal](learning/terminal.md)
-- [The ship computer](learning/ship-computer.md)
+- [The board computer](learning/board-computer.md)
 
 # For developers
 

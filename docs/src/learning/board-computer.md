@@ -1,6 +1,6 @@
-# The ship computer
+# The board computer
 
-The ship computer sits to the right of the terminal. Click into its input line or
+The board computer answers questions. It sits to the right of the terminal. Click into its input line or
 press `Cmd`+`E` (`Ctrl`+`E`), type a question, and press `Enter`. `Esc` goes back
 to the code. The mouse wheel and `↑` / `↓` scroll the conversation.
 

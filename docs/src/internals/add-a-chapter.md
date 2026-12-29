@@ -63,7 +63,7 @@ The order of the `System` variants is the order of the chapters.
    `call_text` / `value`.
 7. **`board.rs`**: whatever should appear on the board (values, answers) and the
    checks that need the flight. Test cases and unlocking work without changes.
-8. **Ship computer:** new building blocks need a `Topic` in `lexicon.rs` with an
+8. **Board computer:** new building blocks need a `Topic` in `lexicon.rs` with an
    example that compiles in both languages and does not give away a solution.
 9. **If the chapter unlocks keys or affects the flight:** add a field to
    `mission::Systems` (`voyage.rs`, and its save and load in `save.rs`), set it

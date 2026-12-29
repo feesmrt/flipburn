@@ -2,10 +2,10 @@
 
 Press `.` to open the board terminal, `Esc` to close it.
 
-![The terminal with the first task and the ship computer](../images/terminal.jpg)
+![The terminal with the first task and the board computer](../images/terminal.jpg)
 
 The terminal has the editor on the left and, below it, the task and the latest
-messages. On the right is the [ship computer](ship-computer.md). In a small
+messages. On the right is the [board computer](board-computer.md). In a small
 window the conversation lies over the code; switch with **Ask** and **To code**.
 
 ## Writing code
