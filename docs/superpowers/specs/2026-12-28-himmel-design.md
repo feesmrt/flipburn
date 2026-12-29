@@ -1,24 +1,23 @@
-# Himmel mit Milchstraße und Farbnebeln
+# Sky with Milky Way and nebulae
 
-Variante 2 („leicht überhöht“) vom Nutzer am 28.12.2026 gewählt.
+Variant 2 („leicht überhöht“ [“slightly exaggerated”]) chosen by the user on 2026-12-28.
 
-## Ziel
-Der Himmel soll Tiefe haben, ohne vom Schiff abzulenken.
+## Goal
+The sky should have depth without distracting from the ship.
 
-## Teile
-- **Milchstraße:** Band an der wahren Stelle (galaktischer Pol J2000), heller
-  und breiter zum Zentrum im Schützen, mit dunklen Staubwolken.
-- **Farbnebel:** drei bis fünf, klein, schwach, weit auseinander, selbst
-  erzeugt. Sie sind erfunden, keine Nachbildung bestimmter Aufnahmen.
-- **Sterne:** weiter erfunden, zur Milchstraße hin dichter.
-- **Spiegelung:** Das Schiff spiegelt denselben Himmel, dazu wie bisher die
-  Sonnenseite.
+## Parts
+- **Milky Way:** a band at the true position (galactic pole J2000), brighter and
+  wider toward the centre in Sagittarius, with dark dust clouds.
+- **Nebulae:** three to five, small, faint, far apart, self-generated. They are
+  invented, not a replica of particular photographs.
+- **Stars:** likewise invented, denser toward the Milky Way.
+- **Reflection:** the ship reflects the same sky, plus, as before, the sunlit side.
 
-## Weg
-Rechnung in `mission` (ohne Engine, getestet), beim Start im Hintergrund als
-Würfelkarte erzeugt. Gewählt gegen ein fertiges Bild (Lizenz, Größe, Sterne
-doppelt) und gegen Rauschen im Shader (kostet in jedem Bild Zeit).
+## Approach
+Calculation in `mission` (without engine, tested), generated at the start in the
+background as a cube map. Chosen over a finished image (licence, size, stars
+doubled) and over noise in the shader (which costs time in every frame).
 
-## Grenzen
-Schwarz bleibt überwiegend schwarz, Anzeige und Marken bleiben lesbar, keine
-Farbstufen im dunklen Verlauf. Karte, Steuerung und Physik unverändert.
+## Limits
+Black remains predominantly black; the display and markers remain legible; no
+colour steps in the dark gradient. Map, control and physics unchanged.

@@ -1,32 +1,32 @@
-# Sichtbare Atmosphäre der Planeten
+# Visible atmosphere of the planets
 
-Vom Nutzer am 28.12.2026 gewünscht. Beginnt nach der Schiffsbeleuchtung.
+Requested by the user on 2026-12-28. Starts after the ship lighting.
 
-## Ausgangslage
-Der Dunst ist eine Farbmischung nach Blickwinkel plus dünner additiver Saum.
-Die Luft hat keine Tiefe, die Oberfläche bleibt bis zum Rand gleich klar.
+## Starting point
+The haze is a colour mix according to the viewing angle, plus a thin additive rim.
+The air has no depth; the surface stays just as sharp up to the edge.
 
-## Ziel
-Die Lufthülle ist auf den ersten Blick zu sehen und nimmt den Kugeln das
-Aussehen von Plastik.
+## Goal
+The atmospheric envelope is visible at first glance and takes away the look of
+plastic from the spheres.
 
-## Weg
-Lichtstreuung entlang des Sehstrahls im Shader rechnen (Rayleigh und Dunst,
-einfache Streuung, wenige Schritte), für Scheibe und Saum dieselbe Rechnung:
-- Oberfläche verliert zum Rand hin Kontrast und nimmt Luftfarbe an.
-- Leuchtender Saum, der weich ins Schwarze ausläuft.
-- Abendrot an der Tag-Nacht-Grenze entsteht aus dem langen Lichtweg.
-- Gegen die Sonne gesehen ein heller Ring.
+## Approach
+Compute the light scattering along the line of sight in the shader (Rayleigh and
+haze, single scattering, few steps); the same calculation for disc and rim:
+- The surface loses contrast toward the edge and takes on the colour of the air.
+- A glowing rim that fades softly into black.
+- Evening red at the day-night boundary arises from the long light path.
+- Seen against the Sun, a bright ring.
 
-Verworfen: nur die heutigen Werte erhöhen (wirkt wie ein Leuchtrand); Bevys
-eigene Atmosphäre (auf eine Kamera nahe am Boden eines Planeten ausgelegt,
-passt nicht zu mehreren herangeholten Körpern).
+Discarded: merely raising today's values (it looks like a glow rim); Bevy's own
+atmosphere (designed for a camera close to the ground of a planet; it does not fit
+several bodies brought closer).
 
-## Je Körper
-Erde blau und deutlich; Venus dicht und cremeweiß; Mars dünn, staubig, mit
-bläulichem Dämmerungssaum; Gasriesen weicher, dunkler Rand. Merkur und Mond
-ohne Luft, mit hartem Rand. Höhe leicht überhöht, damit sie zu sehen ist.
+## Per body
+Earth blue and distinct; Venus dense and cream-white; Mars thin and dusty, with a
+bluish twilight rim; gas giants softer, with a darker edge. Mercury and the Moon
+without air, with a hard edge. Height slightly exaggerated so that it is visible.
 
-## Grenzen
-Keine Kante zwischen Scheibe und Saum, keine Farbstufen, Bildzeit bei
-formatfüllender Erde höchstens rund 1 ms mehr. Oberfläche bleibt erkennbar.
+## Limits
+No edge between disc and rim, no colour steps; frame time at most about 1 ms more
+with Earth filling the frame. The surface remains recognisable.

@@ -1,42 +1,43 @@
-# Hilfe (Taste 0)
+# Help (key 0)
 
-Der Nutzer am 29.12.2026: Die Hilfe ist „noch zu unübersichtlich und
-prototypisch“. Heute: ein Textblock mit elf Zeilen, alle Tasten gleich wichtig.
+The user on 2026-12-29: the help is „noch zu unübersichtlich und prototypisch“
+[“still too cluttered and prototypical”]. Today: a text block with eleven lines,
+all keys equally important.
 
-## Wege
-- **A (gewählt): eigene Seite im Stil des Pausenmenüs** mit Reitern nach dem,
-  was man tun will, und gezeichneten Tasten.
-- B: Textblock nur besser gliedern. Billig, bleibt aber eine Wand aus Tasten.
-- C: Tasten nur als Einblendung an den Instrumenten. Gut als Ergänzung, ersetzt
-  keinen Überblick.
+## Approaches
+- **A (chosen): own page in the style of the pause menu**, with tabs by what you
+  want to do, and drawn keys.
+- B: just better structure for the text block. Cheap, but it stays a wall of keys.
+- C: keys only as overlays on the instruments. Good as a supplement, but it does
+  not replace an overview.
 
-## Aufbau
-- Reiter: **Erste Schritte**, **Fliegen**, **Ausrichten**, **Karte**,
-  **Flug planen**; im Lernmodus dazu **Bordterminal**. Offen ist zuerst der
-  passende: in der Karte „Karte“, in Handsteuerung „Fliegen“, im Lernmodus
-  „Bordterminal“, sonst „Erste Schritte“.
-- „Erste Schritte“: höchstens sechs Zeilen in ganzen Sätzen für jemanden, der
-  das Spiel noch nie sah (was passiert gerade, wie sehe ich mich um, wie mache
-  ich schneller, wie komme ich in die Karte, wie steuere ich selbst).
-- Übrige Reiter: Gruppen mit Überschrift; je Zeile die Tasten als gezeichnete
-  Kappen und eine kurze Wirkung in Alltagssprache. Fachwörter (prograd, normal,
-  radial) bekommen einen Halbsatz Erklärung und dasselbe Symbol wie im HUD.
-- W/A/S/D/Q/E und I/J/K/L/U/O erscheinen als Tastenfeld in der Anordnung der
-  Tastatur, beschriftet mit der Bewegung.
-- Gesperrtes im Lernmodus ist gedämpft und nennt das fehlende System.
-- Fußzeile: wie man Reiter wechselt und schließt. Der Lizenzhinweis zu den
-  Planetenkarten bleibt sichtbar, klein, an passender Stelle.
+## Structure
+- Tabs: **Erste Schritte** [First steps], **Fliegen** [Flying], **Ausrichten**
+  [Aligning], **Karte** [Map], **Flug planen** [Plan a flight]; in the learning
+  mode also **Bordterminal** [On-board terminal]. The page opens on the matching
+  one first: on the map „Karte“, in manual control „Fliegen“, in the learning mode
+  „Bordterminal“, otherwise „Erste Schritte“.
+- „Erste Schritte“: at most six lines in complete sentences for someone who has
+  never seen the game (what is happening now, how I look around, how I speed up,
+  how I get to the map, how I steer myself).
+- Other tabs: groups with headings; per line the keys as drawn keycaps and a short
+  effect in everyday language. Technical terms (prograde, normal, radial) get a
+  half-sentence explanation and the same symbol as in the HUD.
+- W/A/S/D/Q/E and I/J/K/L/U/O appear as a keypad in the layout of the keyboard,
+  labelled with the movement.
+- Locked items in the learning mode are dimmed and name the missing system.
+- Footer: how to switch tabs and how to close. The licence note on the planet
+  maps stays visible, small, in a suitable place.
 
-## Verhalten
-- 0 oder F1 öffnet und schließt, Esc schließt, Links/Rechts/Tab und Klick
-  wechseln den Reiter. Auch aus dem Pausenmenü erreichbar („Hilfe“).
-- Solange sie offen ist, ruht der Flug wie beim Pausenmenü, und Flugtasten
-  wirken nicht. Danach läuft alles weiter wie zuvor; eine Pause bleibt Pause.
-- Deutsch und Englisch; lesbar von 640×360 bis 4K, ohne abgeschnittenen Text.
+## Behaviour
+- 0 or F1 opens and closes, Esc closes, Left/Right/Tab and click switch the tab.
+  Also reachable from the pause menu („Hilfe“ [“Help”]).
+- While it is open, flight rests as in the pause menu, and flight keys have no
+  effect. Afterwards everything continues as before; a pause stays a pause.
+- German and English; readable from 640×360 to 4K, without cut-off text.
 
-## Technik
-- Inhalt als Daten ohne Engine in `mission::help` (Reiter, Gruppen, Zeilen,
-  Tasten, Texte), Zeichnen dünn in `game`. `hud::HELP` und der alte Textblock
-  fallen weg.
-- Ein Test hält die Hilfe vollständig: Jede Taste, die das Spiel auswertet,
-  kommt vor, und jede genannte Taste gibt es.
+## Technique
+- Content as data, without engine, in `mission::help` (tabs, groups, lines, keys,
+  texts); drawing stays thin in `game`. `hud::HELP` and the old text block are removed.
+- A test keeps the help complete: every key the game evaluates appears, and every
+  key named exists.

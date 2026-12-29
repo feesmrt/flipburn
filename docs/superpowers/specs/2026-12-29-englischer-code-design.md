@@ -1,12 +1,12 @@
-# Englischer Programmcode
+# English program code
 
-Regel des Nutzers: Programmcode ist englisch, auch die Variablen. Oberfläche,
-Aufgabentexte, Erklärungen und Kommentare bleiben deutsch. Ältere Entwürfe
-beschreiben noch die deutschen Namen.
+Rule of the user: program code is English, including the variables. Interface,
+task texts, explanations and comments stay German. Older drafts still describe
+the German names.
 
-## Spielercode
+## Player code
 
-| Datei | Namen |
+| File | Names |
 |---|---|
 | `emergency_power.rs` | `main_switch`, `time_left(charge, consumption)`, `warning(hours)` |
 | `manual_control.rs` | `turn(left, right)`, `hold(turn_rate)`, `throttle(lever)` |
@@ -14,41 +14,37 @@ beschreiben noch die deutschen Namen.
 | `engine.rs` | `thrust(e: &Engine)`, `mean(a, b, c)`; `e.speed`, `e.goal`, `e.temperature` |
 | `scanner.rs` | `count`, `nearby`, `nearest(objects: &[Object])`; `name`, `distance` |
 
-`melde!` heißt `report!`. Jeder Name, den eine Aufgabe braucht, wird beim ersten
-Auftreten auf Deutsch erklärt. Der Bordcomputer versteht die englischen Namen und
-die deutschen Wörter. Wer einen früheren Namen tippt, bekommt den heutigen
-genannt (`bord::names`).
+`melde!` is called `report!`. Each name a task needs is explained in German at its
+first occurrence. The on-board computer understands the English names and the
+German words. Whoever types an earlier name is told the current one (`bord::names`).
 
-Unverändert: Ordner `programme/`, `fortschritt.json`, das Startwort
-`systemausfall`, die `FLIPBURN_*`-Namen.
+Unchanged: the folder `programme/`, `fortschritt.json`, the start word
+`systemausfall`, the `FLIPBURN_*` names.
 
-## Vorhandene Dateien (`bord::migration`)
+## Existing files (`bord::migration`)
 
-Einmalig beim Start, vor dem ersten Lesen:
+Once at start, before the first read:
 
-- Fehlt die neue Datei und gibt es die alte, entsteht die neue aus dem
-  umgestellten Text. Die alte bleibt byteweise als `<alter Name>.vorher`.
-  Ungespeicherter Text (`.sicherung`) wird mit umgestellt.
-- Umbenannt wird auf Ebene der Rust-Zeichen: Felder nach einem Punkt,
-  Funktionen, Typen, Konstanten, `melde!`; in Kommentaren die bekannten
-  Schreibweisen. Zeichenketten und eigene Variablen bleiben. Der Parameter `t`
-  wird nur zu `e`, wenn `e` noch nicht vorkommt.
-- Kollidiert ein neuer Name mit einem eigenen, wird die Datei unverändert
-  übernommen und das gemeldet.
-- Fehlt `shortest_way` oder `mean`, wird die sabotierte Funktion angehängt und
-  Aufgabe 2 dieses Systems ist wieder offen. Gespeichert wird zuerst der
-  Fortschritt, dann entstehen die Dateien; ein Abbruch verliert nichts, der
-  nächste Start macht weiter.
-- Alte Fortschrittsschlüssel werden weiter gelesen. `neu` verschiebt alte und
-  neue Namen.
+- If the new file is missing and the old one exists, the new one is created from
+  the converted text. The old one stays byte for byte as `<old name>.vorher`.
+  Unsaved text (`.sicherung`) is converted too.
+- Renaming works at the level of Rust tokens: fields after a dot, functions,
+  types, constants, `melde!`; in comments the known spellings. String literals and
+  the player's own variables stay. The parameter `t` becomes `e` only if `e` does
+  not yet occur.
+- If a new name collides with one of the player's own, the file is taken over
+  unchanged and this is reported.
+- If `shortest_way` or `mean` is missing, the sabotaged function is appended and
+  task 2 of this system is open again. Progress is saved first, then the files are
+  created; an interruption loses nothing, and the next start carries on.
+- Old progress keys are still read. `neu` moves old and new names.
 
-Mit `FLIPBURN_KAPITEL` werden die Dateien ebenfalls umgestellt (sonst blieben die
-alten neben neuen Vorlagen liegen). Gespeichert wird dabei nur die wieder offene
-Aufgabe, nie der Stand des gewählten Kapitels.
+With `FLIPBURN_KAPITEL`, the files are converted as well (otherwise the old ones
+would stay beside the new templates). Then only the reopened task is saved, never
+the state of the chosen chapter.
 
 ## Terminal
 
-Beim Öffnen, beim Wechsel des Reiters und bei einer neuen Aufgabe holt
-`bord::Jump` die Funktion der offenen Aufgabe ins Bild und setzt den Cursor in
-ihren Rumpf. Eine neue Aufgabe nimmt niemandem den Cursor, der ungespeicherten
-Text oder eine Auswahl hat.
+When opening, when switching tabs and for a new task, `bord::Jump` brings the
+function of the open task into view and places the cursor in its body. A new task
+never takes the cursor from anyone who has unsaved text or a selection.

@@ -1,45 +1,45 @@
-# Karte in 3D
+# Map in 3D
 
-Vom Nutzer am 29.12.2026 freigegeben („die ist noch zu basic“, Weg B).
+Approved by the user on 2026-12-29 („die ist noch zu basic“ [“it's still too basic”], option B).
 
-## Absicht
-Die Karte soll zeigen, wo man ist, wohin man fliegt und was als Nächstes
-geschieht, und so gut aussehen wie die Schiffsansicht. Heute: Kreise auf
-Schwarz, ein Textblock über den Bahnen, nichts anklickbar.
+## Intent
+The map should show where you are, where you are flying and what happens next,
+and look as good as the ship view. Today: circles on black, a text block over the
+orbits, nothing clickable.
 
-## Wege
-- A: 2D aufhübschen. Schnell, bleibt flach.
-- **B (gewählt): echte 3D-Karte.** Drehen, kippen, stufenlos zoomen vom ganzen
-  System bis zur Umlaufbahn um einen Planeten.
-- C: Hologramm-Tisch. Technisch wie B; erst mit dem Cockpit.
+## Approaches
+- A: polish the 2D map. Quick, but it stays flat.
+- **B (chosen): a real 3D map.** Rotate, tilt and zoom steplessly, from the whole
+  system down to the orbit around a planet.
+- C: hologram table. Technically like B; only with the cockpit.
 
-## Inhalt
-- **Kamera:** Fokus auf Sonne, Körper oder Schiff; Ziehen dreht und kippt,
-  Mausrad zoomt, Tab wechselt den Fokus wie bisher, mit weicher Fahrt. Beim
-  Öffnen schräg von oben. Norden der Ekliptik bleibt oben.
-- **Bahnen:** hell hinter dem Körper, dann verblassend. Feines Raster in der
-  Ekliptik mit beschrifteten Entfernungsringen, dessen Stufe dem Zoom folgt.
-- **Körper:** Texturen, Beleuchtung und Saturnringe aus der Schiffsansicht;
-  klein als Punkt mit Ring in ihrer Farbe. Sternenhimmel gedämpft dahinter.
-- **Route:** Schub, Wende, Bremsen in eigenen Farben; Marken für Wende und
-  Ankunft mit Datum; Ort des Ziels bei der Ankunft als Umriss. Vorschau ohne
-  Autopilot und geflogene Spur bleiben unterscheidbar.
-- **Umlaufbahn:** Nahe einem Körper stehen tiefster und höchster Punkt an der
-  Bahn, bei Absturzkurs auch der Aufschlagpunkt.
-- **Anklicken:** Klick auf einen Körper oder seinen Namen setzt den Fokus und
-  öffnet ein Feld: Entfernung, Tempo relativ, Funklaufzeit. Im freien Spiel
-  zusätzlich „Als Ziel wählen“: setzt nur das Ziel des nächsten Flugs (wie die
-  Taste Z), Enter plant wie bisher.
-- **Anzeigen:** kompakte Felder im Stil des HUD statt Textblock, Deutsch und
-  Englisch, passend von 640x360 bis groß und mit der Größeneinstellung.
+## Content
+- **Camera:** focus on the Sun, a body or the ship; dragging rotates and tilts, the
+  mouse wheel zooms, Tab switches the focus as before, with smooth motion. On
+  opening, obliquely from above. North of the ecliptic stays up.
+- **Orbits:** bright behind the body, then fading. A fine grid in the ecliptic with
+  labelled distance rings, whose step follows the zoom.
+- **Bodies:** textures, lighting and Saturn's rings from the ship view; small as a
+  point with a ring in their colour. Star field subdued behind them.
+- **Route:** thrust, turn and braking in their own colours; markers for turn and
+  arrival with date; the target's position at arrival as an outline. The preview
+  without autopilot and the flown trail remain distinguishable.
+- **Orbit:** near a body, the lowest and highest points are marked on the orbit; on
+  a crash course also the impact point.
+- **Clicking:** a click on a body or its name sets the focus and opens a field:
+  distance, relative speed, radio delay. In free play additionally „Als Ziel wählen“
+  [“Choose as target”]: sets only the target of the next flight (like key Z); Enter
+  plans as before.
+- **Displays:** compact fields in the HUD style instead of a text block, German and
+  English, fitting from 640x360 up to large, and following the size setting.
 
-## Grenzen
-- Flugphysik, Tasten und bestehende Spielstände bleiben. Alte Stände mit
-  Kartenausschnitt bleiben ladbar.
-- Lernmodus: Die Karte zeigt nichts, was dort noch gesperrt ist.
-- Rechnen in `f64` relativ zum Fokus, erst fertige Werte werden `f32`: kein
-  Zittern nah am Planeten. Logik (Projektion, Zoom, Treffer, Bahnpunkte, Raster,
-  Beschriftung ohne Überlappung) engine-frei und getestet in `mission`.
-- Nicht dabei: Kurse von Hand planen, Asteroiden, Stationen (die Liste der
-  anzeigbaren Dinge soll sie später aufnehmen können).
-- Bildzeit der Karte nicht schlechter als die der Schiffsansicht.
+## Limits
+- Flight physics, keys and existing saves stay. Old saves with a map section
+  remain loadable.
+- Learning mode: the map shows nothing that is still locked there.
+- Computation in `f64` relative to the focus; only finished values become `f32`:
+  no jitter close to a planet. Logic (projection, zoom, hits, orbit points, grid,
+  labels without overlap) is engine-free and tested in `mission`.
+- Not included: planning courses by hand, asteroids, stations (the list of
+  displayable things should be able to take them later).
+- Map frame time no worse than that of the ship view.

@@ -1,92 +1,97 @@
-# Bordcomputer zum Fragen
+# On-board computer for questions
 
-Vom Nutzer am 29.12.2026 freigegeben, zunächst ohne LLM.
+Approved by the user on 2026-12-29, initially without an LLM.
 
-## Wozu
+## Purpose
 
-Unerfahrenen fehlt die Information, *womit* man eine Aufgabe löst. Der
-Bordcomputer sagt, welche Bausteine sie braucht (if/else, Variable, ...),
-erklärt sie an Beispielen und beantwortet Fragen. Er verrät nie die Lösung;
-dafür bleiben die drei Tipps.
+Beginners lack the information on *what* a task is solved with. The on-board
+computer says which building blocks it needs (if/else, variable, ...), explains
+them with examples and answers questions. It never gives away the solution; the
+three hints remain for that.
 
-Nicht dabei: LLM, Netzwerk, neue Kapitel, neue Abhängigkeiten.
+Not included: LLM, network, new chapters, new dependencies.
 
-## Ansätze
+## Approaches
 
-1. **Festes Lexikon mit Stichwortsuche (gewählt).** Offline, sofort, nie falsch,
-   prüfbar. Versteht nur, was drinsteht, und sagt das ehrlich.
-2. Gleich ein LLM. Freier, aber braucht Modell oder Schlüssel und kann
-   Falsches oder die Lösung sagen. Kommt später auf dieser Grundlage.
+1. **Fixed lexicon with keyword search (chosen).** Offline, instant, never wrong,
+   checkable. It understands only what is written in it, and says so honestly.
+2. An LLM right away. More open, but it needs a model or key and can say wrong
+   things or the solution. It comes later, on this basis.
 
-## Teil A: `crates/bord` (ohne Bevy)
+## Part A: `crates/bord` (without Bevy)
 
-`lexikon.rs`
-- `enum Thema` und je Thema `Eintrag { titel, woerter, text, beispiel }`.
-  Themen: Funktion, Antwort (letzte Zeile), Semikolon, Kommazahl, WahrFalsch,
-  Rechnen, Vorzeichen, Variable, Mut, Vergleich, IfElse, ElseIf, UndOder
-  (`&&`, `||`, `!`), Felder (`t.tempo`), EigeneFunktion, Klammern, Melde,
-  Kommentar.
-- `text`: höchstens drei kurze Sätze, ohne Fachwort, das nicht erklärt wird.
-- `beispiel`: vollständig lauffähig in einer Funktion, mit Alltag statt
-  Aufgabe (Tee, Tür, Regen). Nie die Lösung einer Aufgabe.
+`lexikon.rs` (lexicon)
+- `enum Thema` (topic), and per topic `Eintrag { titel, woerter, text, beispiel }`
+  (entry: title, words, text, example). Topics: Funktion (function), Antwort
+  (answer; last line), Semikolon (semicolon), Kommazahl (decimal number),
+  WahrFalsch (true/false), Rechnen (arithmetic), Vorzeichen (sign), Variable,
+  Mut (`mut`), Vergleich (comparison), IfElse, ElseIf, UndOder (and/or: `&&`,
+  `||`, `!`), Felder (fields: `t.tempo`), EigeneFunktion (own function),
+  Klammern (brackets), Melde (report), Kommentar (comment).
+- `text`: at most three short sentences, without any technical term that is not explained.
+- `beispiel` (example): fully runnable inside a function, with everyday life
+  instead of the task (tea, door, rain). Never the solution to a task.
 
-`aufgaben.rs`: `Aufgabe` bekommt `braucht: &[Thema]` und `ansatz`, ein bis zwei
-Sätze oder eine Gegenfrage, die zum Denken anstößt, ohne Code.
+`aufgaben.rs` (tasks): `Aufgabe` (task) gets `braucht: &[Thema]` (needs) and
+`ansatz` (approach): one or two sentences, or a counter-question that prompts
+thinking, without code.
 
-`fehler.rs`: `Fehler` bekommt `thema: Option<Thema>`; die unten genannten
-Meldungen werden erklärt.
+`fehler.rs` (errors): `Fehler` (error) gets `thema: Option<Thema>`; the messages
+listed below are explained.
 
-`gespraech.rs`
-- `Kontext { system, aufgabe: Option<usize>, fehler: Option<&Fehler> }`
-- `antworte(frage: &str, kontext: &Kontext) -> Antwort`, eine reine Funktion;
-  hier setzt später das LLM an, mit dieser Antwort als Ersatz.
-- `Antwort { absaetze: Vec<Absatz>, themen: Vec<Thema> }`, `Absatz` ist Text oder
-  Code; `themen` sind anklickbare Vorschläge.
-- `Gespraech`: Verlauf je System (höchstens 50 Beiträge), Eingabezeile mit
-  Cursor (höchstens 200 Zeichen), `frage`, `erklaere(Thema)`, `was_brauche_ich`,
-  `erklaere_fehler`, `tipp`. Umbruch zu Zeilen in fester Zeichenbreite wie die
-  Tafel, Codezeilen behalten ihre Einrückung.
-- Suche: klein, ä/ae und ß/ss gleich, Zeichen wie `==`, `&&`, `;` zählen als
-  Wörter, ein Tippfehler ab 5 Buchstaben, zwei ab 8. Genaueres gewinnt
-  („else if“ vor „if“). Nichts gefunden: ehrlich sagen und die Themen der
-  Aufgabe vorschlagen. Nach der Lösung gefragt: auf die Tipps verweisen.
+`gespraech.rs` (conversation)
+- `Kontext { system, aufgabe: Option<usize>, fehler: Option<&Fehler> }` (context)
+- `antworte(frage: &str, kontext: &Kontext) -> Antwort`, a pure function. This is
+  where the LLM will later step in, with this answer as its stand-in.
+- `Antwort { absaetze: Vec<Absatz>, themen: Vec<Thema> }` (answer). `Absatz`
+  (paragraph) is text or code; `themen` are clickable suggestions.
+- `Gespraech` (conversation): history per system (at most 50 entries), input
+  line with cursor (at most 200 characters), `frage` (question), `erklaere(Thema)`
+  (explain), `was_brauche_ich` (what do I need), `erklaere_fehler` (explain
+  error), `tipp` (hint). Line wrapping at a fixed character width, like the board;
+  code lines keep their indentation.
+- Search: case-insensitive, ä/ae and ß/ss treated the same; characters such as
+  `==`, `&&`, `;` count as words; one typo is allowed from 5 letters, two from 8.
+  The more specific match wins („else if“ before „if“). Nothing found: say so
+  honestly and suggest the topics of the task. Asked for the solution: refer to the hints.
 
-### Fehlermeldungen
+### Error messages
 
-Alle Fälle aus dem Durchspielen bekommen eine zutreffende Erklärung:
-- bisher ohne: `:` oder `÷` statt `/`, `name = ...` als Antwort, `then`, `if`
-  ohne `{ }`, `=<`, `and`/`or`/`not`/`und`/`oder`, `&` statt `&&`,
-  `0.0 < x < 1.0`, `wahr - wahr`.
-- bisher irreführend: `2,0`, `elif`, `println`/`melde` ohne `!`, `if a = b`,
-  `let h = ...;` ohne letzte Zeile, leere Funktion, zwei Werte untereinander,
-  `12 / 3` (Rat ergab `12 / 3.0`), Zuweisung an einen Parameter, zwei `if`
-  hintereinander mit Werten, `min(...)`.
+All cases from playing through get an accurate explanation:
+- so far without an explanation: `:` or `÷` instead of `/`, `name = ...` as an
+  answer, `then`, `if` without `{ }`, `=<`, `and`/`or`/`not`/`und`/`oder`, `&`
+  instead of `&&`, `0.0 < x < 1.0`, `wahr - wahr`.
+- so far misleading: `2,0`, `elif`, `println`/`melde` without `!`, `if a = b`,
+  `let h = ...;` without a last line, empty function, two values one below the
+  other, `12 / 3` (the advice gave `12 / 3.0`), assignment to a parameter, two `if`
+  in a row with values, `min(...)`.
 
-## Teil B: `crates/game`
+## Part B: `crates/game`
 
-- Zweites Feld rechts, solange das Terminal offen ist: unter dem Ziel, über
-  den Messwerten, rechts der Kurslinse. Aufteilung in `mission::layout`, getestet.
-  Ist das Fenster dafür zu klein, liegt das Gespräch über dem Code und wird mit
-  einem Knopf umgeschaltet.
-- Oben „Du brauchst:“ mit den Bausteinen als Knöpfe, darunter der Verlauf
-  (rollbar), dann die Knöpfe „Was brauche ich?“, „Erklär den Fehler“ (nur bei
-  Fehler) und „Tipp“, unten die Eingabezeile.
-- Tastatur: Klick oder Cmd+E/Strg+E wechselt zwischen Code und Frage. Enter
-  fragt, Esc geht zurück zum Code. Es ist immer sichtbar, wohin man tippt.
-- Bildhilfe für Screenshots wie die übrigen `FLIPBURN_*`.
+- Second field on the right while the terminal is open: below the target, above
+  the measured values, to the right of the course lens. Layout in `mission::layout`,
+  tested. If the window is too small for that, the conversation lies over the code
+  and is switched with a button.
+- At the top „Du brauchst:“ [“You need:”] with the building blocks as buttons;
+  below it the history (scrollable), then the buttons „Was brauche ich?“ [“What do
+  I need?”], „Erklär den Fehler“ [“Explain the error”] (only on an error) and
+  „Tipp“ [“Hint”]; at the bottom the input line.
+- Keyboard: click or Cmd+E/Ctrl+E switches between code and question. Enter asks,
+  Esc goes back to the code. It is always visible where you are typing.
+- Screenshot helper like the other `FLIPBURN_*` variables.
 
-## Prüfungen
+## Checks
+- Every example compiles with the real `rustc`; none solves a task.
+- Every task names its topics, and the solution in the last hint works with them.
+- Questions in everyday language, with typos, empty, nonsensical, very long, with emoji.
+- All 55 beginner errors: an accurate title, no „kann ich noch nicht erklären“
+  [“I can't explain that yet”]; the advice really fixes the error.
+- Typing in the question never changes the code and never triggers ship keys.
 
-- Jedes Beispiel übersetzt mit echtem `rustc`; keines löst eine Aufgabe.
-- Jede Aufgabe nennt Themen, und die Lösung im letzten Tipp kommt mit ihnen aus.
-- Fragen in Alltagssprache, mit Tippfehlern, leer, unsinnig, sehr lang, mit Emoji.
-- Alle 55 Anfängerfehler: zutreffender Titel, kein „kann ich noch nicht
-  erklären“; der Rat behebt den Fehler wirklich.
-- Tippen in die Frage ändert nie den Code und löst nie Schiffstasten aus.
+## Addendum: tricks
 
-## Nachtrag: Kniffe
-
-Auf Wunsch des Nutzers zeigt der Bordcomputer nach jeder gelösten Aufgabe
-ungefragt eine kürzere oder klarere Fassung samt der längeren (`kniffe.rs`), nie
-vorher. Der Knopf „Geht es kürzer?“ blättert durch die Kniffe zu Geschafftem.
-Beide Fassungen lösen die Aufgabe, geprüft mit echtem `rustc` und im Flug.
+At the user's request, after each solved task the on-board computer unasked shows
+a shorter or clearer version along with the longer one (`kniffe.rs`), never
+beforehand. The button „Geht es kürzer?“ [“Is there a shorter way?”] pages
+through the tricks for tasks already completed. Both versions solve the task,
+checked with the real `rustc` and in flight.

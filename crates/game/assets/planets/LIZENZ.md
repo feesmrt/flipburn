@@ -1,16 +1,16 @@
-# Planetenkarten
+# Planet maps
 
-Quelle: Solar System Scope (INOVE), https://www.solarsystemscope.com/textures/
-Lizenz: Creative Commons Namensnennung 4.0 International (CC BY 4.0),
+Source: Solar System Scope (INOVE), https://www.solarsystemscope.com/textures/
+Licence: Creative Commons Attribution 4.0 International (CC BY 4.0),
 https://creativecommons.org/licenses/by/4.0/
-Abgerufen am 28.12.2026.
+Retrieved on 2026-12-28.
 
-Änderungen: umbenannt; Erde (Nacht, Wolken), Merkur, Mond, Mars und die
-Saturnringe verkleinert, Erde (Tag) neu als JPEG gespeichert, Normalen und
-Glanz der Erde von TIFF nach PNG gewandelt. Übrige Karten unverändert.
+Changes: renamed; Earth (night, clouds), Mercury, Moon, Mars and the Saturn
+rings reduced in size; Earth (day) saved again as JPEG; normal maps and gloss
+of Earth converted from TIFF to PNG. Other maps unchanged.
 
-Laut Quelle beruhen die Karten auf NASA-Daten, sind leicht übersättigt, und
-nicht kartierte Lücken sind erfunden.
+According to the source, the maps are based on NASA data, are slightly
+oversaturated, and unmapped gaps are invented.
 
-Die Namensnennung muss auch im Spiel zu sehen sein:
-„Planetenkarten: Solar System Scope, CC BY 4.0, bearbeitet“
+The attribution must also be visible in the game:
+„Planetenkarten: Solar System Scope, CC BY 4.0, bearbeitet“ [“Planet maps: Solar System Scope, CC BY 4.0, edited”]

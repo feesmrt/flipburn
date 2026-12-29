@@ -1,31 +1,31 @@
-# Planeten mit Karten, Atmosphäre und Ringen
+# Planets with maps, atmosphere and rings
 
-Vorschlag und Kartenquelle vom Nutzer am 28.12.2026 angenommen. Der Himmel
-(Milchstraße, Farbnebel) folgt danach mit eigenem Entwurf.
+Proposal and map source accepted by the user on 2026-12-28. The sky (Milky Way,
+nebulae) follows afterwards with its own draft.
 
-## Ziel
-Himmelskörper sollen aus der Schiffsansicht echt aussehen und richtig stehen.
+## Goal
+Celestial bodies should look real from the ship view and stand correctly.
 
-## Teile
-- **Drehung (`sim`):** Pollage und Drehwinkel jedes Körpers nach den
-  IAU-Werten als Funktion der Zeit, in Ekliptik J2000. Der Mond zeigt der Erde
-  dadurch dieselbe Seite.
-- **Licht:** je Körper die eigene Richtung zur Sonne. Eine gemeinsame Lampe
-  gäbe falsche Phasen, weil ferne Körper herangeholt werden. Deshalb ein eigenes
-  Material mit der Sonnenrichtung als Wert.
-- **Oberfläche:** Karten aus `crates/game/assets/planets`, Farben etwas
-  zurückgenommen. Erde mit Wolken, Nachtlichtern, Wasserglanz.
-- **Atmosphäre:** feiner Saum, zur Sonne hin heller. Venus, Erde, Mars,
-  Gasplaneten sehr schwach. Merkur und Mond ohne.
-- **Saturnringe:** halbtransparent, Schatten des Planeten auf den Ringen und
-  der Ringe auf dem Planeten.
-- **Namensnennung:** in der Hilfe (Taste 0) und in `README.md`.
+## Parts
+- **Rotation (`sim`):** pole orientation and rotation angle of each body
+  according to the IAU values, as a function of time, in ecliptic J2000. The
+  Moon thereby always shows the same side to Earth.
+- **Light:** for each body its own direction to the Sun. A shared lamp would give
+  wrong phases, because distant bodies are brought closer. Hence an own material
+  with the Sun direction as a value.
+- **Surface:** maps from `crates/game/assets/planets`, colours slightly toned
+  down. Earth with clouds, night lights, water gloss.
+- **Atmosphere:** fine rim, brighter towards the Sun. Venus, Earth, Mars and the
+  gas planets very faint. Mercury and the Moon none.
+- **Saturn's rings:** semi-transparent, the planet's shadow on the rings and the
+  rings' shadow on the planet.
+- **Attribution:** in the help (key 0) and in `README.md`.
 
-## Wege
-- **Eigenes Material mit WGSL (gewählt):** richtige Phasen, ein Durchgang.
-- `StandardMaterial` mit Lampe: falsche Phasen.
-- Licht weiter in Eckenfarben: verträgt sich nicht mit Drehung und Karten.
+## Approaches
+- **Own material with WGSL (chosen):** correct phases, one pass.
+- `StandardMaterial` with a lamp: wrong phases.
+- Light still in vertex colours: incompatible with rotation and maps.
 
-## Grenzen
-Karten erst laden, wenn der Körper groß genug zu sehen ist. Kleine Körper
-bleiben Punkte in ihrer Farbe. Karte, Steuerung und Physik bleiben unverändert.
+## Limits
+Load maps only when the body is large enough to be seen. Small bodies remain
+points in their colour. Map, control and physics stay unchanged.

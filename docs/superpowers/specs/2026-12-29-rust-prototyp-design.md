@@ -1,78 +1,79 @@
-# Prototyp: Bordsysteme in Rust programmieren
+# Prototype: programming on-board systems in Rust
 
-Branch `rust-prototyp`. Frage, die er beantworten soll: Macht es Spaß, ein
-ausgefallenes Schiffssystem selbst in Rust neu zu schreiben? Der Nutzer probiert
-es aus und möchte es Einsteigern zeigen, die noch nie Rust geschrieben haben.
+Branch `rust-prototyp`. Question it is meant to answer: is it fun to rewrite a
+failed ship system in Rust yourself? The user is trying it out and wants to show
+it to newcomers who have never written Rust.
 
-## Ablauf
-Das Spiel startet mit `FLIPBURN_SYSTEMAUSFALL=1` oder dem Argument
-`systemausfall`. Das Schiff treibt antriebslos im Erdorbit, die Lageregelung ist
-ausgefallen. Der Spieler öffnet `programme/lageregelung.rs` in seinem Editor,
-speichert, das Spiel übersetzt sofort und lädt neu. Die Tasten 5 bis 9 richten
-mit seinem Programm aus. Ohne den Modus ändert sich am Spiel nichts.
+## Flow
+The game starts with `FLIPBURN_SYSTEMAUSFALL=1` or the argument `systemausfall`.
+The ship drifts without propulsion in Earth orbit; attitude control has failed.
+The player opens `programme/lageregelung.rs` in their editor, saves, the game
+compiles immediately and reloads. Keys 5 to 9 align the ship with their program.
+Without the mode nothing in the game changes.
 
-## Was der Spieler schreibt
+## What the player writes
     use crate::*;
 
     pub fn ausrichten(s: &Sensoren) -> f64 {
         0.0
     }
 
-`Sensoren { winkel, drehrate }` in Grad und Grad/s. `winkel` hat ein Vorzeichen:
-positiv heißt, das Ziel liegt noch in positiver Drehrichtung; ist die Nase
-darüber hinaus, wird er negativ. `drehrate` positiv = in positiver Richtung.
-Rückgabe -1.0 bis 1.0: Kraft der Steuerdüsen, 1.0 = volle Kraft in positiver
-Richtung (2 °/s² , Konstante `VOLLE_KRAFT`). Höchstrate 10 °/s. Dazu
-`melde!("...", ..)` für eigene Ausgaben ins HUD.
+`Sensoren { winkel, drehrate }` in degrees and degrees/s. `winkel` (angle) has a
+sign: positive means the target still lies in the positive direction of rotation;
+if the nose has gone past it, it becomes negative. `drehrate` (turn rate) positive
+means in the positive direction.
+Return -1.0 to 1.0: force of the attitude thrusters, 1.0 = full force in the
+positive direction (2 °/s², constant `VOLLE_KRAFT`). Maximum rate 10 °/s. Plus
+`melde!("...", ..)` for own output into the HUD.
 
-Wer 0.0 liefert, dreht sich weiter wie zuvor. Nichts bremst von selbst: Das ist
-der Lerneffekt.
+Whoever returns 0.0 keeps turning as before. Nothing brakes by itself: that is the
+learning effect.
 
-## Aufgaben
-1. **Lebenszeichen:** Die Nase bewegt sich (Drehrate mindestens 1 °/s zum Ziel).
-   Lernt: Rückgabewert, Kommazahl.
-2. **Richtung:** In die richtige Richtung drehen, egal auf welcher Seite das Ziel
-   liegt. Geschafft, wenn von beiden Seiten aus (Winkel > 0 und < 0) einmal auf
-   das Ziel zugedreht wurde. Lernt: `if`/`else`, Vergleiche.
-3. **Anhalten:** 5 s am Stück höchstens 2° daneben und höchstens 0,5 °/s. Lernt:
-   rechnen mit `let`, Bremsen: gegen die Drehrate steuern.
-Jede Aufgabe hat Titel, Auftrag und drei Tipps, die der Spieler einzeln
-aufdeckt; der letzte zeigt fast die Lösung. Geschaffte Aufgaben bleiben für die
-Sitzung geschafft.
+## Tasks
+1. **Sign of life (Lebenszeichen):** the nose moves (turn rate at least 1 °/s
+   toward the target). Teaches: return value, decimal number.
+2. **Direction (Richtung):** turn in the right direction, whichever side the target
+   lies on. Done when the target has been turned toward at least once from both
+   sides (angle > 0 and < 0). Teaches: `if`/`else`, comparisons.
+3. **Stop (Anhalten):** 5 s in a row at most 2° off and at most 0.5 °/s. Teaches:
+   arithmetic with `let`; braking: steer against the turn rate.
 
-## Technik
-- Crate `crates/bord`, ohne Bevy, hängt von `sim` ab. Übersetzt mit `rustc`
-  direkt nach `wasm32-unknown-unknown` (kein Cargo, kein Linker des Systems
-  nötig, auch unter Windows), führt mit `wasmi` aus.
-- Rahmen (`rahmen.rs`, per `include_str!`) bindet die Spielerdatei als Modul mit
-  `#[forbid(unsafe_code)]` ein, damit Zeilennummern stimmen.
-- Begrenzung je Aufruf mit Treibstoff von wasmi; Endlosschleife, `panic!`, NaN
-  und zu viel Speicher legen nur das Programm lahm, nie das Spiel.
-- Das Ergebnis darf nicht von Bildrate oder Zeitraffer abhängen: Die Rechnung
-  ruft das Programm auch für verworfene Probeschritte auf. Darum startet jeder
-  Aufruf vom selben Speicherzustand.
-- Compilerfehler werden ins Deutsche übertragen: eigene Erklärung für die
-  häufigsten Fehler, sonst die Meldung des Compilers. Immer nur der erste
-  Fehler groß, mit Zeile und der Codezeile.
-- Fehlt `rustc` oder das Ziel, sagt das Spiel genau, welcher Befehl hilft.
+Each task has a title, a brief and three hints, which the player reveals one by
+one; the last one nearly shows the solution. Completed tasks stay completed for the session.
 
-## Nicht dabei
-Story, weitere Systeme, Editor im Spiel, Speicherstände.
+## Technology
+- Crate `crates/bord`, without Bevy, depends on `sim`. Compiles with `rustc`
+  directly to `wasm32-unknown-unknown` (no cargo, no system linker needed, also on
+  Windows), runs with `wasmi`.
+- The frame (`rahmen.rs`, via `include_str!`) includes the player's file as a
+  module with `#[forbid(unsafe_code)]`, so that line numbers match.
+- Limit per call with fuel from wasmi; an endless loop, `panic!`, NaN and too much
+  memory only cripple the program, never the game.
+- The result must not depend on frame rate or time warp: the calculation also
+  calls the program for discarded trial steps. That is why every call starts from
+  the same memory state.
+- Compiler errors are translated into German: our own explanation for the most
+  common errors, otherwise the compiler's message. Always only the first error,
+  large, with the line and the code line.
+- If `rustc` or the target is missing, the game says exactly which command helps.
 
-## Ausbau: Bordterminal
-Vom Nutzer am 29.12.2026 gewünscht: Der Code wird direkt im Spiel geschrieben.
-Der externe Editor bleibt möglich.
+## Not included
+Story, further systems, editor in the game, save states.
 
-- Punkt öffnet das Terminal, Esc schließt es. Es liegt links, Schiff, Kurslinse
-  und Ausrichtknöpfe bleiben sichtbar und anklickbar: ändern, speichern,
-  PROGRAD anklicken, zusehen.
-- Solange es offen ist, gehen alle Tasten an den Text und keine ans Schiff.
-- Cmd+S bzw. Strg+S oder der Knopf „Speichern und starten“ schreibt die Datei;
-  den Rest macht der Bordcomputer wie bisher.
-- Farbiger Code, Zeilennummern, markierte Fehlerzeile mit der Erklärung.
-- Aufgabe und Tipps bleiben beim Schreiben sichtbar.
-- Nichts geht verloren: Schließen behält Ungespeichertes. Wurde die Datei
-  zugleich außen geändert, entscheidet der Spieler, welcher Stand gilt.
-- „Vorlage wiederherstellen“ mit Rückfrage, rückgängig machbar.
-- Textlogik (Puffer, Cursor, Auswahl, Rückgängig, Farben, Rollen) in
-  `crates/bord`, getestet; Bevy zeichnet nur.
+## Extension: on-board terminal
+Requested by the user on 2026-12-29: the code is written directly in the game. The
+external editor remains possible.
+
+- Period (.) opens the terminal, Esc closes it. It lies on the left; ship, course
+  lens and alignment buttons stay visible and clickable: change, save, click
+  PROGRAD, watch.
+- While it is open, all keys go to the text and none to the ship.
+- Cmd+S or Ctrl+S, or the button „Speichern und starten“ [“Save and start”], writes
+  the file; the rest is done by the on-board computer as before.
+- Coloured code, line numbers, highlighted error line with its explanation.
+- Task and hints remain visible while writing.
+- Nothing is lost: closing keeps unsaved changes. If the file was changed externally
+  at the same time, the player decides which state applies.
+- „Vorlage wiederherstellen“ [“Restore template”], with a confirmation, undoable.
+- Text logic (buffer, cursor, selection, undo, colours, scrolling) in `crates/bord`,
+  tested; Bevy only draws.

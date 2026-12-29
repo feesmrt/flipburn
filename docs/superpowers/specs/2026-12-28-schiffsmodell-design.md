@@ -1,52 +1,51 @@
-# Schiffsmodell „Kestrel“ (Arbeitsname)
+# Ship model “Kestrel” (working name)
 
-Freigegeben vom Nutzer am 28.12.2026.
+Approved by the user on 2026-12-28.
 
-## Absicht
-Die Schiffsansicht ist die Hauptansicht und soll hochwertig und belebt wirken.
-Das Schiff trägt die Stimmung harter, funktionaler Raumfahrt, ist aber ein
-eigener Entwurf: keine Formen, Namen, Zeichen oder Farbschemata aus Vorlagen.
+## Intent
+The ship view is the main view and should look high-quality and alive. The ship
+carries the mood of hard, functional spaceflight, but is its own design: no
+shapes, names, markings or colour schemes from templates.
 
-## Reihenfolge
-1. Schiff (dieses Dokument)
-2. Planeten: Texturen, Licht von der Drehung getrennt, Saturnringe, Atmosphäre
-3. Himmel: kräftigere Milchstraße mit Staub, wenige schwache Farbnebel
+## Order
+1. Ship (this document)
+2. Planets: textures, light separated from rotation, Saturn's rings, atmosphere
+3. Sky: stronger Milky Way with dust, a few faint nebulae
 
-2 und 3 bekommen eigene Entwürfe.
+2 and 3 get their own drafts.
 
 ## Form
-Von hinten nach vorn: Glockendüse, Schattenschild, Ring aus sechs Tanks um ein
-offenes Gittergerüst, drei schräg gestellte Radiatoren, kantiger und
-asymmetrischer Rumpf mit seitlichem Andockmodul, Bug.
-Details: Plattenfugen, Leitungen, Antennen, Steuerdüsen, abgeplatzter Lack,
-Hitzespuren an der Düse. Anthrazit, gebrochenes Weiß, Ocker als Kennfarbe.
+From rear to front: bell nozzle, shadow shield, ring of six tanks around an open
+lattice frame, three obliquely set radiators, angular and asymmetric hull with a
+side docking module, bow.
+Details: panel seams, lines, antennas, attitude thrusters, flaking paint, heat
+marks on the nozzle. Anthracite, broken white, ochre as the identifying colour.
 
-## Änderung vom 28.12.2026: futuristischer
-Wunsch des Nutzers nach den ersten Bildern. Reihenfolge, Farben, Name und
-Vorgaben bleiben, die Formensprache ändert sich:
-- gestreckter Rumpf aus überlappenden, facettierten Schalen, Bug als Keil
-- Gerüst größtenteils verkleidet, Tanks in Halbschalen eingefasst
-- Radiatoren als gepfeilte Klingen mit schwach glühenden Kanälen
-- Fusionsantrieb mit Magnetdüse und Spulenringen
-- flache Sensorfelder statt Schüsseln, schmale Fensterbänder, wenige
-  Leuchtlinien
+## Change of 2026-12-28: more futuristic
+Request from the user after the first images. Order, colours, name and
+requirements stay; the design language changes:
+- elongated hull made of overlapping, faceted shells, bow as a wedge
+- frame mostly clad, tanks set in half-shells
+- radiators as swept blades with faintly glowing channels
+- fusion drive with a magnetic nozzle and coil rings
+- flat sensor panels instead of dishes, narrow window strips, a few light lines
 
-## Vorgaben
-- Nase auf +X, x von -50 bis +50 m, Mitte im Ursprung, Decks quer zum Schub.
-- Düsenmund bei x = -50, Radius 7,5 m; der Strahl beginnt bei x = -49.
-- Alles innerhalb von `scene::MIN_DISTANCE`, sonst stößt die Kamera an.
-- 100.000 bis 200.000 Dreiecke, PBR-Texturen bis 4K, Export als `.glb`.
-- Keine fremden Modelle oder Texturen.
+## Requirements
+- Nose on +X, x from -50 to +50 m, centre at the origin, decks across the thrust direction.
+- Nozzle mouth at x = -50, radius 7.5 m; the beam starts at x = -49.
+- Everything within `scene::MIN_DISTANCE`, otherwise the camera hits it.
+- 100,000 to 200,000 triangles, PBR textures up to 4K, export as `.glb`.
+- No foreign models or textures.
 
-## Wege
-- **A (gewählt): Blender-Skript im Repo.** Wiederholbar und nachvollziehbar.
-  Der MCP-Server dient zum Ansehen und Nachjustieren; jede Änderung daraus
-  kommt zurück ins Skript.
-- B: live in Blender bauen. Anschaulich, aber schlecht wiederholbar.
-- C: fertige Bauteile. Schnell, aber Lizenzfragen und wenig eigener Charakter.
+## Approaches
+- **A (chosen): Blender script in the repo.** Repeatable and traceable. The MCP
+  server is used for looking and fine-tuning; every change from it goes back
+  into the script.
+- B: build live in Blender. Vivid, but hard to repeat.
+- C: ready-made components. Fast, but licence questions and little character of its own.
 
-## Ablauf
-Zuerst Renderbilder zur Abnahme durch den Nutzer, erst danach Einbau in `game`.
+## Process
+First render images for the user's approval; only after that build it into `game`.
 
-## Dem Bauenden überlassen
-Aufteilung des Skripts, genaue Maße der Baugruppen, Backverfahren der Texturen.
+## Left to the builder
+Split of the script, exact dimensions of the subassemblies, baking method of the textures.

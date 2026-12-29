@@ -1,24 +1,24 @@
-# Steuerdüsen und Wendigkeit
+# Attitude thrusters and agility
 
-**Warum:** Das Schiff dreht zu träge (180° in 100 s), und keine Düse ist
-sichtbar in Betrieb. Vom Nutzer gewählt: mittlere Wendigkeit, etwa 23 s.
+**Why:** The ship turns too sluggishly (180° in 100 s), and no thruster is
+visibly firing. Chosen by the user: medium agility, about 23 s.
 
-## Verhalten
-- Drehen: 2 °/s², höchstens 10 °/s. 180° aus der Ruhe in die Ruhe: 23 s.
-- Schub der Düsen von Hand 0,5 m/s², im Autopiloten weiter 0,05 m/s².
-- Es zünden genau die Düsen, deren Kraft oder Moment zur verlangten Bewegung
-  passt, von Hand und im Autopiloten. Beim Abbremsen die gegenüberliegenden.
-- Drehen kostet weiterhin keinen Treibstoff (eigenes Thema).
+## Behaviour
+- Turning: 2 °/s², at most 10 °/s. 180° from rest to rest: 23 s.
+- Thrust of the thrusters by hand: 0.5 m/s²; in autopilot, 0.05 m/s².
+- Exactly those thrusters fire whose force or moment matches the requested
+  motion, by hand and in autopilot. When braking, the opposing ones.
+- Turning still costs no propellant (separate topic).
 
-## Aufbau
-- `sim`: neue Grenzen; `Vessel::activity()` meldet Haupttriebwerk,
-  Düsenbeschleunigung und Winkelbeschleunigung (Körpersystem) des nächsten
-  Regelschritts. Ersetzt das Ablesen am Treibstoff in `mission::voyage`.
-- `mission::thrusters`: Tabelle der Düsen (Ort, Strahlrichtung im
-  Körpersystem) und Verteilung auf Stärken 0 bis 1, geglättet in Echtzeit.
-- `game`: ein kurzer, bläulich-weißer Strahl je Düse, additiv.
-- Modell: vier abstehende Blöcke am Bug, vier am Heck. Die Tabelle muss zum
-  Modell passen, geprüft in `kestrel_glb.rs`.
+## Structure
+- `sim`: new limits; `Vessel::activity()` reports the main engine, thruster
+  acceleration and angular acceleration (body frame) of the next control step.
+  Replaces reading it off the propellant in `mission::voyage`.
+- `mission::thrusters`: table of the thrusters (position, thrust direction in the
+  body frame) and distribution over strengths 0 to 1, smoothed in real time.
+- `game`: one short, bluish-white beam per thruster, additive.
+- Model: four protruding blocks at the bow, four at the stern. The table must
+  match the model, checked in `kestrel_glb.rs`.
 
-## Alternativen
-40 s (schweres Schiff) und 12 s (über 1 g an Bug und Heck), beide verworfen.
+## Alternatives
+40 s (heavy ship) and 12 s (over 1 g at bow and stern); both discarded.

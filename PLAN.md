@@ -1,118 +1,116 @@
 # Plan
 
-## 1. Simulationskern (erledigt)
-- [x] Sonne, acht Planeten, Mond auf analytischen Bahnen
-- [x] Leapfrog und adaptives Dormand-Prince-Verfahren
-- [x] Raketengleichung und Treibstoff
-- [x] Autopilot „Flip and burn“ unter voller Gravitation
-- [x] Konsolen-Demo mit CSV-Ausgabe
+## 1. Simulation core (done)
+- [x] Sun, eight planets, Moon on analytic orbits
+- [x] Leapfrog and adaptive Dormand-Prince method
+- [x] Rocket equation and propellant
+- [x] Autopilot “Flip and burn” under full gravity
+- [x] Console demo with CSV output
 
-## 2. Karte in Bevy
-Ziel: Flug Erde–Mars auf einer Karte ansehen, mit Zeitraffer.
-- [x] `SimClock` mit festem Takt von 1/64 s und Zeitraffer 1x bis 100.000x;
-      die Karte fliegt das Schiff aus `sim::Vessel`
-- [x] Crate `crates/mission`: Flüge, Projektion, Bahnlinien, Anzeigetexte
-- [x] Crate `crates/game` mit Bevy 0.19.1, auf dem Mac gebaut
-      (`big_space` kommt erst mit der 3D-Ansicht)
-- [x] Planetenbahnen und Schiffsbahn als Gizmos, Zoom und Fokus
-- [x] Ziel, Startdatum und Schub per Tastatur wählen
-- [x] Warnung, wenn eine Bahn zu nah an die Sonne führt
-- [x] Planung im Hintergrund, damit das Bild nicht stehen bleibt
+## 2. Map in Bevy
+Goal: watch an Earth–Mars flight on a map, with time warp.
+- [x] `SimClock` with a fixed step of 1/64 s and time warp from 1x to 100,000x;
+      the map flies the ship from `sim::Vessel`
+- [x] Crate `crates/mission`: flights, projection, orbit lines, display texts
+- [x] Crate `crates/game` with Bevy 0.19.1, built on the Mac
+      (`big_space` only comes with the 3D view)
+- [x] Planet orbits and ship path as gizmos, zoom and focus
+- [x] Choose target, start date and thrust by keyboard
+- [x] Warning when an orbit leads too close to the Sun
+- [x] Planning in the background, so the picture does not freeze
 
-Fertig, wenn: Die Ankunft bei jedem Zeitraffer am selben Ort liegt. Belegt durch
+Done when: the arrival is at the same place at every time warp. Proven by
 `crates/sim/tests/playback.rs`.
 
-## 3. Steuerbares Schiff
-- [x] Lage und Drehrate (Quaternion), RCS, Haupttriebwerk mit fester Achse
-- [x] Wende wirklich fliegen, statt sie als Pause zu rechnen
-- [x] Regelung, die Abweichungen vom Plan während des Flugs korrigiert
-- [x] Handsteuerung, Autopilot und Neuplanung in der Karte: in `mission`
-      getestet, Darstellung auf dem Mac geprüft
-- [x] Wendig mit 2 °/s² und 10 °/s (180° in 23 s), Handschub der Düsen 0,5 m/s²
-- [x] Steuerdüsen sichtbar: acht Blöcke am Modell, Verteilung in
-      `mission::thrusters`; Wirkung in Bewegung noch zu beurteilen
-- [ ] Bezugssystem wechseln: in Zielnähe relativ zu Planet oder Station rechnen
+## 3. Steerable ship
+- [x] Attitude and rotation rate (quaternion), RCS, main engine with fixed axis
+- [x] Really fly turns, instead of calculating them as a pause
+- [x] Control that corrects deviations from the plan during the flight
+- [x] Manual control, autopilot and re-planning in the map: tested in `mission`,
+      display checked on the Mac
+- [x] Maneuverable with 2 °/s² and 10 °/s (180° in 23 s), manual thrust of the
+      thrusters 0.5 m/s²
+- [x] Attitude thrusters visible: eight blocks on the model, distribution in
+      `mission::thrusters`; effect in motion still to be judged
+- [ ] Change frame of reference: near the target, calculate relative to the planet or station
 
-Fertig, wenn: Ein gestörter Flug trotzdem im Zielorbit ankommt.
+Done when: a disturbed flight still arrives in the target orbit.
 
-- [x] 3D-Karte mit Raster, Route, Umlaufbahn und Anklicken (`mission::map`);
-      Bediengefühl mit der Maus noch zu beurteilen. Asteroiden fehlen darin
-      noch.
+- [x] 3D map with grid, route, orbit and clicking (`mission::map`);
+      mouse handling still to be judged. Asteroids are still missing from it.
 
-## 4. 3D-Ansicht
-Die Außenansicht des Schiffs ist die Hauptansicht, die Karte ist zweitrangig.
-`big_space` ist derzeit unnötig: Die Szene ist um das Schiff zentriert, ferne
-Körper werden winkeltreu herangeholt (`mission::scene`).
-- [ ] Außenansicht mit Schiff, Planeten, Sternen und Marken: in `mission`
-      getestet, Darstellung geprüft; Dreh- und Zoomgefühl noch zu beurteilen
-- [x] Triebwerksstrahl (in obigem Stand)
-- [x] Planetentexturen, Atmosphäre mit Einfachstreuung, Saturnringe
-- [x] Himmel mit Milchstraße und Farbnebeln, auch als Spiegelung
-      (`mission::sky`); Wirkung in Bewegung noch zu beurteilen
-- [x] Beleuchtung: hartes Sonnenlicht, Planetenschein, Triebwerkslicht
-      (`mission::light`); Wirkung in Bewegung noch zu beurteilen
-- [ ] Offen nach dem Sichtvergleich: eigenes Raytracing für das Schiff
-      (Weg 2 der Beleuchtungs-Spec); Planeten in der Spiegelumgebung, damit
-      auch blankes Metall ihren Schein zeigt
-- [ ] Später: Ansicht aus dem Cockpit (`CameraMode::Cockpit`), dann
-      First-Person mit Wechsel zur Außenansicht
+## 4. 3D view
+The exterior view of the ship is the main view; the map is secondary.
+`big_space` is currently unnecessary: the scene is centred on the ship, and
+distant bodies are brought closer in an angle-preserving way (`mission::scene`).
+- [ ] Exterior view with ship, planets, stars and markers: tested in `mission`,
+      display checked; turning and zoom feel still to be judged
+- [x] Engine plume (in the state above)
+- [x] Planet textures, atmosphere with single scattering, Saturn's rings
+- [x] Sky with Milky Way and nebulae, also as a reflection (`mission::sky`);
+      effect in motion still to be judged
+- [x] Lighting: hard sunlight, planetshine, engine light (`mission::light`);
+      effect in motion still to be judged
+- [ ] Open after the visual comparison: own ray tracing for the ship
+      (route 2 of the lighting spec); planets in the reflection environment, so
+      that even bare metal shows their light
+- [ ] Later: view from the cockpit (`CameraMode::Cockpit`), then first person
+      with a switch to the exterior view
 
-## Orbit und Absturz
-Umlaufbahnen folgen schon aus der Schwerkraft.
-- [x] Aufschlag zerstört das Schiff, Warnung mit Restzeit und gebremstem
-      Zeitraffer, tiefster und höchster Bahnpunkt in der Anzeige
-- [x] Autopilot „In den Orbit einschwenken“ (Taste 4)
-- [x] Explosion beim Aufschlag (`mission::blast`)
-- [x] HUD mit Kurslinse und Ausrichthilfen (Tasten 5 bis 9, Maus)
-- [ ] Luftwiderstand und Hitze, damit zu tiefe Bahnen absinken
+## Orbit and crash
+Orbits already follow from gravity.
+- [x] Impact destroys the ship; warning with remaining time and slowed
+      time warp; lowest and highest orbit point in the display
+- [x] Autopilot “Swing into orbit” (key 4)
+- [x] Explosion on impact (`mission::blast`)
+- [x] HUD with course lens and alignment aids (keys 5 to 9, mouse)
+- [ ] Air drag and heat, so that orbits that are too low decay
 
-## Menü und Spielstände
-- [x] Pausenmenü (Esc), Spielstände samt Programmcode, Einstellungen, kompletter
-      Neustart; Tastatur, Maus und Vollbild noch selbst zu beurteilen
-- [x] Oberfläche umschaltbar Deutsch / Englisch; englische Texte noch selbst zu
-      beurteilen
+## Menu and saves
+- [x] Pause menu (Esc), saves including player code, settings, complete restart;
+      keyboard, mouse and full screen still to be judged by the user
+- [x] Interface switchable between German and English; English texts still to be
+      judged by the user
 
-## Hilfe
-- [x] Eigene Seite mit Reitern und gezeichneten Tasten statt Textblock; selbst
-      zu beurteilen, ob Einsteiger damit zurechtkommen
+## Help
+- [x] Own page with tabs and drawn keys instead of a text block; still to be
+      judged by the user whether newcomers cope with it
 
-## Lernmodus „Systemausfall“
-Das Spiel bringt Rust bei: Ausgefallene Schiffssysteme werden mit eigenem Code
-neu gestartet.
-- [x] Bordcomputer (`bord`): Spielercode übersetzen und sicher ausführen
-- [x] Bordterminal im Spiel
-- [x] Kapitel 1 bis 4: Notstrom, Handsteuerung, Lageregelung, Triebwerk
-- [ ] Selbst durchspielen, danach Texte, Tipps und Schwierigkeit nachziehen
-- [x] Bordcomputer zum Fragen, Kniffe nach jeder Aufgabe
-- [x] Mehr Abwechslung: zwei Fehlersuchen (Kapitel 3 und 4), Kapitel 5 Scanner mit
-      Listen
-- [ ] Danach Funkspruch (Text) und Kapitel 6 Ablauf und Orbit (`enum`)
-- [x] Programmcode auf Englisch: Namen im Spielercode (Funktionen, Felder, Dateien)
-      und in `bord`; vorhandene Spielerdateien mit Sicherungskopie umstellen
-- [ ] Bordcomputer mit LLM: erst lokal (z. B. Gemma), dann auch DeepInfra oder
-      OpenRouter
+## Learning mode "Systemausfall" ("System failure")
+The game teaches Rust: failed ship systems are restarted with your own code.
+- [x] On-board computer (`bord`): translate player code and run it safely
+- [x] On-board terminal in the game
+- [x] Chapters 1 to 4: emergency power, manual control, attitude control, engine
+- [ ] Playthrough by the user, then adjust texts, hints and difficulty
+- [x] On-board computer for questions, tips after each task
+- [x] More variety: two bug hunts (chapters 3 and 4), chapter 5 scanner with lists
+- [ ] Then radio message (text) and chapter 6 sequence and orbit (`enum`)
+- [x] Program code in English: names in player code (functions, fields, files)
+      and in `bord`; existing player files converted, with a backup copy
+- [ ] On-board computer with an LLM: first locally (e.g. Gemma), then also
+      DeepInfra or OpenRouter
 
-## 5. Spielbarer Kern
-- [x] Hafen 1 in der Erdumlaufbahn, in Schiffsansicht und Karte
-      (`sim::station`, `mission::station`); Aussehen in Bewegung noch zu beurteilen
-- [ ] Andocken an einer Station und Zusammenstoß mit ihr
-- [ ] Belastung der Crew durch hohen Schub, Abwärme und Radiatoren
-- [ ] Sensoren mit Lichtlaufzeit
+## 5. Playable core
+- [x] Harbor 1 (Hafen 1) in Earth orbit, in ship view and map (`sim::station`,
+      `mission::station`); look in motion still to be judged
+- [ ] Docking at a station and collision with it
+- [ ] Crew strain from high thrust, waste heat and radiators
+- [ ] Sensors with light-travel time
 
-Danach entscheiden: Handel, Kampf oder Missionen als Schwerpunkt.
+After that, decide: trade, combat or missions as the focus.
 
-## Backlog (Ideen des Nutzers, für später)
-- **Eigener Autopilot ohne Grenzen:** Man schreibt ein vollständiges Programm
-  beliebiger Komplexität, das zum Beispiel allein zum Mars fliegt, an einer Station
-  andockt, Waren einlädt, zur Erde zurückfliegt, andockt und auslädt. Braucht
-  Stationen, Andocken, Waren und Programme, die sich etwas merken.
-- **Externe Schnittstelle:** Das Schiff von außen steuern, über ROS 2 oder eine
-  allgemeine Schnittstelle. Die Grafik kann dann in eine Art Standby gehen.
-- **Mehrere Sprachen:** Deutsch und Englisch sind erledigt (Crate `lang`),
-  weitere Sprachen offen.
+## Backlog (user's ideas, for later)
+- **Own autopilot without limits:** Write a complete program of any complexity
+  that, for example, flies to Mars alone, docks at a station, loads goods, flies
+  back to Earth, docks and unloads. Needs stations, docking, goods and programs
+  that remember things.
+- **External interface:** Control the ship from outside, via ROS 2 or a general
+  interface. The graphics can then go into a kind of standby.
+- **More languages:** German and English are done (crate `lang`); further
+  languages are open.
 
-## Offene Entscheidungen
-- **Epoche:** Soll das Spiel nach 2050 spielen, braucht es andere Bahndaten,
-  z. B. JPL-Ephemeriden über das Crate `anise`.
-- **Antrieb:** `exhaust_velocity` in `Ship` ist der wichtigste Balancing-Wert.
-- **Ausweichen:** Autopilot mit Zwischenpunkt, wenn die Sonne im Weg steht.
+## Open decisions
+- **Epoch:** If the game is to play after 2050, it needs different orbit data,
+  e.g. JPL ephemerides via the crate `anise`.
+- **Drive:** `exhaust_velocity` in `Ship` is the most important balancing value.
+- **Avoidance:** Autopilot with a waypoint when the Sun is in the way.

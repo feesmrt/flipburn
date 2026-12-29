@@ -1,33 +1,31 @@
-# Beleuchtung des Schiffs
+# Lighting of the ship
 
-Weg 1 mit Erdschein und Triebwerkslicht, vom Nutzer am 28.12.2026 gewählt.
+Approach 1 with Earthshine and engine light, chosen by the user on 2026-12-28.
 
-## Ziel
-Das Schiff soll nach Metall und Lack im harten Sonnenlicht aussehen, nicht
-nach Plastik.
+## Goal
+The ship should look like metal and paint in hard sunlight, not like plastic.
 
-## Teile
-- **Kontrast:** Sonne deutlich stärker als das Fülllicht, Schattenseite fast
-  schwarz. Umriss, Fenster und Glühen bleiben erkennbar.
-- **Fugen:** Umgebungsverdeckung und feine Schatten zwischen den Bauteilen.
-- **Material:** klarer Unterschied zwischen mattem Lack und blankem Metall.
-- **Planetenschein:** Nahe Körper beleuchten das Schiff in ihrer Farbe, nach
-  Größe, Abstand, Rückstrahlung und Phase aus den wahren Positionen.
-- **Triebwerkslicht:** Bei Schub beleuchtet der Strahl Düse, Schild und Tanks.
+## Parts
+- **Contrast:** the Sun much stronger than the fill light; the shadow side almost
+  black. Outline, windows and glow remain recognisable.
+- **Seams:** ambient occlusion and fine shadows between the components.
+- **Material:** a clear difference between matt paint and bare metal.
+- **Planetshine:** nearby bodies light the ship in their colour, according to size,
+  distance, reflectivity and phase, from the true positions.
+- **Engine light:** under thrust, the beam lights the nozzle, shield and tanks.
 
-## Wege
-1. Licht neu abstimmen, ohne Raytracing: läuft überall. **Gewählt.**
-2. Dazu eigenes Raytracing für das Schiff: mehr Arbeit, Rauschgefahr. Wird
-   nach den Vergleichsbildern entschieden.
-3. Bevy Solari: braucht zum Entrauschen praktisch DLSS, auf dem Mac nicht da.
+## Approaches
+1. Retune the light without ray tracing: runs everywhere. **Chosen.**
+2. Plus its own ray tracing for the ship: more work, risk of noise. To be decided
+   after the comparison images.
+3. Bevy Solari: to denoise it practically needs DLSS, which is not available on the Mac.
 
-## Grenzen
-Kein Raytracing, keine neuen Crates. Karte, Physik, Steuerung und Himmel
-unverändert. Anzeige bleibt lesbar.
+## Limits
+No ray tracing, no new crates. Map, physics, control and sky unchanged. The display
+remains legible.
 
-## Nachtrag: Lack und Startkamera
-Vom Nutzer am 28.12.2026 freigegeben. Der weiße Lack wirkt von Nahem noch
-gleichmäßig.
-- **Lack:** leicht unterschiedliche Platten, feine Kratzer, Abrieb an Kanten,
-  Schmutz an Fugen, Ruß am Heck. Gebraucht und gepflegt, nicht verrostet.
-- **Startkamera:** blickt beim Start auf die Sonnenseite des Schiffs.
+## Addendum: paint and start camera
+Approved by the user on 2026-12-28. The white paint still looks uniform up close.
+- **Paint:** slightly varying panels, fine scratches, wear at the edges, dirt in
+  the seams, soot at the stern. Used and maintained, not rusted.
+- **Start camera:** at the start it looks at the sunlit side of the ship.

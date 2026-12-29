@@ -1,29 +1,31 @@
-# Orbit und Absturz (Stufe 1 und 2)
+# Orbit and crash (stages 1 and 2)
 
-**Warum:** Der Nutzer will Planeten umrunden und bei zu langsamer Bahn
-abstürzen. Die Schwerkraft wirkt schon, es fehlen Aufschlag, Anzeige und Hilfe
-beim Einschwenken. Stufe 3 (Luftwiderstand, Hitze) kommt später.
+**Why:** The user wants to orbit planets and to crash when the orbit is too slow.
+Gravity already acts; what is missing is impact, a display and help with
+swinging into orbit. Stage 3 (air drag, heat) comes later.
 
-## Stufe 1: Bahnanzeige und Aufschlag
-- Im Einflussbereich eines Körpers (nicht Sonne): Höhe, Umlaufzeit, tiefster
-  und höchster Bahnpunkt über der Oberfläche; bei Fluchtbahn ohne höchsten.
-- Trifft die Bahn einen Körper: „Kollisionskurs Erde, Aufschlag in 12:40 min“.
-  Der Zeitraffer bremst von selbst, zuletzt auf 1x, damit Zeit zum Handeln
-  bleibt.
-- Jede Berührung (mittlerer Radius) zerstört das Schiff, sanftes Landen gibt es
-  nicht. Ort und Zeit hängen nicht von Bildrate oder Zeitraffer ab.
-- Danach stehen Uhr und Schiff. Anzeige: „Zerstört: Aufschlag auf der Erde mit
-  11,2 km/s“, R startet neu, Enter plant einen neuen Flug.
+## Stage 1: orbit display and impact
+- Within the sphere of influence of a body (not the Sun): altitude, orbital
+  period, lowest and highest orbit point above the surface; for an escape
+  trajectory without a highest point.
+- If the orbit hits a body: „Kollisionskurs Erde, Aufschlag in 12:40 min“
+  [“Collision course Earth, impact in 12:40 min”]. The time warp slows down by
+  itself, finally to 1x, so that there is time to act.
+- Any contact (mean radius) destroys the ship; there is no gentle landing. Place
+  and time do not depend on frame rate or time warp.
+- Afterwards the clock and the ship stand still. Display: „Zerstört: Aufschlag
+  auf der Erde mit 11,2 km/s“ [“Destroyed: impact on Earth at 11.2 km/s”], R
+  restarts, Enter plans a new flight.
 
-## Stufe 2: In den Orbit einschwenken (Taste 4)
-- Autopilot auf eine Kreisbahn um den Bezugskörper, in der Höhe, in der die
-  Geschwindigkeit passt; Bahnebene bleibt. Danach hält er die Bahn.
-- Um die Sonne nicht möglich (Hinweis). Reicht Schub oder Treibstoff nicht, um
-  vor dem Aufschlag einzuschwenken, warnt er, versucht es aber.
-- M, N und P übernehmen wie bisher.
+## Stage 2: swing into orbit (key 4)
+- Autopilot onto a circular orbit around the reference body, at the altitude
+  where the speed fits; the orbital plane stays. Afterwards it holds the orbit.
+- Not possible around the Sun (note). If thrust or propellant is not enough to
+  swing into orbit before impact, it warns but still tries.
+- M, N and P take over as before.
 
 ## Explosion
-- Das Schiff glüht nach der Berührung rund 1 s auf, dann Blitz, Feuerball,
-  Druckwelle, Trümmer mit Funken, langes Verglimmen. Verlauf als reine Funktion
-  der Zeit in `mission::blast`, `game` zeichnet nur.
-- Die Kamera bleibt über der Oberfläche und geht etwas zurück.
+- After contact the ship glows for about 1 s, then a flash, fireball, pressure
+  wave, debris with sparks, and long smouldering. The sequence is a pure
+  function of time in `mission::blast`; `game` only draws it.
+- The camera stays above the surface and moves back a little.

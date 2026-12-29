@@ -1,33 +1,33 @@
-# HUD: Kurslinse und Ausrichthilfen
+# HUD: course lens and alignment aids
 
-**Warum:** Der Nutzer will prograd, retrograd usw. richtig einstellen können,
-wie in Kerbal Space Program, aber deutlich moderner und nicht als Kopie.
+**Why:** The user wants to set prograde, retrograde etc. correctly, as in Kerbal
+Space Program, but clearly more modern and not as a copy.
 
-## Ansätze
-- **A, Kurslinse (gewählt):** flache Scheibe unten in der Mitte, Mitte = Nase.
-- B, Ring um das Schiff im Raum: filmischer, aber vom Blickwinkel abhängig.
-- Kugel wie im Vorbild: verworfen, wäre eine Kopie.
+## Approaches
+- **A, course lens (chosen):** flat disc at the bottom centre, centre = nose.
+- B, ring around the ship in space: more cinematic, but depends on the viewing angle.
+- Sphere as in the model: discarded, it would be a copy.
 
-## Kurslinse
-- Der Abstand von der Mitte zeigt den Winkel zur Nase: `r = R·(Winkel/180°)^0,55`,
-  Rand = genau hinter dem Schiff. Ringe bei 10°, 30°, 90°. Oben auf der Scheibe
-  ist oben am Schiff (+Z), rechts ist Steuerbord (-Y): W/S/A/D bewegen die
-  Marken so, wie sich die Nase dreht. Rollen dreht die Scheibe.
-- Marken mit eigenen Zeichen: prograd (Raute mit Punkt, Türkis), retrograd
-  (Raute mit Strich, Bernstein), Ziel (Eckwinkel, Koralle), Normal/Antinormal
-  (Winkel, Blau), Radial aus/ein (Kreis, Blau; ein gestrichelt).
-- Bögen: links Schub, rechts Treibstoff/Delta-v. Daneben Zahlen: Tempo zum
-  Bezugskörper, Schub, Delta-v, Höhe, tiefster/höchster Bahnpunkt, Winkel zur
-  gewählten Richtung, Drehrate.
-- Oben links Datum, Zeitraffer, Modus; oben rechts das Ziel. Warnungen groß
-  über der Scheibe. Ersetzt in der Schiffsansicht den Textblock; Karte bleibt.
-- Nichts liegt über dem Schiff in der Bildmitte.
+## Course lens
+- The distance from the centre shows the angle to the nose: `r = R·(angle/180°)^0.55`,
+  edge = exactly behind the ship. Rings at 10°, 30° and 90°. The top of the disc
+  is the top of the ship (+Z), the right is starboard (-Y): W/S/A/D move the
+  markers the way the nose turns. Rolling turns the disc.
+- Markers with their own symbols: prograde (diamond with a dot, turquoise),
+  retrograde (diamond with a bar, amber), target (corner angle, coral),
+  normal/antinormal (angle, blue), radial out/in (circle, blue; in dashed).
+- Arcs: left thrust, right propellant/delta-v. Beside them numbers: speed
+  relative to the reference body, thrust, delta-v, altitude, lowest/highest orbit
+  point, angle to the chosen direction, rotation rate.
+- Top left: date, time warp, mode; top right: the target. Warnings large above
+  the disc. In the ship view it replaces the text block; the map stays as it is.
+- Nothing lies over the ship in the centre of the picture.
 
-## Ausrichthilfen
-- 5 prograd, 6 retrograd, 7 Ziel, 8 normal, 9 radial nach außen; Shift bei 7
-  bis 9 die Gegenrichtung. Nochmal dieselbe Taste schaltet ab.
-- Das Schiff dreht sich dorthin und hält die Richtung, auch wenn sie wandert.
-  Schub und Schieben bleiben beim Spieler. Drehen von Hand schaltet sie ab.
-- Aus dem antriebslosen Flug schaltet die Taste auf Handsteuerung mit Schub 0;
-  Autopilot und Orbit werden nie nebenbei verlassen (Hinweis).
-- Bezugskörper wird beim Einschalten gemerkt.
+## Alignment aids
+- 5 prograde, 6 retrograde, 7 target, 8 normal, 9 radial outward; Shift with 7
+  to 9 gives the opposite direction. Pressing the same key again switches it off.
+- The ship turns there and holds the direction, even when it drifts. Thrust and
+  sideways movement stay with the player. Turning by hand switches it off.
+- From coasting flight, the key switches to manual control with thrust 0;
+  autopilot and orbit are never left by accident (note).
+- The reference body is remembered when switched on.

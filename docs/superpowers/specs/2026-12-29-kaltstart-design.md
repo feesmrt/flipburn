@@ -1,93 +1,92 @@
-# Kaltstart: Story und Systeme
+# Cold start: story and systems
 
-Entwurf der Hauptsession vom 29.12.2026. Der Nutzer hat für die Nacht
-„entwickel soweit weiter wie es nach deiner Meinung Sinn macht“ gesagt; die
-Festlegungen unten sind Vorschläge und vom Nutzer noch nicht geprüft.
+Draft of the main session of 2026-12-29. For the night the user said „entwickel
+soweit weiter wie es nach deiner Meinung Sinn macht“ [“develop it further as far
+as you think makes sense”]; the decisions below are proposals and not yet checked by the user.
 
-## Worum es geht
-Das Schiff wacht dunkel auf. Etwas hat alle Bordprogramme gelöscht. Die Hardware
-ist heil, aber jedes System braucht wieder Code. Wer spielt, schreibt ihn in
-Rust, ein System nach dem anderen, und fliegt danach wirklich damit.
+## What it is about
+The ship wakes up dark. Something has erased all on-board programs. The hardware
+is intact, but every system needs code again. The player writes it in Rust, one
+system after another, and then really flies with it.
 
-- Für Menschen, die noch nie programmiert haben.
-- Es ist ein Spiel, kein Kurs: Jede Aufgabe verändert sichtbar das Schiff.
-- Kein Zeitdruck, kein Verlieren durch falschen Code; R setzt zurück.
-- Ob es ein Hack oder ein Fehler war, bleibt zunächst offen. Der Bordcomputer
-  erzählt in kurzen Meldungen, höchstens zwei Sätze, immer wegklickbar.
+- For people who have never programmed.
+- It is a game, not a course: each task visibly changes the ship.
+- No time pressure, no losing through wrong code; R resets.
+- Whether it was a hack or a fault remains open for now. The on-board computer
+  tells the story in short messages, at most two sentences, always dismissable by click.
 
-## Kapitel
-| | System | Datei | Lernt | Sichtbare Wirkung |
+## Chapters
+| | System | File | Teaches | Visible effect |
 |---|---|---|---|---|
-| 1 | Notstrom | `notstrom.rs` | speichern, `bool`, rechnen, `if` | Licht und HUD gehen an |
-| 2 | Handsteuerung | `handsteuerung.rs` | `if`/`else if`/`else`, Vorzeichen | Tasten wirken wieder |
-| 3 | Lageregelung | `lageregelung.rs` | rechnen mit Messwerten, `let` | Nase dreht zum Ziel |
-| 4 | Triebwerk | `triebwerk.rs` | mehrere Bedingungen, eigene Funktion | Schiff beschleunigt |
-| 5 | Sensoren | `sensoren.rs` | Listen, `for`, `Option`, `match` | Namen, Karte, Abstände |
-| 6 | Orbit | `orbit.rs` | `enum`, Zustände | eigener Orbit-Autopilot |
+| 1 | Emergency power | `notstrom.rs` | storing values, `bool`, arithmetic, `if` | Lights and HUD come on |
+| 2 | Manual control | `handsteuerung.rs` | `if`/`else if`/`else`, sign | Keys work again |
+| 3 | Attitude control | `lageregelung.rs` | arithmetic with measured values, `let` | Nose turns to the target |
+| 4 | Engine | `triebwerk.rs` | several conditions, own function | Ship accelerates |
+| 5 | Sensors | `sensoren.rs` | lists, `for`, `Option`, `match` | Names, map, distances |
+| 6 | Orbit | `orbit.rs` | `enum`, states | own orbit autopilot |
 
-Danach: Asteroiden und PDCs, Station und Andocken.
+After that: asteroids and PDCs, station and docking.
 
-### 1 Notstrom
-Der erste Erfolg soll keine zwei Minuten dauern.
-1. **Hauptschalter:** `pub fn hauptschalter() -> bool { false }`. Aus `false`
-   wird `true`: Licht im Schiff und HUD gehen an.
-2. **Restzeit:** `pub fn restzeit(ladung: f64, verbrauch: f64) -> f64`. Wie viele
-   Stunden reicht die Batterie? Geprüft an mehreren Werten, der richtige Wert
-   erscheint im HUD.
-3. **Warnung:** `pub fn warnung(stunden: f64) -> bool`. Unter 2 Stunden `true`.
-Danach läuft der Reaktor an, das Schiff hat wieder Strom.
+### 1 Emergency power
+The first success should not take longer than two minutes.
+1. **Main switch:** `pub fn hauptschalter() -> bool { false }`. From `false` it
+   becomes `true`: light in the ship and the HUD come on.
+2. **Time left:** `pub fn restzeit(ladung: f64, verbrauch: f64) -> f64`. How many
+   hours does the battery last? Checked at several values; the correct value
+   appears in the HUD.
+3. **Warning:** `pub fn warnung(stunden: f64) -> bool`. Below 2 hours `true`.
+Then the reactor starts up, and the ship has power again.
 
-### 2 Handsteuerung
-Die Tasten sind da, aber niemand sagt den Düsen, was sie bedeuten.
-1. **Drehen:** `pub fn drehen(links: bool, rechts: bool) -> f64`. Links 1.0,
-   rechts -1.0, sonst 0.0. Ab jetzt wirken A und D über den eigenen Code. Ist das
-   geschafft, gelten auch W S Q E und I J K L U O wieder, ohne weiteren Code.
-2. **Bremsen (Halten):** `pub fn halten(drehrate: f64) -> f64` für die Taste H:
-   gegen die Drehung steuern, bis sie steht. Bereitet die Lageregelung vor.
-3. **Schubhebel:** `pub fn schubhebel(hebel: f64) -> f64`. Der Hebel klemmt und
-   liefert auch Werte unter 0.0 und über 1.0, der Code begrenzt sie. Danach
-   wirken V, C und B wieder.
+### 2 Manual control
+The keys are there, but nobody tells the thrusters what they mean.
+1. **Turn:** `pub fn drehen(links: bool, rechts: bool) -> f64`. Left 1.0, right
+   -1.0, otherwise 0.0. From now on A and D work through your own code. Once that
+   is done, W S Q E and I J K L U O also work again, without further code.
+2. **Braking (hold):** `pub fn halten(drehrate: f64) -> f64` for key H: steer
+   against the rotation until it stops. Prepares attitude control.
+3. **Throttle lever:** `pub fn schubhebel(hebel: f64) -> f64`. The lever sticks
+   and also delivers values below 0.0 and above 1.0; the code limits them. Then V,
+   C and B work again.
 
-### 4 Triebwerk
-`pub fn schub(t: &Triebwerk) -> f64` mit `t.tempo` (seit der Zündung aus dem
-Schub gewonnen, m/s), `t.ziel` (m/s) und `t.temperatur` (°C). Rückgabe 0.0 bis
-1.0, keine gültige Zahl ist Schub 0. Komma oder der Knopf „Zünden“ startet und
-bricht ab (T ist schon der Ansichtswechsel, die Buchstaben sind alle belegt), X
-bricht immer ab, V/C/B übernehmen von Hand. Das Programm endet, wenn das Ziel
-erreicht ist und es 3 s lang 0.0 liefert.
-1. **Zündung:** Schub geben, ab 5 m/s geschafft.
-2. **Abschalten:** höchstens 2 m/s über dem Ziel, Programm endet von selbst.
-3. **Nicht überhitzen:** Das Ziel ist jetzt weit, Vollschub schaltet vorher ab.
+### 4 Engine
+`pub fn schub(t: &Triebwerk) -> f64` with `t.tempo` (speed gained from the thrust
+since ignition, m/s), `t.ziel` (target, m/s) and `t.temperatur` (temperature, °C).
+Return 0.0 to 1.0; no valid number means thrust 0. The comma or the button
+„Zünden“ [“Ignite”] starts and aborts (T is already the view switch, and all the
+letters are taken); X always aborts; V/C/B take over by hand. The program ends
+when the target is reached and it has returned 0.0 for 3 s.
+1. **Ignition:** give thrust; done from 5 m/s.
+2. **Shut down:** at most 2 m/s above the target; the program ends by itself.
+3. **Don't overheat:** the target is now far away; full thrust switches off earlier.
 
-Das Ziel wird bei der Zündung in Sekunden voller Beschleunigung gesetzt: 15 s
-für Aufgabe 1 und 2 (bei 0,3 g 44 m/s, höchstens 750 °C), 50 s ab Aufgabe 3
-(147 m/s). Temperatur: dT/dt = (20 + 1380 · Schub - T) / 20 s, je Schritt exakt.
-Ab 1000 °C Schutzabschaltung (bei Vollschub nach 24,8 s), erneut zünden erst
-unter 600 °C. Etwa 0,71 Schub ginge dauerhaft. Die Musterlösung braucht rund
-70 s und bleibt unter 910 °C. Das Modell liegt in `mission::burn`, die
-Flugphysik in `sim` bleibt unberührt.
+The target is set at ignition in seconds of full acceleration: 15 s for tasks 1
+and 2 (at 0.3 g 44 m/s, at most 750 °C), 50 s from task 3 (147 m/s).
+Temperature: dT/dt = (20 + 1380 · Schub - T) / 20 s (Schub = thrust), exact per step.
+From 1000 °C a protective shutdown (at full thrust after 24.8 s); re-ignition only
+below 600 °C. About 0.71 thrust could be sustained indefinitely. The model solution
+needs about 70 s and stays below 910 °C. The model lies in `mission::burn`; the
+flight physics in `sim` remain untouched.
 
-## Handsteuerung erst nach Kapitel 2
-Vorgabe des Nutzers (29.12.2026): Im Überlebensmodus darf man nicht einfach
-manuell übersteuern. Die Handsteuerung wird vor der Lageregelung mit einer
-einfachen Aufgabe wieder freigeschaltet.
-- Bis dahin gesperrt, auch über Knöpfe: Drehen, Halten, Steuerdüsen, Schub. Ein
-  Hinweis nennt das ausgefallene System.
-- Freigeschaltet wird je Aufgabe, siehe Kapitel 2.
-- Autopilot (P) und Orbit (4) bleiben bis Kapitel 6 gesperrt.
-- X (Schub aus) ist als Notaus immer erlaubt.
+## Manual control only after chapter 2
+Requirement of the user (2026-12-29): in survival mode one may not simply override
+manually. Manual control is unlocked again before attitude control, with a simple task.
+- Locked until then, including via buttons: turn, hold, attitude thrusters, thrust.
+  A note names the failed system.
+- Unlocked per task, see chapter 2.
+- Autopilot (P) and orbit (4) remain locked until chapter 6.
+- X (thrust off) is always allowed as an emergency stop.
 
-## Technik
-- `bord` kennt mehrere Systeme: Datei, Rahmen, Vorlage, Aufgaben und Prüfung je
-  System. Gemeinsam bleiben Übersetzen, Ausführen, Editor, Tafel.
-- Ein System wird frei, wenn das vorige geschafft ist. Geschaffte Systeme laufen
-  weiter; jedes hat eine eigene Datei und kann jederzeit geändert werden.
-- Fortschritt liegt in `programme/fortschritt.json`. Fehlt oder stört die Datei,
-  beginnt das Spiel von vorn, der Code bleibt immer erhalten.
-- Prüfungen je Regelschritt, unabhängig von Bildrate und Zeitraffer.
-- Start wie bisher mit `systemausfall`; das normale Spiel ändert sich nicht.
+## Technical
+- `bord` knows several systems: file, frame, template, tasks and checks per system.
+  Shared remain compiling, running, editor and board.
+- A system is unlocked when the previous one is done. Completed systems keep
+  running; each has its own file and can be changed at any time.
+- Progress is stored in `programme/fortschritt.json`. If the file is missing or
+  disturbs the game, the game starts over; the code is always kept.
+- Checks per control step, independent of frame rate and time warp.
+- Start as before with `systemausfall`; the normal game does not change.
 
-## Reihenfolge
-Erst Bordterminal, dann mehrere Systeme mit den Kapiteln 1 und 2 vor der
-vorhandenen Lageregelung, dann Kapitel 4. Danach sollte der Nutzer spielen, bevor
-Kapitel 5 und 6 entstehen.
+## Order
+First the on-board terminal, then several systems with chapters 1 and 2 before the
+existing attitude control, then chapter 4. After that the user should play before
+chapters 5 and 6 are made.

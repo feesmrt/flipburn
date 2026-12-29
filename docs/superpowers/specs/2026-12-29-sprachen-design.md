@@ -1,24 +1,25 @@
-# Sprachen: Deutsch und Englisch
+# Languages: German and English
 
-Auftrag des Nutzers vom 29.12.2026: nach dem Pausenmenü umsetzen.
+Request from the user of 2026-12-29: implement after the pause menu.
 
-- Umschaltbar im Menü unter Einstellungen, erste Zeile „Sprache / Language“, sofort
-  wirksam, gespeichert als `"language": "de"|"en"`. Vorgabe Deutsch.
-  `FLIPBURN_SPRACHE=en` geht vor und wird nicht gespeichert (auch für Bilder).
-- Übersetzt wird alles, was im Spiel steht: HUD, Karte, Hilfe, Menü, Leistungsanzeige,
-  Meldungen, Lernmodus samt Vorlagen, Aufgaben, Tipps, Lexikon, Kniffen,
-  Fehlererklärungen und den Fragen an den Bordcomputer. Nicht: `cli`, Konsole,
-  Kommentare im Programm, README.
-- Zahlen: Deutsch 1.234,5, Englisch 1,234.5. Datum Deutsch 10.09.2035, Englisch
-  10 Sep 2035. Im Spielercode immer Rust-Schreibweise.
-- Himmelskörper heißen in der gewählten Sprache, auch für den Scanner.
-- Vorlagen: je Sprache eigene Kommentare, derselbe Code. Eine unveränderte Vorlage der
-  einen Sprache wird beim Umschalten zur anderen; eigener Code bleibt, wie er ist, auch
-  seine Kommentare. „Unberührt“ gilt für beide Vorlagen.
-- Dateinamen und Format der Spielstände hängen nicht von der Sprache ab.
-- Fragen an den Bordcomputer versteht er in der gewählten Sprache. Schon gegebene
-  Antworten bleiben stehen. Fehler im Code werden nach dem Umschalten neu erklärt.
+- Switchable in the menu under settings, first line „Sprache / Language“, takes
+  effect immediately, stored as `"language": "de"|"en"`. Default German.
+  `FLIPBURN_SPRACHE=en` takes precedence and is not stored (also for images).
+- Everything that appears in the game is translated: HUD, map, help, menu,
+  performance display, messages, learning mode including templates, tasks, hints,
+  lexicon, tricks, error explanations and the questions to the on-board computer.
+  Not: `cli`, console, comments in the program, README.
+- Numbers: German 1.234,5, English 1,234.5. Dates: German 10.09.2035, English
+  10 Sep 2035. In player code always Rust notation.
+- Celestial bodies are named in the selected language, also for the scanner.
+- Templates: separate comments per language, same code. An unchanged template of
+  one language is switched to the other when switching; own code remains as it is,
+  including its comments. „Unberührt“ [“untouched”] applies to both templates.
+- File names and the format of saves do not depend on the language.
+- The on-board computer understands questions in the selected language. Answers
+  already given remain. Errors in the code are explained again after switching.
 
-Umsetzung: Crate `lang` (`Text { de, en }`, `t!(de, en)`, eine Sprache je Prozess, in
-Tests je Thread). Verworfen: Sprachdateien mit Schlüsseln (fehlende Texte fielen erst
-im Spiel auf) und ein Parameter durch alle Funktionen (hunderte Stellen ohne Nutzen).
+Implementation: crate `lang` (`Text { de, en }`, `t!(de, en)`, one language per
+process, per thread in tests). Discarded: language files with keys (missing texts
+would only be noticed in the game) and a parameter through all functions (hundreds
+of places without benefit).
