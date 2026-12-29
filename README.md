@@ -15,6 +15,7 @@ cargo run -p game --features dev             # schnellere Neubauten
 |---|---|
 | `crates/sim` | Physik ohne Engine und ohne Abhängigkeiten: Ephemeriden, Gravitation, Integratoren, Antrieb, Autopilot |
 | `crates/mission` | Flüge, Kartenprojektion, Bahnlinien, Anzeigetexte; ohne Engine, getestet |
+| `crates/bord` | Prototyp: Programme des Spielers übersetzen, abgeschottet ausführen, Aufgaben |
 | `crates/cli` | Konsolen-Demo Erde–Mars |
 | `crates/game` | Schiffsansicht und Karte mit Bevy, dünne Schicht über `mission` |
 | `PLAN.md` | nächste Schritte |
@@ -158,6 +159,16 @@ Prograd, normal und radial gelten relativ zu dem Körper, in dessen
 Einflusssphäre das Schiff beim Einschalten war; radial zeigt senkrecht von ihm
 weg. Die Richtungen rechnet `sim::aim`, ihre Lage in der Kurslinse
 `mission::lens`.
+
+## Systemausfall: Bordsysteme in Rust schreiben (Prototyp)
+
+    rustup target add wasm32-unknown-unknown     # einmalig
+    cargo run --release -p game -- systemausfall
+
+Die Lageregelung ist ausgefallen und wird in `programme/lageregelung.rs` neu
+geschrieben. Punkt öffnet die Datei im Texteditor; nach dem Speichern übersetzt
+und lädt das Spiel sie von selbst. 5 bis 9 richten mit diesem Programm aus, 3
+deckt einen Tipp auf. Übersetzen, Ausführen und Aufgaben stehen in `crates/bord`.
 
 ## Orbit und Absturz
 

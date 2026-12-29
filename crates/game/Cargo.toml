@@ -10,5 +10,6 @@ dev = ["bevy/dynamic_linking"]
 
 [dependencies]
 bevy = { version = "0.19.1", default-features = false, features = ["2d", "3d", "ui", "jpeg"] }
+bord = { path = "../bord" }
 mission = { path = "../mission" }
 sim = { path = "../sim" }

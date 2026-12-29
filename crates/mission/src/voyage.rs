@@ -3,7 +3,8 @@
 
 use crate::{Flight, FlightConfig, Planner, lens, scene::reference_body, thrusters, trail::Trail};
 use sim::{
-    AU, Aim, Assist, Body, G0, Impact, ManualInput, Mode, Quat, SimClock, State, Vec3, Vessel,
+    AU, Aim, Assist, Body, G0, Impact, ManualInput, Mode, Pilot, Quat, SimClock, State, Vec3,
+    Vessel,
     attitude::NOSE,
     autopilot::{Target, replan},
     clock::TICKS_PER_SECOND,
@@ -12,6 +13,7 @@ use sim::{
     time::{DAY, from_date},
     vessel::Activity,
 };
+use std::sync::Arc;
 
 /// Höchster Zeitraffer bei Handsteuerung.
 pub const MANUAL_WARP: u32 = 100;
@@ -37,8 +39,14 @@ const LOOKAHEAD: f64 = 1.0;
 /// So weit fliegt die Probe des Orbit-Autopiloten auf einmal voraus, in s.
 const PROBE_CHUNK: u64 = 40_000;
 
+/// So viele Messwerte bleiben höchstens liegen, wenn niemand sie abholt.
+const READINGS: usize = 4096;
+
 pub const HINT: &str = "Zum Steuern erst M drücken";
 pub const SUN_HINT: &str = "Um die Sonne ist kein Orbit möglich";
+pub const OUTAGE_HINT: &str = "Lageregelung ausgefallen";
+/// Neigung der Nase aus der Bahnebene am Anfang eines Systemausfalls.
+const OUTAGE_TILT: f64 = std::f64::consts::FRAC_PI_3;
 
 /// Das Schiff ist zerstört.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,6 +58,18 @@ pub struct Crash {
     pub normal: Vec3,
     /// Echtzeit seit der Berührung in s; läuft, obwohl die Uhr steht.
     pub since: f64,
+}
+
+/// Messwert eines Regelschritts bei ausgefallener Lageregelung.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Reading {
+    /// Flugzeit seit dem Start der Reise in s.
+    pub time: f64,
+    /// Winkel zum Ziel in Grad und Drehrate in °/s, ohne Ausrichthilfe 0.
+    pub angle: f64,
+    pub rate: f64,
+    /// Der Pilot ist gefragt.
+    pub aid: bool,
 }
 
 /// Gehaltene Tasten der Handsteuerung.
@@ -100,6 +120,11 @@ pub struct Voyage {
     /// Vor Planbeginn von Hand geflogen: der Plan passt nicht mehr, auch wenn
     /// das Schiff das erst nach dessen Beginn merken könnte.
     disturbed: bool,
+    readings: Vec<Reading>,
+    /// Die Reise hat mit [`Voyage::start_outage`] begonnen.
+    outage: bool,
+    /// Zählt Neustarts und neue Flüge.
+    journey: u64,
 }
 
 impl Voyage {
@@ -135,7 +160,32 @@ impl Voyage {
             hint: 0.0,
             hint_text: HINT,
             disturbed: false,
+            readings: Vec::new(),
+            outage: false,
+            journey: 0,
         }
+    }
+
+    /// Anfang des Modus „Systemausfall“: antriebslos in der Startbahn, die
+    /// Lageregelung ausgefallen. Prograd liegt +90°, radial außen +60° und
+    /// radial innen -120° neben der Nase. Neustart und neuer Flug stellen
+    /// diesen Anfang wieder her.
+    pub fn start_outage(&mut self) {
+        self.outage = true;
+        self.set_attitude_failure(true);
+        let ship = self.vessel.state();
+        let toward = |aim: Aim| aim.direction(ship, Body::Earth);
+        if let (Some(out), Some(forward), Some(normal)) =
+            (toward(Aim::RadialOut), toward(Aim::Prograde), toward(Aim::Normal))
+        {
+            let nose = out * OUTAGE_TILT.cos() + normal * OUTAGE_TILT.sin();
+            self.vessel.set_attitude(Quat::look_along(nose, nose.cross(forward)));
+        }
+    }
+
+    /// Ändert sich mit jedem Neustart und neuen Flug.
+    pub fn journey(&self) -> u64 {
+        self.journey
     }
 
     pub fn flight(&self) -> &Flight {
@@ -249,6 +299,36 @@ impl Voyage {
         (plan.delta_v() - plan.delta_v_used(self.vessel.state().t)).max(0.0)
     }
 
+    /// Das Lageprogramm, das nach einem Ausfall ausrichtet.
+    pub fn set_pilot(&mut self, pilot: Option<Arc<dyn Pilot>>) {
+        self.vessel.set_pilot(pilot);
+    }
+
+    /// Die eingebaute Lageregelung fällt aus, das Schiff treibt antriebslos.
+    /// Bleibt über Neustart und neuen Flug bestehen.
+    pub fn set_attitude_failure(&mut self, failed: bool) {
+        self.vessel.set_attitude_failure(failed);
+        self.readings.clear();
+        if failed {
+            self.coast();
+        }
+    }
+
+    pub fn attitude_failed(&self) -> bool {
+        self.vessel.attitude_failed()
+    }
+
+    /// Winkel zum Ziel in Grad und Drehrate in °/s, solange der Pilot gefragt
+    /// ist.
+    pub fn steering(&self) -> Option<(f64, f64)> {
+        self.vessel.steering().filter(|_| self.crash.is_none())
+    }
+
+    /// Die Messwerte seit dem letzten Aufruf, einer je Regelschritt.
+    pub fn take_readings(&mut self) -> Vec<Reading> {
+        std::mem::take(&mut self.readings)
+    }
+
     /// Ein Bild: Planung abholen, Vorschau und Zeitraffer, Uhr stellen,
     /// Schiff nachführen.
     pub fn advance(&mut self, real_dt: f64) {
@@ -276,14 +356,37 @@ impl Voyage {
         // In festen Abständen anhalten, damit die Spur nicht von den Bildern
         // abhängt. Das Schiff selbst hängt ohnehin nicht davon ab.
         while self.next_trail <= target {
-            self.vessel.advance_to(self.next_trail);
+            self.advance_vessel(self.next_trail);
             if self.vessel.impact().is_some() {
                 break;
             }
             self.trail.push(self.vessel.state().pos);
             self.next_trail += TRAIL_TICKS;
         }
-        self.vessel.advance_to(target);
+        self.advance_vessel(target);
+    }
+
+    /// Bei ausgefallener Lageregelung Schritt für Schritt, mit je einem
+    /// Messwert; am Flug ändert die Aufteilung nichts.
+    fn advance_vessel(&mut self, ticks: u64) {
+        while self.vessel.attitude_failed()
+            && self.vessel.impact().is_none()
+            && self.vessel.ticks() + self.vessel.step_ticks() <= ticks
+        {
+            self.vessel.advance_to(self.vessel.ticks() + self.vessel.step_ticks());
+            let steering = self.vessel.steering();
+            let (angle, rate) = steering.unwrap_or_default();
+            if self.readings.len() >= READINGS {
+                self.readings.drain(..READINGS / 2);
+            }
+            self.readings.push(Reading {
+                time: self.vessel.ticks() as f64 / f64::from(TICKS_PER_SECOND),
+                angle,
+                rate,
+                aid: steering.is_some(),
+            });
+        }
+        self.vessel.advance_to(ticks);
     }
 
     /// Stellt Uhr und Schiff auf den Takt der Berührung.
@@ -387,6 +490,13 @@ impl Voyage {
             next.clock.toggle_pause();
         }
         next.input.hold = self.input.hold;
+        next.set_pilot(self.vessel.pilot());
+        next.journey = self.journey + 1;
+        if self.outage {
+            next.start_outage();
+        } else if self.attitude_failed() {
+            next.set_attitude_failure(true);
+        }
         next
     }
 
@@ -480,6 +590,9 @@ impl Voyage {
         if self.crash.is_some() || self.mode() == Mode::Autopilot || self.is_replanning() {
             return;
         }
+        if self.attitude_failed() {
+            return self.show_hint(OUTAGE_HINT);
+        }
         self.error = None;
         let early = self.disturbed && self.vessel.state().t < self.flight.plan.start.t;
         let stale = early || self.left_plan;
@@ -500,6 +613,9 @@ impl Voyage {
     pub fn orbit(&mut self) {
         if self.crash.is_some() || self.mode() == Mode::Orbit {
             return;
+        }
+        if self.attitude_failed() {
+            return self.show_hint(OUTAGE_HINT);
         }
         let ship = self.vessel.state();
         let body = reference_body(ship.pos, ship.t);
@@ -1389,5 +1505,61 @@ mod tests {
         let clock = Instant::now();
         let _ = (v.trail(), v.prediction(), v.render_state());
         println!("Zeichendaten: {:?}", clock.elapsed());
+    }
+
+    #[derive(Debug)]
+    struct Constant(f64);
+    impl Pilot for Constant {
+        fn steer(&self, _: f64, _: f64) -> Option<f64> {
+            Some(self.0)
+        }
+    }
+
+    #[test]
+    fn outage_starts_sideways_and_returns_on_restart() {
+        let mut v = voyage();
+        v.set_pilot(Some(Arc::new(Constant(0.3))));
+        v.start_outage();
+        let start = bits(&v);
+        assert_eq!((v.mode(), v.exhaust()), (Mode::Coast, 0.0));
+        for (aim, degrees) in
+            [(Aim::Prograde, 90.0), (Aim::RadialOut, 60.0), (Aim::RadialIn, -120.0)]
+        {
+            v.restart();
+            v.aim(aim);
+            let (angle, rate) = v.steering().unwrap();
+            assert!((angle - degrees).abs() < 1e-6 && rate == 0.0, "{aim:?} {angle} {rate}");
+        }
+        // Rückgabe 0.3 und Taste 5: sofort auf das Ziel zu.
+        v.restart();
+        v.aim(Aim::Prograde);
+        for _ in 0..16 {
+            v.advance(0.25);
+        }
+        let (angle, rate) = v.steering().unwrap();
+        assert!(angle < 90.0 && angle > 0.0 && rate > 1.0, "{angle} {rate}");
+
+        let journey = v.journey();
+        v.restart();
+        assert_eq!((v.journey(), bits(&v)), (journey + 1, start));
+        v.plan_new();
+        wait(&mut v);
+        assert!(v.journey() > journey + 1 && v.attitude_failed() && v.mode() == Mode::Coast);
+        v.aim(Aim::Prograde);
+        assert!((v.steering().unwrap().0 - 90.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn outage_locks_autopilot_and_orbit() {
+        let mut v = voyage();
+        v.start_outage();
+        for press in [Voyage::autopilot, Voyage::orbit] {
+            press(&mut v);
+            assert_eq!((v.mode(), v.hint()), (Mode::Coast, Some(OUTAGE_HINT)));
+        }
+        assert!(!v.is_replanning());
+        v.toggle_manual();
+        v.set_throttle(1.0);
+        assert_eq!((v.mode(), v.throttle()), (Mode::Manual, 1.0));
     }
 }

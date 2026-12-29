@@ -1,2 +1,4 @@
 /target
 *.csv
+# Programme des Spielers (Modus Systemausfall)
+programme/

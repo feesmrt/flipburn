@@ -14,6 +14,7 @@ use crate::{
     integrator::{Tolerance, dopri5, leapfrog},
     ship::Ship,
 };
+use std::{f64::consts::PI, fmt::Debug, sync::Arc};
 
 /// Schrittweite in Takten im Autopilot und antriebslos (1 s).
 pub const STEP_AUTO: u64 = 64;
@@ -45,6 +46,27 @@ const ORBIT_KR: f64 = 0.005;
 const ORBIT_DONE: f64 = 1.0;
 /// Höchster Anteil des Schubs für die Höhe, der Rest gewinnt Bahntempo.
 const ORBIT_RADIAL_SHARE: f64 = 0.9;
+
+/// Höchstens so viel (Sinus, 60°) darf das Ziel neben der Drehebene des
+/// Piloten liegen, sonst wird die Achse neu gewählt.
+const OFF_PLANE: f64 = 0.866;
+/// Darunter (Sinus) taugt `Nase × Ziel` nicht als Drehachse.
+const MIN_AXIS: f64 = 1e-3;
+/// Rückführung in die Drehebene, 1/s.
+const PLANE_KP: f64 = 0.5;
+/// Anteil der Beschleunigung, den das Halten der Ebene höchstens bekommt.
+const PLANE_SHARE: f64 = 0.3;
+
+/// Ein fremdes Lageprogramm, das die ausgefallene Regelung ersetzt.
+///
+/// Es wird auch für verworfene Probeschritte gerufen: Die Antwort darf nur von
+/// den beiden Werten abhängen.
+pub trait Pilot: Send + Sync + Debug {
+    /// `angle_deg`: Winkel zum Ziel um die Drehachse, positiv, wenn das Ziel
+    /// in positiver Drehrichtung liegt. `rate_deg`: Drehrate um die Achse in
+    /// °/s. Liefert -1 bis 1 der Drehbeschleunigung; `None`: keine Drehkräfte.
+    fn steer(&self, angle_deg: f64, rate_deg: f64) -> Option<f64>;
+}
 
 /// Kleinster Radius, auf dem [`Mode::Orbit`] eine Bahn anlegt: 2 % des
 /// Körperradius, mindestens 30 km über der Oberfläche.
@@ -119,6 +141,8 @@ struct Core {
     orbit: Option<Insertion>,
     /// Gesetzt, sobald das Schiff einen Körper berührt hat.
     impact: Option<Impact>,
+    /// Drehachse des Piloten im Körpersystem, quer zur Nase.
+    axis: Option<Vec3>,
 }
 
 /// Was die Triebwerke im nächsten Regelschritt tun.
@@ -137,6 +161,8 @@ struct Command {
     /// Drehraten am Ende des vollen Schritts.
     rates: Vec3,
     action: Action,
+    /// Neue Drehachse des Piloten; `None` lässt die alte.
+    axis: Option<Vec3>,
 }
 
 enum Action {
@@ -156,6 +182,9 @@ pub struct Vessel {
     input: ManualInput,
     assist: Option<Assist>,
     route: Option<Route>,
+    pilot: Option<Arc<dyn Pilot>>,
+    /// Die eingebaute Lageregelung ist ausgefallen.
+    failed: bool,
 }
 
 impl Vessel {
@@ -174,6 +203,7 @@ impl Vessel {
             bodies,
             orbit: None,
             impact: None,
+            axis: None,
         };
         Self {
             core,
@@ -184,6 +214,8 @@ impl Vessel {
             input: ManualInput::default(),
             assist: None,
             route: None,
+            pilot: None,
+            failed: false,
         }
     }
 
@@ -230,6 +262,39 @@ impl Vessel {
     }
     pub fn target(&self) -> Option<&Target> {
         self.route.as_ref().map(|r| &r.target)
+    }
+
+    /// Länge des nächsten Regelschritts in Takten.
+    pub fn step_ticks(&self) -> u64 {
+        if self.mode == Mode::Manual { STEP_MANUAL } else { STEP_AUTO }
+    }
+    pub fn pilot(&self) -> Option<Arc<dyn Pilot>> {
+        self.pilot.clone()
+    }
+    pub fn attitude_failed(&self) -> bool {
+        self.failed
+    }
+    /// Gilt ab dem nächsten Regelschritt.
+    pub fn set_pilot(&mut self, pilot: Option<Arc<dyn Pilot>>) {
+        self.pilot = pilot;
+    }
+    /// Mit ausgefallener Lageregelung richtet von Hand nur der [`Pilot`] aus.
+    pub fn set_attitude_failure(&mut self, failed: bool) {
+        self.failed = failed;
+    }
+    /// Winkel in Grad und Drehrate in °/s, wie sie der [`Pilot`] am letzten
+    /// Regelschritt bekommt. `None`, wenn er gerade nicht gefragt ist.
+    pub fn steering(&self) -> Option<(f64, f64)> {
+        let core = &self.core;
+        let active = self.failed
+            && self.mode == Mode::Manual
+            && self.input.rotate == Vec3::ZERO
+            && core.impact.is_none();
+        let assist = self.assist.filter(|_| active)?;
+        let dir = assist.aim.direction(core.state, assist.body)?;
+        let d = core.attitude.inverse().rotate(dir);
+        let (_, angle, rate) = sensors(core, d);
+        Some((angle, rate))
     }
 
     /// Die Berührung, die das Schiff zerstört hat. Danach ruht es relativ
@@ -295,6 +360,10 @@ impl Vessel {
     /// Gilt ab dem nächsten Regelschritt: Die Nase folgt in der Handsteuerung
     /// der Richtung, Schub und Düsen bleiben beim Spieler.
     pub fn set_assist(&mut self, assist: Option<Assist>) {
+        // Neu eingeschaltet wählt der Pilot seine Drehachse neu.
+        if assist != self.assist {
+            self.core.axis = None;
+        }
         self.assist = assist;
     }
 
@@ -306,10 +375,6 @@ impl Vessel {
         self.core.hold = None;
         self.mode = Mode::Autopilot;
         self.assist = None;
-    }
-
-    fn step_ticks(&self) -> u64 {
-        if self.mode == Mode::Manual { STEP_MANUAL } else { STEP_AUTO }
     }
 
     fn time(&self, ticks: u64) -> f64 {
@@ -391,6 +456,7 @@ impl Vessel {
         let g = gravity_from(&bodies, pos);
         let state = State { t, pos, vel: half + (g + thrust) * (0.5 * dt) };
 
+        core.axis = command.axis.or(core.axis);
         core.attitude = attitude::integrate(core.attitude, core.rates, rates, dt);
         core.rates = rates;
         core.ticks = ticks;
@@ -458,6 +524,7 @@ impl Vessel {
         let coast = Command {
             rates: core.rates,
             action: Action::Direct { main: 0.0, rcs_body: Vec3::ZERO },
+            axis: None,
         };
         if core.impact.is_some() {
             return coast;
@@ -477,7 +544,10 @@ impl Vessel {
         let action = Action::Direct { main, rcs_body };
         if let Some(assist) = self.assist.filter(|_| input.rotate == Vec3::ZERO) {
             let thrust = core.attitude.rotate(NOSE * main + rcs_body);
-            return Command { rates: self.follow(assist, core, thrust, h), action };
+            if self.failed {
+                return self.piloted(assist, core, thrust, action, h);
+            }
+            return Command { rates: self.follow(assist, core, thrust, h), action, axis: None };
         }
         let max = self.limits.accel * h;
         let axis = |rate: f64, stick: f64| {
@@ -491,7 +561,7 @@ impl Vessel {
         };
         let (w, r) = (core.rates, input.rotate);
         let rates = Vec3::new(axis(w.x, r.x), axis(w.y, r.y), axis(w.z, r.z));
-        Command { rates: clamp_length(rates, self.limits.rate), action }
+        Command { rates: clamp_length(rates, self.limits.rate), action, axis: None }
     }
 
     /// Drehraten der Ausrichthilfe. Die Richtung wandert mit Bahn und Schub,
@@ -502,13 +572,25 @@ impl Vessel {
         let Some(dir) = assist.aim.direction(now, assist.body) else {
             return attitude::steer(core.attitude, core.rates, Vec3::ZERO, self.limits, h);
         };
+        let drift = self.drift(assist, core, thrust, dir, h);
+        let drift = core.attitude.inverse().rotate(drift);
+        // Um die Nase gibt es nichts nachzuführen.
+        let drift = Vec3::new(0.0, drift.y, drift.z);
+        let rates = attitude::steer(core.attitude, core.rates - drift, dir, self.limits, h);
+        clamp_length(rates + drift, self.limits.rate)
+    }
+
+    /// Drehung der Zielrichtung `dir` in rad/s (Welt), einen Schritt
+    /// vorausgerechnet.
+    fn drift(&self, assist: Assist, core: &Core, thrust: Vec3, dir: Vec3, h: f64) -> Vec3 {
+        let now = core.state;
         let accel = core.gravity + thrust;
         let next = State {
             t: now.t + h,
             pos: now.pos + now.vel * h + accel * (0.5 * h * h),
             vel: now.vel + accel * h,
         };
-        let drift = assist.aim.direction(next, assist.body).map_or(Vec3::ZERO, |to| {
+        assist.aim.direction(next, assist.body).map_or(Vec3::ZERO, |to| {
             let angle = angle_between(dir, to);
             // Ein Sprung, z. B. beim Durchgang durch Tempo null, ist keine Drehung.
             if angle > self.limits.rate * h {
@@ -516,12 +598,52 @@ impl Vessel {
             } else {
                 dir.cross(to).normalize() * (angle / h)
             }
-        });
-        let drift = core.attitude.inverse().rotate(drift);
-        // Um die Nase gibt es nichts nachzuführen.
-        let drift = Vec3::new(0.0, drift.y, drift.z);
-        let rates = attitude::steer(core.attitude, core.rates - drift, dir, self.limits, h);
-        clamp_length(rates + drift, self.limits.rate)
+        })
+    }
+
+    /// Ausgefallene Lageregelung: Der [`Pilot`] beschleunigt um seine Achse.
+    /// Quer dazu hält das Schiff die Drehung ruhig und das Ziel in der Ebene,
+    /// ohne den Winkel und die Rate des Piloten zu ändern.
+    fn piloted(
+        &self,
+        assist: Assist,
+        core: &Core,
+        thrust: Vec3,
+        action: Action,
+        h: f64,
+    ) -> Command {
+        let idle = |action, axis| Command { rates: core.rates, action, axis };
+        let Some(dir) = assist.aim.direction(core.state, assist.body) else {
+            return idle(action, None);
+        };
+        let d = core.attitude.inverse().rotate(dir).normalize();
+        let (axis, angle, rate) = sensors(core, d);
+        let answer = self.pilot.as_ref().and_then(|p| p.steer(angle, rate));
+        let Some(force) = answer.filter(|f| f.is_finite()) else {
+            return idle(action, Some(axis));
+        };
+        let max = self.limits.accel * h;
+
+        // Senkrecht zur Achse: Nur die Drehung um `level` holt das Ziel in die
+        // Ebene zurück, alles andere wird gebremst.
+        let along = core.rates.dot(axis);
+        let across = core.rates - axis * along;
+        let level = d.cross(axis).normalize();
+        let off = d.dot(axis).clamp(-1.0, 1.0).asin();
+        let drift = core.attitude.inverse().rotate(self.drift(assist, core, thrust, dir, h));
+        let back = (PLANE_KP * off.abs())
+            .min((self.limits.accel * PLANE_SHARE * off.abs()).sqrt())
+            .copysign(off);
+        let goal = level * (drift.dot(level) + back);
+        let across = across + clamp_length(goal - across, PLANE_SHARE * max);
+        let change = across - (core.rates - axis * along);
+
+        // Der Rest der Beschleunigung und der Höchstrate gehört dem Piloten.
+        let left = (max * max - change.dot(change)).max(0.0).sqrt();
+        let top = (self.limits.rate.powi(2) - across.dot(across)).max(0.0).sqrt();
+        let want = (along + force.clamp(-1.0, 1.0) * max).clamp(-top, top);
+        let next = along + (want - along).clamp(-left, left);
+        Command { rates: across + axis * next, action, axis: Some(axis) }
     }
 
     /// Vorsteuerung aus dem Plan plus PD-Rückführung auf die Referenzbahn.
@@ -560,6 +682,7 @@ impl Vessel {
         Command {
             rates: attitude::steer(core.attitude, core.rates, aim, self.limits, h),
             action: Action::Track { accel, main: burning || correcting },
+            axis: None,
         }
     }
 
@@ -597,6 +720,7 @@ impl Vessel {
             return Command {
                 rates: attitude::steer(core.attitude, core.rates, Vec3::ZERO, self.limits, h),
                 action: Action::Track { accel, main: false },
+                axis: None,
             };
         }
 
@@ -627,6 +751,7 @@ impl Vessel {
         Command {
             rates: attitude::steer(core.attitude, core.rates, aim, self.limits, h),
             action: Action::Track { accel, main },
+            axis: None,
         }
     }
 
@@ -673,6 +798,41 @@ impl Vessel {
         pos.length() > (spare * left * left / 16.0).clamp(5e3, 1e6)
             || vel.length() > (spare * left / 4.0).clamp(5.0, 200.0)
     }
+}
+
+/// Drehachse, Winkel in Grad und Rate in °/s zur Zielrichtung `d` im
+/// Körpersystem. Die gemerkte Achse bleibt, solange das Ziel nahe ihrer Ebene
+/// liegt.
+///
+/// Eine neue Achse ist `±Nase × Ziel`. Das Vorzeichen folgt nicht dem Ziel,
+/// sondern dem Schiff (positiv um die Hochachse +Z), damit der Winkel je nach
+/// Seite des Ziels positiv oder negativ ist.
+fn sensors(core: &Core, d: Vec3) -> (Vec3, f64, f64) {
+    let d = d.normalize();
+    let axis = match core.axis {
+        Some(axis) if d.dot(axis).abs() < OFF_PLANE => axis,
+        kept => {
+            let cross = NOSE.cross(d);
+            // Bei 0° und 180° taugt jede Querachse, am besten die der
+            // laufenden Drehung.
+            let turning = Vec3::new(0.0, core.rates.y, core.rates.z);
+            let axis = if cross.length() > MIN_AXIS {
+                cross.normalize()
+            } else if turning.length() > MIN_AXIS {
+                turning.normalize()
+            } else {
+                Vec3::Z
+            };
+            let flip = match kept {
+                Some(old) => axis.dot(old) < 0.0,
+                None if axis.z.abs() > 1e-6 => axis.z < 0.0,
+                None => axis.y < 0.0,
+            };
+            if flip { -axis } else { axis }
+        }
+    };
+    let angle = d.dot(axis.cross(NOSE)).atan2(d.dot(NOSE));
+    (axis, angle * (180.0 / PI), core.rates.dot(axis) * (180.0 / PI))
 }
 
 /// Zieht den Treibstoff für `dv` ab und liefert die erreichte Beschleunigung.

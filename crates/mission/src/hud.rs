@@ -25,6 +25,21 @@ I/K: vor/zurück    J/L: links/rechts    U/O: hoch/runter\n\
 Neuer Flug: G/F Schub, Rechts/Links Datum (Shift: 30 Tage), Z Ziel, Enter\n\
 Planetenkarten: Solar System Scope, CC BY 4.0, bearbeitet";
 
+/// Die Hilfe; bei ausgefallener Lageregelung mit den Tasten dazu.
+pub fn help(outage: bool) -> String {
+    if !outage {
+        return HELP.into();
+    }
+    let keys = HELP
+        .replace("F3 oder 3: Leistungsanzeige", "F3: Leistungsanzeige")
+        .replace("P: Autopilot", "P: Autopilot (gesperrt)")
+        .replace("4: Orbit", "4: Orbit (gesperrt)");
+    format!(
+        "Systemausfall: 3: nächster Tipp    Punkt: Datei öffnen    5 bis 9 fragt dein Programm\n\
+         {keys}"
+    )
+}
+
 pub fn body_name(body: Body) -> &'static str {
     match body {
         Body::Sun => "Sonne",
@@ -438,15 +453,20 @@ pub fn instruments(voyage: &Voyage) -> Instruments {
             ]
         }),
         hints: hints(voyage),
-        next_flight: format!(
-            "Neuer Flug: {} · {} g · {}",
-            {
-                let (y, m, d) = to_date(pending.date);
-                format!("{d:02}.{m:02}.{y:04}")
-            },
-            grouped(pending.g, 2),
-            body_name(pending.destination)
-        ),
+        // Bei ausgefallener Lageregelung stört die Zeile nur.
+        next_flight: if voyage.attitude_failed() {
+            String::new()
+        } else {
+            format!(
+                "Neuer Flug: {} · {} g · {}",
+                {
+                    let (y, m, d) = to_date(pending.date);
+                    format!("{d:02}.{m:02}.{y:04}")
+                },
+                grouped(pending.g, 2),
+                body_name(pending.destination)
+            )
+        },
     }
 }
 
@@ -463,7 +483,8 @@ fn assist_info(voyage: &Voyage) -> Option<AssistInfo> {
     let axis = NOSE.cross(attitude.inverse().rotate(dir)).normalize();
     let closing = voyage.vessel().rates().dot(axis);
     let limits = voyage.vessel().limits();
-    let remaining = (angle.to_degrees() >= 0.5)
+    // Wie lange ein fremdes Programm braucht, weiß niemand.
+    let remaining = (angle.to_degrees() >= 0.5 && !voyage.attitude_failed())
         .then(|| format!("noch {}", span(time_left(angle, closing, limits).ceil())));
     Some(AssistInfo {
         aim: assist.aim,
@@ -526,8 +547,8 @@ fn hints(voyage: &Voyage) -> Vec<String> {
 
 /// Der Text oben links der Karte.
 pub fn panel(voyage: &Voyage, help: bool) -> String {
-    let help = if help { HELP } else { "0: Hilfe" };
-    text(voyage) + "\n" + help
+    let help = if help { self::help(voyage.attitude_failed()) } else { "0: Hilfe".into() };
+    text(voyage) + "\n" + &help
 }
 
 #[cfg(test)]
@@ -579,6 +600,23 @@ mod tests {
         assert_eq!(venus, "Warnung: Bahn nur 6100 km an der Venus");
         let sun = warning_text(Warning { body: Body::Sun, distance: 0.04 * AU });
         assert_eq!(sun, "Warnung: Bahn nur 0,040 AE an der Sonne");
+    }
+
+    #[test]
+    fn outage_hud() {
+        let config = FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination: Body::Mars };
+        let mut voyage = Voyage::new(Flight::new(config).unwrap());
+        assert_eq!(help(false), HELP);
+        voyage.start_outage();
+        voyage.aim(Aim::Prograde);
+        let i = instruments(&voyage);
+        assert_eq!(i.next_flight, "");
+        assert_eq!(i.assist.unwrap().remaining, None);
+        let help = help(true);
+        safe(&help);
+        assert!(help.contains("nächster Tipp") && !help.contains("oder 3:"));
+        assert!(help.contains("P: Autopilot (gesperrt)") && help.contains("4: Orbit (gesperrt)"));
+        assert!(panel(&voyage, true).ends_with(&help));
     }
 
     #[test]

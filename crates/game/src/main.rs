@@ -6,6 +6,7 @@ mod environment;
 mod input;
 mod instruments;
 mod map;
+mod outage;
 mod perf;
 mod planets;
 mod scenario;
@@ -67,7 +68,11 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let voyage = Voyage::new(flight);
+    let mut voyage = Voyage::new(flight);
+    let failure = outage::requested();
+    if failure {
+        voyage.start_outage();
+    }
     let orbit = OrbitCamera::sunlit(to_scene(-voyage.render_state().0.pos));
     // 1,7 AE bis zum Rand des 720 Pixel hohen Startfensters.
     let map = MapView { center: DVec3::ZERO, metres_per_pixel: 1.7 * AU / 360.0 };
@@ -149,6 +154,9 @@ fn main() {
                 screenshot::take,
             )
                 .after(ship_view::light),
-        )
-        .run();
+        );
+    if failure {
+        app.add_plugins(outage::OutagePlugin);
+    }
+    app.run();
 }

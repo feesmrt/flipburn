@@ -21,6 +21,9 @@ pub const BUTTONS: usize = 5;
 pub const MARGIN: f64 = 12.0;
 /// Höhe einer Zeile über der Linse.
 const ALERT_LINE: f64 = 34.0;
+/// Breite der Tafel des Bordcomputers, wenn Platz ist.
+const BOARD_WIDTH: f64 = 470.0;
+const BOARD_GAP: f64 = 6.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Layout {
@@ -80,6 +83,16 @@ impl Layout {
     pub fn top_left(&self) -> Rect {
         let s = self.scale;
         Rect { min: [MARGIN, MARGIN], size: [290.0 * s, 92.0 * s] }
+    }
+
+    /// Tafel des Bordcomputers: links zwischen Datum und linker Spalte, so
+    /// schmal, dass sie neben der Linse bleibt.
+    pub fn board(&self) -> Rect {
+        let top_left = self.top_left();
+        let top = top_left.min[1] + top_left.size[1] + BOARD_GAP;
+        let bottom = self.columns()[0].min[1] - BOARD_GAP;
+        let width = (BOARD_WIDTH * self.scale).min(self.lens().min[0] - MARGIN - BOARD_GAP);
+        Rect { min: [MARGIN, top], size: [width, bottom - top] }
     }
 
     /// Ziel oben rechts, unter allem, was bis `below` reicht.
@@ -143,6 +156,21 @@ mod tests {
             // Die Bildmitte mit dem Schiff bleibt frei.
             if window[1] >= 720.0 {
                 assert!(l.alerts_bottom() > 0.5 * window[1] + 40.0, "{window:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn board_keeps_clear_of_the_hud() {
+        for window in WINDOWS.into_iter().chain([[1024.0, 640.0]]) {
+            let l = Layout::new(window);
+            let board = l.board();
+            assert!(board.size[0] >= 200.0 && board.size[1] >= 150.0, "{window:?} {board:?}");
+            for i in 0..2 {
+                assert!(board.min[i] >= 0.0 && board.min[i] + board.size[i] <= window[i]);
+            }
+            for r in l.blocked(0.0, 0) {
+                assert!(!board.overlaps(&r), "{window:?} {board:?} {r:?}");
             }
         }
     }

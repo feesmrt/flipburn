@@ -23,12 +23,12 @@ const SHADER: &str = "embedded://game/instruments.wgsl";
 
 pub const ICE: Color = Color::srgb(0.863, 0.922, 0.949);
 pub const DIM: Color = Color::srgb(0.70, 0.79, 0.84);
-const TEAL: Color = Color::srgb(0.310, 0.890, 0.757);
-const AMBER: Color = Color::srgb(1.0, 0.690, 0.341);
+pub const TEAL: Color = Color::srgb(0.310, 0.890, 0.757);
+pub const AMBER: Color = Color::srgb(1.0, 0.690, 0.341);
 const CORAL: Color = Color::srgb(1.0, 0.435, 0.569);
-const RED: Color = Color::srgb(1.0, 0.30, 0.37);
+pub const RED: Color = Color::srgb(1.0, 0.30, 0.37);
 const VIOLET: Color = Color::srgb(0.561, 0.659, 1.0);
-const GROUND: Color = Color::srgba(0.027, 0.075, 0.102, 0.86);
+pub const GROUND: Color = Color::srgba(0.027, 0.075, 0.102, 0.86);
 /// Die fünf Knöpfe: Richtung, Gegenrichtung (Shift) und ihre Namen.
 const ASSISTS: [(Aim, Aim, [&str; 2]); layout::BUTTONS] = [
     (Aim::Prograde, Aim::Prograde, ["PROGRAD", "PROGRAD"]),
@@ -340,7 +340,7 @@ pub fn click(
 }
 
 /// Inhalt und Farbe eines Textes; `None` behält die Farbe.
-fn content(label: Field, i: &Instruments, mode: Mode) -> (String, Option<Color>) {
+fn content(label: Field, i: &Instruments, mode: Mode, help: &str) -> (String, Option<Color>) {
     use Field as L;
     let orbit = i.orbit.as_ref();
     let assist = i.assist.as_ref();
@@ -398,7 +398,7 @@ fn content(label: Field, i: &Instruments, mode: Mode) -> (String, Option<Color>)
             let line = i.destroyed.as_ref().map(|d| d[n].clone()).unwrap_or_default();
             line.replace("    ", " · ")
         }
-        L::HelpText => hud::HELP.into(),
+        L::HelpText => help.into(),
         L::Pause => String::new(),
     };
     (text, None)
@@ -465,6 +465,7 @@ pub fn update(
     let l = Layout::new([f64::from(window.x), f64::from(window.y)]);
     let s = l.scale;
     let voyage = game.voyage();
+    let help = hud::help(voyage.attitude_failed());
     let i = hud::instruments(voyage);
     let mode = voyage.mode();
     let marks = voyage.marks();
@@ -496,6 +497,9 @@ pub fn update(
         .collect();
     occupied.0 = l.blocked(below, pill_texts.len());
     occupied.0.extend(panel);
+    if voyage.attitude_failed() && voyage.crash().is_none() {
+        occupied.0.push(l.board());
+    }
     let pulse = 0.5 + 0.5 * (time.elapsed_secs() * 3.5).sin();
 
     // Nach dem Aufschlag bleiben nur die Meldung und die Hilfe.
@@ -648,7 +652,7 @@ pub fn update(
         let parent = parent.map(ChildOf::parent);
         let mut margin = f64::from(style.gap) * s;
         if let Some(&label) = label {
-            let (wanted, colored) = content(label, &i, mode);
+            let (wanted, colored) = content(label, &i, mode, &help);
             if text.0 != wanted {
                 text.0 = wanted;
             }
@@ -668,7 +672,7 @@ pub fn update(
                 }
                 Field::HelpText => {
                     // Die längste Zeile passt auch ins schmale Fenster.
-                    let longest = hud::HELP.lines().map(|s| s.chars().count()).max().unwrap_or(1);
+                    let longest = help.lines().map(|s| s.chars().count()).max().unwrap_or(1);
                     let fit = (l.window[0] - 60.0) / (0.6 * longest as f64);
                     size = size.min(fit as f32);
                 }

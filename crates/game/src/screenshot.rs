@@ -21,6 +21,9 @@
 //! - `FLIPBURN_HILFE=1`: mit offener Hilfe.
 //! - `FLIPBURN_AUSRICHTEN=5..9`, `FLIPBURN_ORBIT`, `FLIPBURN_VOR`,
 //!   `FLIPBURN_FENSTER`: Flugzustand und Fenstergröße, siehe `scenario`.
+//! - `FLIPBURN_SYSTEMAUSFALL=1`: der Modus, siehe `outage`; dazu
+//!   `FLIPBURN_PROGRAMME`, `FLIPBURN_ABLAUF` und `FLIPBURN_TIPPS`. Statt
+//!   `FLIPBURN_AUSRICHTEN` und `FLIPBURN_VOR` dort `FLIPBURN_ABLAUF`.
 //! - `FLIPBURN_LEISTUNG=1`: mit der Leistungsanzeige (F3).
 //! - `FLIPBURN_DUESEN=x,y,z,rx,ry,rz`: Steuerdüsen für Schub und Drehung im
 //!   Körpersystem, je -1 bis 1.
@@ -39,6 +42,7 @@ use crate::{
     Game, ScreenState, ShipView,
     blast::Blast,
     environment::Surroundings,
+    outage::Outage,
     perf::Perf,
     planets::Maps,
     ship_model::{Model, ShipModel},
@@ -305,9 +309,11 @@ pub fn take(
     maps: Res<Maps>,
     surroundings: Res<Surroundings>,
     time: Res<Time<Real>>,
+    outage: Option<Res<Outage>>,
 ) {
     let Some(mut shot) = shot else { return };
-    if !model.settled() || !maps.settled() || !surroundings.settled() {
+    let waiting = outage.is_some_and(|o| !o.settled());
+    if waiting || !model.settled() || !maps.settled() || !surroundings.settled() {
         return;
     }
     shot.frame += 1;

@@ -26,7 +26,7 @@ pub use impact::Impact;
 pub use integrator::State;
 pub use track::Track;
 pub use vec3::Vec3;
-pub use vessel::{ManualInput, Mode, Vessel};
+pub use vessel::{ManualInput, Mode, Pilot, Vessel};
 
 /// Astronomische Einheit in m.
 pub const AU: f64 = 1.495_978_707e11;

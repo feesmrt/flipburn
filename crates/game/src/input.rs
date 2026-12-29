@@ -132,7 +132,7 @@ pub fn mouse(
     mut view: ResMut<View>,
     mut ship: ResMut<ShipView>,
     screen: Res<ScreenState>,
-    knobs: Query<&Interaction, With<Button>>,
+    knobs: Query<&Interaction>,
     mut on_knob: Local<bool>,
 ) {
     let cursor = window.cursor_position();

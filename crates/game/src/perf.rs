@@ -7,7 +7,7 @@
 //! - CPU und Arbeitsspeicher: `SystemInformationDiagnosticsPlugin` meldet 0,
 //!   weil Bevy `sysinfo` mit `apple-app-store` baut (ohne Prozessdaten).
 
-use crate::ui::UiRoot;
+use crate::{outage::Outage, ui::UiRoot};
 use bevy::{prelude::*, render::renderer::RenderAdapterInfo, text::FontSize, window::PresentMode};
 use mission::perf::{COLUMNS, FrameTimes, Info, text};
 
@@ -66,11 +66,14 @@ pub fn update(
     cameras: Query<&Camera>,
     mut window: Single<&mut Window>,
     mut perf: ResMut<Perf>,
+    outage: Option<Res<Outage>>,
     panel: Single<(&mut Text, &mut Visibility), With<PerfPanel>>,
 ) {
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     // Auf dem Mac kommt F3 oft nur mit fn an, daher auch 3.
-    let pressed = keys.just_pressed(KeyCode::F3) || keys.just_pressed(KeyCode::Digit3);
+    let pressed = keys.just_pressed(KeyCode::F3)
+        // Im Systemausfall deckt die 3 den nächsten Tipp auf.
+        || outage.is_none() && keys.just_pressed(KeyCode::Digit3);
     let vsync = window.present_mode != PresentMode::AutoNoVsync;
     if pressed && shift && perf.visible {
         window.present_mode = if vsync { PresentMode::AutoNoVsync } else { PresentMode::AutoVsync };
