@@ -2,8 +2,8 @@
 //! angewendet und nach jeder Änderung gespeichert.
 
 use crate::{
+    map::{MapCamera, MapScene},
     ship_view::{EngineLamp, ShipCamera},
-    ui::MapCamera,
 };
 use bevy::{
     prelude::*,
@@ -111,7 +111,7 @@ fn samples(n: u8) -> Msaa {
 pub fn apply(
     options: Res<Options>,
     window: Option<Single<&mut Window>>,
-    cameras: Query<(Entity, &Msaa), Or<(With<ShipCamera>, With<MapCamera>)>>,
+    cameras: Query<(Entity, &Msaa), Or<(With<ShipCamera>, With<MapCamera>, With<MapScene>)>>,
     mut lamps: Query<&mut SpotLight, With<EngineLamp>>,
     mut commands: Commands,
 ) {

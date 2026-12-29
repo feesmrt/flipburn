@@ -101,7 +101,8 @@ impl Plugin for InstrumentPlugin {
         app.add_plugins(UiMaterialPlugin::<Instrument>::default())
             .init_resource::<Power>()
             .init_resource::<Occupied>()
-            .init_resource::<Covered>();
+            .init_resource::<Covered>()
+            .init_resource::<MapInset>();
     }
 }
 
@@ -123,6 +124,10 @@ impl Default for Power {
 /// Vom HUD belegte Flächen; Marken und Namen weichen aus.
 #[derive(Resource, Default)]
 pub struct Occupied(pub Vec<Rect>);
+
+/// So viele Pixel belegen die Felder der Karte unten; Meldungen stehen darüber.
+#[derive(Resource, Default)]
+pub struct MapInset(pub f64);
 
 /// Fläche des offenen Bordterminals und des Gesprächsfelds rechts daneben: Was
 /// darunter läge, weicht oder ruht.
@@ -493,11 +498,12 @@ pub fn update(
     mut game: ResMut<Game>,
     camera: Single<&Camera, With<ShipCamera>>,
     perf: Single<(&ComputedNode, &Visibility), (With<PerfPanel>, Without<Root>)>,
-    (mut occupied, covered, power, options): (
+    (mut occupied, covered, power, options, inset): (
         ResMut<Occupied>,
         Res<Covered>,
         Res<Power>,
         Res<Options>,
+        Res<MapInset>,
     ),
     mut materials: ResMut<Assets<Instrument>>,
     mut root: Single<&mut Visibility, With<Root>>,
@@ -533,13 +539,11 @@ pub fn update(
     entities: Query<Entity, With<Style>>,
     pills: Query<&Pill>,
 ) {
-    let shown = screen.0.view == ViewKind::Ship;
-    root.set_if_neq(if shown { Visibility::Inherited } else { Visibility::Hidden });
+    // In der Karte bleiben Datum, Ziel, Meldungen und Hilfe.
+    let chart = screen.0.view == ViewKind::Map;
+    root.set_if_neq(Visibility::Inherited);
     occupied.0.clear();
     let Some(window) = camera.logical_viewport_size() else { return };
-    if !shown {
-        return;
-    }
     let l = options.layout([f64::from(window.x), f64::from(window.y)]);
     let s = l.scale;
     let voyage = game.voyage();
@@ -593,6 +597,7 @@ pub fn update(
     let display = |block: Option<Block>| {
         let under = |c: Rect| c.overlaps(&l.columns()[0]);
         let on = match block {
+            Some(Block::Left | Block::Right) if chart => false,
             Some(Block::Left) if covered.0.is_some_and(under) => false,
             Some(Block::HelpPanel) => screen.0.help,
             Some(Block::Destroyed) => crash.is_some_and(|t| t >= REPORT_AFTER),
@@ -603,7 +608,7 @@ pub fn update(
         if on { Display::Flex } else { Display::None }
     };
     // Ohne Strom fehlen auch Linse und Ausrichtleiste, Meldungen bleiben.
-    let lit = if power.on { display(None) } else { Display::None };
+    let lit = if power.on && !chart { display(None) } else { Display::None };
     let rect_of = |block: Block| -> Rect {
         let [left, right] = l.columns();
         match block {
@@ -750,7 +755,8 @@ pub fn update(
         } else if stack.is_some() {
             let mut new = node.clone();
             new.display = if crash.is_none() { Display::Flex } else { Display::None };
-            new.bottom = Val::Px((l.window[1] - l.alerts_bottom() + 2.0) as f32);
+            let bottom = if chart { inset.0 + 8.0 } else { l.window[1] - l.alerts_bottom() + 2.0 };
+            new.bottom = Val::Px(bottom as f32);
             new.left = Val::Px(clear as f32);
             // Und vor dem Gesprächsfeld.
             let to = covered.1.map_or(l.window[0], |c| c.min[0]);

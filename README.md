@@ -15,7 +15,7 @@ cargo run -p game --features dev             # schnellere Neubauten
 |---|---|
 | `crates/lang` | Sprache der Oberfläche (Deutsch oder Englisch) und zweisprachige Texte |
 | `crates/sim` | Physik ohne Engine und ohne Abhängigkeiten: Ephemeriden, Gravitation, Integratoren, Antrieb, Autopilot |
-| `crates/mission` | Flüge, Kartenprojektion, Bahnlinien, Anzeigetexte; ohne Engine, getestet |
+| `crates/mission` | Flüge, 3D-Karte (`map`), Anzeigetexte; ohne Engine, getestet |
 | `crates/bord` | Prototyp: Programme des Spielers übersetzen, abgeschottet ausführen, Aufgaben |
 | `crates/cli` | Konsolen-Demo Erde–Mars |
 | `crates/game` | Schiffsansicht und Karte mit Bevy, dünne Schicht über `mission` |
@@ -106,7 +106,15 @@ anklickbar. Oben links Datum und Modus, oben rechts das Ziel, Meldungen über
 der Linse. Gezeichnet in `game/src/instruments.rs`, aufgeteilt in
 `mission::layout`.
 
-Die **Karte** ist die zweite Ansicht und zeigt die Ekliptik von Norden.
+Die **Karte** ist die zweite Ansicht, eine 3D-Karte mit Raster in der
+Ekliptik (beschriftete Entfernungsringe) und den Körpern aus der
+Schiffsansicht. Sie zeigt die Route mit Schub, Wende und Bremsen samt Datum,
+den Zielort bei Ankunft, die eigene Umlaufbahn mit tiefstem und höchstem Punkt
+und auf Kollisionskurs den Aufschlag. Ein Klick auf Körper oder Namen setzt den
+Fokus und öffnet Entfernung, Tempo und Funklaufzeit; im freien Spiel wählt man
+dort auch das Ziel des nächsten Flugs (wie Z, Enter plant). Im Lernmodus fehlen
+Route und Werte, solange sie nicht freigeschaltet sind. Kamera und Zeichnen
+rechnet `mission::map` in `f64`, `game/src/map.rs` zeichnet nur.
 Flugziele sind Mars, Venus, Merkur und Jupiter. Die Flugtasten wirken in beiden
 Ansichten gleich.
 
@@ -125,8 +133,9 @@ misst.
 | 0 (oder F1) | Hilfe an / aus |
 | 3 (oder F3) | Leistungsanzeige an / aus |
 | Shift+3 (bei offener Anzeige) | Vsync aus / an |
-| Mausrad | Zoom (Karte: an der Mausposition) |
-| Links ziehen | Schiffsansicht: Kamera drehen; Karte: verschieben, löst den Fokus |
+| Mausrad | Zoom |
+| Links ziehen | Kamera drehen (Karte: auch kippen) |
+| Klick (Karte) | Körper oder Schiff wählen |
 | Tab / Shift+Tab | Fokus der Karte wechseln |
 | G / F | Schub in Schritten von 0,05 g (0,05 bis 1 g) |
 | Rechts / Links | Startdatum um 1 Tag, mit Shift um 30 |
@@ -276,7 +285,7 @@ eines Kapitels: `FLIPBURN_KAPITEL=2` (speichert den gewählten Stand nicht; alte
 
 ## Orbit und Absturz
 
-Neben der Kurslinse (Karte: im Textblock) stehen Höhe, Umlaufzeit sowie
+Neben der Kurslinse (Karte: im Feld „Bahn“) stehen Höhe, Umlaufzeit sowie
 tiefster und höchster Bahnpunkt um den Körper, in dessen Einflusssphäre das
 Schiff ist. Führt die Bahn in einen Körper, wird gewarnt und der Zeitraffer
 gebremst, so dass bis zum Aufschlag mindestens 10 s Echtzeit bleiben. Jede

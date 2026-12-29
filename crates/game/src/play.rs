@@ -7,21 +7,23 @@
 //!   `KeyA:1.5` hält so viele Sekunden, `Super+KeyS` mit Cmd.
 //! - `text:…` tippt Zeichen (`\n` Zeilenwechsel, `\s` Strichpunkt).
 //! - `klick:x,y` in logischen Pixeln, `warte:Sekunden`, `bild:Name`.
+//! - `ziehen:x0,y0,x1,y1` mit gedrückter Maustaste, `rad:Rasten`.
 //! - `zu` schließt das Fenster, `ende` beendet ohne Weiteres.
 //!
 //! Bilder landen in `FLIPBURN_SPIEL_BILDER`.
 
 use crate::{
+    map::{MapCamera, MapScene},
     screenshot::{FORMAT, store},
     ship_view::ShipCamera,
-    ui::MapCamera,
 };
 use bevy::{
     camera::{ImageRenderTarget, RenderTarget},
     input::{
         ButtonState, InputSystems,
         keyboard::{Key, KeyboardInput},
-        mouse::MouseButtonInput,
+        mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel},
+        touch::TouchPhase,
     },
     prelude::*,
     render::{
@@ -69,7 +71,13 @@ fn key(name: &str) -> Option<(KeyCode, Key)> {
         ("Comma", K::Comma, Key::Character(",".into())),
         ("F3", K::F3, Key::F3),
         ("Digit0", K::Digit0, Key::Character("0".into())),
+        ("Digit1", K::Digit1, Key::Character("1".into())),
         ("Digit2", K::Digit2, Key::Character("2".into())),
+        ("Digit4", K::Digit4, Key::Character("4".into())),
+        ("Digit6", K::Digit6, Key::Character("6".into())),
+        ("KeyN", K::KeyN, Key::Character("n".into())),
+        ("KeyP", K::KeyP, Key::Character("p".into())),
+        ("KeyZ", K::KeyZ, Key::Character("z".into())),
         ("Digit5", K::Digit5, Key::Character("5".into())),
         ("KeyA", K::KeyA, Key::Character("a".into())),
         ("KeyB", K::KeyB, Key::Character("b".into())),
@@ -103,10 +111,10 @@ fn play(
     time: Res<Time<Real>>,
     mut script: ResMut<Script>,
     window: Single<(Entity, &mut Window), With<PrimaryWindow>>,
-    cameras: Query<Entity, Or<(With<ShipCamera>, With<MapCamera>)>>,
+    cameras: Query<Entity, Or<(With<ShipCamera>, With<MapCamera>, With<MapScene>)>>,
     mut images: ResMut<Assets<Image>>,
     mut keyboard: MessageWriter<KeyboardInput>,
-    mut mouse: MessageWriter<MouseButtonInput>,
+    (mut mouse, mut wheel): (MessageWriter<MouseButtonInput>, MessageWriter<MouseWheel>),
     mut close: MessageWriter<WindowCloseRequested>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -185,6 +193,46 @@ fn play(
             // um zu sehen, was unter dem Zeiger liegt.
             window.set_cursor_position(at);
             script.steps.push_front("druck".into());
+        }
+        "rad" => {
+            wheel.write(MouseWheel {
+                unit: MouseScrollUnit::Line,
+                x: 0.0,
+                y: value.parse().unwrap_or(1.0),
+                window: entity,
+                phase: TouchPhase::Moved,
+            });
+        }
+        // Von einem Punkt zum anderen ziehen: hinfahren, drücken, in Schritten
+        // bewegen, loslassen.
+        "ziehen" => {
+            let v: Vec<f32> = value.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            if let [x0, y0, x1, y1] = v[..] {
+                window.set_cursor_position(Some(Vec2::new(x0, y0)));
+                let mut steps: Vec<String> = (1..=8)
+                    .map(|i| {
+                        let k = i as f32 / 8.0;
+                        format!("hin:{},{}", x0 + (x1 - x0) * k, y0 + (y1 - y0) * k)
+                    })
+                    .collect();
+                steps.insert(0, "halten".into());
+                steps.push("los".into());
+                for step in steps.into_iter().rev() {
+                    script.steps.push_front(step);
+                }
+            }
+        }
+        "halten" => {
+            mouse.write(click(ButtonState::Pressed));
+        }
+        "los" => {
+            mouse.write(click(ButtonState::Released));
+        }
+        "hin" => {
+            let at = value
+                .split_once(',')
+                .and_then(|(x, y)| Some(Vec2::new(x.parse().ok()?, y.parse().ok()?)));
+            window.set_cursor_position(at);
         }
         "druck" => {
             mouse.write(click(ButtonState::Pressed));

@@ -136,7 +136,7 @@ pub fn ambient() -> GlobalAmbientLight {
 }
 
 /// Streut nur helle Stellen und nimmt dem Rest nichts weg.
-fn bloom() -> Bloom {
+pub fn bloom() -> Bloom {
     Bloom {
         intensity: BLOOM_INTENSITY,
         prefilter: BloomPrefilter { threshold: BLOOM_THRESHOLD, threshold_softness: 0.3 },

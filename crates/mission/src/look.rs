@@ -1,15 +1,15 @@
 //! Was zum Spielstand gehört, aber nicht zum Flug: Ansicht, Kamera und
-//! Kartenausschnitt. Die Datei ist fremde Eingabe: Unsinn wird zur Vorgabe.
+//! Kartenkamera. Die Datei ist fremde Eingabe: Unsinn wird zur Vorgabe.
 
 use crate::{
-    Focus, MapView,
+    Focus,
     flight::date_in_range,
+    map::Pose,
     scene::{CameraMode, OrbitCamera},
     screen::ViewKind,
-    view::{MAX_METRES_PER_PIXEL, MIN_METRES_PER_PIXEL},
 };
 use serde_json::{Value, json};
-use sim::Body;
+use sim::{Body, Vec3};
 
 /// Weiter draußen ist nichts zu sehen, in m.
 const FAR: f64 = 1e15;
@@ -19,8 +19,8 @@ pub struct Look {
     pub view: ViewKind,
     pub orbit: OrbitCamera,
     pub camera: CameraMode,
-    pub map: MapView,
-    /// `None`: frei verschoben.
+    pub map: Pose,
+    /// `None`: der feste Punkt der Kartenkamera.
     pub focus: Option<Focus>,
 }
 
@@ -45,8 +45,8 @@ pub fn to_json(look: &Look, label: Label) -> Value {
         "yaw": orbit.yaw,
         "pitch": orbit.pitch,
         "distance": orbit.distance,
-        "center": [map.center.x, map.center.y, map.center.z],
-        "scale": map.metres_per_pixel,
+        "center": [map.point.x, map.point.y, map.point.z],
+        "map": { "yaw": map.yaw, "pitch": map.pitch, "distance": map.distance },
         "focus": focus,
         "date": label.date,
         "destination": format!("{:?}", label.destination),
@@ -84,11 +84,18 @@ pub fn read(v: &Value, fallback: Look) -> Look {
     if let [x, y, z] = center[..]
         && [x, y, z].iter().all(|c| c.abs() <= FAR)
     {
-        (look.map.center.x, look.map.center.y, look.map.center.z) = (x, y, z);
+        look.map.point = Vec3::new(x, y, z);
     }
-    if let Some(scale) = number(&v["scale"]).filter(|&s| s > 0.0) {
-        look.map.metres_per_pixel = scale.clamp(MIN_METRES_PER_PIXEL, MAX_METRES_PER_PIXEL);
+    let map = &v["map"];
+    if map.is_object() {
+        look.map.yaw = number(&map["yaw"]).unwrap_or(look.map.yaw);
+        look.map.pitch = number(&map["pitch"]).unwrap_or(look.map.pitch);
+        look.map.distance = number(&map["distance"]).unwrap_or(look.map.distance);
+    } else if let Some(scale) = number(&v["scale"]).filter(|&s| s > 0.0) {
+        // Stände mit dem Ausschnitt der flachen Karte.
+        look.map = Pose::from_flat(look.map.point, scale);
     }
+    look.map = look.map.limited();
     match &v["focus"] {
         Value::Null if v.get("focus").is_some() => look.focus = None,
         Value::String(name) if name == "ship" => look.focus = Some(Focus::Ship),
@@ -105,14 +112,14 @@ pub fn read(v: &Value, fallback: Look) -> Look {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sim::Vec3;
+    use crate::map::MAX_DISTANCE;
 
     fn fallback() -> Look {
         Look {
             view: ViewKind::Ship,
             orbit: OrbitCamera::default(),
             camera: CameraMode::Orbit,
-            map: MapView { center: Vec3::ZERO, metres_per_pixel: 1e6 },
+            map: Pose::default(),
             focus: Some(Focus::Body(Body::Sun)),
         }
     }
@@ -123,7 +130,12 @@ mod tests {
             view: ViewKind::Map,
             orbit: OrbitCamera { yaw: 2.5, pitch: -0.4, distance: 750.0 },
             camera: CameraMode::Cockpit,
-            map: MapView { center: Vec3::new(1.5e11, -2e10, 3.0), metres_per_pixel: 5e8 },
+            map: Pose {
+                yaw: 1.0,
+                pitch: -0.2,
+                distance: 5e9,
+                point: Vec3::new(1.5e11, -2e10, 3.0),
+            },
             focus: None,
         };
         let flight = Label { date: 1.0e9, destination: Body::Mars };
@@ -148,6 +160,28 @@ mod tests {
         let look = read(&json!({ "distance": 1e30, "pitch": 9.0, "scale": 1e99 }), fallback());
         assert_eq!(look.orbit.distance, crate::scene::MAX_DISTANCE);
         assert!(look.orbit.pitch < 1.6);
-        assert_eq!(look.map.metres_per_pixel, MAX_METRES_PER_PIXEL);
+        assert_eq!(look.map.distance, MAX_DISTANCE);
+        let look = read(&json!({ "map": { "distance": 1.0, "pitch": 9.0 } }), fallback());
+        assert_eq!(look.map.distance, crate::map::MIN_DISTANCE);
+        assert!(look.map.pitch < 1.6);
+    }
+
+    /// Ein Stand der flachen Karte lädt: Ausschnitt und Fokus bleiben.
+    #[test]
+    fn a_flat_view_still_loads() {
+        let old = json!({
+            "view": "map", "camera": "orbit", "yaw": 0.5, "pitch": 0.2, "distance": 300.0,
+            "center": [1.5e11, -2e10, 3.0], "scale": 5e8, "focus": null,
+            "date": 1.0e9, "destination": "Mars",
+        });
+        let look = read(&old, fallback());
+        assert_eq!((look.view, look.focus), (ViewKind::Map, None));
+        assert_eq!(look.map.point, Vec3::new(1.5e11, -2e10, 3.0));
+        // Bei 720 Zeilen reichte der Ausschnitt 360 Pixel nach oben.
+        let half = look.map.distance * (0.5 * crate::map::FOV_Y).tan();
+        assert!((half - 360.0 * 5e8).abs() < 1.0, "{half}");
+        assert!(label(&old).is_some());
+        let focused = read(&json!({ "scale": 1e3, "focus": "Mars" }), fallback());
+        assert_eq!(focused.focus, Some(Focus::Body(Body::Mars)));
     }
 }

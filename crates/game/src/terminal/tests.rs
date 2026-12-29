@@ -6,8 +6,8 @@ use crate::{
     Game, ShipView, View, input as control_of, keymap::tests::print_count, outage::Outage,
 };
 use bevy::input::{InputPlugin, mouse::MouseButtonInput};
-use mission::{Flight, FlightConfig, MapView, Voyage};
-use sim::{Body, Mode, Vec3, time::from_date};
+use mission::{Flight, FlightConfig, Voyage, map::MapCam};
+use sim::{Body, Mode, time::from_date};
 use std::{
     fs,
     path::PathBuf,
@@ -29,11 +29,10 @@ impl Play {
         let config = FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination: Body::Mars };
         let mut voyage = Voyage::new(Flight::new(config).unwrap());
         voyage.start_outage();
-        let map = MapView { center: Vec3::ZERO, metres_per_pixel: 1.0 };
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, InputPlugin))
             .insert_resource(Game(Mutex::new(voyage)))
-            .insert_resource(View { map, focus: None, drag: None })
+            .insert_resource(View::new(MapCam::new(Default::default(), None)))
             .insert_resource(ShipView::default())
             .insert_resource(ScreenState::default())
             .insert_resource(Outage::in_folder(folder.clone()));

@@ -7,7 +7,7 @@ use bevy::input::{
     ButtonState, InputPlugin,
     keyboard::{Key, KeyboardInput},
 };
-use mission::{Flight, FlightConfig, MapView};
+use mission::{Flight, FlightConfig, map::MapCam};
 use sim::{Body, Mode, time::from_date};
 use std::{
     fs,
@@ -309,11 +309,10 @@ struct Play {
 impl Play {
     fn new(name: &str, chapter: usize) -> Self {
         let dir = Folder::new(name);
-        let map = MapView { center: DVec3::ZERO, metres_per_pixel: 1.0 };
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, InputPlugin))
             .insert_resource(Game(Mutex::new(voyage())))
-            .insert_resource(View { map, focus: None, drag: None })
+            .insert_resource(View::new(MapCam::new(Default::default(), None)))
             .insert_resource(crate::ShipView::default())
             .insert_resource(ScreenState::default())
             .insert_resource(Outage::with_chapter(dir.0.clone(), Some(chapter)));

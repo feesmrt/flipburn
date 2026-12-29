@@ -16,8 +16,8 @@ use sim::{
 pub const HELP: &str = "Leertaste: Pause    Hoch/Runter: Zeitraffer    R: Neustart\n\
 1: Schiff    2: Karte    T: wechseln    0: Hilfe    Esc: Menü\n\
 F3 oder 3: Leistungsanzeige    dazu Shift: Vsync\n\
-Mausrad: Zoom    Ziehen: Schiffsansicht drehen, Karte verschieben\n\
-Tab / Shift+Tab: Fokus der Karte\n\
+Mausrad: Zoom    Ziehen: drehen und kippen\n\
+Karte: Klick wählt    Tab / Shift+Tab: Fokus\n\
 M: Handsteuerung    P: Autopilot    N: antriebslos    4: Orbit\n\
 Nase ausrichten: 5 prograd, 6 retrograd, 7 Ziel, 8 normal, 9 radial (Shift bei 7 bis 9: Gegenrichtung)\n\
 A/D: Gieren    W/S: Nicken    Q/E: Rollen    H: Drehung halten\n\
@@ -29,8 +29,8 @@ Planetenkarten: Solar System Scope, CC BY 4.0, bearbeitet";
 const HELP_EN: &str = "Space: pause    Up/Down: time warp    R: restart\n\
 1: ship    2: map    T: switch    0: help    Esc: menu\n\
 F3 or 3: performance    with Shift: VSync\n\
-Wheel: zoom    Drag: rotate the ship view, pan the map\n\
-Tab / Shift+Tab: map focus\n\
+Wheel: zoom    Drag: rotate and tilt\n\
+Map: click selects    Tab / Shift+Tab: focus\n\
 M: manual control    P: autopilot    N: coast    4: orbit\n\
 Point the nose: 5 prograde, 6 retrograde, 7 target, 8 normal, 9 radial (Shift with 7 to 9: opposite)\n\
 A/D: yaw    W/S: pitch    Q/E: roll    H: hold rotation\n\
@@ -229,7 +229,7 @@ pub fn decimal(value: f64, digits: usize) -> String {
 }
 
 /// Zeitspanne in s, min, h oder Tagen.
-fn span(seconds: f64) -> String {
+pub(crate) fn span(seconds: f64) -> String {
     let whole = seconds as u64;
     match whole {
         0..60 => format!("{whole} s"),
@@ -480,7 +480,7 @@ pub fn grouped(value: f64, digits: usize) -> String {
 
 /// Immer km/s, damit nichts zwischen Einheiten springt; drei Stellen, solange
 /// sie reichen.
-fn speed(metres_per_second: f64) -> String {
+pub(crate) fn speed(metres_per_second: f64) -> String {
     let km = metres_per_second / 1e3;
     let digits = match km {
         k if k < 9.995 => 2,
@@ -492,7 +492,7 @@ fn speed(metres_per_second: f64) -> String {
 
 /// Ab 1 Mio. km in Millionen. Weder Bahnhöhen noch Parkbahnen liegen an dieser
 /// Schwelle.
-fn distance(metres: f64) -> String {
+pub(crate) fn distance(metres: f64) -> String {
     if metres.abs() < 1e9 {
         format!("{} km", grouped(metres / 1e3, 0))
     } else {
@@ -761,16 +761,6 @@ fn hints(voyage: &Voyage) -> Vec<String> {
     out
 }
 
-/// Der Text oben links der Karte.
-pub fn panel(voyage: &Voyage, help: bool) -> String {
-    let help = if help {
-        self::help(voyage.attitude_failed())
-    } else {
-        t!("0: Hilfe    Esc: Menü", "0: help    Esc: menu").into()
-    };
-    text(voyage) + "\n" + &help
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -807,14 +797,6 @@ mod tests {
         assert!(text(&voyage).contains("Modus: Handsteuerung\n"));
         safe(HELP);
 
-        let short = panel(&voyage, false);
-        assert!(
-            short.starts_with(&text(&voyage)) && short.ends_with("\n0: Hilfe    Esc: Menü"),
-            "{short}"
-        );
-        assert!(!short.contains("Leertaste"));
-        assert!(panel(&voyage, true).ends_with(HELP));
-
         let near = Flight::new(FlightConfig { date: from_date(2036, 9, 1), ..config }).unwrap();
         let out = text(&Voyage::new(near));
         assert!(out.contains("AE an der Sonne"), "{out}");
@@ -839,7 +821,6 @@ mod tests {
         safe(&help);
         assert!(help.contains("nächster Tipp") && !help.contains("oder 3:"));
         assert!(help.contains("P: Autopilot (gesperrt)") && help.contains("4: Orbit (gesperrt)"));
-        assert!(panel(&voyage, true).ends_with(&help));
     }
 
     #[test]

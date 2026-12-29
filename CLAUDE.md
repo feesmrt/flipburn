@@ -30,7 +30,8 @@ Aufbau und Tasten stehen in `README.md`, die nächsten Schritte in `PLAN.md`.
 - `lang`: gewählte Sprache und zweisprachige Texte (`t!`, `Text`), ohne
   Abhängigkeiten. `lang::set` ruft nur `menu::options::speak`.
 - `sim`: Physik, nur SI und `f64`, heliozentrisch, Ekliptik J2000, keine
-  Abhängigkeiten. `mission`: Logik und Kartenmathematik ohne Engine, getestet.
+  Abhängigkeiten. `mission`: Logik und die 3D-Karte (`map`: Kamera, Linien,
+  Namen, Felder) ohne Engine, getestet.
   `bord`: Bordcomputer des Lernmodus ohne Engine (Spielercode mit rustc nach
   WebAssembly, Editor, Kapitel und Aufgaben).
   `game`: dünne Bevy-Schicht (0.19.1), nur Eingabe und Zeichnen.
@@ -54,8 +55,10 @@ Aufbau und Tasten stehen in `README.md`, die nächsten Schritte in `PLAN.md`.
   wenn sie inaktiv ist. Beim Ansichtswechsel wird sie deshalb neu gesetzt.
 - Bevys eingebaute Schrift kennt keine Umlaute; `main.rs` ersetzt sie durch
   Fira Mono aus `crates/game/fonts`.
-- 2D-Gizmos und `Text2d` erschienen auch in der 3D-Kamera: nur in der Karte
-  zeichnen.
+- Karte: 3D-Kamera (Himmel, Planeten) und darüber eine 2D-Kamera (Linien,
+  Anzeigen) mit eigenem, vormultipliziert eingeblendetem Bild.
+- Renderschichten: 1 gehört der Explosionswolke (`blast`), 2 und 3 der Karte.
+  Eine doppelt belegte Schicht zeigte die Explosion in der Karte.
 - Planeten haben ein eigenes Material (`game/src/planet.wgsl`) mit einer
   Sonnenrichtung je Körper, eine gemeinsame Lampe gäbe falsche Phasen.
 - `ContactShadows` braucht TAA: Mit MSAA entsteht ein Punktraster.
@@ -102,7 +105,10 @@ Aufbau und Tasten stehen in `README.md`, die nächsten Schritte in `PLAN.md`.
 
 ## Stand
 
-- Karte, steuerbares Schiff mit Autopilot: fertig, Tests grün.
+- Steuerbares Schiff mit Autopilot: fertig, Tests grün.
+- 3D-Karte (Entwurf `docs/superpowers/specs/2026-12-29-karte-design.md`):
+  Tests grün, an Screenshots geprüft, Bildzeit nicht über der Schiffsansicht.
+  Dreh-, Zoom- und Klickgefühl mit echter Maus sind noch zu beurteilen.
 - 3D-Schiffsansicht: auf dem Mac an Screenshots geprüft, Marken weichen
   einander aus. Dreh- und Zoomgefühl mit der Maus ist noch zu beurteilen.
 - Himmel: Milchstraße und vier Farbnebel aus `mission::sky`, beim Start als

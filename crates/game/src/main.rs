@@ -22,12 +22,13 @@ mod ui;
 
 use bevy::prelude::*;
 use mission::{
-    Flight, FlightConfig, Focus, MapView, Voyage,
+    Flight, FlightConfig, Focus, Voyage,
     look::Look,
+    map::{MapCam, Pose},
     scene::{CameraMode, OrbitCamera, to_scene},
     screen::{Screen, ViewKind},
 };
-use sim::{AU, Body, Vec3 as DVec3, time::from_date};
+use sim::{Body, time::from_date};
 use std::sync::{Mutex, PoisonError};
 
 /// Bevys eingebaute Schrift ist auf ASCII gekürzt, ihr fehlen die Umlaute.
@@ -45,11 +46,18 @@ impl Game {
 
 #[derive(Resource)]
 pub struct View {
-    pub map: MapView,
-    /// `None`: frei verschoben.
-    pub focus: Option<Focus>,
-    /// Mausposition beim Ziehen.
-    pub drag: Option<Vec2>,
+    /// Kamera der Karte.
+    pub cam: MapCam,
+    /// Angeklickt: Feld und Ecken.
+    pub selected: Option<Focus>,
+    /// Gedrückte Maustaste in der Karte.
+    pub press: Option<map::Press>,
+}
+
+impl View {
+    pub fn new(cam: MapCam) -> Self {
+        Self { cam, selected: None, press: None }
+    }
 }
 
 /// Zustand der Schiffsansicht; bleibt beim Wechsel zur Karte erhalten.
@@ -88,8 +96,7 @@ fn start_look(voyage: &Voyage) -> Look {
         view: ViewKind::Ship,
         orbit: OrbitCamera::sunlit(to_scene(-voyage.render_state().0.pos)),
         camera: CameraMode::default(),
-        // 1,7 AE bis zum Rand des 720 Pixel hohen Startfensters.
-        map: MapView { center: DVec3::ZERO, metres_per_pixel: 1.7 * AU / 360.0 },
+        map: Pose::default(),
         focus: Some(Focus::Body(Body::Sun)),
     }
 }
@@ -104,6 +111,8 @@ fn main() {
         }
     };
     let look = start_look(&voyage);
+    let mut cam = MapCam::new(look.map, look.focus);
+    cam.settle(map::focus_position(&voyage, look.focus));
 
     let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
@@ -126,7 +135,8 @@ fn main() {
     ));
     app.insert_resource(ClearColor(Color::BLACK))
         .insert_resource(Game(Mutex::new(voyage)))
-        .insert_resource(View { map: look.map, focus: look.focus, drag: None })
+        .insert_resource(View::new(cam))
+        .init_resource::<map::MapFrame>()
         .insert_resource(ShipView { orbit: look.orbit, ..default() })
         .insert_resource(ScreenState::default())
         .init_resource::<perf::Perf>()
@@ -150,10 +160,14 @@ fn main() {
         .add_systems(
             Update,
             (
-                input::keys.run_if(menu::closed),
-                input::steering.run_if(menu::closed),
-                input::mouse.run_if(menu::closed),
-                input::advance.run_if(menu::closed),
+                (
+                    input::keys.run_if(menu::closed),
+                    input::steering.run_if(menu::closed),
+                    input::mouse.run_if(menu::closed),
+                    map::mouse.run_if(menu::closed),
+                    input::advance.run_if(menu::closed),
+                )
+                    .chain(),
                 ui::cameras,
                 ship_view::camera,
                 ship_view::ship,
@@ -164,11 +178,9 @@ fn main() {
                 ship_view::light,
                 ship_view::shine,
                 ship_view::engine,
-                map::map,
-                map::labels,
+                (map::camera, map::panels, planets::update_map, map::sky, map::draw).chain(),
                 (instruments::click.run_if(menu::closed), instruments::update).chain(),
                 ui::markers,
-                ui::hud,
             )
                 .chain(),
         )

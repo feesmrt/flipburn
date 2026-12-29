@@ -3,8 +3,8 @@
 
 use super::Store;
 use crate::{
-    Game, ScreenState, ShipView, View, blast::Blast, fresh_voyage, outage::Outage, start_config,
-    start_look, terminal::Terminal,
+    Game, ScreenState, ShipView, View, blast::Blast, fresh_voyage, map, outage::Outage,
+    start_config, start_look, terminal::Terminal,
 };
 use bevy::prelude::*;
 use bord::{
@@ -12,8 +12,9 @@ use bord::{
     saves::{self, Mode, SaveGame, Slot, SlotState},
 };
 use mission::{
-    Focus, Voyage, hud,
+    Voyage, hud,
     look::{self, Look},
+    map::MapCam,
     menu::{PLACES, Place, text, worth_keeping},
 };
 use std::time::UNIX_EPOCH;
@@ -52,8 +53,8 @@ fn look(world: &World) -> Look {
         view: world.resource::<ScreenState>().0.view,
         orbit: ship.orbit,
         camera: ship.mode,
-        map: view.map,
-        focus: view.focus,
+        map: view.cam.pose,
+        focus: view.cam.focus,
     }
 }
 
@@ -112,15 +113,10 @@ pub fn snapshot(world: &mut World) -> Result<Option<SaveGame>, String> {
 
 /// Tauscht die Reise aus und setzt alles zurück, was an der alten hing.
 fn install(world: &mut World, voyage: Voyage, look: Look) {
-    let mut map = look.map;
-    if let Some(focus) = look.focus {
-        map.center = match focus {
-            Focus::Ship => voyage.render_state().0.pos,
-            Focus::Body(body) => body.position(voyage.clock().time()),
-        };
-    }
+    let mut cam = MapCam::new(look.map, look.focus);
+    cam.settle(map::focus_position(&voyage, look.focus));
     *world.resource_mut::<Game>().voyage() = voyage;
-    *world.resource_mut::<View>() = View { map, focus: look.focus, drag: None };
+    *world.resource_mut::<View>() = View::new(cam);
     *world.resource_mut::<ShipView>() =
         ShipView { orbit: look.orbit, mode: look.camera, drag: None };
     let mut screen = world.resource_mut::<ScreenState>();

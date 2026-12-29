@@ -6,7 +6,7 @@ use bevy::{
     prelude::*,
 };
 use mission::{
-    Controls, Focus,
+    Controls,
     control::{cycle_focus, next_destination, step_g},
     flight::date_in_range,
     screen::{ViewKind, zoom_steps},
@@ -44,7 +44,10 @@ pub fn keys(
         voyage.slower();
     }
     if keys.just_pressed(KeyCode::Tab) {
-        view.focus = Some(cycle_focus(view.focus, shift));
+        let focus = cycle_focus(view.cam.focus, shift);
+        view.cam.set_focus(focus);
+        // Ein offenes Feld folgt.
+        view.selected = view.selected.and(Some(focus));
     }
     if keys.just_pressed(KeyCode::KeyM) {
         voyage.toggle_manual();
@@ -131,17 +134,20 @@ pub fn steering(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut game: ResM
     game.voyage().control(controls, time.delta_secs_f64());
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Kamera der Schiffsansicht; die Karte hat ihre eigene Eingabe.
 pub fn mouse(
     buttons: Res<ButtonInput<MouseButton>>,
     scroll: Res<AccumulatedMouseScroll>,
     window: Single<&Window>,
-    mut view: ResMut<View>,
     mut ship: ResMut<ShipView>,
     (screen, options): (Res<ScreenState>, Res<Options>),
     knobs: Query<&Interaction>,
     mut on_knob: Local<bool>,
 ) {
+    if screen.0.view != ViewKind::Ship {
+        ship.drag = None;
+        return;
+    }
     let cursor = window.cursor_position();
     let sensitivity = options.mouse();
     // Ein Klick auf das HUD zieht nicht an der Kamera.
@@ -149,47 +155,16 @@ pub fn mouse(
         *on_knob = knobs.iter().any(|i| *i != Interaction::None);
     }
     let held = cursor.filter(|_| buttons.pressed(MouseButton::Left) && !*on_knob);
-    if screen.0.view == ViewKind::Ship {
-        view.drag = None;
-        let pixels = matches!(scroll.unit, MouseScrollUnit::Pixel);
-        ship.orbit.zoom(sensitivity * zoom_steps(f64::from(scroll.delta.y), pixels));
-        if let (Some(from), Some(to)) = (ship.drag, held) {
-            let d = to - from;
-            ship.orbit.drag(sensitivity * f64::from(d.x), sensitivity * f64::from(d.y));
-        }
-        ship.drag = held;
-        return;
+    let pixels = matches!(scroll.unit, MouseScrollUnit::Pixel);
+    ship.orbit.zoom(sensitivity * zoom_steps(f64::from(scroll.delta.y), pixels));
+    if let (Some(from), Some(to)) = (ship.drag, held) {
+        let d = to - from;
+        ship.orbit.drag(sensitivity * f64::from(d.x), sensitivity * f64::from(d.y));
     }
-    ship.drag = None;
-    if let Some(c) = cursor
-        && scroll.delta.y != 0.0
-    {
-        let base: f64 = match scroll.unit {
-            MouseScrollUnit::Line => 1.2,
-            MouseScrollUnit::Pixel => 1.002,
-        };
-        // Fensterkoordinaten: Ursprung links oben, y nach unten.
-        let px = [f64::from(c.x - window.width() / 2.0), f64::from(window.height() / 2.0 - c.y)];
-        view.map.zoom_at(px, base.powf(sensitivity * f64::from(scroll.delta.y)));
-    }
-    if let (Some(from), Some(to)) = (view.drag, cursor)
-        && from != to
-        && buttons.pressed(MouseButton::Left)
-    {
-        view.map.pan([f64::from(to.x - from.x), f64::from(from.y - to.y)]);
-        view.focus = None;
-    }
-    view.drag = held;
+    ship.drag = held;
 }
 
-/// Reise weiterrechnen und die Karte dem Fokus nachführen.
-pub fn advance(time: Res<Time>, mut game: ResMut<Game>, mut view: ResMut<View>) {
-    let voyage = game.voyage();
-    voyage.advance(time.delta_secs_f64());
-    if let Some(focus) = view.focus {
-        view.map.center = match focus {
-            Focus::Ship => voyage.render_state().0.pos,
-            Focus::Body(body) => body.position(voyage.clock().time()),
-        };
-    }
+/// Reise weiterrechnen.
+pub fn advance(time: Res<Time>, mut game: ResMut<Game>) {
+    game.voyage().advance(time.delta_secs_f64());
 }

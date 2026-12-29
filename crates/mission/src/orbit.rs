@@ -1,4 +1,4 @@
-//! Bahnlinien für die Karte und die Daten der Bahn um einen Körper.
+//! Daten der Bahn um einen Körper und die Umlaufzeiten.
 
 use sim::{Body, State, Vec3, time::DAY};
 
@@ -58,25 +58,6 @@ pub fn period(body: Body) -> Option<f64> {
         Body::Neptune => 60_190.0,
     };
     Some(days * DAY)
-}
-
-/// Ein voller Umlauf in `n` Strecken ab dem Ort zur Zeit `t`, geschlossen
-/// (`n + 1` Punkte). Der Mond läuft um die Erde an ihrem Ort zur Zeit `t`.
-/// Leer für die Sonne.
-pub fn orbit_points(body: Body, t: f64, n: usize) -> Vec<Vec3> {
-    let Some(period) = period(body) else { return Vec::new() };
-    let n = n.max(3);
-    let first = body.position(t);
-    let mut points = vec![first];
-    points.extend((1..n).map(|i| {
-        let s = t + period * i as f64 / n as f64;
-        match body {
-            Body::Moon => Body::Earth.position(t) + (body.position(s) - Body::Earth.position(s)),
-            _ => body.position(s),
-        }
-    }));
-    points.push(first);
-    points
 }
 
 #[cfg(test)]
@@ -167,19 +148,11 @@ mod tests {
         assert!((high - orbit.apoapsis.unwrap()).abs() < 2e3, "{high} {orbit:?}");
     }
 
+    /// Ein Umlauf später steht der Körper wirklich wieder fast dort.
     #[test]
-    fn orbits_start_at_body_and_close() {
+    fn periods_close_the_orbit() {
         let t = from_date(2035, 9, 10);
-        for body in Body::ALL {
-            let points = orbit_points(body, t, 360);
-            if body == Body::Sun {
-                assert!(points.is_empty());
-                continue;
-            }
-            assert_eq!(points.len(), 361);
-            assert_eq!(points[0], body.position(t));
-            assert_eq!(points[360], points[0]);
-            // Ein Umlauf später steht der Körper wirklich wieder fast dort.
+        for body in Body::ALL.into_iter().filter(|&b| b != Body::Sun) {
             let around = |s| match body {
                 Body::Moon => body.position(s) - Body::Earth.position(s),
                 _ => body.position(s),
@@ -188,5 +161,6 @@ mod tests {
             let limit = if body == Body::Moon { 1e-2 } else { 1e-3 };
             assert!(gap < limit * around(t).length(), "{body:?}: {gap:e}");
         }
+        assert_eq!(period(Body::Sun), None);
     }
 }

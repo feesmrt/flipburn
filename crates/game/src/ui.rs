@@ -1,4 +1,4 @@
-//! Kamerawechsel, Text der Karte und die Marken der Schiffsansicht.
+//! Kamerawechsel und die Marken der Schiffsansicht.
 //!
 //! Immer ist genau eine Kamera aktiv. Bevys Standardkamera für UI wäre die mit
 //! der höchsten `order`, auch wenn sie ruht; deshalb bekommt jeder UI-Knoten
@@ -7,6 +7,7 @@
 use crate::{
     Game, ScreenState,
     instruments::{self, Instrument, Occupied, Power},
+    map::{MapCamera, MapScene},
     menu::Options,
     ship_view::{FOV_Y, Frame, ShipCamera},
 };
@@ -22,10 +23,6 @@ use mission::{
 };
 use sim::{Aim, Body};
 
-#[derive(Component)]
-pub struct MapCamera;
-#[derive(Component)]
-pub struct Hud;
 /// UI-Knoten ohne Eltern.
 #[derive(Component)]
 pub struct UiRoot;
@@ -41,7 +38,6 @@ pub enum Mark {
     Name(Body),
 }
 
-const HUD_SIZE: f32 = 16.0;
 const MARK_SIZE: f32 = 14.0;
 /// Zeichenbreite je Punkt Schriftgröße; Fira Mono hat feste Breite.
 const CHAR_WIDTH: f64 = 0.6;
@@ -64,14 +60,6 @@ fn absolute() -> Node {
 }
 
 pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) {
-    commands.spawn((
-        Text::new(""),
-        TextFont { font_size: FontSize::Px(HUD_SIZE), ..default() },
-        TextColor(Color::srgb(0.85, 0.85, 0.85)),
-        absolute(),
-        Hud,
-        UiRoot,
-    ));
     let marks = [Mark::Prograde, Mark::Retrograde, Mark::Target];
     for mark in marks.into_iter().chain(Body::ALL.map(Mark::Name)) {
         commands.spawn((
@@ -108,8 +96,9 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
 pub fn cameras(
     mut commands: Commands,
     screen: Res<ScreenState>,
-    ship: Single<(Entity, &mut Camera), (With<ShipCamera>, Without<MapCamera>)>,
-    map: Single<(Entity, &mut Camera), (With<MapCamera>, Without<ShipCamera>)>,
+    ship: Single<(Entity, &mut Camera), (With<ShipCamera>, Without<MapCamera>, Without<MapScene>)>,
+    map: Single<(Entity, &mut Camera), (With<MapCamera>, Without<ShipCamera>, Without<MapScene>)>,
+    mut scene: Single<&mut Camera, (With<MapScene>, Without<ShipCamera>, Without<MapCamera>)>,
     roots: Query<Entity, With<UiRoot>>,
     mut shown: Local<Option<ViewKind>>,
 ) {
@@ -122,6 +111,7 @@ pub fn cameras(
     let (map_entity, mut map) = map.into_inner();
     ship.is_active = view == ViewKind::Ship;
     map.is_active = view == ViewKind::Map;
+    scene.is_active = view == ViewKind::Map;
     let active = if view == ViewKind::Ship { ship_entity } else { map_entity };
     for root in &roots {
         commands.entity(root).insert(UiTargetCamera(active));
@@ -270,27 +260,5 @@ pub fn markers(
             place_name(center, radius, extent, size, &blocked)
         });
         blocked.extend(placed);
-    }
-}
-
-/// Der Text oben links; in der Schiffsansicht zeichnet `instruments`.
-pub fn hud(
-    mut game: ResMut<Game>,
-    screen: Res<ScreenState>,
-    options: Res<Options>,
-    window: Single<&Window>,
-    hud: Single<(&mut Text, &mut TextFont), With<Hud>>,
-) {
-    let (mut text, mut font) = hud.into_inner();
-    let size = FontSize::Px(HUD_SIZE * options.zoom([window.width(), window.height()]));
-    if font.font_size != size {
-        font.font_size = size;
-    }
-    let wanted = match screen.0.view {
-        ViewKind::Map => hud::panel(game.voyage(), screen.0.help),
-        ViewKind::Ship => String::new(),
-    };
-    if text.0 != wanted {
-        text.0 = wanted;
     }
 }

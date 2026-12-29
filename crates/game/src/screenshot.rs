@@ -17,7 +17,10 @@
 //!   `FLIPBURN_SEITE` und `FLIPBURN_NEIGEN` (Blick in Grad daneben).
 //! - `FLIPBURN_HIMMEL=zentrum|gegen|nebel1` bis `nebel4`: Blick an den
 //!   Himmel in diese Richtung, `FLIPBURN_SEITE` und `FLIPBURN_NEIGEN` daneben.
-//! - `FLIPBURN_ANSICHT=karte`: die Karte statt der Schiffsansicht.
+//! - `FLIPBURN_ANSICHT=karte`: die Karte statt der Schiffsansicht. Dazu
+//!   `FLIPBURN_KARTE_FOKUS=<Körper|schiff>`, `FLIPBURN_KARTE_WAHL=<…>`
+//!   (angeklickt), `FLIPBURN_KARTE_ABSTAND` (m), `FLIPBURN_KARTE_NEIGUNG` und
+//!   `FLIPBURN_KARTE_DREHUNG` (Grad).
 //! - `FLIPBURN_HILFE=1`: mit offener Hilfe.
 //! - `FLIPBURN_AUSRICHTEN=5..9`, `FLIPBURN_ORBIT`, `FLIPBURN_VOR`,
 //!   `FLIPBURN_FENSTER`: Flugzustand und Fenstergröße, siehe `scenario`.
@@ -44,15 +47,16 @@
 //! - `FLIPBURN_MESSEN=<Bilder>`: Bildzeit messen und beenden, ohne Vsync.
 
 use crate::{
-    Game, ScreenState, ShipView,
+    Game, ScreenState, ShipView, View,
     blast::Blast,
     environment::Surroundings,
+    map::{self, MapCamera, MapScene},
     menu::Options,
     outage::Outage,
     planets::Maps,
     ship_model::{Model, ShipModel},
     ship_view::{Firing, Place, Plume, Puff, ShipCamera},
-    ui::{MapCamera, UiRoot},
+    ui::UiRoot,
 };
 use bevy::{
     asset::RenderAssetUsages,
@@ -68,8 +72,9 @@ use bevy::{
     winit::{UpdateMode, WinitSettings},
 };
 use mission::{
-    globe,
+    Focus, globe,
     hud::body_name,
+    map::MapCam,
     scene::{self, quat_to_scene, to_scene},
     screen::ViewKind,
     sky::{SEED, Sky},
@@ -225,7 +230,29 @@ fn aside(toward: DVec3) -> DVec3 {
     DQuat::from_axis_angle(side, angle("FLIPBURN_NEIGEN")).rotate(toward)
 }
 
+/// Die Kamera der Karte nach `FLIPBURN_KARTE_*`.
+fn chart_view(view: &mut View, game: &mut Game) {
+    let focus = |name: &str| {
+        let ship = name.eq_ignore_ascii_case("schiff").then_some(Focus::Ship);
+        // Die deutschen Namen gelten in beiden Sprachen.
+        let body = Body::ALL
+            .into_iter()
+            .find(|&b| lang::with(lang::Lang::German, || body_name(b)).eq_ignore_ascii_case(name));
+        ship.or(body.map(Focus::Body))
+    };
+    let mut pose = view.cam.pose;
+    pose.distance = number("FLIPBURN_KARTE_ABSTAND").unwrap_or(pose.distance);
+    pose.pitch = number("FLIPBURN_KARTE_NEIGUNG").map_or(pose.pitch, f64::to_radians);
+    pose.yaw = number("FLIPBURN_KARTE_DREHUNG").map_or(pose.yaw, f64::to_radians);
+    let wanted = std::env::var("FLIPBURN_KARTE_FOKUS").ok().and_then(|n| focus(&n));
+    view.selected = std::env::var("FLIPBURN_KARTE_WAHL").ok().and_then(|n| focus(&n));
+    let focus_now = wanted.or(view.selected).or(view.cam.focus);
+    view.cam = MapCam::new(pose, focus_now);
+    view.cam.settle(map::focus_position(game.voyage(), focus_now));
+}
+
 /// Richtet Schiff und Kamera ein, falls ein Bild verlangt ist.
+#[allow(clippy::type_complexity)]
 #[allow(clippy::too_many_arguments)]
 pub fn setup(
     mut commands: Commands,
@@ -236,7 +263,8 @@ pub fn setup(
     mut screen: ResMut<ScreenState>,
     mut options: ResMut<Options>,
     camera: Single<Entity, With<ShipCamera>>,
-    map_camera: Single<Entity, With<MapCamera>>,
+    map_cameras: Query<Entity, Or<(With<MapCamera>, With<MapScene>)>>,
+    mut chart: ResMut<View>,
 ) {
     let Ok(path) = std::env::var("FLIPBURN_SCREENSHOT") else { return };
     let voyage = game.voyage();
@@ -321,7 +349,10 @@ pub fn setup(
     let target = images.add(image);
     let render = ImageRenderTarget { handle: target.clone(), scale_factor: window.scale_factor() };
     commands.entity(*camera).insert(RenderTarget::Image(render.clone()));
-    commands.entity(*map_camera).insert(RenderTarget::Image(render));
+    for map_camera in &map_cameras {
+        commands.entity(map_camera).insert(RenderTarget::Image(render.clone()));
+    }
+    chart_view(&mut chart, &mut game);
     let measure = number("FLIPBURN_MESSEN").unwrap_or(0.0) as usize;
     if measure > 0 {
         window.present_mode = PresentMode::AutoNoVsync;

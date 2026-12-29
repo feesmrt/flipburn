@@ -3,12 +3,14 @@
 //! `mission::globe`, die Drehlage in `sim`.
 
 use crate::{
-    ScreenState,
+    Game, ScreenState,
+    map::{MapFrame, SCENE_LAYER},
     ship_view::{FOV_Y, Frame, mesh, quat, vec3},
     textures,
 };
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset, io::file::FileAssetReader},
+    camera::visibility::RenderLayers,
     image::{
         CompressedImageFormats, ImageAddressMode, ImageSampler, ImageSamplerDescriptor, ImageType,
     },
@@ -26,6 +28,7 @@ use bevy::{
 use mission::{
     air,
     globe::{self, Demand, Look},
+    map::chart::body_color,
     model::NIGHT,
     scene::{apparent, quat_to_scene, to_scene},
     screen::{ViewKind, min_pixels, min_radius, pixel_angle},
@@ -324,11 +327,18 @@ pub struct BodyView {
     part: Part,
 }
 
+/// Dasselbe für die Karte, mit eigenem Material.
+#[derive(Component, Clone, Copy)]
+pub struct MapBody {
+    body: Body,
+    part: Part,
+}
+
 fn uniforms(body: Body, look: &Look) -> Uniforms {
     let flat_color = if body == Body::Sun {
         Vec3::from(globe::SUN_GLOW)
     } else {
-        let [r, g, b] = crate::map::rgb(body);
+        let [r, g, b] = body_color(body);
         Color::srgb(r, g, b).to_linear().to_vec3()
     };
     let vec4 = |v: [f32; 3], w| Vec3::from(v).extend(w);
@@ -378,25 +388,33 @@ pub fn setup(
     for body in Body::ALL {
         let look = globe::look(body);
         let mut spawn = |part, shape: &Handle<Mesh>| {
-            let material = PlanetMaterial {
-                data: uniforms(body, &look),
-                map: None,
-                night: None,
-                clouds: None,
-                water: None,
-                normals: None,
-                ring: None,
-                part,
+            let mut entity = || {
+                let material = PlanetMaterial {
+                    data: uniforms(body, &look),
+                    map: None,
+                    night: None,
+                    clouds: None,
+                    water: None,
+                    normals: None,
+                    ring: None,
+                    part,
+                };
+                commands
+                    .spawn((
+                        Mesh3d(shape.clone()),
+                        MeshMaterial3d(materials.add(material)),
+                        Transform::default(),
+                        Visibility::default(),
+                        NotShadowCaster,
+                        NotShadowReceiver,
+                    ))
+                    .id()
             };
-            commands.spawn((
-                Mesh3d(shape.clone()),
-                MeshMaterial3d(materials.add(material)),
-                Transform::default(),
-                Visibility::default(),
-                BodyView { body, part },
-                NotShadowCaster,
-                NotShadowReceiver,
-            ));
+            let (ship, chart) = (entity(), entity());
+            commands.entity(ship).insert(BodyView { body, part });
+            commands
+                .entity(chart)
+                .insert((MapBody { body, part }, RenderLayers::layer(SCENE_LAYER)));
         };
         spawn(Part::Surface, &sphere);
         if globe::air(body).is_some() {
@@ -406,6 +424,67 @@ pub fn setup(
             spawn(Part::Ring, &ring);
         }
     }
+}
+
+/// Wo und wie groß ein Körper gezeichnet wird.
+struct Shown {
+    position: DVec3,
+    radius: f64,
+    /// Auge der Kamera in der Szene.
+    eye: DVec3,
+}
+
+/// Netz, Drehung, Licht und Karten eines Körpers.
+fn place(
+    body: Body,
+    part: Part,
+    shown: Shown,
+    t: f64,
+    map: &Map,
+    transform: &mut Transform,
+    material: Option<bevy::asset::AssetMut<'_, PlanetMaterial>>,
+) {
+    let Shown { position: placed, radius, eye } = shown;
+    let rotation = quat(quat_to_scene(body.orientation(t)));
+    let scale = match part {
+        // Etwas größer als die Oberkante, das Netz liegt innen an.
+        Part::Air => radius * (1.002 + f64::from(globe::air(body).map_or(0.0, |a| a.top()))),
+        Part::Surface => radius * HULL,
+        Part::Ring => radius,
+    };
+    *transform =
+        Transform { translation: vec3(placed), rotation, scale: Vec3::splat(scale as f32) };
+
+    let Some(mut material) = material else { return };
+    let sun = if body == Body::Sun {
+        DVec3::new(0.0, 1.0, 0.0)
+    } else {
+        to_scene(-body.position(t)).normalize()
+    };
+    let pole = rotation * Vec3::Y;
+    material.data.center = vec3(placed).extend(radius as f32);
+    material.data.sun = vec3(sun).extend(NIGHT);
+    material.data.pole = pole.extend(map.fade);
+    // In `f64`: In `f32` ginge eine Höhe von 100 m über 6400 km verloren.
+    let (up, height) = globe::eye_above(eye - placed, radius);
+    material.data.eye = vec3(up).extend(height as f32);
+    material.data.axis_x = (rotation * Vec3::X).extend(0.0);
+    material.data.axis_z = (rotation * Vec3::Z).extend(0.0);
+    let images: [Option<Handle<Image>>; 6] = match &map.stage {
+        Stage::Ready(set) => set.images.clone(),
+        _ => Default::default(),
+    };
+    let [base, night, clouds, water, normals, ring] = images;
+    material.map = base;
+    material.night = night;
+    material.clouds = clouds;
+    material.water = water;
+    material.normals = normals;
+    material.ring = ring;
+}
+
+fn index(body: Body) -> usize {
+    Body::ALL.iter().position(|&b| b == body).unwrap_or_default()
 }
 
 /// Ort, Drehung, Licht und Karten aller Körper in diesem Bild. Alles folgt
@@ -423,6 +502,10 @@ pub fn update(
         &mut Visibility,
     )>,
 ) {
+    // In der Karte ruht die Schiffsansicht.
+    if screen.0.view != ViewKind::Ship {
+        return;
+    }
     let eye = frame.pose.0;
     let angle = pixel_angle(FOV_Y, f64::from(window.height()));
     let t = frame.ship.t;
@@ -432,59 +515,53 @@ pub fn update(
         let distance = (placed.position - eye).length();
         let radius = min_radius(placed.radius, distance, angle, min_pixels(body));
         let real = (placed.radius / distance).min(1.0).asin() / angle;
-        let index = Body::ALL.iter().position(|&b| b == body).unwrap_or_default();
-        let map = &mut maps.0[index];
-        // In der Karte ruht die Schiffsansicht, dort lädt nichts Neues.
-        if screen.0.view == ViewKind::Ship {
-            map.pixels = real;
-        }
-
-        let rotation = quat(quat_to_scene(body.orientation(t)));
-        let scale = match part {
-            Part::Air => {
-                // Etwas größer als die Oberkante, das Netz liegt innen an.
-                radius * (1.002 + f64::from(globe::air(body).map_or(0.0, |a| a.top())))
-            }
-            Part::Surface => radius * HULL,
-            Part::Ring => radius,
-        };
-        *transform = Transform {
-            translation: vec3(placed.position),
-            rotation,
-            scale: Vec3::splat(scale as f32),
-        };
+        let map = &mut maps.0[index(body)];
+        map.pixels = real;
         let shown = match part {
             Part::Surface => true,
             Part::Air => real > AIR_PIXELS,
             Part::Ring => matches!(map.stage, Stage::Ready(_)),
         };
         visibility.set_if_neq(if shown { Visibility::Inherited } else { Visibility::Hidden });
+        let shown = Shown { position: placed.position, radius, eye };
+        place(body, part, shown, t, map, &mut transform, materials.get_mut(&handle.0));
+    }
+}
 
-        let Some(mut material) = materials.get_mut(&handle.0) else { continue };
-        let sun = if body == Body::Sun {
-            DVec3::new(0.0, 1.0, 0.0)
-        } else {
-            to_scene(-position).normalize()
+/// Die Körper der Karte, von ihrer Kamera im Ursprung aus. Winzige zeigt die
+/// Karte als Punkt.
+pub fn update_map(
+    frame: Res<MapFrame>,
+    screen: Res<ScreenState>,
+    mut game: ResMut<Game>,
+    mut maps: ResMut<Maps>,
+    mut materials: ResMut<Assets<PlanetMaterial>>,
+    mut bodies: Query<(&MapBody, &MeshMaterial3d<PlanetMaterial>, &mut Transform, &mut Visibility)>,
+) {
+    let Some(eye) = frame.eye.filter(|_| screen.0.view == ViewKind::Map) else { return };
+    let t = game.voyage().clock().time();
+    for (&MapBody { body, part }, handle, mut transform, mut visibility) in &mut bodies {
+        let relative = to_scene(body.position(t) - eye.pos);
+        let placed = apparent(relative, body.radius(), DVec3::ZERO);
+        let real = eye.radius(body.position(t), body.radius());
+        let [w, h] = eye.window;
+        let seen = eye.project(body.position(t)).is_some_and(|[x, y]| {
+            let margin = 2.5 * real;
+            x > -margin && y > -margin && x < w + margin && y < h + margin
+        });
+        let map = &mut maps.0[index(body)];
+        // Nur was im Bild ist, braucht Karten.
+        map.pixels = if seen { real } else { 0.0 };
+        let shown = match part {
+            Part::Surface => real > 1.5,
+            Part::Air => real > AIR_PIXELS,
+            Part::Ring => real > 1.5 && matches!(map.stage, Stage::Ready(_)),
         };
-        let pole = rotation * Vec3::Y;
-        material.data.center = vec3(placed.position).extend(radius as f32);
-        material.data.sun = vec3(sun).extend(NIGHT);
-        material.data.pole = pole.extend(map.fade);
-        // In `f64`: In `f32` ginge eine Höhe von 100 m über 6400 km verloren.
-        let (up, height) = globe::eye_above(eye - placed.position, radius);
-        material.data.eye = vec3(up).extend(height as f32);
-        material.data.axis_x = (rotation * Vec3::X).extend(0.0);
-        material.data.axis_z = (rotation * Vec3::Z).extend(0.0);
-        let images: [Option<Handle<Image>>; 6] = match &map.stage {
-            Stage::Ready(set) => set.images.clone(),
-            _ => Default::default(),
-        };
-        let [base, night, clouds, water, normals, ring] = images;
-        material.map = base;
-        material.night = night;
-        material.clouds = clouds;
-        material.water = water;
-        material.normals = normals;
-        material.ring = ring;
+        visibility.set_if_neq(if shown { Visibility::Inherited } else { Visibility::Hidden });
+        if shown {
+            let shown =
+                Shown { position: placed.position, radius: placed.radius, eye: DVec3::ZERO };
+            place(body, part, shown, t, map, &mut transform, materials.get_mut(&handle.0));
+        }
     }
 }

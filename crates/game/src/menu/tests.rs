@@ -4,11 +4,11 @@
 use super::*;
 use crate::{
     ScreenState, ShipView, View, fresh_voyage, input as control, instruments::Power,
-    keymap::tests::print_count, outage, ship_view::ShipCamera, ui::MapCamera,
+    keymap::tests::print_count, map::MapCamera, outage, ship_view::ShipCamera,
 };
 use bevy::{input::InputPlugin, time::TimeUpdateStrategy};
 use bord::saves::SlotState;
-use mission::{screen::ViewKind, settings::Entry};
+use mission::{map::MapCam, screen::ViewKind, settings::Entry};
 use serde_json::{Value, json};
 use std::{fs, path::Path, sync::Mutex, thread};
 
@@ -42,7 +42,7 @@ fn build(dir: &Path, lessons: bool, chapter: Option<usize>) -> App {
     app.add_plugins((MinimalPlugins, InputPlugin))
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(100)))
         .insert_resource(Game(Mutex::new(fresh_voyage(lessons).unwrap())))
-        .insert_resource(View { map: look.map, focus: look.focus, drag: None })
+        .insert_resource(View::new(MapCam::new(look.map, look.focus)))
         .insert_resource(ShipView { orbit: look.orbit, ..default() })
         .insert_resource(ScreenState::default())
         .init_resource::<Power>();

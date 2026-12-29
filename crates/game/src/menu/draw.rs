@@ -4,8 +4,9 @@
 use super::{Cell, Menu, Options};
 use crate::{
     instruments::{AMBER, DIM, GROUND, ICE, TEAL},
+    map::MapCamera,
     ship_view::ShipCamera,
-    ui::{MapCamera, UiRoot},
+    ui::UiRoot,
 };
 use bevy::{prelude::*, text::FontSize, ui::FocusPolicy};
 use mission::{

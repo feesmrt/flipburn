@@ -1,0 +1,170 @@
+//! Die Texte der Kartenfelder, erst beim Anzeigen erzeugt.
+
+use super::chart::{bound, en_route};
+use crate::{DESTINATIONS, Focus, Voyage, hud, orbit};
+use lang::t;
+use sim::{Body, C};
+
+/// Ein Feld: Überschrift und Zeilen aus Name und Wert.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Panel {
+    pub title: String,
+    pub rows: Vec<(String, String)>,
+}
+
+fn row(label: &str, value: impl Into<String>) -> (String, String) {
+    (label.into(), value.into())
+}
+
+pub fn name(focus: Focus) -> &'static str {
+    match focus {
+        Focus::Ship => t!("Schiff", "Ship"),
+        Focus::Body(body) => hud::body_name(body),
+    }
+}
+
+/// Der Flugplan; `None` im Lernmodus, nach Ankunft und Aufschlag.
+pub fn flight(voyage: &Voyage, lesson: bool) -> Option<Panel> {
+    let now = voyage.clock().time();
+    let flight = voyage.flight();
+    let [(boost, _), _, (end, _)] = flight.plan.phases();
+    if lesson || voyage.crash().is_some() || voyage.vessel().arrived() || now >= end {
+        return None;
+    }
+    let goal = hud::body_name(flight.config.destination).to_uppercase();
+    let flying = en_route(voyage);
+    let title = if flying {
+        t!(format!("FLUG NACH {goal}"), format!("FLIGHT TO {goal}"))
+    } else {
+        t!("PLAN · AUTOPILOT AUS", "PLAN · AUTOPILOT OFF").into()
+    };
+    let mut rows = Vec::new();
+    if boost > now {
+        rows.push(row(t!("Wende", "Flip"), hud::date(boost)));
+    }
+    rows.push(row(t!("Ankunft", "Arrival"), hud::date(end)));
+    if flying {
+        rows.push(row(t!("Noch", "Left"), hud::span(end - now)));
+    }
+    Some(Panel { title, rows })
+}
+
+/// Die Bahn um den nahen Körper.
+pub fn orbit_panel(voyage: &Voyage) -> Option<Panel> {
+    let body = bound(voyage)?;
+    let o = orbit::around(body, voyage.render_state().0);
+    let name = hud::body_name(body).to_uppercase();
+    let low = if o.periapsis < 0.0 {
+        t!("unter Boden", "below ground").into()
+    } else {
+        hud::distance(o.periapsis)
+    };
+    let mut rows = vec![row(t!("Höhe", "Altitude"), hud::distance(o.altitude))];
+    rows.push(row(t!("Tiefster", "Low"), low));
+    if let Some(high) = o.apoapsis {
+        rows.push(row(t!("Höchster", "High"), hud::distance(high)));
+    }
+    let period = o.period.map_or_else(|| t!("Fluchtbahn", "Escape").into(), hud::span);
+    rows.push(row(t!("Umlauf", "Period"), period));
+    Some(Panel { title: t!(format!("BAHN · {name}"), format!("ORBIT · {name}")), rows })
+}
+
+/// Der angeklickte Körper. Ohne `scan` sind Messwerte noch gesperrt.
+pub fn body(voyage: &Voyage, body: Body, scan: bool) -> Panel {
+    let (ship, _) = voyage.render_state();
+    let state = body.state(ship.t);
+    let distance = (state.pos - ship.pos).length();
+    let speed = (state.vel - ship.vel).length();
+    let delay = distance / C;
+    let delay =
+        if delay < 10.0 { format!("{} s", hud::decimal(delay, 2)) } else { hud::span(delay) };
+    let value = |v: String| if scan { v } else { t!("Scanner fehlt", "no scanner").into() };
+    Panel {
+        title: hud::body_name(body).to_uppercase(),
+        rows: vec![
+            row(t!("Entfernung", "Distance"), value(hud::distance(distance))),
+            row(t!("Tempo relativ", "Relative speed"), value(hud::speed(speed))),
+            row(t!("Funklaufzeit", "Signal delay"), value(delay)),
+        ],
+    }
+}
+
+/// Der Knopf „Als Ziel wählen“.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    /// Kein mögliches Ziel oder Lernmodus.
+    Hidden,
+    Open,
+    /// Schon das Ziel des nächsten Flugs.
+    Chosen,
+}
+
+pub fn choice(voyage: &Voyage, focus: Focus, lesson: bool) -> Choice {
+    let Focus::Body(body) = focus else { return Choice::Hidden };
+    if lesson || voyage.crash().is_some() || !DESTINATIONS.contains(&body) {
+        Choice::Hidden
+    } else if voyage.pending.destination == body {
+        Choice::Chosen
+    } else {
+        Choice::Open
+    }
+}
+
+/// Die Zeile unten: Fokus und Bedienung.
+pub fn footer(focus: Option<Focus>) -> String {
+    let what = focus.map_or_else(|| t!("frei", "free"), name);
+    t!(
+        format!("Fokus: {what}   Tab: nächster · Ziehen: drehen · Rad: Zoom"),
+        format!("Focus: {what}   Tab: next · drag: rotate · wheel: zoom")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Flight, FlightConfig};
+    use sim::time::from_date;
+
+    fn voyage() -> Voyage {
+        let config = FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination: Body::Mars };
+        Voyage::new(Flight::new(config).unwrap())
+    }
+
+    #[test]
+    fn panels_for_the_flight() {
+        let voyage = voyage();
+        let plan = flight(&voyage, false).unwrap();
+        assert_eq!(plan.title, "FLUG NACH MARS");
+        assert_eq!(plan.rows.len(), 3);
+        assert_eq!(flight(&voyage, true), None);
+        assert_eq!(orbit_panel(&voyage), None);
+        // Zur Erde in 42.164 km: 0,14 s Funklaufzeit.
+        let earth = body(&voyage, Body::Earth, true);
+        assert_eq!(earth.rows[0].1, "42.164 km");
+        assert_eq!(earth.rows[2].1, "0,14 s");
+        assert_eq!(body(&voyage, Body::Earth, false).rows[0].1, "Scanner fehlt");
+    }
+
+    #[test]
+    fn the_target_button() {
+        let mut voyage = voyage();
+        let at = |v: &Voyage, b| choice(v, Focus::Body(b), false);
+        assert_eq!(at(&voyage, Body::Mars), Choice::Chosen);
+        assert_eq!(at(&voyage, Body::Venus), Choice::Open);
+        assert_eq!(at(&voyage, Body::Saturn), Choice::Hidden);
+        assert_eq!(choice(&voyage, Focus::Ship, false), Choice::Hidden);
+        assert_eq!(choice(&voyage, Focus::Body(Body::Venus), true), Choice::Hidden);
+        voyage.pending.destination = Body::Venus;
+        assert_eq!(at(&voyage, Body::Venus), Choice::Chosen);
+    }
+
+    #[test]
+    fn orbit_panel_when_coasting() {
+        let mut voyage = voyage();
+        voyage.coast();
+        let orbit = orbit_panel(&voyage).unwrap();
+        assert_eq!(orbit.title, "BAHN · ERDE");
+        assert_eq!(orbit.rows[0].1, "35.793 km");
+        assert_eq!(flight(&voyage, false).unwrap().title, "PLAN · AUTOPILOT AUS");
+    }
+}

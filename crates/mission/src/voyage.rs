@@ -1004,6 +1004,25 @@ impl Voyage {
         &self.plan_path
     }
 
+    /// Die Bahn ohne Antrieb ab dem Schiff, bis zum Aufschlag, mit Tempo.
+    pub fn prediction_states(&self) -> Vec<State> {
+        let (ship, _) = self.render_state();
+        if self.crash.is_some() {
+            return Vec::new();
+        }
+        // Nur bis zum Aufschlag; die weiter reichende Vorschau des hohen
+        // Zeitraffers wird nicht gezeichnet.
+        let end = ship.t + horizon(ship);
+        let end = self.coast_hit.map_or(end, |h| h.t.min(end));
+        let ahead = self.prediction.iter().filter(|s| s.t > ship.t && s.t <= end);
+        std::iter::once(ship).chain(ahead.copied()).collect()
+    }
+
+    /// Der Aufschlag, auf den das Schiff zufliegt.
+    pub fn expected_impact(&self) -> Option<Impact> {
+        self.expected_hit()
+    }
+
     /// Wohin es geht, ab dem Schiff: im Autopilot der Rest des Plans, sonst
     /// die Bahn ohne Antrieb.
     pub fn prediction(&self) -> Vec<Vec3> {
@@ -1017,14 +1036,9 @@ impl Voyage {
                 points.extend(self.flight.path(ship.t, 8).1.into_iter().skip(1));
             }
         } else {
-            // Nur bis zum Aufschlag; die weiter reichende Vorschau des hohen
-            // Zeitraffers wird nicht gezeichnet.
+            points.extend(self.prediction_states().into_iter().skip(1).map(|s| s.pos));
             let end = ship.t + horizon(ship);
-            let end = self.coast_hit.map_or(end, |h| h.t.min(end));
-            points.extend(
-                self.prediction.iter().filter(|s| s.t > ship.t && s.t <= end).map(|s| s.pos),
-            );
-            if let Some(hit) = self.coast_hit.filter(|h| h.t == end) {
+            if let Some(hit) = self.coast_hit.filter(|h| h.t <= end && h.t >= ship.t) {
                 points.push(hit.body.position(hit.t) + hit.normal * hit.body.radius());
             }
         }

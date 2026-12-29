@@ -83,8 +83,19 @@ fn check(out: &str) {
 
 /// Alles, was die Anzeigen zu diesem Zustand sagen.
 fn shown(voyage: &Voyage) {
-    check(&hud::panel(voyage, true));
-    check(&hud::panel(voyage, false));
+    check(&hud::text(voyage));
+    check(&hud::help(voyage.attitude_failed()));
+    use mission::{Focus, map::info};
+    for panel in [info::flight(voyage, false), info::orbit_panel(voyage)]
+        .into_iter()
+        .flatten()
+        .chain([info::body(voyage, Body::Earth, true), info::body(voyage, Body::Moon, false)])
+    {
+        check(&panel.title);
+        panel.rows.iter().for_each(|(a, b)| check(&format!("{a}: {b}")));
+    }
+    check(&info::footer(Some(Focus::Ship)));
+    check(&info::footer(None));
     let i = hud::instruments(voyage);
     check(
         &[&i.date, &i.warp, &i.speed, &i.speed_label, &i.rotation, &i.next_flight]
