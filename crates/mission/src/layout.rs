@@ -33,6 +33,8 @@ const DESK_MIN_WIDTH: f64 = 250.0;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Desk {
     pub panel: Rect,
+    /// Die Reiter, einer je verlangter Länge.
+    pub tabs: Vec<Rect>,
     /// Dateiname und Zustand.
     pub head: Rect,
     /// Der Code mit Zeilennummern.
@@ -117,9 +119,9 @@ impl Layout {
     }
 
     /// Das Bordterminal links: unter dem Datum, über der Ausrichtleiste und
-    /// neben der Linse; die linke Spalte deckt es zu. `labels` sind die Längen
-    /// der Knopfbeschriftungen in Zeichen.
-    pub fn desk(&self, labels: &[usize]) -> Desk {
+    /// neben der Linse; die linke Spalte deckt es zu. `labels` und `tabs` sind
+    /// die Längen der Beschriftungen von Knöpfen und Reitern in Zeichen.
+    pub fn desk(&self, labels: &[usize], tabs: &[usize]) -> Desk {
         let s = self.scale;
         let top_left = self.top_left();
         let top = top_left.min[1] + top_left.size[1] + BOARD_GAP;
@@ -132,36 +134,45 @@ impl Layout {
         let font = (12.5 * s).max(11.0);
         let button_font = self.font(11.0);
 
-        // Die Knöpfe füllen Zeile um Zeile.
+        // Knöpfe und Reiter füllen Zeile um Zeile.
         let gap = 5.0 * s;
         let height = 1.25 * button_font + 7.0 * s;
-        let (mut x, mut row) = (0.0, 0);
-        let mut places = Vec::new();
-        for &chars in labels {
-            let w = (0.6 * button_font * chars as f64 + 14.0 * s).min(inner);
-            if x > 0.0 && x + w > inner {
-                (x, row) = (0.0, row + 1);
+        let fill = |lengths: &[usize]| {
+            let (mut x, mut row) = (0.0, 0);
+            let mut places = Vec::new();
+            for &chars in lengths {
+                let w = (0.6 * button_font * chars as f64 + 14.0 * s).min(inner);
+                if x > 0.0 && x + w > inner {
+                    (x, row) = (0.0, row + 1);
+                }
+                places.push((x, row, w));
+                x += w + gap;
             }
-            places.push((x, row, w));
-            x += w + gap;
-        }
-        let rows = (row + 1) as f64;
-        let foot = bottom - pad - rows * height - (rows - 1.0) * gap;
-        let buttons = places
-            .into_iter()
-            .map(|(x, row, w)| Rect {
-                min: [left + x, foot + row as f64 * (height + gap)],
-                size: [w, height],
-            })
-            .collect();
+            let rows = places.last().map_or(0, |p: &(f64, i32, f64)| p.1 + 1);
+            (places, f64::from(rows) * (height + gap))
+        };
+        let at = |places: Vec<(f64, i32, f64)>, top: f64| -> Vec<Rect> {
+            places
+                .into_iter()
+                .map(|(x, row, w)| Rect {
+                    min: [left + x, top + f64::from(row) * (height + gap)],
+                    size: [w, height],
+                })
+                .collect()
+        };
+        let (places, below) = fill(labels);
+        let foot = bottom - pad + gap - below;
+        let buttons = at(places, foot);
+        let (places, above) = fill(tabs);
+        let tabs = at(places, top + pad);
 
-        let head = Rect { min: [left, top + pad], size: [inner, 1.6 * font] };
+        let head = Rect { min: [left, top + pad + above], size: [inner, 1.6 * font] };
         let body = head.min[1] + head.size[1] + gap;
         let room = foot - gap - body;
         let info = (0.38 * room).clamp(70.0, 250.0 * s);
         let editor = Rect { min: [left, body], size: [inner, room - info - gap] };
         let info = Rect { min: [left, editor.min[1] + editor.size[1] + gap], size: [inner, info] };
-        Desk { panel, head, editor, info, buttons, font, button_font }
+        Desk { panel, tabs, head, editor, info, buttons, font, button_font }
     }
 
     /// Ziel oben rechts, unter allem, was bis `below` reicht.
@@ -169,6 +180,25 @@ impl Layout {
         let size = [230.0 * self.scale, 82.0 * self.scale];
         let top = if below > 0.0 { below + 8.0 } else { MARGIN };
         Rect { min: [self.window[0] - MARGIN - size[0], top], size }
+    }
+
+    /// Batterie oben rechts unter dem Ziel.
+    pub fn battery(&self, below: f64) -> Rect {
+        let target = self.target(below);
+        let top = target.min[1] + target.size[1] + BOARD_GAP;
+        Rect { min: [target.min[0], top], size: [target.size[0], 76.0 * self.scale] }
+    }
+
+    /// Platz für die Meldung des Bordcomputers: oben, zwischen Datum und Ziel.
+    /// Die Höhe ist die höchste, die sie braucht.
+    pub fn story(&self) -> Rect {
+        let top_left = self.top_left();
+        let from = top_left.min[0] + top_left.size[0] + BOARD_GAP;
+        let to = self.target(0.0).min[0] - BOARD_GAP;
+        let width = (to - from).min(520.0 * self.scale);
+        // Mittig, soweit es der Platz erlaubt.
+        let x = (0.5 * (self.window[0] - width)).clamp(from, to - width);
+        Rect { min: [x, MARGIN], size: [width, 92.0 * self.scale] }
     }
 
     /// Unterkante der Meldungen.
@@ -247,9 +277,10 @@ mod tests {
     #[test]
     fn desk_keeps_lens_buttons_and_ship_free() {
         let labels = [29, 6, 7, 13, 15];
+        let tabs = [10, 15, 14];
         for window in WINDOWS.into_iter().chain([[1024.0, 640.0]]) {
             let l = Layout::new(window);
-            let d = l.desk(&labels);
+            let d = l.desk(&labels, &tabs);
             let inside = |r: &Rect, outer: &Rect| {
                 (0..2).all(|i| {
                     r.min[i] >= outer.min[i] - 1e-9
@@ -257,8 +288,12 @@ mod tests {
                 })
             };
             assert!(inside(&d.panel, &Rect { min: [0.0; 2], size: window }), "{window:?}");
-            let parts: Vec<Rect> =
-                [d.head, d.editor, d.info].into_iter().chain(d.buttons.clone()).collect();
+            assert_eq!(d.tabs.len(), tabs.len());
+            let parts: Vec<Rect> = [d.head, d.editor, d.info]
+                .into_iter()
+                .chain(d.buttons.clone())
+                .chain(d.tabs.clone())
+                .collect();
             for (i, a) in parts.iter().enumerate() {
                 assert!(inside(a, &d.panel), "{window:?} {a:?}");
                 assert!(parts[i + 1..].iter().all(|b| !a.overlaps(b)), "{window:?} {a:?}");
@@ -277,6 +312,26 @@ mod tests {
             }
             // Das Schiff in der Mitte bleibt sichtbar.
             assert!(right <= 0.5 * window[0] - 0.05 * window[1], "{window:?} {right}");
+        }
+    }
+
+    #[test]
+    fn story_and_battery_keep_clear() {
+        for window in WINDOWS.into_iter().chain([[1024.0, 640.0]]) {
+            let l = Layout::new(window);
+            let (story, battery) = (l.story(), l.battery(0.0));
+            let fixed = [l.lens(), l.top_left(), l.target(0.0)];
+            for r in fixed.into_iter().chain(l.columns()).chain((0..BUTTONS).map(|i| l.button(i))) {
+                assert!(!battery.overlaps(&r), "{window:?} {battery:?} {r:?}");
+                // Im schmalen Fenster bleibt für die Meldung kaum Platz.
+                if window[0] >= 1024.0 {
+                    assert!(!story.overlaps(&r), "{window:?} {story:?} {r:?}");
+                }
+            }
+            if window[0] >= 1024.0 {
+                assert!(story.size[0] >= 380.0, "{window:?} {story:?}");
+                assert!(!story.overlaps(&l.desk(&[29, 6], &[10]).panel), "{window:?}");
+            }
         }
     }
 

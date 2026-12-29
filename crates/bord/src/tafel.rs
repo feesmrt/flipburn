@@ -4,8 +4,12 @@
 //! Die Schrift hat feste Breite ([`ZEICHEN`] je Punkt), darum steht hier schon
 //! fest, wo eine Zeile endet.
 
-use crate::{AUFGABEN, Fehler, Pruefung, Zustand};
-use std::path::Path;
+use crate::{
+    Fehler, Programm, Pruefung, Stand, System, Zustand,
+    aufgaben::{Bremsprobe, Soll},
+    programm::{aufruf, wert},
+};
+use std::{collections::VecDeque, path::Path, sync::Arc};
 
 /// Zeichenbreite je Punkt Schriftgröße (Fira Mono).
 pub const ZEICHEN: f64 = 0.6;
@@ -20,10 +24,6 @@ const HINWEIS: f64 = 6.0;
 const LUECKE: f64 = 0.45;
 /// So oft wird gekürzt, bevor abgeschnitten wird.
 const STUFEN: u8 = 4;
-
-const GLUECKWUNSCH: &str = "Glückwunsch! Alle drei Aufgaben sind geschafft. Jetzt steuert dein \
-                            eigener Code das Schiff: Die Tasten 5 bis 9 richten mit deinem \
-                            Programm aus.";
 
 /// Wofür eine Zeile steht; danach richtet sich die Farbe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +63,8 @@ impl Zeile {
 /// Was gerade gilt.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Anzeige<'a> {
+    /// Das gezeigte Kapitel.
+    pub system: System,
     /// `None`: Es gibt keinen Bordcomputer, siehe `ordner_fehler`.
     pub zustand: Option<&'a Zustand>,
     pub ordner_fehler: Option<&'a str>,
@@ -117,52 +119,227 @@ pub fn oeffnen_befehl<'a>(
     }
 }
 
-/// Fortschritt und aufgedeckte Tipps der Sitzung.
+/// Fortschritt, aufgedeckte Tipps und Meldungen der Sitzung.
 #[derive(Clone, Debug, Default)]
 pub struct Sitzung {
+    /// Die Flugprüfung der Lageregelung, mit ihrem Fortschritt.
     pruefung: Pruefung,
-    tipps: [usize; 3],
+    /// Fortschritt der übrigen Systeme.
+    geschafft: Stand,
+    tipps: [[usize; 3]; System::ANZAHL],
+    /// Die zuletzt geprüften Programme.
+    programme: [Option<Arc<Programm>>; System::ANZAHL],
+    /// Was die festen Testwerte ergaben.
+    befund: [Option<String>; System::ANZAHL],
+    /// Die Rechnung stimmt, es fehlt nur noch der Flug.
+    flugreif: [bool; System::ANZAHL],
+    bremsprobe: Bremsprobe,
+    /// Meldungen des Bordcomputers, die noch nicht weggeklickt sind.
+    meldungen: VecDeque<&'static str>,
     /// Zuletzt geschaffte Aufgabe und Restzeit der Anzeige.
-    banner: Option<(usize, f64)>,
+    banner: Option<((System, usize), f64)>,
     hinweis: Option<(String, f64)>,
 }
 
+/// Die erste Abweichung von den festen Testwerten einer Aufgabe; `Err("")`,
+/// wenn das Programm gestorben ist.
+fn rechne_nach(system: System, nummer: usize, programm: &Programm) -> Result<(), String> {
+    let kapitel = system.kapitel();
+    for fall in kapitel.aufgaben[nummer].faelle {
+        let Some(ist) = programm.rufe(fall.funktion, fall.args) else {
+            return Err(String::new());
+        };
+        let (passt, soll) = match fall.soll {
+            Soll::Gleich(x) => ((ist - x).abs() <= 0.01, None),
+            Soll::UnterNull => (ist < 0.0, Some("eine Zahl unter 0.0")),
+            Soll::UeberNull => (ist > 0.0, Some("eine Zahl über 0.0")),
+        };
+        if passt {
+            continue;
+        }
+        let art = kapitel.funktionen[fall.funktion].antwort;
+        let soll = match (soll, &fall.soll) {
+            (Some(text), _) => text.to_string(),
+            (None, &Soll::Gleich(x)) => wert(art, x),
+            _ => String::new(),
+        };
+        return Err(format!(
+            "{} sollte {soll} liefern, dein Programm liefert {}.",
+            aufruf(system, fall.funktion, fall.args),
+            wert(art, ist)
+        ));
+    }
+    Ok(())
+}
+
 impl Sitzung {
+    /// Mit gespeichertem Fortschritt; der Bordcomputer meldet sich zum offenen
+    /// Kapitel.
+    pub fn mit_stand(stand: Stand) -> Self {
+        let pruefung = Pruefung::mit(stand[System::Lageregelung.nummer()]);
+        let mut sitzung = Self { pruefung, geschafft: stand, ..Self::default() };
+        let system = sitzung.aktuell();
+        if !sitzung.fertig(system) {
+            sitzung.meldungen.push_back(system.kapitel().beginn);
+        }
+        sitzung
+    }
+
+    pub fn stand(&self) -> Stand {
+        let mut stand = self.geschafft;
+        stand[System::Lageregelung.nummer()] = self.pruefung.stand();
+        stand
+    }
+
+    pub fn geschafft_in(&self, system: System, nummer: usize) -> bool {
+        self.stand()[system.nummer()].get(nummer).copied().unwrap_or(false)
+    }
+
+    /// Eine Aufgabe der Lageregelung.
+    pub fn geschafft(&self, nummer: usize) -> bool {
+        self.pruefung.geschafft(nummer)
+    }
+
+    /// Die erste offene Aufgabe des Systems.
+    pub fn offen(&self, system: System) -> Option<usize> {
+        self.stand()[system.nummer()].iter().position(|&g| !g)
+    }
+
+    pub fn fertig(&self, system: System) -> bool {
+        self.offen(system).is_none()
+    }
+
+    /// Alle Kapitel davor sind geschafft.
+    pub fn frei(&self, system: System) -> bool {
+        System::ALLE.into_iter().take(system.nummer()).all(|s| self.fertig(s))
+    }
+
+    /// Das erste nicht geschaffte Kapitel, am Ende das letzte.
+    pub fn aktuell(&self) -> System {
+        System::ALLE.into_iter().find(|&s| !self.fertig(s)).unwrap_or_default()
+    }
+
+    /// Ein neu geladenes Programm: sofort nachrechnen.
+    pub fn pruefe(&mut self, programm: Arc<Programm>) {
+        let system = programm.system();
+        self.programme[system.nummer()] = Some(programm);
+        if system == System::Handsteuerung {
+            self.bremsprobe = Bremsprobe::default();
+        }
+        self.rechne(system);
+    }
+
+    /// Die Aufgaben der Reihe nach, bis eine nicht gelingt. Geschaffte bleiben
+    /// geschafft, auch wenn der Code nicht mehr stimmt; das steht dann da.
+    fn rechne(&mut self, system: System) {
+        let s = system.nummer();
+        (self.befund[s], self.flugreif[s]) = (None, false);
+        let Some(programm) = self.programme[s].clone() else { return };
+        for (n, aufgabe) in system.kapitel().aufgaben.iter().enumerate() {
+            // Die Lageregelung wird nur im Flug geprüft.
+            if aufgabe.faelle.is_empty() {
+                break;
+            }
+            let ergebnis = rechne_nach(system, n, &programm);
+            if self.geschafft_in(system, n) {
+                if let Err(text) = ergebnis
+                    && !text.is_empty()
+                {
+                    self.befund[s].get_or_insert(format!("Achtung: {text}"));
+                }
+                continue;
+            }
+            match ergebnis {
+                Err(text) => {
+                    self.befund[s] = Some(text).filter(|t| !t.is_empty());
+                    break;
+                }
+                Ok(()) if aufgabe.flug => {
+                    self.flugreif[s] = true;
+                    break;
+                }
+                Ok(()) => self.loese(system, n),
+            }
+        }
+    }
+
+    fn loese(&mut self, system: System, nummer: usize) {
+        self.geschafft[system.nummer()][nummer] = true;
+        self.gefeiert(system, nummer);
+    }
+
+    /// Banner und, am Ende eines Kapitels, die Meldungen.
+    fn gefeiert(&mut self, system: System, nummer: usize) {
+        self.banner = Some(((system, nummer), BANNER));
+        if self.fertig(system) {
+            // Der Anfang ist dann überholt, auch wenn ihn niemand weggeklickt hat.
+            self.meldungen.retain(|&m| m != system.kapitel().beginn);
+            self.meldungen.push_back(system.kapitel().ende);
+            if let Some(&next) = System::ALLE.get(system.nummer() + 1)
+                && !self.fertig(next)
+            {
+                self.meldungen.push_back(next.kapitel().beginn);
+            }
+        }
+    }
+
     /// Wie [`Pruefung::fuettere`].
     pub fn messwert(&mut self, zeit: f64, winkel: f64, drehrate: f64, hilfe_an: bool) {
-        let vorher = [0, 1, 2].map(|i| self.pruefung.geschafft(i));
+        let vorher = self.pruefung.stand();
         self.pruefung.fuettere(zeit, winkel, drehrate, hilfe_an);
         for (i, war) in vorher.into_iter().enumerate() {
             if !war && self.pruefung.geschafft(i) {
-                self.banner = Some((i, BANNER));
+                self.gefeiert(System::Lageregelung, i);
             }
+        }
+    }
+
+    /// Ein Messwert zur Handsteuerung: Flugzeit in s, Drehrate in °/s, ob H an
+    /// ist und ob eine Drehtaste gehalten wird.
+    pub fn flug(&mut self, zeit: f64, drehung: f64, halten: bool, taste: bool) {
+        let system = System::Handsteuerung;
+        let Some(n) = self.offen(system) else { return };
+        if !self.flugreif[system.nummer()] || !system.kapitel().aufgaben[n].flug {
+            return;
+        }
+        if self.bremsprobe.fuettere(zeit, drehung, halten, taste) {
+            self.loese(system, n);
+            self.rechne(system);
         }
     }
 
     pub fn neuer_versuch(&mut self) {
         self.pruefung.neuer_versuch();
-    }
-
-    pub fn geschafft(&self, nummer: usize) -> bool {
-        self.pruefung.geschafft(nummer)
+        self.bremsprobe = Bremsprobe::default();
     }
 
     /// Deckt den nächsten Tipp der offenen Aufgabe auf.
-    pub fn tipp(&mut self) {
-        if let Some(offen) = self.pruefung.offen() {
-            self.tipps[offen] = (self.tipps[offen] + 1).min(AUFGABEN[offen].tipps.len());
+    pub fn tipp(&mut self, system: System) {
+        if let Some(offen) = self.offen(system) {
+            let tipps = &mut self.tipps[system.nummer()][offen];
+            *tipps = (*tipps + 1).min(system.kapitel().aufgaben[offen].tipps.len());
         }
     }
 
     /// Nummer des nächsten Tipps, ab 1, falls es noch einen gibt.
-    pub fn naechster_tipp(&self) -> Option<usize> {
-        let offen = self.pruefung.offen()?;
-        (self.tipps[offen] < AUFGABEN[offen].tipps.len()).then(|| self.tipps[offen] + 1)
+    pub fn naechster_tipp(&self, system: System) -> Option<usize> {
+        let (offen, gezeigt) = self.aufgedeckt(system)?;
+        (gezeigt < system.kapitel().aufgaben[offen].tipps.len()).then(|| gezeigt + 1)
     }
 
     /// Offene Aufgabe und wie viele ihrer Tipps aufgedeckt sind.
-    pub fn aufgedeckt(&self) -> Option<(usize, usize)> {
-        self.pruefung.offen().map(|n| (n, self.tipps[n]))
+    pub fn aufgedeckt(&self, system: System) -> Option<(usize, usize)> {
+        self.offen(system).map(|n| (n, self.tipps[system.nummer()][n]))
+    }
+
+    /// Die älteste Meldung des Bordcomputers, die noch dasteht.
+    pub fn meldung(&self) -> Option<&'static str> {
+        self.meldungen.front().copied()
+    }
+
+    /// Weggeklickt.
+    pub fn verstanden(&mut self) {
+        self.meldungen.pop_front();
     }
 
     pub fn hinweis(&mut self, text: String) {
@@ -218,8 +395,12 @@ impl Sitzung {
 
     fn zeilen(&self, a: &Anzeige, spalten: f64, stufe: u8) -> Vec<Zeile> {
         let mut out = Blatt { zeilen: Vec::new(), spalten: (spalten as usize).max(10) };
-        if let Some((nummer, _)) = self.banner {
-            out.absatz(&format!("GESCHAFFT: {}!", AUFGABEN[nummer].titel), Ton::Banner, 1.25);
+        let system = a.system;
+        let kapitel = system.kapitel();
+        let aufgaben = kapitel.aufgaben;
+        if let Some(((s, nummer), _)) = self.banner {
+            let titel = s.kapitel().aufgaben[nummer].titel;
+            out.absatz(&format!("GESCHAFFT: {titel}!"), Ton::Banner, 1.25);
         }
         let fehler = match a.zustand {
             Some(Zustand::Fehler(f) | Zustand::Abgestuerzt(f)) => Some(f),
@@ -229,31 +410,38 @@ impl Sitzung {
             erklaere(&mut out, a, f, stufe);
             out.luecke();
         }
+        if stufe < 3 {
+            out.luecke();
+            let titel = format!("Kapitel {}: {}", system.nummer() + 1, kapitel.name);
+            out.absatz(&titel, Ton::Titel, 1.0);
+        }
         if stufe < 2 {
-            let haken: Vec<String> = AUFGABEN
+            let haken: Vec<String> = aufgaben
                 .iter()
                 .enumerate()
                 .map(|(i, a)| {
-                    format!("[{}] {}", if self.geschafft(i) { "x" } else { " " }, a.titel)
+                    let haken = if self.geschafft_in(system, i) { "x" } else { " " };
+                    format!("[{haken}] {}", a.titel)
                 })
                 .collect();
             out.teile(&haken, "  ", Ton::Leise, 1.0);
         }
         let fehlt = matches!(a.zustand, Some(Zustand::Fehlt(..)) | None);
-        let offen = self.pruefung.offen();
+        let offen = self.offen(system);
         match offen {
             Some(n) => {
                 out.luecke();
-                let titel = format!("Aufgabe {} von 3: {}", n + 1, AUFGABEN[n].titel);
+                let titel = format!("Aufgabe {} von 3: {}", n + 1, aufgaben[n].titel);
                 out.absatz(&titel, Ton::Titel, 1.0);
-                let platz_fehlt = stufe >= 3 && (fehler.is_some() || self.tipps[n] > 0);
+                let platz_fehlt =
+                    stufe >= 3 && (fehler.is_some() || self.tipps[system.nummer()][n] > 0);
                 if !platz_fehlt && !fehlt {
-                    out.absatz(AUFGABEN[n].auftrag, Ton::Text, 1.0);
+                    out.absatz(aufgaben[n].auftrag, Ton::Text, 1.0);
                 }
             }
             None => {
                 out.luecke();
-                out.absatz(GLUECKWUNSCH, Ton::Gut, 1.0);
+                out.absatz(kapitel.geschafft, Ton::Gut, 1.0);
             }
         }
 
@@ -289,9 +477,9 @@ impl Sitzung {
             }
             _ => {
                 if let Some(n) = offen {
-                    let gezeigt = self.tipps[n];
+                    let gezeigt = self.tipps[system.nummer()][n];
                     let erster = if stufe >= 1 { gezeigt.saturating_sub(1) } else { 0 };
-                    for (i, text) in AUFGABEN[n].tipps.iter().enumerate().take(gezeigt).skip(erster)
+                    for (i, text) in aufgaben[n].tipps.iter().enumerate().take(gezeigt).skip(erster)
                     {
                         tipp(&mut out, i, text);
                     }
@@ -310,8 +498,21 @@ impl Sitzung {
         out.zeilen
     }
 
-    /// Messwerte, `melde!` und ob überhaupt jemand antwortet.
+    /// Messwerte bzw. Ergebnis der Testwerte, `melde!` und ob überhaupt
+    /// jemand antwortet.
     fn lage(&self, a: &Anzeige, out: &mut Blatt) {
+        if a.system != System::Lageregelung {
+            let s = a.system.nummer();
+            if let Some(befund) = &self.befund[s] {
+                out.absatz(befund, Ton::Warnung, 1.0);
+            } else if self.flugreif[s] {
+                out.absatz("Die Rechnung stimmt. Jetzt im Flug: Esc, A, dann H.", Ton::Gut, 1.0);
+            }
+            if let Some(meldung) = a.meldung {
+                out.gekuerzt(&format!("melde!: {meldung}"), Ton::Text, 1.0, 2);
+            }
+            return;
+        }
         let stumm = !a.hat_programm || matches!(a.zustand, Some(Zustand::Abgestuerzt(_)));
         match a.werte {
             Some((winkel, drehrate)) => {
@@ -351,7 +552,9 @@ fn erklaere(out: &mut Blatt, a: &Anzeige, f: &Fehler, stufe: u8) {
     }
     out.absatz(&f.explanation, Ton::Text, 1.0);
     if a.hat_programm && matches!(a.zustand, Some(Zustand::Fehler(_))) {
-        out.absatz("Dein letztes laufendes Programm steuert weiter.", Ton::Warnung, 1.0);
+        let tut = if a.system == System::Lageregelung { "steuert" } else { "läuft" };
+        let text = format!("Dein letztes laufendes Programm {tut} weiter.");
+        out.absatz(&text, Ton::Warnung, 1.0);
     }
     if stufe < 3 {
         out.gekuerzt(&f.original, Ton::Leise, 0.85, 2);

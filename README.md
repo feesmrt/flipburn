@@ -164,15 +164,35 @@ weg. Die Richtungen rechnet `sim::aim`, ihre Lage in der Kurslinse
 
     rustup target add wasm32-unknown-unknown     # einmalig
     cargo run --release -p game -- systemausfall
+    cargo run --release -p game -- systemausfall neu   # von vorn, zum Vorführen
 
-Die Lageregelung ist ausgefallen und wird in `programme/lageregelung.rs` neu
-geschrieben, direkt im Spiel: Punkt öffnet das Bordterminal, Esc schließt es.
-Cmd+S (Windows und Linux: Strg+S) speichert, das Spiel übersetzt und lädt
-sofort. Solange das Terminal offen ist, gehen alle Tasten an den Text; die
-Knöpfe PROGRAD, RETROGRAD usw. lassen sich weiter anklicken. „Extern öffnen“
-nimmt stattdessen den Texteditor des Systems. 5 bis 9 richten mit dem Programm
-aus, 3 deckt einen Tipp auf (im Terminal: Knopf „Tipp“). Editor, Übersetzen,
-Ausführen und Aufgaben stehen in `crates/bord`.
+Die Bordsysteme sind ausgefallen und werden Kapitel für Kapitel in Rust neu
+geschrieben, je drei Aufgaben mit drei Tipps:
+
+| Kapitel | Datei in `programme/` | Funktionen | gibt frei |
+|---|---|---|---|
+| 1 Notstrom | `notstrom.rs` | `hauptschalter`, `restzeit`, `warnung` | Licht, Anzeigen, Batterie |
+| 2 Handsteuerung | `handsteuerung.rs` | `drehen`, `halten`, `schubhebel` | A D (dein Code), dann W S Q E, I J K L U O und H, dann V C B |
+| 3 Lageregelung | `lageregelung.rs` | `ausrichten` | Ausrichthilfen 5 bis 9 |
+
+Gesperrte Tasten melden, welches System fehlt. X (Schub aus) geht immer,
+Autopilot (P) und Orbit (4) bleiben aus. Eine offene Aufgabe gibt ihre Taste
+schon zum Ausprobieren frei.
+
+Geschrieben wird direkt im Spiel: Punkt öffnet das Bordterminal, Esc schließt
+es. Cmd+S (Windows und Linux: Strg+S) speichert, das Spiel übersetzt und lädt
+sofort. Reiter im Terminal wechseln zwischen den freigeschalteten Dateien;
+geschaffte Systeme laufen weiter und lassen sich weiter ändern. Solange das
+Terminal offen ist, gehen alle Tasten an den Text. „Extern öffnen“ nimmt
+stattdessen den Texteditor des Systems. 3 deckt einen Tipp auf (im Terminal:
+Knopf „Tipp“).
+
+Der Fortschritt steht in `programme/fortschritt.json`; fehlt die Datei, beginnt
+es von vorn, der eigene Code bleibt. Ungespeicherter Text liegt als
+`<Datei>.sicherung` daneben und kommt beim nächsten Start zurück. `neu`
+verschiebt alles nach `programme/alt-<Zeit>` und löscht nichts. Zum Ansehen
+eines Kapitels: `FLIPBURN_KAPITEL=2` (speichert keinen Fortschritt). Editor,
+Übersetzen, Ausführen und Aufgaben stehen in `crates/bord`.
 
 ## Orbit und Absturz
 

@@ -68,6 +68,19 @@ pub trait Pilot: Send + Sync + Debug {
     fn steer(&self, angle_deg: f64, rate_deg: f64) -> Option<f64>;
 }
 
+/// Fremde Programme hinter den Tasten der Handsteuerung. Jede Antwort darf nur
+/// von den Werten des Aufrufs abhängen, wie beim [`Pilot`]; `None`: keine.
+pub trait Helm: Send + Sync + Debug {
+    /// Die Knüppelstellung -1 bis 1 aus den beiden Tasten einer Achse.
+    fn turn(&self, left: bool, right: bool) -> Option<f64>;
+    /// -1 bis 1 der Drehbeschleunigung beim Halten, bei dieser Drehrate um eine
+    /// Achse in °/s.
+    fn brake(&self, rate_deg: f64) -> Option<f64>;
+    /// Der Schub 0 bis 1 aus der Stellung des Hebels, die darüber hinaus gehen
+    /// kann.
+    fn lever(&self, lever: f64) -> Option<f64>;
+}
+
 /// Kleinster Radius, auf dem [`Mode::Orbit`] eine Bahn anlegt: 2 % des
 /// Körperradius, mindestens 30 km über der Oberfläche.
 pub fn orbit_floor(body: Body) -> f64 {
@@ -183,6 +196,7 @@ pub struct Vessel {
     assist: Option<Assist>,
     route: Option<Route>,
     pilot: Option<Arc<dyn Pilot>>,
+    helm: Option<Arc<dyn Helm>>,
     /// Die eingebaute Lageregelung ist ausgefallen.
     failed: bool,
 }
@@ -215,6 +229,7 @@ impl Vessel {
             assist: None,
             route: None,
             pilot: None,
+            helm: None,
             failed: false,
         }
     }
@@ -278,7 +293,15 @@ impl Vessel {
     pub fn set_pilot(&mut self, pilot: Option<Arc<dyn Pilot>>) {
         self.pilot = pilot;
     }
-    /// Mit ausgefallener Lageregelung richtet von Hand nur der [`Pilot`] aus.
+    pub fn helm(&self) -> Option<Arc<dyn Helm>> {
+        self.helm.clone()
+    }
+    /// Gilt ab dem nächsten Regelschritt.
+    pub fn set_helm(&mut self, helm: Option<Arc<dyn Helm>>) {
+        self.helm = helm;
+    }
+    /// Mit ausgefallener Lageregelung richtet von Hand nur der [`Pilot`] aus,
+    /// und beim Halten bremst nur der [`Helm`].
     pub fn set_attitude_failure(&mut self, failed: bool) {
         self.failed = failed;
     }
@@ -553,6 +576,8 @@ impl Vessel {
         let axis = |rate: f64, stick: f64| {
             if stick != 0.0 {
                 rate + stick.clamp(-1.0, 1.0) * max
+            } else if input.hold && self.failed {
+                self.braked(rate, max)
             } else if input.hold {
                 rate - rate.clamp(-max, max)
             } else {
@@ -562,6 +587,14 @@ impl Vessel {
         let (w, r) = (core.rates, input.rotate);
         let rates = Vec3::new(axis(w.x, r.x), axis(w.y, r.y), axis(w.z, r.z));
         Command { rates: clamp_length(rates, self.limits.rate), action, axis: None }
+    }
+
+    /// Eine Drehrate nach einem Schritt Halten mit dem [`Helm`], höchstens um
+    /// `max` anders. Über den Stillstand hinaus bremsen die Düsen nie.
+    fn braked(&self, rate: f64, max: f64) -> f64 {
+        let force = self.helm.as_ref().and_then(|h| h.brake(rate.to_degrees()));
+        let change = force.filter(|f| f.is_finite()).map_or(0.0, |f| f.clamp(-1.0, 1.0) * max);
+        if change * rate < 0.0 && change.abs() > rate.abs() { 0.0 } else { rate + change }
     }
 
     /// Drehraten der Ausrichthilfe. Die Richtung wandert mit Bahn und Schub,

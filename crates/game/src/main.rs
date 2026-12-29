@@ -74,6 +74,8 @@ fn main() {
     let failure = outage::requested();
     if failure {
         voyage.start_outage();
+        // Schon das erste Bild ist gesperrt; `outage` gibt frei.
+        voyage.set_systems(Some(Default::default()));
     }
     let orbit = OrbitCamera::sunlit(to_scene(-voyage.render_state().0.pos));
     // 1,7 AE bis zum Rand des 720 Pixel hohen Startfensters.

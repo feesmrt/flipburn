@@ -28,7 +28,7 @@ use bevy::{
     text::FontSize,
     window::Ime,
 };
-use bord::{Anzeige, Farbe, Satz, Ton, Zustand};
+use bord::{Anzeige, Farbe, Satz, System, Ton, Zustand};
 use mission::{
     layout::{self, Layout},
     screen::{Rect, ViewKind},
@@ -100,6 +100,13 @@ pub struct Terminal {
 }
 
 impl Terminal {
+    /// Nach einem Wechsel des Reiters gilt nichts Angefangenes mehr.
+    fn switched(&mut self) {
+        (self.frage, self.meldung, self.klick, self.ziehen) = (false, None, None, false);
+        (self.info_scroll, self.info_stand) = (0, (None, None));
+        self.preedit.clear();
+    }
+
     pub fn show(&mut self) {
         self.open = true;
         self.frage = false;
@@ -157,7 +164,8 @@ pub fn apply(
         }
         return;
     }
-    let editor = &mut state.datei.editor;
+    let station = state.tab_mut();
+    let editor = &mut station.datei.editor;
     match command {
         E::Text(text) => editor.tippe(&text),
         E::NeueZeile => editor.neue_zeile(),
@@ -190,10 +198,10 @@ pub fn apply(
         E::Rueckgaengig => editor.rueckgaengig(),
         E::Wiederholen => editor.wiederholen(),
         E::Kommentar => editor.kommentar(),
-        E::Speichern => match state.datei.speichern() {
+        E::Speichern => match station.datei.speichern() {
             Ok(text) => {
                 terminal.meldung = None;
-                if let Ok(computer) = &mut state.computer {
+                if let Ok(computer) = &mut station.computer {
                     computer.gespeichert(&text);
                 }
             }
@@ -299,7 +307,7 @@ pub fn input(
         if over(plan.desk.info) {
             terminal.info_scroll = terminal.info_scroll.saturating_add_signed(ganz as isize);
         } else {
-            state.datei.editor.rollen(ganz as isize);
+            state.tab_mut().datei.editor.rollen(ganz as isize);
         }
         scroll.delta = Vec2::ZERO;
     }
@@ -340,6 +348,8 @@ pub enum Knob {
     Vorlage,
     Extern,
     Schliessen,
+    /// Der Reiter eines freien Systems.
+    Reiter(System),
     /// Die beiden Antworten auf eine Rückfrage.
     Ja,
     Nein,
@@ -349,12 +359,18 @@ const FOOT: [Knob; 5] =
     [Knob::Speichern, Knob::Tipp, Knob::Vorlage, Knob::Extern, Knob::Schliessen];
 
 fn label(knob: Knob, state: &State, mac: bool) -> String {
-    let frage = state.datei.konflikt();
+    let datei = &state.tab().datei;
+    let frage = datei.konflikt();
     match knob {
         Knob::Speichern if mac => "Speichern und starten (Cmd+S)".into(),
         Knob::Speichern => "Speichern und starten (Strg+S)".into(),
         Knob::Tipp => {
-            state.session.naechster_tipp().map_or("Keine Tipps".into(), |n| format!("Tipp {n}"))
+            let next = state.session.naechster_tipp(state.active);
+            next.map_or("Keine Tipps".into(), |n| format!("Tipp {n}"))
+        }
+        Knob::Reiter(system) => {
+            let dirty = if state.station(system).datei.ungespeichert() { " *" } else { "" };
+            format!("{}{dirty}", system.kapitel().name)
         }
         Knob::Vorlage => "Vorlage".into(),
         Knob::Extern => "Extern öffnen".into(),
@@ -390,36 +406,43 @@ pub fn pointer(
             Knob::Speichern => Some(Eingabe::Speichern),
             Knob::Schliessen => Some(Eingabe::Schliessen),
             Knob::Tipp => {
-                state.session.tipp();
+                state.session.tipp(state.active);
+                None
+            }
+            Knob::Reiter(system) => {
+                if system != state.active && state.session.frei(system) {
+                    state.active = system;
+                    terminal.switched();
+                }
                 None
             }
             Knob::Vorlage => {
-                terminal.frage = !state.datei.konflikt();
+                terminal.frage = !state.tab().datei.konflikt();
                 None
             }
             Knob::Extern => {
-                if state.datei.ungespeichert() {
+                if state.tab().datei.ungespeichert() {
                     terminal.meldung = Some(
                         "Außen siehst du den gespeicherten Stand. Das Ungespeicherte steht nur \
                          hier."
                             .into(),
                     );
                 }
-                state.open();
+                state.open(state.active);
                 None
             }
-            Knob::Ja if state.datei.konflikt() => {
-                state.datei.behalten();
+            Knob::Ja if state.tab().datei.konflikt() => {
+                state.tab_mut().datei.behalten();
                 terminal.meldung = None;
                 None
             }
-            Knob::Nein if state.datei.konflikt() => {
-                state.datei.laden();
+            Knob::Nein if state.tab().datei.konflikt() => {
+                state.tab_mut().datei.laden();
                 terminal.meldung = None;
                 None
             }
             Knob::Ja => {
-                state.datei.vorlage();
+                state.tab_mut().datei.vorlage();
                 terminal.frage = false;
                 None
             }
@@ -441,7 +464,7 @@ pub fn pointer(
     }
     let Some(at) = cursor else { return };
     let (reihe, spalte) = plan.zelle(at);
-    let editor = &mut state.datei.editor;
+    let editor = &mut state.tab_mut().datei.editor;
     let absolut = editor.oben().saturating_add_signed(reihe);
     if buttons.just_pressed(MouseButton::Left) && inside(plan.desk.editor, at) && !terminal.frage {
         let doppelt = terminal.klick.is_some_and(|(t, r, s)| {
@@ -468,9 +491,10 @@ pub fn pointer(
 
 /// Die Fehlerzeile nachführen und den Fehler so liefern, wie er jetzt stimmt.
 pub fn mark(state: &mut State) -> Option<Zustand> {
-    let computer = state.computer.as_ref().ok()?;
+    let station = state.tab_mut();
+    let computer = station.computer.as_ref().ok()?;
     let mut zustand = computer.zustand();
-    let editor = &mut state.datei.editor;
+    let editor = &mut station.datei.editor;
     let (Zustand::Fehler(f) | Zustand::Abgestuerzt(f)) = &mut zustand else {
         editor.markiere(None);
         return Some(zustand);
@@ -580,7 +604,8 @@ pub fn setup(mut commands: Commands) {
     commands.spawn((text(), BackgroundColor(GROUND), More, ChildOf(info)));
     commands.spawn((text(), BackgroundColor(GROUND), Question, ChildOf(info)));
 
-    for knob in FOOT.into_iter().chain([Knob::Ja, Knob::Nein]) {
+    let tabs = System::ALLE.map(Knob::Reiter);
+    for knob in FOOT.into_iter().chain([Knob::Ja, Knob::Nein]).chain(tabs) {
         let node = Node {
             border: UiRect::all(Val::Px(1.0)),
             justify_content: JustifyContent::Center,
@@ -654,9 +679,10 @@ fn info_lines(
     width: f64,
     size: f64,
 ) -> Satz {
-    let computer = state.computer.as_ref();
+    let computer = state.tab().computer.as_ref();
     let message = computer.ok().and_then(bord::Bordcomputer::meldung);
     let anzeige = Anzeige {
+        system: state.active,
         zustand,
         ordner_fehler: computer.err().map(String::as_str),
         hat_programm: computer.is_ok_and(|c| c.programm().is_some()),
@@ -758,23 +784,28 @@ pub fn draw(
 
     let l = Layout::new([f64::from(window_size.x), f64::from(window_size.y)]);
     let s = l.scale;
-    let labels: Vec<String> = FOOT.iter().map(|&k| label(k, state, mac)).collect();
-    let desk = l.desk(&labels.iter().map(|t| t.chars().count()).collect::<Vec<_>>());
+    let lengths = |knobs: &[Knob]| -> Vec<usize> {
+        knobs.iter().map(|&k| label(k, state, mac).chars().count()).collect()
+    };
+    let tabs: Vec<Knob> =
+        System::ALLE.into_iter().filter(|&s| state.session.frei(s)).map(Knob::Reiter).collect();
+    let desk = l.desk(&lengths(&FOOT), &lengths(&tabs));
     covered.0 = Some(desk.panel);
     let font = desk.font;
     let cw = 0.6 * font;
     let lh = (1.35 * font).round();
     let lift = 0.5 * (lh - 1.2 * font);
-    let digits = state.datei.editor.zeilen().to_string().len().max(2);
+    let datei = &mut state.tab_mut().datei;
+    let digits = datei.editor.zeilen().to_string().len().max(2);
     let gutter = (digits + 1) as f64 * cw;
     let rows = ((desk.editor.size[1] / lh) as usize).clamp(1, ROWS);
     let cols = ((desk.editor.size[0] - gutter) / cw) as usize;
     // Eine Spalte bleibt für den Cursor am Zeilenende.
-    state.datei.editor.ansicht(cols.saturating_sub(1), rows);
+    datei.editor.ansicht(cols.saturating_sub(1), rows);
     if terminal.info_stand.0 != fehler
-        && let Some(zeile) = state.datei.editor.fehlerzeile()
+        && let Some(zeile) = datei.editor.fehlerzeile()
     {
-        state.datei.editor.zeige(zeile);
+        datei.editor.zeige(zeile);
     }
     terminal.plan = Some(Plan { text_x: desk.editor.min[0] + gutter, cw, lh, desk: desk.clone() });
 
@@ -796,7 +827,7 @@ pub fn draw(
         place(&mut node, true, local(r));
     }
 
-    let editor = &state.datei.editor;
+    let editor = &state.tab().datei.editor;
     let chars = editor.zeichen();
     let reihen = editor.reihen();
     let oben = editor.oben();
@@ -893,16 +924,17 @@ pub fn draw(
 
     // Unter dem Code: Erklärung, Aufgabe, Werte und Tipps.
     let info_font = l.font(11.5).max(10.5);
+    let werte = werte.filter(|_| state.active == System::Lageregelung);
     let satz = info_lines(terminal, state, zustand.as_ref(), werte, desk.info.size[0], info_font);
     let heights: Vec<f64> = satz.zeilen.iter().take(INFO).map(|z| z.hoehe(satz.schrift)).collect();
-    let question = if state.datei.konflikt() {
+    let question = if state.tab().datei.konflikt() {
         Some("Die Datei wurde außerhalb geändert. Welcher Stand soll gelten?")
     } else {
         terminal.frage.then_some(
             "Vorlage wiederherstellen? Sie ersetzt den ganzen Text. Rückgängig holt ihn zurück.",
         )
     };
-    let stand = (fehler, state.session.aufgedeckt());
+    let stand = (fehler, state.session.aufgedeckt(state.active));
     // Passt nicht alles, braucht der Hinweis darauf eine eigene Zeile.
     let more_height = 1.25 * info_font;
     let room = if heights.iter().sum::<f64>() > desk.info.size[1] {
@@ -928,7 +960,8 @@ pub fn draw(
     terminal.info_scroll = terminal.info_scroll.min(limit);
     let first = terminal.info_scroll;
 
-    let name = state.datei.ungespeichert();
+    let name = state.tab().datei.ungespeichert();
+    let file = state.active.kapitel().datei;
     let (word, word_tone) = bord::zustand_wort(zustand.as_ref());
     let (word, word_color) =
         if crashed { ("ZERSTÖRT · Esc, R", RED) } else { (word, outage::color(word_tone)) };
@@ -943,12 +976,12 @@ pub fn draw(
             // Neben dem Zustandswort: im schmalen Fenster ohne Dateinamen.
             let frei = (desk.head.size[0] / (0.6 * head_font)) as usize;
             let frei = frei.saturating_sub(word.chars().count() + 1);
-            let dirty = format!("{} · ungespeichert", bord::DATEI);
+            let dirty = format!("{file} · ungespeichert");
             let (wanted, color) = if name {
                 let lang = dirty.chars().count() <= frei;
                 (if lang { dirty.as_str() } else { "ungespeichert" }, AMBER)
             } else {
-                (if bord::DATEI.len() <= frei { bord::DATEI } else { "" }, ICE)
+                (if file.len() <= frei { file } else { "" }, ICE)
             };
             write(&mut text, &mut tf, &mut tint, wanted, head_font, color);
         } else if status.is_some() {
@@ -995,7 +1028,7 @@ pub fn draw(
                 write(&mut text, &mut tf, &mut tint, &wanted, head_font, AMBER);
             }
         } else if let Some(&KnobText(knob)) = knob {
-            let dim = knob == Knob::Tipp && state.session.naechster_tipp().is_none();
+            let dim = knob == Knob::Tipp && state.session.naechster_tipp(state.active).is_none();
             let color = if dim { DIM.with_alpha(0.45) } else { ICE };
             write(&mut text, &mut tf, &mut tint, &label(knob, state, mac), desk.button_font, color);
         }
@@ -1009,6 +1042,9 @@ pub fn draw(
     for (&knob, interaction, mut node, mut bg, mut border) in ordered {
         let r = match FOOT.iter().position(|&k| k == knob) {
             Some(i) => Some(local(desk.buttons[i])),
+            None if matches!(knob, Knob::Reiter(_)) => {
+                tabs.iter().position(|&k| k == knob).map(|i| local(desk.tabs[i]))
+            }
             None => question.map(|_| {
                 let chars = label(knob, state, mac).chars().count() as f64;
                 let w = 0.6 * desk.button_font * chars + 14.0 * s;
@@ -1027,7 +1063,7 @@ pub fn draw(
         new.border_radius = BorderRadius::all(px(4.0 * s));
         node.set_if_neq(new);
         let hover = *interaction != Interaction::None;
-        let main = knob == Knob::Speichern && name;
+        let main = knob == Knob::Speichern && name || knob == Knob::Reiter(state.active);
         let base = if main { TEAL.with_alpha(0.22) } else { ICE.with_alpha(0.05) };
         bg.set_if_neq(BackgroundColor(if hover { ICE.with_alpha(0.16) } else { base }));
         border.set_if_neq(BorderColor::all(if main { TEAL } else { ICE.with_alpha(0.3) }));
@@ -1066,12 +1102,13 @@ fn wrap(text: &str, columns: usize) -> String {
 
 /// Die Zustände der Bildhilfe.
 pub fn scene(terminal: &mut Terminal, state: &mut State, wanted: &str) {
-    let datei = &mut state.datei;
+    let (vorlage, file) = (state.active.kapitel().vorlage, state.tab().file.clone());
+    let datei = &mut state.tab_mut().datei;
     terminal.show();
     match wanted {
         "auswahl" => {
             let text = datei.editor.text();
-            let line = text.lines().position(|l| l.contains("fn ausrichten")).unwrap_or(0);
+            let line = text.lines().position(|l| l.contains("pub fn ")).unwrap_or(0);
             let row = datei.editor.reihen().iter().position(|r| r.zeile == line).unwrap_or(0);
             datei.editor.klick(row, 4, false);
             datei.editor.klick(row + 2, 12, true);
@@ -1079,9 +1116,9 @@ pub fn scene(terminal: &mut Terminal, state: &mut State, wanted: &str) {
         "konflikt" => {
             datei.editor.neue_zeile();
             datei.editor.tippe("// mein Versuch");
-            let other = format!("// von außen\n{}", bord::VORLAGE);
+            let other = format!("// von außen\n{vorlage}");
             if std::env::var_os("FLIPBURN_PROGRAMME").is_some()
-                && let Err(e) = std::fs::write(&state.file, other)
+                && let Err(e) = std::fs::write(&file, other)
             {
                 eprintln!("Datei nicht geschrieben: {e}");
             }

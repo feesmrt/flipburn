@@ -78,7 +78,7 @@ impl Spiel {
     fn oeffne_oben(&mut self) {
         self.tippe(KeyCode::Period, ".");
         let mut outage = self.app.world_mut().resource_mut::<Outage>();
-        outage.state().datei.editor.bewege(bord::Bewegung::Anfang, false);
+        outage.state().tab_mut().datei.editor.bewege(bord::Bewegung::Anfang, false);
     }
 
     fn offen(&self) -> bool {
@@ -86,7 +86,7 @@ impl Spiel {
     }
 
     fn text(&mut self) -> String {
-        self.app.world_mut().resource_mut::<Outage>().state().datei.editor.text()
+        self.app.world_mut().resource_mut::<Outage>().state().tab_mut().datei.editor.text()
     }
 
     /// Alles, was das Schiff oder die Anzeige von Tasten merken würde.
@@ -126,7 +126,7 @@ fn the_point_opens_without_writing_a_point() {
     assert_eq!(s.text(), vorher);
     s.hoch(KeyCode::Period);
     let mut outage = s.app.world_mut().resource_mut::<Outage>();
-    outage.state().datei.editor.bewege(bord::Bewegung::Anfang, false);
+    outage.state().tab_mut().datei.editor.bewege(bord::Bewegung::Anfang, false);
     // Losgelassen und neu gedrückt ist es ein Punkt wie jeder andere.
     s.tippe(KeyCode::Period, ".");
     s.tippe(KeyCode::KeyR, "r");
@@ -208,7 +208,7 @@ fn the_save_shortcut_writes_the_file_and_reloads_the_board_computer() {
     let mut s = Spiel::neu("speichern");
     let generation = |s: &mut Spiel| {
         let mut outage = s.app.world_mut().resource_mut::<Outage>();
-        outage.state().computer.as_ref().unwrap().generation()
+        outage.state().tab().computer.as_ref().unwrap().generation()
     };
     let warte = |s: &mut Spiel, soll| {
         let start = Instant::now();
@@ -232,11 +232,11 @@ fn the_save_shortcut_writes_the_file_and_reloads_the_board_computer() {
     };
     s.runter(haupt.0, haupt.1, None);
     s.runter(KeyCode::KeyS, Key::Character("s".into()), None);
-    let datei = fs::read_to_string(s.ordner.join(bord::DATEI)).unwrap();
+    let datei = fs::read_to_string(s.ordner.join("notstrom.rs")).unwrap();
     assert!(datei.starts_with("//x\n"), "{datei}");
     s.hoch(KeyCode::KeyS);
     s.hoch(haupt.0);
     warte(&mut s, 2);
     assert!(s.offen());
-    assert!(!s.app.world_mut().resource_mut::<Outage>().state().datei.ungespeichert());
+    assert!(!s.app.world_mut().resource_mut::<Outage>().state().tab().datei.ungespeichert());
 }

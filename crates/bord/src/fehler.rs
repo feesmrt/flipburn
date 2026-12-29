@@ -3,7 +3,7 @@
 //! Die Zuordnung stützt sich auf Fehlercodes und Fundstellen; der Wortlaut der
 //! Meldungen ändert sich mit den Versionen von `rustc`.
 
-use crate::{Abbruch, DATEI, Fehlend, uebersetzen::ZIEL};
+use crate::{Abbruch, Fehlend, System, systeme::Funktion, uebersetzen::ZIEL};
 use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -40,8 +40,6 @@ impl Fehler {
     }
 }
 
-const SIGNATUR: &str = "pub fn ausrichten(s: &Sensoren) -> f64";
-
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or("")
 }
@@ -50,14 +48,19 @@ fn list<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     value[key].as_array().map_or(&[], Vec::as_slice)
 }
 
-/// Die Stelle in der Spielerdatei, bei Makros auch über die Aufrufstelle.
+/// Die Stelle in der Spielerdatei, bei Makros auch über die Aufrufstelle. Die
+/// Spielerdatei ist jede außer dem Rahmen und der Standardbibliothek.
 fn in_datei(span: &Value) -> Option<&Value> {
-    if text(span, "file_name").ends_with(DATEI) {
+    let name = text(span, "file_name");
+    if SPIELER.iter().any(|d| name.ends_with(d)) {
         return Some(span);
     }
     let outer = &span["expansion"]["span"];
     if outer.is_object() { in_datei(outer) } else { None }
 }
+
+/// Die Dateien aller Systeme; je Lauf liegt nur eine davon im Ordner.
+const SPIELER: [&str; System::ANZAHL] = ["notstrom.rs", "handsteuerung.rs", "lageregelung.rs"];
 
 fn primaer(diagnose: &Value) -> Option<&Value> {
     list(diagnose, "spans").iter().filter(|s| s["is_primary"] == true).find_map(in_datei)
@@ -86,7 +89,7 @@ fn vorschlag<'a>(diagnose: &'a Value, alt: &str, neu: &str) -> Option<&'a Value>
 
 /// Wertet die JSON-Ausgabe von `rustc` aus. Gezeigt wird der erste Fehler in
 /// der Spielerdatei.
-pub(crate) fn aus_rustc(ausgabe: &str, quelle: &str) -> Abbruch {
+pub(crate) fn aus_rustc(ausgabe: &str, quelle: &str, system: System) -> Abbruch {
     let fehler: Vec<Value> = ausgabe
         .lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
@@ -102,12 +105,11 @@ pub(crate) fn aus_rustc(ausgabe: &str, quelle: &str) -> Abbruch {
         return Abbruch::Fehlt(Fehlend::Ziel, format!("rustup target add {ZIEL}"));
     }
     let erklaert = if let Some((d, span)) = fehler.iter().find_map(|d| Some((d, primaer(d)?))) {
-        erklaere(d, span, quelle)
-    } else if let Some(d) = fehler
-        .iter()
-        .find(|d| list(d, "spans").iter().any(|s| text(s, "file_name").ends_with("rahmen.rs")))
+        erklaere(d, span, quelle, system)
+    } else if let Some(d) =
+        fehler.iter().find(|d| list(d, "spans").iter().any(|s| text(s, "file_name") == "rahmen.rs"))
     {
-        im_rahmen(d, quelle)
+        im_rahmen(d, quelle, system)
     } else {
         let original = fehler.first().map_or(ausgabe, |d| text(d, "message"));
         Fehler::new(
@@ -121,38 +123,60 @@ pub(crate) fn aus_rustc(ausgabe: &str, quelle: &str) -> Abbruch {
     Abbruch::Fehler(Box::new(erklaert))
 }
 
-/// Der Rahmen kann nur an `ausrichten` scheitern; seine Zeilen sagen dem
-/// Spieler nichts.
-fn im_rahmen(diagnose: &Value, quelle: &str) -> Fehler {
-    let line = quelle.lines().position(|l| l.contains("fn ausrichten")).map(|i| i as u32 + 1);
+/// Die Funktion, an der der Rahmen scheitert: Er nennt sie als
+/// `programm::name`.
+fn gesucht(diagnose: &Value, system: System) -> &'static Funktion {
+    let funktionen = system.kapitel().funktionen;
+    list(diagnose, "spans")
+        .iter()
+        .filter(|s| s["is_primary"] == true)
+        .flat_map(|s| list(s, "text"))
+        .find_map(|zeile| {
+            let zeile = text(zeile, "text");
+            funktionen.iter().find(|f| zeile.contains(&format!("programm::{};", f.name)))
+        })
+        .unwrap_or(&funktionen[0])
+}
+
+/// Der Rahmen kann nur an den Funktionen des Spielers scheitern; seine Zeilen
+/// sagen ihm nichts.
+fn im_rahmen(diagnose: &Value, quelle: &str, system: System) -> Fehler {
+    let Funktion { name, signatur, .. } = gesucht(diagnose, system);
+    let line = funktionszeile(quelle, name).map(|i| i as u32 + 1);
     let (title, explanation) = match text(&diagnose["code"], "code") {
         "E0425" | "E0423" => (
-            "Die Funktion ausrichten fehlt",
+            format!("Die Funktion {name} fehlt"),
             format!(
-                "Das Schiff sucht eine Funktion mit genau dem Namen „ausrichten“. Sie muss so \
-                 beginnen: {SIGNATUR}"
+                "Das Schiff sucht eine Funktion mit genau dem Namen „{name}“. Sie muss so \
+                 beginnen: {signatur}"
             ),
         ),
         "E0603" => (
-            "Vor ausrichten fehlt pub",
+            format!("Vor {name} fehlt pub"),
             format!(
                 "Ohne „pub“ (öffentlich) darf das Schiff deine Funktion nicht aufrufen. Schreibe: \
-                 {SIGNATUR}"
+                 {signatur}"
             ),
         ),
         _ => (
-            "ausrichten sieht anders aus als erwartet",
+            format!("{name} sieht anders aus als erwartet"),
             format!(
-                "Die erste Zeile deiner Funktion muss genau so lauten: {SIGNATUR}. Sie bekommt \
-                 die Sensoren (mit &) und liefert eine Kommazahl (f64)."
+                "Die erste Zeile deiner Funktion muss genau so lauten: {signatur}. Die Namen in \
+                 der Klammer, die Arten dahinter und die Art hinter dem Pfeil müssen stimmen."
             ),
         ),
     };
-    let original = format!("{SIGNATUR}: {}", text(diagnose, "message"));
-    Fehler::new(title, line, quelle, explanation, original)
+    let original = format!("{signatur}: {}", text(diagnose, "message"));
+    Fehler::new(&title, line, quelle, explanation, original)
 }
 
-fn erklaere(diagnose: &Value, span: &Value, quelle: &str) -> Fehler {
+/// Die Zeile (ab 0), in der `fn name(` steht.
+fn funktionszeile(quelle: &str, name: &str) -> Option<usize> {
+    let kopf = format!("fn {name}(");
+    quelle.lines().position(|l| l.contains(&kopf))
+}
+
+fn erklaere(diagnose: &Value, span: &Value, quelle: &str, system: System) -> Fehler {
     let code = text(&diagnose["code"], "code");
     let message = text(diagnose, "message");
     let label = text(span, "label");
@@ -181,15 +205,22 @@ fn erklaere(diagnose: &Value, span: &Value, quelle: &str) -> Fehler {
         }
         "E0317" => (
             "Beim if fehlt das else",
-            "Wenn ein if einen Wert liefern soll, muss es auch sagen, was sonst gilt. Ergänze: \
-             else { 0.0 }"
-                .into(),
+            format!(
+                "Wenn ein if einen Wert liefern soll, muss es auch sagen, was sonst gilt. \
+                 Ergänze: else {{ {} }}",
+                if label.contains("`bool`") { "false" } else { "0.0" }
+            ),
         ),
         "E0308" if label.contains("expected `()`") && message.contains("mismatched") => {
-            if quelle.lines().any(|l| l.contains("fn ausrichten") && !l.contains("->")) {
+            let ohne_pfeil = system.kapitel().funktionen.iter().find(|f| {
+                funktionszeile(quelle, f.name)
+                    .and_then(|i| quelle.lines().nth(i))
+                    .is_some_and(|l| !l.contains("->"))
+            });
+            if let Some(Funktion { signatur, .. }) = ohne_pfeil {
                 (
                     "Der Rückgabetyp fehlt",
-                    format!("Hinter der Klammer muss stehen, was die Funktion liefert: {SIGNATUR}"),
+                    format!("Hinter der Klammer muss stehen, was die Funktion liefert: {signatur}"),
                 )
             } else {
                 (
@@ -207,6 +238,12 @@ fn erklaere(diagnose: &Value, span: &Value, quelle: &str) -> Fehler {
                  eine Kommazahl gebraucht: Schreibe {name}.0 (mit Punkt, nicht mit Komma)."
             ),
         ),
+        "E0308" if label.contains("expected `bool`") => (
+            "Hier wird true oder false gebraucht",
+            "An dieser Stelle erwartet Rust wahr oder falsch: true, false oder einen Vergleich wie \
+             stunden < 2.0."
+                .into(),
+        ),
         "E0308" => (
             "Die Typen passen nicht zusammen",
             "Hier steht ein Wert von anderer Art, als Rust erwartet, zum Beispiel ein Text oder \
@@ -220,8 +257,11 @@ fn erklaere(diagnose: &Value, span: &Value, quelle: &str) -> Fehler {
                 .into(),
         ),
         "E0425" | "E0423" | "E0433" | "E0412" => {
-            let hint = if name == "winkel" || name == "drehrate" {
+            let sensoren = system == System::Lageregelung;
+            let hint = if sensoren && (name == "winkel" || name == "drehrate") {
                 format!("Die Sensorwerte erreichst du über s: s.{name}")
+            } else if name == "True" || name == "False" {
+                "true und false schreibt man klein.".into()
             } else {
                 "Ist er richtig geschrieben (Groß und klein zählt)? Eigene Namen musst du vorher \
                  mit let anlegen."
@@ -229,6 +269,12 @@ fn erklaere(diagnose: &Value, span: &Value, quelle: &str) -> Fehler {
             };
             ("Unbekannter Name", format!("Rust kennt „{name}“ nicht. {hint}"))
         }
+        "E0609" | "E0610" if system != System::Lageregelung => (
+            "Unbekanntes Feld",
+            "Zahlen sowie true und false haben keine Felder: Schreibe den Namen ohne Punkt \
+             dahinter."
+                .into(),
+        ),
         "E0609" | "E0610" => (
             "Unbekanntes Feld",
             "Die Sensoren haben genau zwei Werte: s.winkel und s.drehrate. Zahlen selbst haben \

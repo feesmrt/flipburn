@@ -152,6 +152,26 @@ pub fn engine_strength(exhaust: f64) -> f64 {
     ENGINE_AT_20_M * exhaust.clamp(0.0, 1.0)
 }
 
+/// Ab dann steht nach dem Einschalten des Bordstroms die Anzeige, in s.
+pub const HUD_AFTER: f64 = 0.9;
+
+/// Helligkeit der Bordlichter `t` Sekunden nach dem Einschalten, 0 bis 1: ein
+/// kurzes Flackern, weich und ohne harte Blitze.
+pub fn power_up(t: f64) -> f64 {
+    // Stützpunkte (Zeit, Helligkeit), dazwischen linear.
+    const CURVE: [(f64, f64); 7] =
+        [(0.0, 0.0), (0.25, 0.4), (0.4, 0.15), (0.65, 0.65), (0.8, 0.4), (1.1, 0.85), (1.6, 1.0)];
+    let mut from = CURVE[0];
+    for to in CURVE {
+        if t < to.0 {
+            let share = ((t - from.0) / (to.0 - from.0).max(1e-9)).clamp(0.0, 1.0);
+            return from.1 + (to.1 - from.1) * share;
+        }
+        from = to;
+    }
+    1.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,6 +276,16 @@ mod tests {
             }
             // Die Reichweite endet weit vor dem Bug.
             assert!(p.x + ENGINE_RANGE < 0.0);
+        }
+    }
+
+    #[test]
+    fn lights_come_on_gently() {
+        assert_eq!((power_up(-1.0), power_up(0.0), power_up(5.0)), (0.0, 0.0, 1.0));
+        // Auch bei 60 Bildern je Sekunde nie mehr als ein Zehntel je Bild.
+        for i in 0..120 {
+            let (a, b) = (power_up(f64::from(i) / 60.0), power_up(f64::from(i + 1) / 60.0));
+            assert!((a - b).abs() < 0.1 && (0.0..=1.0).contains(&b), "{i}: {a} {b}");
         }
     }
 }

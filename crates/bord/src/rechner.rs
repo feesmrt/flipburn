@@ -2,7 +2,7 @@
 //! Hintergrund. Solange ein neuer Stand nicht läuft, gilt der alte weiter.
 
 use crate::{
-    Abbruch, DATEI, Fehlend, Fehler, Programm, VORLAGE,
+    Abbruch, Fehlend, Fehler, Programm, System,
     uebersetzen::{ZIEL, finde_rustc, normalisiere, uebersetze_mit},
 };
 use std::{
@@ -39,6 +39,7 @@ struct Auftrag {
 }
 
 pub struct Bordcomputer {
+    system: System,
     datei: PathBuf,
     rustc: PathBuf,
     /// Letzter gelesener Stand der Datei.
@@ -59,18 +60,27 @@ impl Bordcomputer {
         Self::mit_compiler(ordner, finde_rustc())
     }
 
+    /// Ebenso für die Datei eines anderen Systems.
+    pub fn fuer(system: System, ordner: impl AsRef<Path>) -> io::Result<Self> {
+        Self::anlegen(system, ordner.as_ref(), finde_rustc())
+    }
+
     pub fn mit_compiler(ordner: impl AsRef<Path>, rustc: impl Into<PathBuf>) -> io::Result<Self> {
-        let ordner = ordner.as_ref();
+        Self::anlegen(System::Lageregelung, ordner.as_ref(), rustc.into())
+    }
+
+    fn anlegen(system: System, ordner: &Path, rustc: PathBuf) -> io::Result<Self> {
         fs::create_dir_all(ordner)?;
-        let datei = ordner.join(DATEI);
+        let datei = ordner.join(system.kapitel().datei);
         match fs::File::create_new(&datei) {
-            Ok(mut file) => file.write_all(VORLAGE.as_bytes())?,
+            Ok(mut file) => file.write_all(system.kapitel().vorlage.as_bytes())?,
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e),
         }
         Ok(Self {
+            system,
             datei,
-            rustc: rustc.into(),
+            rustc,
             inhalt: None,
             gelesen: None,
             auftrag: None,
@@ -162,10 +172,10 @@ impl Bordcomputer {
         }
         let (sender, ergebnis) = mpsc::channel();
         let (rustc, quelle) = (self.rustc.clone(), inhalt.clone());
-        let copy = quelle.clone();
+        let (copy, system) = (quelle.clone(), self.system);
         thread::spawn(move || {
-            let result = uebersetze_mit(&rustc, ZIEL, &copy).and_then(|wasm| {
-                Programm::laden(&wasm, &copy).map_err(|e| Abbruch::Fehler(Box::new(e)))
+            let result = uebersetze_mit(&rustc, ZIEL, system, &copy).and_then(|wasm| {
+                Programm::laden_als(system, &wasm, &copy).map_err(|e| Abbruch::Fehler(Box::new(e)))
             });
             // Ohne Empfänger ist das Spiel schon zu.
             let _ = sender.send(result);

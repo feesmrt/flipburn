@@ -1,18 +1,7 @@
-//! Rahmen um das Programm des Spielers. Gehört nicht zu dieser Crate:
-//! `uebersetzen.rs` übersetzt ihn zusammen mit der Spielerdatei nach wasm.
-
-/// Was die Sensoren melden.
-pub struct Sensoren {
-    /// Winkel zum Ziel in Grad, das Vorzeichen nennt die Drehrichtung.
-    pub winkel: f64,
-    /// Drehrate in Grad je Sekunde.
-    pub drehrate: f64,
-}
-
-/// Drehbeschleunigung bei Rückgabe 1.0, in Grad je Sekunde².
-pub const VOLLE_KRAFT: f64 = 2.0;
-/// Schneller dreht sich das Schiff nicht, in Grad je Sekunde.
-pub const HOECHSTRATE: f64 = 10.0;
+//! Gemeinsamer Anfang des Rahmens um das Programm des Spielers. Gehört nicht zu
+//! dieser Crate: `uebersetzen.rs` hängt den Teil des Systems (`rahmen/`) an und
+//! übersetzt beides mit der Spielerdatei nach wasm. Jede exportierte Funktion
+//! nimmt drei `f64` und liefert eines; `bool` ist 0.0 oder 1.0.
 
 mod bord {
     #[link(wasm_import_module = "bord")]
@@ -29,10 +18,6 @@ macro_rules! melde {
     ($($t:tt)*) => { $crate::sende(0, &::std::format!($($t)*)) };
 }
 
-#[path = "lageregelung.rs"]
-#[forbid(unsafe_code)]
-mod programm;
-
 #[unsafe(no_mangle)]
 pub extern "C" fn start() {
     std::panic::set_hook(Box::new(|info| sende(1, &info.to_string())));
@@ -41,8 +26,7 @@ pub extern "C" fn start() {
     drop(std::hint::black_box(Vec::<u8>::with_capacity(32 * 1024)));
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn schritt(winkel: f64, drehrate: f64) -> f64 {
-    let ausrichten: fn(&Sensoren) -> f64 = programm::ausrichten;
-    ausrichten(&Sensoren { winkel, drehrate })
+#[allow(dead_code)]
+fn zahl(wahr: bool) -> f64 {
+    if wahr { 1.0 } else { 0.0 }
 }

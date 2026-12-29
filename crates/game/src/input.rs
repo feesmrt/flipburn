@@ -120,6 +120,8 @@ pub fn steering(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut game: ResM
             axis(KeyCode::KeyU, KeyCode::KeyO),
         ),
         throttle: axis(KeyCode::KeyV, KeyCode::KeyC),
+        left: keys.pressed(KeyCode::KeyA),
+        right: keys.pressed(KeyCode::KeyD),
     };
     game.voyage().control(controls, time.delta_secs_f64());
 }

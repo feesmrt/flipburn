@@ -2,7 +2,7 @@
 //! rechnen, dann zeigen. Bevy sucht `assets` über `BEVY_ASSET_ROOT`, unter
 //! cargo im Paketordner, sonst neben der Programmdatei.
 
-use crate::{ScreenState, textures, ui::UiRoot};
+use crate::{ScreenState, instruments::Power, textures, ui::UiRoot};
 use bevy::{
     asset::{LoadState, RecursiveDependencyLoadState, io::file::FileAssetReader},
     prelude::*,
@@ -43,6 +43,9 @@ enum Stage {
 pub struct ShipModel {
     scene: Handle<WorldAsset>,
     materials: Vec<AssetId<StandardMaterial>>,
+    /// Leuchten je Material bei vollem Strom und der Anteil, der gerade gilt.
+    glow: Vec<LinearRgba>,
+    lit: f32,
     stage: Stage,
     started: Instant,
 }
@@ -74,6 +77,8 @@ pub fn spawn(commands: &mut Commands, assets: &AssetServer, ship: Entity) {
     commands.insert_resource(ShipModel {
         scene,
         materials: Vec::new(),
+        glow: Vec::new(),
+        lit: 1.0,
         stage: Stage::Loading,
         started: Instant::now(),
     });
@@ -114,6 +119,7 @@ fn ready(
         material.emissive *= GLOW;
         material.reflectance = REFLECTANCE;
         model.materials.push(handle.id());
+        model.glow.push(material.emissive);
         orm.extend(material.metallic_roughness_texture.as_ref().map(Handle::id));
         for (texture, kind) in [
             (&material.base_color_texture, TextureKind::Color),
@@ -217,4 +223,21 @@ pub fn progress(
     }
     let shown = screen.0.view == ViewKind::Ship && !matches!(model.stage, Stage::Ready);
     visibility.set_if_neq(if shown { Visibility::Inherited } else { Visibility::Hidden });
+}
+
+/// Fenster, Scheinwerfer und Glühen nach dem Bordstrom; nur beim Systemausfall.
+pub fn lights(
+    power: Res<Power>,
+    mut model: ResMut<ShipModel>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    if model.glow.is_empty() || model.lit == power.lights {
+        return;
+    }
+    model.lit = power.lights;
+    for (&id, &glow) in model.materials.iter().zip(&model.glow) {
+        if let Some(mut material) = materials.get_mut(id) {
+            material.emissive = glow * power.lights;
+        }
+    }
 }

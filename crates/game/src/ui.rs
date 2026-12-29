@@ -6,7 +6,7 @@
 
 use crate::{
     Game, ScreenState,
-    instruments::{self, Instrument, Occupied},
+    instruments::{self, Instrument, Occupied, Power},
     ship_view::{FOV_Y, Frame, ShipCamera},
 };
 use bevy::{prelude::*, text::FontSize};
@@ -161,7 +161,7 @@ pub fn markers(
     screen: Res<ScreenState>,
     frame: Res<Frame>,
     mut game: ResMut<Game>,
-    occupied: Res<Occupied>,
+    (occupied, power): (Res<Occupied>, Res<Power>),
     mut marks: Marks,
     mut icons: Query<(&MarkIcon, &mut Node, &mut Visibility), Without<Mark>>,
 ) {
@@ -171,7 +171,7 @@ pub fn markers(
     for (.., mut visibility) in &mut icons {
         *visibility = Visibility::Hidden;
     }
-    if screen.0.view != ViewKind::Ship {
+    if screen.0.view != ViewKind::Ship || !power.on {
         return;
     }
     let Some(window) = camera.logical_viewport_size() else { return };

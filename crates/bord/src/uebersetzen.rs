@@ -1,7 +1,7 @@
 //! Die Spielerdatei mit `rustc` nach wasm übersetzen, in einem eigenen
 //! Temp-Ordner und ohne Cargo.
 
-use crate::{DATEI, Fehler, fehler};
+use crate::{Fehler, System, fehler};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -12,7 +12,6 @@ use std::{
 };
 
 pub(crate) const ZIEL: &str = "wasm32-unknown-unknown";
-const RAHMEN: &str = include_str!("rahmen.rs");
 /// Länger darf `rustc` nicht brauchen.
 const FRIST: Duration = Duration::from_secs(30);
 
@@ -53,12 +52,22 @@ pub(crate) fn finde_rustc() -> PathBuf {
 
 /// Übersetzt den Quelltext einer `lageregelung.rs` zu wasm.
 pub fn uebersetze(quelle: &str) -> Result<Vec<u8>, Abbruch> {
-    uebersetze_mit(&finde_rustc(), ZIEL, quelle)
+    uebersetze_fuer(System::Lageregelung, quelle)
 }
 
-pub(crate) fn uebersetze_mit(rustc: &Path, ziel: &str, quelle: &str) -> Result<Vec<u8>, Abbruch> {
+/// Übersetzt den Quelltext der Datei eines Systems zu wasm.
+pub fn uebersetze_fuer(system: System, quelle: &str) -> Result<Vec<u8>, Abbruch> {
+    uebersetze_mit(&finde_rustc(), ZIEL, system, quelle)
+}
+
+pub(crate) fn uebersetze_mit(
+    rustc: &Path,
+    ziel: &str,
+    system: System,
+    quelle: &str,
+) -> Result<Vec<u8>, Abbruch> {
     let ordner = Ordner::neu().map_err(|e| intern(&e))?;
-    baue(rustc, ziel, &normalisiere(quelle), &ordner.0)
+    baue(rustc, ziel, system, &normalisiere(quelle), &ordner.0)
 }
 
 /// Ohne BOM und mit Unix-Zeilenenden.
@@ -66,11 +75,17 @@ pub(crate) fn normalisiere(quelle: &str) -> String {
     quelle.trim_start_matches('\u{feff}').replace("\r\n", "\n")
 }
 
-fn baue(rustc: &Path, ziel: &str, quelle: &str, ordner: &Path) -> Result<Vec<u8>, Abbruch> {
+fn baue(
+    rustc: &Path,
+    ziel: &str,
+    system: System,
+    quelle: &str,
+    ordner: &Path,
+) -> Result<Vec<u8>, Abbruch> {
     let meldungen = ordner.join("meldungen.json");
     let schreiben = || -> io::Result<fs::File> {
-        fs::write(ordner.join("rahmen.rs"), RAHMEN)?;
-        fs::write(ordner.join(DATEI), quelle)?;
+        fs::write(ordner.join("rahmen.rs"), system.kapitel().rahmen)?;
+        fs::write(ordner.join(system.kapitel().datei), quelle)?;
         fs::File::create(&meldungen)
     };
     let ausgabe = schreiben().map_err(|e| intern(&e))?;
@@ -115,7 +130,7 @@ fn baue(rustc: &Path, ziel: &str, quelle: &str, ordner: &Path) -> Result<Vec<u8>
         return fs::read(ordner.join("programm.wasm")).map_err(|e| intern(&e));
     }
     let text = fs::read(&meldungen).map_err(|e| intern(&e))?;
-    Err(fehler::aus_rustc(&String::from_utf8_lossy(&text), quelle))
+    Err(fehler::aus_rustc(&String::from_utf8_lossy(&text), quelle, system))
 }
 
 fn installationsbefehl() -> &'static str {
@@ -165,11 +180,12 @@ mod tests {
 
     #[test]
     fn missing_tools_name_the_command() {
-        let none = uebersetze_mit(Path::new("gibt-es-nicht-rustc"), ZIEL, crate::VORLAGE);
+        let lage = System::Lageregelung;
+        let none = uebersetze_mit(Path::new("gibt-es-nicht-rustc"), ZIEL, lage, crate::VORLAGE);
         assert!(matches!(none, Err(Abbruch::Fehlt(Fehlend::Rustc, _))), "{none:?}");
         // Ein bekanntes, hier nicht installiertes Ziel.
         let target = "wasm32-wasip1-threads";
-        let none = uebersetze_mit(&finde_rustc(), target, crate::VORLAGE);
+        let none = uebersetze_mit(&finde_rustc(), target, lage, crate::VORLAGE);
         let Err(Abbruch::Fehlt(Fehlend::Ziel, command)) = none else { panic!("{none:?}") };
         assert_eq!(command, "rustup target add wasm32-unknown-unknown");
     }

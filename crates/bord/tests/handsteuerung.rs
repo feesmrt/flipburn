@@ -1,0 +1,81 @@
+//! Die Handsteuerung mit echtem Programm am echten Schiff: unabhängig von
+//! Bildrate und Zeitraffer.
+
+mod common;
+
+use bord::System;
+use common::{geloest, lade};
+use mission::{Controls, Flight, FlightConfig, Systems, Voyage};
+use sim::{Body, Vec3, time::from_date};
+use std::sync::Arc;
+
+const ALLES: Systems =
+    Systems { yaw: true, thrusters: true, hold: true, throttle: true, boost: true, aim: false };
+
+fn voyage(quelle: &str) -> Voyage {
+    let config = FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination: Body::Mars };
+    let mut v = Voyage::new(Flight::new(config).unwrap());
+    v.start_outage();
+    v.set_systems(Some(ALLES));
+    v.set_helm(Some(lade(System::Handsteuerung, quelle) as Arc<dyn sim::Helm>));
+    v
+}
+
+/// `seconds` Flugzeit mit gehaltenen Tasten, in Bildern der Länge `frame`.
+fn hold(v: &mut Voyage, keys: Controls, seconds: f64, warp: u32, frame: f64) {
+    while v.clock().warp() < warp {
+        v.faster();
+    }
+    let end = v.clock().elapsed() + seconds;
+    while v.clock().elapsed() < end {
+        v.control(keys, frame);
+        v.advance(frame);
+    }
+    assert_eq!(v.clock().elapsed(), end);
+}
+
+/// A, loslassen, H: Drehraten und Lage als Bits, dazu die Drehrate in °/s.
+fn flight(quelle: &str, warp: u32, frame: f64) -> (Vec<u64>, f64) {
+    let mut v = voyage(quelle);
+    let left = Controls { left: true, rotate: Vec3::Z, ..Controls::default() };
+    hold(&mut v, left, 2.5, warp, frame);
+    let turning = v.vessel().rates().length().to_degrees();
+    assert!((turning - 5.0).abs() < 0.3, "{turning}");
+    hold(&mut v, Controls::default(), 5.0, warp, frame);
+    v.toggle_hold();
+    hold(&mut v, Controls::default(), 10.0, warp, frame);
+    let (q, w) = (v.vessel().attitude(), v.vessel().rates());
+    let bits = [q.w, q.x, q.y, q.z, w.x, w.y, w.z].map(f64::to_bits);
+    (bits.to_vec(), w.length().to_degrees())
+}
+
+#[test]
+fn turning_and_braking_do_not_depend_on_frames_or_warp() {
+    let quelle = geloest(System::Handsteuerung, 3);
+    let first = flight(&quelle, 1, 1.0 / 64.0);
+    assert!(first.1 < 0.1, "{}", first.1);
+    for (warp, frame) in [(1, 0.125), (10, 1.0 / 64.0), (10, 0.125), (10, 0.25)] {
+        assert_eq!(flight(&quelle, warp, frame).0, first.0, "{warp}x {frame}");
+    }
+}
+
+#[test]
+fn the_template_neither_turns_nor_brakes_nor_thrusts() {
+    let mut v = voyage(System::Handsteuerung.kapitel().vorlage);
+    let keys = Controls { left: true, throttle: 1.0, ..Controls::default() };
+    hold(&mut v, keys, 4.0, 1, 0.125);
+    assert_eq!((v.vessel().rates(), v.throttle()), (Vec3::ZERO, 0.0));
+}
+
+#[test]
+fn a_crashing_program_only_loses_its_own_keys() {
+    let quelle = common::mit_rumpf(&geloest(System::Handsteuerung, 3), "halten", "loop {}");
+    let mut v = voyage(&quelle);
+    let left = Controls { left: true, ..Controls::default() };
+    hold(&mut v, left, 2.0, 1, 0.125);
+    v.toggle_hold();
+    hold(&mut v, Controls::default(), 2.0, 1, 0.125);
+    assert!(v.vessel().rates().length() > 0.0);
+    v.set_throttle(0.0);
+    assert_eq!(v.throttle(), 0.0);
+}

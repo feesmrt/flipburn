@@ -1,7 +1,8 @@
 //! Die Tafel: Alles passt hinein, und das Richtige steht darauf.
 
 use bord::{
-    AUFGABEN, Anzeige, Fehlend, Fehler, Satz, Sitzung, Ton, Zustand, oeffnen_befehl, zustand_wort,
+    AUFGABEN, Anzeige, Fehlend, Fehler, Satz, Sitzung, System, Ton, Zustand, oeffnen_befehl,
+    zustand_wort,
 };
 use mission::layout::Layout;
 use std::path::Path;
@@ -31,9 +32,9 @@ fn dritte() -> Sitzung {
     assert!(s.geschafft(1) && !s.geschafft(2));
     s.weiter(10.0);
     for _ in 0..5 {
-        s.tipp();
+        s.tipp(System::Lageregelung);
     }
-    assert_eq!(s.naechster_tipp(), None);
+    assert_eq!(s.naechster_tipp(System::Lageregelung), None);
     s
 }
 
@@ -133,16 +134,16 @@ fn tips_count_per_task_and_success_is_shown() {
     let a = Anzeige { zustand: Some(&Zustand::Laeuft), hat_programm: true, ..Anzeige::default() };
     let window = [1280.0, 720.0];
     assert!(!text(&satz(&s, &a, window)).contains("Tipp 1"));
-    assert_eq!(s.naechster_tipp(), Some(1));
-    s.tipp();
-    assert_eq!(s.naechster_tipp(), Some(2));
+    assert_eq!(s.naechster_tipp(System::Lageregelung), Some(1));
+    s.tipp(System::Lageregelung);
+    assert_eq!(s.naechster_tipp(System::Lageregelung), Some(2));
     assert!(text(&satz(&s, &a, window)).contains("Tipp 1:"));
 
     s.messwert(0.0, 40.0, 2.0, true);
     let all = text(&satz(&s, &a, window));
     assert!(all.contains("GESCHAFFT: Lebenszeichen!"), "{all}");
     // Die nächste Aufgabe beginnt ohne Tipps.
-    assert!(!all.contains("Tipp 1:") && s.naechster_tipp() == Some(1), "{all}");
+    assert!(!all.contains("Tipp 1:") && s.naechster_tipp(System::Lageregelung) == Some(1), "{all}");
     s.weiter(10.0);
     assert!(!text(&satz(&s, &a, window)).contains("GESCHAFFT"));
 
@@ -152,13 +153,13 @@ fn tips_count_per_task_and_success_is_shown() {
     }
     let all = text(&satz(&s, &a, window));
     assert!(all.contains("Glückwunsch") && all.contains("GESCHAFFT: Anhalten!"), "{all}");
-    assert_eq!(s.naechster_tipp(), None);
+    assert_eq!(s.naechster_tipp(System::Lageregelung), None);
 }
 
 #[test]
 fn errors_replace_tips_and_silence_is_named() {
     let mut s = Sitzung::default();
-    s.tipp();
+    s.tipp(System::Lageregelung);
     let zustand = Zustand::Fehler(fehler());
     let a = Anzeige { zustand: Some(&zustand), werte: Some((90.0, 0.0)), ..Anzeige::default() };
     let all = text(&satz(&s, &a, [1280.0, 720.0]));
@@ -182,7 +183,7 @@ fn texts_fit_the_font() {
     let a = Anzeige { zustand: Some(&Zustand::Uebersetzt), ..Anzeige::default() };
     let mut s = Sitzung::default();
     for _ in 0..AUFGABEN[0].tipps.len() {
-        s.tipp();
+        s.tipp(System::Lageregelung);
     }
     for satz in [satz(&s, &a, [1280.0, 720.0]), satz(&dritte(), &a, [1280.0, 720.0])] {
         let ok = |c: char| c.is_ascii() || "äöüÄÖÜß°×·„“".contains(c);
@@ -218,4 +219,42 @@ fn in_the_terminal_the_error_comes_first_without_code_and_path() {
     let s = satz(&Sitzung::default(), &a, [1280.0, 720.0]);
     assert_eq!(s.zeilen[0].text, "Zeile 3: Ein Semikolon fehlt", "{}", text(&s));
     assert!(!text(&s).contains("let a = 1.0"));
+}
+
+#[test]
+fn every_chapter_fits_with_all_hints() {
+    let befund = "melde!-Ausgabe ".repeat(30);
+    for system in System::ALLE {
+        // Die Kapitel davor sind geschafft, dann je eine Aufgabe mehr.
+        for fertig in 0..=3 {
+            let mut stand = bord::Stand::default();
+            stand.iter_mut().take(system.nummer()).for_each(|s| *s = [true; 3]);
+            stand[system.nummer()].iter_mut().take(fertig).for_each(|g| *g = true);
+            let mut sitzung = Sitzung::mit_stand(stand);
+            for _ in 0..3 {
+                sitzung.tipp(system);
+            }
+            for window in [[1280.0, 720.0], [1024.0, 640.0], [700.0, 520.0]] {
+                let a = Anzeige {
+                    system,
+                    zustand: Some(&Zustand::Laeuft),
+                    hat_programm: true,
+                    meldung: Some(&befund),
+                    datei: "programme/handsteuerung.rs",
+                    ..Anzeige::default()
+                };
+                let (w, h, ..) = flaeche(window);
+                let s = satz(&sitzung, &a, window);
+                assert!(s.hoehe() <= h, "{system:?} {fertig} {window:?}");
+                assert!(s.zeilen.iter().all(|z| z.breite(s.schrift) <= w + 1e-6));
+                let title = format!("Aufgabe {} von 3", fertig + 1);
+                assert_eq!(text(&s).contains(&title), fertig < 3, "{}", text(&s));
+                // Ab der Startgröße steht ohne eigene Ausgaben alles da.
+                if window[0] >= 1280.0 {
+                    let s = satz(&sitzung, &Anzeige { meldung: None, ..a }, window);
+                    assert_eq!(s.gekuerzt, 0, "{system:?} {fertig} {}", text(&s));
+                }
+            }
+        }
+    }
 }

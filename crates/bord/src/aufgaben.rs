@@ -8,7 +8,144 @@ pub struct Aufgabe {
     pub auftrag: &'static str,
     /// Werden einzeln aufgedeckt, der letzte zeigt fast die Lösung.
     pub tipps: [&'static str; 3],
+    /// Feste Testwerte, geprüft gleich nach dem Laden.
+    pub(crate) faelle: &'static [Fall],
+    /// Geschafft erst, wenn es auch im Flug gelingt.
+    pub flug: bool,
 }
+
+/// Was eine Funktion bei bestimmten Werten antworten soll.
+pub(crate) enum Soll {
+    /// Gleich dieser Zahl, `bool` als 0.0 oder 1.0, mit Rundung.
+    Gleich(f64),
+    UnterNull,
+    UeberNull,
+}
+
+/// Ein Aufruf: Nummer der Funktion im System und ihre Werte.
+pub(crate) struct Fall {
+    pub funktion: usize,
+    pub args: [f64; 3],
+    pub soll: Soll,
+}
+
+const fn fall(funktion: usize, a: f64, b: f64, soll: Soll) -> Fall {
+    Fall { funktion, args: [a, b, 0.0], soll }
+}
+
+use Soll::{Gleich, UeberNull, UnterNull};
+
+pub(crate) const NOTSTROM: [Aufgabe; 3] = [
+    Aufgabe {
+        titel: "Hauptschalter",
+        auftrag: "Das Schiff ist dunkel. Drücke den Punkt (.), ändere in hauptschalter das false \
+                  zu true und speichere mit Cmd+S (Windows und Linux: Strg+S).",
+        tipps: [
+            "Zwischen { und } steht die Antwort der Funktion. Gerade antwortet sie false: Der \
+             Schalter ist aus.",
+            "Für an und aus kennt Rust die beiden Wörter true und false, klein geschrieben.",
+            "Ersetze die Zeile false durch: true",
+        ],
+        faelle: &[fall(0, 0.0, 0.0, Gleich(1.0))],
+        flug: false,
+    },
+    Aufgabe {
+        titel: "Restzeit",
+        auftrag: "restzeit soll ausrechnen, wie viele Stunden die Batterie reicht: ladung ist, \
+                  was drin ist, verbrauch, was je Stunde weggeht.",
+        tipps: [
+            "Beispiel: Sind 12 in der Batterie und 3 gehen je Stunde weg, reicht sie 4 Stunden.",
+            "Das ist Teilen. In Rust teilt man mit dem Schrägstrich /.",
+            "ladung / verbrauch",
+        ],
+        faelle: &[
+            fall(1, 12.0, 3.0, Gleich(4.0)),
+            fall(1, 10.0, 4.0, Gleich(2.5)),
+            fall(1, 3.0, 2.0, Gleich(1.5)),
+        ],
+        flug: false,
+    },
+    Aufgabe {
+        titel: "Warnung",
+        auftrag: "warnung soll true antworten, wenn die Batterie unter 2 Stunden reicht, sonst \
+                  false.",
+        tipps: [
+            "Du vergleichst stunden mit einer Zahl. Rust will hier eine Kommazahl: 2.0 statt 2.",
+            "Kleiner als schreibt man <. Ein Vergleich ist selbst schon true oder false, du \
+             brauchst nicht einmal ein if.",
+            "stunden < 2.0",
+        ],
+        faelle: &[
+            fall(2, 0.5, 0.0, Gleich(1.0)),
+            fall(2, 1.9, 0.0, Gleich(1.0)),
+            fall(2, 2.1, 0.0, Gleich(0.0)),
+            fall(2, 8.0, 0.0, Gleich(0.0)),
+        ],
+        flug: false,
+    },
+];
+
+pub(crate) const HANDSTEUERUNG: [Aufgabe; 3] = [
+    Aufgabe {
+        titel: "Drehen",
+        auftrag: "drehen soll 1.0 antworten, wenn nur links gedrückt ist, -1.0, wenn nur rechts, \
+                  und 0.0, wenn keine oder beide gedrückt sind. Danach: Esc, dann A oder D.",
+        tipps: [
+            "Mit if, else if und else unterscheidest du drei Fälle.",
+            "Am einfachsten zuerst der Fall für 0.0: Er gilt, wenn links == rechts ist, also \
+             beide gedrückt oder beide nicht.",
+            "if links == rechts { 0.0 } else if links { 1.0 } else { -1.0 }",
+        ],
+        faelle: &[
+            fall(0, 1.0, 0.0, Gleich(1.0)),
+            fall(0, 0.0, 1.0, Gleich(-1.0)),
+            fall(0, 0.0, 0.0, Gleich(0.0)),
+            fall(0, 1.0, 1.0, Gleich(0.0)),
+        ],
+        flug: false,
+    },
+    Aufgabe {
+        titel: "Anhalten mit H",
+        auftrag: "halten soll gegen die Drehung steuern und bei 0.0 nichts tun. Dann zeig es im \
+                  Flug: Terminal mit Esc schließen, A etwa eine Sekunde drücken, dann H.",
+        tipps: [
+            "Das Vorzeichen von drehrate sagt die Richtung. Deine Antwort braucht das andere \
+             Vorzeichen.",
+            "Du kannst mit if vergleichen (drehrate > 0.0) oder einfach drehrate mit einem Minus \
+             davor zurückgeben.",
+            "-drehrate",
+        ],
+        faelle: &[
+            fall(1, 5.0, 0.0, UnterNull),
+            fall(1, -5.0, 0.0, UeberNull),
+            fall(1, 0.5, 0.0, UnterNull),
+            fall(1, -0.5, 0.0, UeberNull),
+            fall(1, 0.0, 0.0, Gleich(0.0)),
+        ],
+        flug: true,
+    },
+    Aufgabe {
+        titel: "Schubhebel",
+        auftrag: "schubhebel soll den Hebel begrenzen: unter 0.0 gibt es 0.0, über 1.0 gibt es \
+                  1.0, dazwischen genau den Wert des Hebels. V und C kannst du nach Esc schon \
+                  ausprobieren.",
+        tipps: [
+            "Wieder drei Fälle: zu klein, zu groß und passend.",
+            "Der erste Fall: if hebel < 0.0 { 0.0 }. Danach kommt else if für zu groß und else \
+             für den Rest.",
+            "if hebel < 0.0 { 0.0 } else if hebel > 1.0 { 1.0 } else { hebel }",
+        ],
+        faelle: &[
+            fall(2, -0.5, 0.0, Gleich(0.0)),
+            fall(2, 0.0, 0.0, Gleich(0.0)),
+            fall(2, 0.3, 0.0, Gleich(0.3)),
+            fall(2, 0.8, 0.0, Gleich(0.8)),
+            fall(2, 1.0, 0.0, Gleich(1.0)),
+            fall(2, 1.5, 0.0, Gleich(1.0)),
+        ],
+        flug: false,
+    },
+];
 
 pub const AUFGABEN: [Aufgabe; 3] = [
     Aufgabe {
@@ -22,6 +159,8 @@ pub const AUFGABEN: [Aufgabe; 3] = [
              1.0 statt 1.",
             "Ersetze die Zeile 0.0 durch: 0.3",
         ],
+        faelle: &[],
+        flug: true,
     },
     Aufgabe {
         titel: "Richtung",
@@ -34,6 +173,8 @@ pub const AUFGABEN: [Aufgabe; 3] = [
              aus: s.winkel > 0.0",
             "if s.winkel > 0.0 { 0.3 } else { -0.3 }",
         ],
+        faelle: &[],
+        flug: true,
     },
     Aufgabe {
         titel: "Anhalten",
@@ -47,6 +188,8 @@ pub const AUFGABEN: [Aufgabe; 3] = [
              s.drehrate, mit Minus). Mit let kraft = ...; merkst du dir das Ergebnis.",
             "let kraft = s.winkel * 0.1 - s.drehrate * 0.5;\nkraft",
         ],
+        faelle: &[],
+        flug: true,
     },
 ];
 
@@ -76,6 +219,15 @@ pub struct Pruefung {
 }
 
 impl Pruefung {
+    /// Mit dem gespeicherten Fortschritt weitermachen.
+    pub fn mit(geschafft: [bool; 3]) -> Self {
+        Self { geschafft, ..Self::default() }
+    }
+
+    pub fn stand(&self) -> [bool; 3] {
+        self.geschafft
+    }
+
     /// Ein Messwert: Flugzeit in s, Winkel in °, Drehrate in °/s, und ob die
     /// Ausrichthilfe an ist.
     pub fn fuettere(&mut self, zeit: f64, winkel: f64, drehrate: f64, hilfe_an: bool) {
@@ -120,5 +272,37 @@ impl Pruefung {
     /// Die erste offene Aufgabe.
     pub fn offen(&self) -> Option<usize> {
         self.geschafft.iter().position(|&g| !g)
+    }
+}
+
+/// Drehrate, mit der es etwas anzuhalten gibt, und ab der es ruht, in °/s.
+const BREMSEN_AB: f64 = 1.0;
+const BREMSEN_RUHE: f64 = 0.1;
+/// So lange muss es ruhen, in s Flugzeit.
+const BREMSEN_DAUER: f64 = 2.0;
+
+/// Der Flug zur Aufgabe „Anhalten mit H“: Eine Drehung kommt mit H zur Ruhe.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Bremsprobe {
+    gedreht: bool,
+    /// Beginn und letzter Messwert der Ruhe.
+    ruhig: Option<(f64, f64)>,
+}
+
+impl Bremsprobe {
+    /// Flugzeit in s, Drehrate um alle Achsen in °/s, ob H an ist und ob eine
+    /// Drehtaste gehalten wird. `true`, sobald die Probe gelungen ist.
+    pub fn fuettere(&mut self, zeit: f64, drehung: f64, halten: bool, taste: bool) -> bool {
+        if !halten {
+            *self = Self::default();
+            return false;
+        }
+        self.gedreht |= drehung >= BREMSEN_AB;
+        let ruhe = self.gedreht && !taste && drehung <= BREMSEN_RUHE;
+        self.ruhig = ruhe.then(|| match self.ruhig {
+            Some((beginn, zuletzt)) if (0.0..=LUECKE).contains(&(zeit - zuletzt)) => (beginn, zeit),
+            _ => (zeit, zeit),
+        });
+        self.ruhig.is_some_and(|(beginn, _)| zeit - beginn >= BREMSEN_DAUER)
     }
 }

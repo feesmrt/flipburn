@@ -3,7 +3,7 @@
 
 use crate::{Flight, FlightConfig, Planner, lens, scene::reference_body, thrusters, trail::Trail};
 use sim::{
-    AU, Aim, Assist, Body, G0, Impact, ManualInput, Mode, Pilot, Quat, SimClock, State, Vec3,
+    AU, Aim, Assist, Body, G0, Helm, Impact, ManualInput, Mode, Pilot, Quat, SimClock, State, Vec3,
     Vessel,
     attitude::NOSE,
     autopilot::{Target, replan},
@@ -45,6 +45,11 @@ const READINGS: usize = 4096;
 pub const HINT: &str = "Zum Steuern erst M drücken";
 pub const SUN_HINT: &str = "Um die Sonne ist kein Orbit möglich";
 pub const OUTAGE_HINT: &str = "Lageregelung ausgefallen";
+pub const HAND_HINT: &str = "Handsteuerung ausgefallen";
+pub const AUTOPILOT_HINT: &str = "Autopilot ausgefallen";
+/// So weit reicht der Schubhebel über 0 und 1 hinaus, wenn ein Programm ihn
+/// begrenzt.
+const LEVER: (f64, f64) = (-0.5, 1.5);
 /// Neigung der Nase aus der Bahnebene am Anfang eines Systemausfalls.
 const OUTAGE_TILT: f64 = std::f64::consts::FRAC_PI_3;
 
@@ -70,6 +75,36 @@ pub struct Reading {
     pub rate: f64,
     /// Der Pilot ist gefragt.
     pub aid: bool,
+    /// Drehrate um alle Achsen in °/s.
+    pub spin: f64,
+    /// Von Hand mit eingeschaltetem Halten.
+    pub hold: bool,
+    /// Eine Drehtaste dreht das Schiff.
+    pub stick: bool,
+}
+
+/// Was bei einem Systemausfall von Hand schon wieder geht. X (Schub aus) geht
+/// immer, Autopilot und Orbit nie.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Systems {
+    /// A und D, über [`Helm::turn`].
+    pub yaw: bool,
+    /// W S Q E und die Steuerdüsen I J K L U O, eingebaut.
+    pub thrusters: bool,
+    /// H, über [`Helm::brake`].
+    pub hold: bool,
+    /// V und C, über [`Helm::lever`].
+    pub throttle: bool,
+    /// B.
+    pub boost: bool,
+    /// Die Ausrichthilfen, über den Piloten.
+    pub aim: bool,
+}
+
+impl Systems {
+    fn manual(self) -> bool {
+        self.yaw || self.thrusters || self.hold || self.throttle || self.boost || self.aim
+    }
 }
 
 /// Gehaltene Tasten der Handsteuerung.
@@ -82,6 +117,10 @@ pub struct Controls {
     pub translate: Vec3,
     /// -1 weniger, 1 mehr Schub.
     pub throttle: f64,
+    /// Die Tasten zum Gieren (A, D) einzeln; gebraucht nur bei einem
+    /// Systemausfall, wo ein Programm sie deutet.
+    pub left: bool,
+    pub right: bool,
 }
 
 pub struct Voyage {
@@ -123,6 +162,12 @@ pub struct Voyage {
     readings: Vec<Reading>,
     /// Die Reise hat mit [`Voyage::start_outage`] begonnen.
     outage: bool,
+    /// Gesperrte und freie Tasten; `None`: alles eingebaut wie immer.
+    systems: Option<Systems>,
+    /// Stellung des Schubhebels, `None`: Schub aus.
+    lever: Option<f64>,
+    /// Zuletzt gedrückte Richtung von V und C.
+    lever_dir: f64,
     /// Zählt Neustarts und neue Flüge.
     journey: u64,
 }
@@ -162,6 +207,9 @@ impl Voyage {
             disturbed: false,
             readings: Vec::new(),
             outage: false,
+            systems: None,
+            lever: None,
+            lever_dir: 0.0,
             journey: 0,
         }
     }
@@ -181,6 +229,25 @@ impl Voyage {
             let nose = out * OUTAGE_TILT.cos() + normal * OUTAGE_TILT.sin();
             self.vessel.set_attitude(Quat::look_along(nose, nose.cross(forward)));
         }
+    }
+
+    /// Sperrt und öffnet die Tasten; das Halten beginnt dabei ausgeschaltet.
+    /// Bleibt über Neustart und neuen Flug bestehen.
+    pub fn set_systems(&mut self, systems: Option<Systems>) {
+        if self.systems.is_none() && systems.is_some() {
+            self.input.hold = false;
+            self.vessel.set_input(self.input);
+        }
+        self.systems = systems;
+    }
+
+    pub fn systems(&self) -> Option<Systems> {
+        self.systems
+    }
+
+    /// Die Programme hinter den Tasten.
+    pub fn set_helm(&mut self, helm: Option<Arc<dyn Helm>>) {
+        self.vessel.set_helm(helm);
     }
 
     /// Ändert sich mit jedem Neustart und neuen Flug.
@@ -379,11 +446,16 @@ impl Voyage {
             if self.readings.len() >= READINGS {
                 self.readings.drain(..READINGS / 2);
             }
+            let input = self.vessel.input();
+            let manual = self.vessel.mode() == Mode::Manual;
             self.readings.push(Reading {
                 time: self.vessel.ticks() as f64 / f64::from(TICKS_PER_SECOND),
                 angle,
                 rate,
                 aid: steering.is_some(),
+                spin: self.vessel.rates().length().to_degrees(),
+                hold: manual && input.hold,
+                stick: input.rotate != Vec3::ZERO,
             });
         }
         self.vessel.advance_to(ticks);
@@ -489,8 +561,10 @@ impl Voyage {
         if self.clock.is_paused() {
             next.clock.toggle_pause();
         }
+        next.systems = self.systems;
         next.input.hold = self.input.hold;
         next.set_pilot(self.vessel.pilot());
+        next.set_helm(self.vessel.helm());
         next.journey = self.journey + 1;
         if self.outage {
             next.start_outage();
@@ -539,8 +613,14 @@ impl Voyage {
         }
         if self.mode() == Mode::Manual {
             self.coast();
-            return;
+        } else if self.systems.is_some_and(|s| !s.manual()) {
+            self.show_hint(HAND_HINT);
+        } else {
+            self.enter_manual();
         }
+    }
+
+    fn enter_manual(&mut self) {
         self.replanning.cancel();
         if self.vessel.state().t < self.flight.plan.start.t {
             self.disturbed = true;
@@ -551,7 +631,17 @@ impl Voyage {
         self.input.throttle = 0.0;
         self.input.rotate = Vec3::ZERO;
         self.input.translate = Vec3::ZERO;
+        (self.lever, self.lever_dir) = (None, 0.0);
         self.set_mode(Mode::Manual);
+    }
+
+    /// Bei einem Systemausfall genügt eine freie Taste, um von Hand zu
+    /// steuern: Aus dem antriebslosen Flug gibt es dort nichts zu verlassen.
+    fn take_over_by_hand(&mut self) -> bool {
+        if self.mode() == Mode::Coast && !self.is_replanning() {
+            self.enter_manual();
+        }
+        self.mode() == Mode::Manual
     }
 
     /// Ausrichthilfe ein- oder, mit derselben Richtung, ausschalten. Aus dem
@@ -560,6 +650,9 @@ impl Voyage {
     pub fn aim(&mut self, aim: Aim) {
         if self.crash.is_some() {
             return;
+        }
+        if self.systems.is_some_and(|s| !s.aim) {
+            return self.show_hint(OUTAGE_HINT);
         }
         match self.mode() {
             Mode::Manual => {}
@@ -591,7 +684,7 @@ impl Voyage {
             return;
         }
         if self.attitude_failed() {
-            return self.show_hint(OUTAGE_HINT);
+            return self.show_hint(self.autopilot_hint());
         }
         self.error = None;
         let early = self.disturbed && self.vessel.state().t < self.flight.plan.start.t;
@@ -615,7 +708,7 @@ impl Voyage {
             return;
         }
         if self.attitude_failed() {
-            return self.show_hint(OUTAGE_HINT);
+            return self.show_hint(self.autopilot_hint());
         }
         let ship = self.vessel.state();
         let body = reference_body(ship.pos, ship.t);
@@ -633,6 +726,10 @@ impl Voyage {
         self.probe = Some(probe);
     }
 
+    fn autopilot_hint(&self) -> &'static str {
+        if self.systems.is_some() { AUTOPILOT_HINT } else { OUTAGE_HINT }
+    }
+
     fn show_hint(&mut self, text: &'static str) {
         self.hint = HINT_TIME;
         self.hint_text = text;
@@ -648,16 +745,43 @@ impl Voyage {
         if self.crash.is_some() {
             return;
         }
-        self.input.hold = !self.input.hold;
+        if let Some(systems) = self.systems {
+            if !systems.hold {
+                return self.show_hint(HAND_HINT);
+            }
+            let manual = self.mode() == Mode::Manual;
+            if !self.take_over_by_hand() {
+                return;
+            }
+            // Wer erst jetzt von Hand steuert, will anhalten.
+            self.input.hold = !manual || !self.input.hold;
+        } else {
+            self.input.hold = !self.input.hold;
+        }
         self.vessel.set_input(self.input);
     }
 
-    /// Schubregler direkt setzen; wirkt nur von Hand.
+    /// Schubregler direkt setzen; wirkt nur von Hand. Bei einem Systemausfall
+    /// geht 0 immer, mehr erst mit freiem B und über den [`Helm`].
     pub fn set_throttle(&mut self, throttle: f64) {
         if self.crash.is_some() {
             return;
         }
-        if self.mode() == Mode::Manual {
+        if let Some(systems) = self.systems {
+            if throttle <= 0.0 {
+                (self.lever, self.lever_dir) = (None, 0.0);
+                self.input.throttle = 0.0;
+                if self.mode() == Mode::Manual {
+                    self.vessel.set_input(self.input);
+                }
+            } else if !systems.boost {
+                self.show_hint(HAND_HINT);
+            } else if self.take_over_by_hand() {
+                self.lever = Some(throttle);
+                self.input.throttle = self.levered();
+                self.vessel.set_input(self.input);
+            }
+        } else if self.mode() == Mode::Manual {
             self.input.throttle = throttle.clamp(0.0, 1.0);
             self.vessel.set_input(self.input);
         } else {
@@ -665,10 +789,21 @@ impl Voyage {
         }
     }
 
+    /// Der Schub zum Hebel nach dem Programm des Spielers.
+    fn levered(&self) -> f64 {
+        let helm = self.vessel.helm();
+        let throttle = self.lever.and_then(|x| helm?.lever(x)).filter(|t| t.is_finite());
+        throttle.map_or(0.0, |t| t.clamp(0.0, 1.0))
+    }
+
     /// Einmal je Bild mit den gehaltenen Tasten, vor [`Voyage::advance`].
     pub fn control(&mut self, controls: Controls, real_dt: f64) {
         if self.crash.is_some() {
             return;
+        }
+        let dt = if real_dt.is_finite() { real_dt.clamp(0.0, MAX_FRAME) } else { 0.0 };
+        if let Some(systems) = self.systems {
+            return self.control_by_program(systems, controls, dt);
         }
         if self.mode() != Mode::Manual {
             // Der Autopilot wird nie nebenbei verlassen.
@@ -677,11 +812,56 @@ impl Voyage {
             }
             return;
         }
-        let dt = if real_dt.is_finite() { real_dt.clamp(0.0, MAX_FRAME) } else { 0.0 };
         self.input.rotate = controls.rotate;
         self.input.translate = controls.translate;
         self.input.throttle =
             (self.input.throttle + controls.throttle * dt / THROTTLE_TIME).clamp(0.0, 1.0);
+        self.vessel.set_input(self.input);
+    }
+
+    /// Wie [`Voyage::control`] bei einem Systemausfall: Gesperrte Tasten tun
+    /// nichts außer zu melden, A, D, V und C gehen durch die Programme.
+    fn control_by_program(&mut self, systems: Systems, controls: Controls, dt: f64) {
+        let turning = controls.left || controls.right;
+        let built_in = Vec3::new(controls.rotate.x, controls.rotate.y, 0.0);
+        let pushing = built_in != Vec3::ZERO || controls.translate != Vec3::ZERO;
+        let levering = controls.throttle != 0.0;
+        if turning && !systems.yaw || pushing && !systems.thrusters || levering && !systems.throttle
+        {
+            self.show_hint(HAND_HINT);
+        }
+        let allowed =
+            turning && systems.yaw || pushing && systems.thrusters || levering && systems.throttle;
+        if self.mode() != Mode::Manual && !(allowed && self.take_over_by_hand()) {
+            return;
+        }
+        let helm = self.vessel.helm();
+        // Ohne gedrückte Taste wird nicht gefragt: Das Schiff dreht nie von
+        // selbst.
+        let stick = (turning && systems.yaw)
+            .then(|| helm.and_then(|h| h.turn(controls.left, controls.right)))
+            .flatten()
+            .filter(|s| s.is_finite())
+            .map_or(0.0, |s| s.clamp(-1.0, 1.0));
+        let (rotate, translate) = if systems.thrusters {
+            (built_in, controls.translate)
+        } else {
+            (Vec3::ZERO, Vec3::ZERO)
+        };
+        self.input.rotate = Vec3::new(rotate.x, rotate.y, stick);
+        self.input.translate = translate;
+        let dir = if systems.throttle { controls.throttle } else { 0.0 };
+        if dir != 0.0 {
+            let mut lever = self.lever.unwrap_or(0.0);
+            // Neu gedrückt beginnt der Hebel am Anschlag, so wirkt die Taste
+            // sofort.
+            if dir != self.lever_dir {
+                lever = lever.clamp(0.0, 1.0);
+            }
+            self.lever = Some((lever + dir * dt / THROTTLE_TIME).clamp(LEVER.0, LEVER.1));
+        }
+        self.lever_dir = dir;
+        self.input.throttle = self.levered();
         self.vessel.set_input(self.input);
     }
 
@@ -1561,5 +1741,237 @@ mod tests {
         v.toggle_manual();
         v.set_throttle(1.0);
         assert_eq!((v.mode(), v.throttle()), (Mode::Manual, 1.0));
+    }
+
+    /// Ein Programm, das alles richtig beantwortet, mit halbem Schub am Hebel.
+    #[derive(Debug)]
+    struct Steady;
+
+    impl Helm for Steady {
+        fn turn(&self, left: bool, right: bool) -> Option<f64> {
+            Some(f64::from(i8::from(left) - i8::from(right)))
+        }
+        fn brake(&self, rate_deg: f64) -> Option<f64> {
+            Some(-rate_deg)
+        }
+        fn lever(&self, lever: f64) -> Option<f64> {
+            Some(lever.clamp(0.0, 1.0))
+        }
+    }
+
+    fn outage(systems: Systems) -> Voyage {
+        let mut v = voyage();
+        v.start_outage();
+        v.set_systems(Some(systems));
+        v.set_helm(Some(Arc::new(Steady)));
+        v
+    }
+
+    const LOCKED: Systems = Systems {
+        yaw: false,
+        thrusters: false,
+        hold: false,
+        throttle: false,
+        boost: false,
+        aim: false,
+    };
+
+    /// Jede Taste und jeder Knopf, der etwas am Schiff ändern könnte.
+    type Press = Box<dyn Fn(&mut Voyage)>;
+
+    fn inputs() -> Vec<(&'static str, Press)> {
+        fn keys(c: Controls) -> Press {
+            Box::new(move |v| v.control(c, 0.1))
+        }
+        let none = Controls::default();
+        let mut all: Vec<(&'static str, Press)> = vec![
+            ("A", keys(Controls { left: true, rotate: Vec3::Z, ..none })),
+            ("D", keys(Controls { right: true, rotate: -Vec3::Z, ..none })),
+            ("W", keys(Controls { rotate: Vec3::new(0.0, 1.0, 0.0), ..none })),
+            ("Q", keys(Controls { rotate: Vec3::new(-1.0, 0.0, 0.0), ..none })),
+            ("I", keys(Controls { translate: Vec3::new(1.0, 0.0, 0.0), ..none })),
+            ("O", keys(Controls { translate: Vec3::new(0.0, 0.0, -1.0), ..none })),
+            ("V", keys(Controls { throttle: 1.0, ..none })),
+            ("C", keys(Controls { throttle: -1.0, ..none })),
+            ("H", Box::new(Voyage::toggle_hold)),
+            ("B", Box::new(|v| v.set_throttle(1.0))),
+            ("M", Box::new(Voyage::toggle_manual)),
+            ("P", Box::new(Voyage::autopilot)),
+            ("4", Box::new(Voyage::orbit)),
+        ];
+        for aim in Aim::ALL {
+            all.push(("5-9", Box::new(move |v| v.aim(aim))));
+        }
+        all
+    }
+
+    #[test]
+    fn with_everything_locked_no_input_reaches_the_ship() {
+        for (name, press) in inputs() {
+            let mut v = outage(LOCKED);
+            press(&mut v);
+            let hint = match name {
+                "5-9" => OUTAGE_HINT,
+                "P" | "4" => AUTOPILOT_HINT,
+                _ => HAND_HINT,
+            };
+            assert_eq!((v.mode(), v.hint()), (Mode::Coast, Some(hint)), "{name}");
+            v.advance(0.25);
+            let ship = v.vessel();
+            assert_eq!((ship.rates(), v.throttle(), v.exhaust()), (Vec3::ZERO, 0.0, 0.0), "{name}");
+            assert!(v.assist().is_none(), "{name}");
+        }
+        // X und N gehen immer und melden nichts.
+        let mut v = outage(LOCKED);
+        v.set_throttle(0.0);
+        v.coast();
+        assert_eq!((v.mode(), v.hint()), (Mode::Coast, None));
+    }
+
+    #[test]
+    fn each_release_opens_exactly_its_keys() {
+        let stages: [(Systems, &[&str]); 5] = [
+            (Systems { yaw: true, ..LOCKED }, &["A", "D", "M"]),
+            (
+                Systems { yaw: true, thrusters: true, hold: true, ..LOCKED },
+                &["A", "D", "W", "Q", "I", "O", "H", "M"],
+            ),
+            (
+                Systems { yaw: true, thrusters: true, hold: true, throttle: true, ..LOCKED },
+                &["A", "D", "W", "Q", "I", "O", "H", "M", "V", "C"],
+            ),
+            (
+                Systems {
+                    yaw: true,
+                    thrusters: true,
+                    hold: true,
+                    throttle: true,
+                    boost: true,
+                    aim: false,
+                },
+                &["A", "D", "W", "Q", "I", "O", "H", "M", "V", "C", "B"],
+            ),
+            (
+                Systems {
+                    yaw: true,
+                    thrusters: true,
+                    hold: true,
+                    throttle: true,
+                    boost: true,
+                    aim: true,
+                },
+                &["A", "D", "W", "Q", "I", "O", "H", "M", "V", "C", "B", "5-9"],
+            ),
+        ];
+        for (systems, open) in stages {
+            for (name, press) in inputs() {
+                let mut v = outage(systems);
+                press(&mut v);
+                assert_eq!(v.mode() == Mode::Manual, open.contains(&name), "{systems:?} {name}");
+                assert_eq!(v.hint().is_none(), open.contains(&name), "{systems:?} {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn locked_axes_stay_still_while_the_free_one_turns() {
+        let mut v = outage(Systems { yaw: true, ..LOCKED });
+        let all = Controls {
+            left: true,
+            rotate: Vec3::new(1.0, 1.0, 1.0),
+            translate: Vec3::new(1.0, 0.0, 0.0),
+            throttle: 1.0,
+            ..Controls::default()
+        };
+        for _ in 0..10 {
+            v.control(all, 0.1);
+            v.advance(0.1);
+        }
+        let w = v.vessel().rates();
+        assert!(w.z > 0.0 && w.x == 0.0 && w.y == 0.0, "{w:?}");
+        assert_eq!((v.throttle(), v.vessel().input().translate), (0.0, Vec3::ZERO));
+        assert_eq!(v.hint(), Some(HAND_HINT));
+    }
+
+    #[test]
+    fn the_lever_answers_at_once_after_hitting_the_stop_and_x_always_cuts() {
+        let all = Systems {
+            yaw: true,
+            thrusters: true,
+            hold: true,
+            throttle: true,
+            boost: true,
+            aim: false,
+        };
+        let mut v = outage(all);
+        let up = Controls { throttle: 1.0, ..Controls::default() };
+        let down = Controls { throttle: -1.0, ..Controls::default() };
+        for _ in 0..50 {
+            v.control(up, 0.1);
+        }
+        assert_eq!(v.throttle(), 1.0);
+        // Losgelassen bleibt er stehen, C wirkt sofort.
+        v.control(Controls::default(), 0.1);
+        v.control(down, 0.2);
+        assert!((v.throttle() - 0.9).abs() < 1e-12, "{}", v.throttle());
+        v.set_throttle(1.0);
+        assert_eq!(v.throttle(), 1.0);
+
+        /// Liefert immer Schub.
+        #[derive(Debug)]
+        struct Stuck;
+        impl Helm for Stuck {
+            fn turn(&self, _: bool, _: bool) -> Option<f64> {
+                Some(f64::NAN)
+            }
+            fn brake(&self, _: f64) -> Option<f64> {
+                None
+            }
+            fn lever(&self, _: f64) -> Option<f64> {
+                Some(7.0)
+            }
+        }
+        v.set_helm(Some(Arc::new(Stuck)));
+        v.control(Controls { left: true, ..Controls::default() }, 0.1);
+        v.advance(0.1);
+        assert_eq!((v.throttle(), v.vessel().rates()), (1.0, Vec3::ZERO), "Grenzen und NaN");
+        v.set_throttle(0.0);
+        v.control(Controls::default(), 0.1);
+        assert_eq!(v.throttle(), 0.0);
+    }
+
+    #[test]
+    fn a_restart_keeps_the_locks_and_the_program() {
+        let mut v = outage(Systems { yaw: true, ..LOCKED });
+        v.restart();
+        assert_eq!(v.systems(), Some(Systems { yaw: true, ..LOCKED }));
+        v.control(Controls { left: true, ..Controls::default() }, 0.0);
+        v.advance(0.25);
+        assert!(v.vessel().rates().z > 0.0);
+        v.toggle_hold();
+        assert_eq!(v.hint(), Some(HAND_HINT));
+    }
+
+    #[test]
+    fn without_locks_the_separate_yaw_keys_change_nothing() {
+        let flight = |split: bool| {
+            let mut v = voyage();
+            v.toggle_manual();
+            let c = Controls {
+                rotate: Vec3::new(0.0, 1.0, 1.0),
+                throttle: 1.0,
+                left: split,
+                right: split,
+                ..Controls::default()
+            };
+            for _ in 0..40 {
+                v.control(c, 0.1);
+                v.advance(0.1);
+            }
+            let (state, q) = v.render_state();
+            let values = [state.pos.x, state.pos.y, state.vel.x, q.w, q.z, v.throttle()];
+            values.map(f64::to_bits)
+        };
+        assert_eq!(flight(false), flight(true));
     }
 }

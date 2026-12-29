@@ -84,8 +84,24 @@ impl Plugin for InstrumentPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "instruments.wgsl");
         app.add_plugins(UiMaterialPlugin::<Instrument>::default())
+            .init_resource::<Power>()
             .init_resource::<Occupied>()
             .init_resource::<Covered>();
+    }
+}
+
+/// Bordstrom; nur bei einem Systemausfall je aus.
+#[derive(Resource)]
+pub struct Power {
+    /// Anzeigen und Marken sind da.
+    pub on: bool,
+    /// Helligkeit der Lichter am Schiff, 0 bis 1.
+    pub lights: f32,
+}
+
+impl Default for Power {
+    fn default() -> Self {
+        Self { on: true, lights: 1.0 }
     }
 }
 
@@ -428,7 +444,7 @@ pub fn update(
     mut game: ResMut<Game>,
     camera: Single<&Camera, With<ShipCamera>>,
     perf: Single<(&ComputedNode, &Visibility), (With<PerfPanel>, Without<Root>)>,
-    (mut occupied, covered): (ResMut<Occupied>, Res<Covered>),
+    (mut occupied, covered, power): (ResMut<Occupied>, Res<Covered>, Res<Power>),
     mut materials: ResMut<Assets<Instrument>>,
     mut root: Single<&mut Visibility, With<Root>>,
     mut texts: Query<(
@@ -519,10 +535,12 @@ pub fn update(
             Some(Block::Left) if covered.0.is_some_and(under) => false,
             Some(Block::HelpPanel) => screen.0.help,
             Some(Block::Destroyed) => crash.is_some_and(|t| t >= REPORT_AFTER),
-            _ => crash.is_none(),
+            _ => crash.is_none() && power.on,
         };
         if on { Display::Flex } else { Display::None }
     };
+    // Ohne Strom fehlen auch Linse und Ausrichtleiste, Meldungen bleiben.
+    let lit = if power.on { display(None) } else { Display::None };
     let rect_of = |block: Block| -> Rect {
         let [left, right] = l.columns();
         match block {
@@ -560,7 +578,7 @@ pub fn update(
         } else if lens_node.is_some() {
             let half = layout::HALF * s;
             let mut new = node.clone();
-            new.display = display(None);
+            new.display = lit;
             node.set_if_neq(new);
             place(&mut node, l.at(-layout::HALF, -layout::HALF), Some([2.0 * half, 2.0 * half]));
             let Some(mut material) = material.and_then(|m| materials.get_mut(&m.0)) else {
@@ -591,7 +609,7 @@ pub fn update(
             place(&mut node, r.min, Some(r.size));
             let mut new = node.clone();
             new.border_radius = BorderRadius::all(Val::Px((4.0 * s) as f32));
-            new.display = display(None);
+            new.display = lit;
             node.set_if_neq(new);
             let (aim, _) = shown_aim(index);
             let on = active == Some(aim);
@@ -627,7 +645,7 @@ pub fn update(
             }
         } else if stack.is_some() {
             let mut new = node.clone();
-            new.display = display(None);
+            new.display = if crash.is_none() { Display::Flex } else { Display::None };
             new.bottom = Val::Px((l.window[1] - l.alerts_bottom() + 2.0) as f32);
             new.left = Val::Px(clear as f32);
             new.width = Val::Px((l.window[0] - clear) as f32);
@@ -679,7 +697,7 @@ pub fn update(
                     // Auf der Diagonale rechts unten, wo selten eine Marke liegt.
                     let d = r * std::f64::consts::FRAC_1_SQRT_2;
                     let mut new = node.clone();
-                    new.display = display(None);
+                    new.display = lit;
                     node.set_if_neq(new);
                     place(&mut node, l.at(d + 1.0, d - 4.0), None);
                     margin = 0.0;
