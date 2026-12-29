@@ -1,53 +1,65 @@
-//! Entwicklerhilfe: ein Bild der Schiffsansicht speichern und beenden. Die
-//! Kamera zeichnet dafür in ein Bild statt ins Fenster, so geht es auch bei
-//! gesperrtem Bildschirm.
+//! Developer help: save a picture of the game and quit, or measure frame times. The cameras draw
+//! into an image instead of the window, so this works with a locked screen too. [`setup`] runs in
+//! `PostStartup` after `scenario::setup`; [`explosion`], [`hide`] and [`take`] run in `Update`;
+//! [`PacePlugin`] acts only while measuring. The picture is taken once models, maps, sky and
+//! (learning mode) programs are loaded, plus 60 frames to settle. Menus and settings are not
+//! written back in this mode.
 //!
-//! - `FLIPBURN_SCREENSHOT=<Datei.png>` schaltet sie ein.
-//! - `FLIPBURN_AZIMUT`, `FLIPBURN_HOEHE`: Blick auf das Schiff in Grad;
-//!   Azimut 0 von Steuerbord, 90 von vorn, -90 von hinten.
-//! - `FLIPBURN_BLICK=sonne|schatten`: stattdessen von der Sonnen- oder
-//!   Schattenseite her; `standard`: die Kamera wie beim Spielstart.
-//! - `FLIPBURN_ABSTAND`: Kameraabstand in m.
-//! - `FLIPBURN_SCHUB`: 0 bis 1 von Hand, ohne Angabe fliegt der Autopilot.
-//! - `FLIPBURN_DATUM=JJJJ-MM-TT`, `FLIPBURN_STUNDE`: Zeitpunkt des Bildes.
-//! - `FLIPBURN_ORT=<Körper>` (z. B. `erde`): Standort nahe einem Körper, die
-//!   Kamera blickt auf ihn. Dazu `FLIPBURN_RADIEN` (Abstand vom Mittelpunkt,
-//!   Vorgabe 4), `FLIPBURN_PHASE` (Winkel Sonne–Körper–Standort in Grad, 30),
-//!   `FLIPBURN_BREITE` (Höhe über der Ekliptik in Grad, 0),
-//!   `FLIPBURN_SEITE` und `FLIPBURN_NEIGEN` (Blick in Grad daneben).
-//! - `FLIPBURN_HAFEN=x,y,z`: Standort nahe Hafen 1, in m im Körpersystem der
-//!   Station (x Ringachse, z zur Sonne); die Kamera blickt am Schiff vorbei
-//!   auf sie, `FLIPBURN_SEITE` und `FLIPBURN_NEIGEN` daneben.
-//! - `FLIPBURN_HIMMEL=zentrum|gegen|nebel1` bis `nebel4`: Blick an den
-//!   Himmel in diese Richtung, `FLIPBURN_SEITE` und `FLIPBURN_NEIGEN` daneben.
-//! - `FLIPBURN_ANSICHT=karte`: die Karte statt der Schiffsansicht. Dazu
-//!   `FLIPBURN_KARTE_FOKUS=<Körper|schiff>`, `FLIPBURN_KARTE_WAHL=<…>`
-//!   (angeklickt), `FLIPBURN_KARTE_ABSTAND` (m), `FLIPBURN_KARTE_NEIGUNG` und
-//!   `FLIPBURN_KARTE_DREHUNG` (Grad).
-//! - `FLIPBURN_HILFE=1`: mit offener Hilfe.
-//! - `FLIPBURN_AUSRICHTEN=5..9`, `FLIPBURN_ORBIT`, `FLIPBURN_VOR`,
-//!   `FLIPBURN_FENSTER`: Flugzustand und Fenstergröße, siehe `scenario`.
-//! - `FLIPBURN_SYSTEMAUSFALL=1`: der Modus, siehe `outage`; dazu
-//!   `FLIPBURN_PROGRAMME`, `FLIPBURN_ABLAUF` und `FLIPBURN_TIPPS`. Statt
-//!   `FLIPBURN_AUSRICHTEN` und `FLIPBURN_VOR` dort `FLIPBURN_ABLAUF`.
-//!   `FLIPBURN_TERMINAL=1|auswahl|konflikt|vorlage`: mit offenem Bordterminal.
-//!   Dazu `FLIPBURN_FRAGE`, siehe `terminal`.
-//! - `FLIPBURN_LEISTUNG=1`: mit der Leistungsanzeige (F3).
-//! - `FLIPBURN_MENUE=haupt|speichern|laden|einstellungen|neustart`: mit offenem
-//!   Pausenmenü. Stände und Einstellungen aus `FLIPBURN_SPIELSTAENDE` und
-//!   `FLIPBURN_EINSTELLUNGEN`, siehe `menu`.
-//! - `FLIPBURN_DUESEN=x,y,z,rx,ry,rz`: Steuerdüsen für Schub und Drehung im
-//!   Körpersystem, je -1 bis 1.
-//! - `FLIPBURN_OHNE=schiff,text`: blendet Schiff oder Schrift aus.
-//! - `FLIPBURN_EXPLOSION=<s>`: die Explosion so viele Sekunden nach der
-//!   Berührung, stehend; beim Messen läuft die Zeit von dort weiter. Mit
-//!   `FLIPBURN_ORT` gilt dessen Oberfläche (`FLIPBURN_RADIEN=1`), dann meint
-//!   `FLIPBURN_HOEHE` die Höhe der Kamera über dem Horizont und
-//!   `FLIPBURN_AZIMUT` die Richtung, 0 mit der Sonne im Rücken. Negativ: erst
-//!   so viele gemessene Sekunden später kommt die Berührung.
-//! - `FLIPBURN_ZOOM=<m>`: danach heranzoomen wie mit der Maus, auch während
-//!   der Explosion (`FLIPBURN_ABSTAND=640` lässt ihren Rückzug dann weg).
-//! - `FLIPBURN_MESSEN=<Bilder>`: Bildzeit messen und beenden, ohne Vsync.
+//! Basic switches:
+//!
+//! - `FLIPBURN_SCREENSHOT=<file.png>`: switches the helper on. Everything below needs it, except
+//!   where noted.
+//! - `FLIPBURN_MESSEN=<frames>`: additionally measure that many frame times without vsync, log them
+//!   and quit (the picture is still written).
+//! - `FLIPBURN_FENSTER=WxH`, `FLIPBURN_AUSRICHTEN=5..9`, `FLIPBURN_ORBIT=1`, `FLIPBURN_VOR=<s>`,
+//!   `FLIPBURN_AUS=<s>`: flight state and window size, see [`scenario`](crate::scenario).
+//! - `FLIPBURN_SPRACHE=<code>`: language of the game, overriding the settings (see `menu`).
+//!
+//! Camera and place (angles in degrees):
+//!
+//! - `FLIPBURN_AZIMUT`, `FLIPBURN_HOEHE`: view of the ship (defaults 30 and 20); azimuth 0 from
+//!   starboard, 90 from ahead, -90 from astern.
+//! - `FLIPBURN_BLICK=sonne|schatten`: instead look from the sunlit or shadow side; `standard`: the
+//!   camera as at game start.
+//! - `FLIPBURN_ABSTAND`: camera distance in m.
+//! - `FLIPBURN_SCHUB`: throttle 0 to 1 by hand; without it the autopilot flies.
+//! - `FLIPBURN_DATUM=YYYY-MM-DD`, `FLIPBURN_STUNDE=<h>`: instant of the picture.
+//! - `FLIPBURN_ORT=<body>` (German name, e.g. `erde`): stand near a body and look at it, with
+//!   `FLIPBURN_RADIEN` (distance from its centre in body radii, default 4), `FLIPBURN_PHASE` (angle
+//!   Sun-body-viewer, 30), `FLIPBURN_BREITE` (elevation above the ecliptic, 0), `FLIPBURN_SEITE`
+//!   and `FLIPBURN_NEIGEN` (look that many degrees aside).
+//! - `FLIPBURN_HAFEN=x,y,z`: stand near Harbor 1, in m in the station's body frame (x ring axis, z
+//!   towards the Sun); the camera looks past the ship at it, `FLIPBURN_SEITE` and `FLIPBURN_NEIGEN`
+//!   aside.
+//! - `FLIPBURN_HIMMEL=zentrum|gegen|nebel1` to `nebel4`: look at the sky towards the galactic
+//!   centre, the anticentre or a nebula, `FLIPBURN_SEITE` and `FLIPBURN_NEIGEN` aside.
+//! - `FLIPBURN_ANSICHT=karte`: the map instead of the ship view, with
+//!   `FLIPBURN_KARTE_FOKUS=<body|schiff|hafen>`, `FLIPBURN_KARTE_WAHL=<…>` (clicked object),
+//!   `FLIPBURN_KARTE_ABSTAND` (m), `FLIPBURN_KARTE_NEIGUNG` and `FLIPBURN_KARTE_DREHUNG` (degrees).
+//!   Body names are the German ones.
+//!
+//! Overlays and modes:
+//!
+//! - `FLIPBURN_HILFE=<n>`: with help tab number `n` open, from 1 (see `menu`).
+//! - `FLIPBURN_SYSTEMAUSFALL=1`: the learning mode, see `outage`, with
+//!   `FLIPBURN_PROGRAMME=<folder>`, `FLIPBURN_KAPITEL=<n>`, `FLIPBURN_ABLAUF` (scripted flight, use
+//!   it there instead of `FLIPBURN_AUSRICHTEN` and `FLIPBURN_VOR`) and `FLIPBURN_TIPPS=<n>`.
+//!   `FLIPBURN_TERMINAL=1|auswahl|konflikt|vorlage` opens the board terminal (selection, file
+//!   conflict, template question), with `FLIPBURN_FRAGE`, see `terminal`.
+//! - `FLIPBURN_LEISTUNG=1`: with the performance display (F3).
+//! - `FLIPBURN_MENUE=haupt|speichern|laden|einstellungen|neustart`: with that page of the pause
+//!   menu open. Saves and settings come from `FLIPBURN_SPIELSTAENDE` and `FLIPBURN_EINSTELLUNGEN`,
+//!   see `menu`.
+//! - `FLIPBURN_DUESEN=x,y,z,rx,ry,rz`: thruster command for push and turn in the body frame, each
+//!   -1 to 1.
+//! - `FLIPBURN_OHNE=schiff,text`: hide the ship or the writing.
+//! - `FLIPBURN_EXPLOSION=<s>`: the explosion this many seconds after contact, frozen; while
+//!   measuring, time runs on from there. With `FLIPBURN_ORT` that body's surface is used
+//!   (`FLIPBURN_RADIEN=1`), and then `FLIPBURN_HOEHE` is the camera's elevation above the horizon
+//!   and `FLIPBURN_AZIMUT` the direction, 0 with the Sun behind. Negative: contact comes only after
+//!   that many measured seconds.
+//! - `FLIPBURN_ZOOM=<m>`: afterwards zoom in as with the mouse, also during the explosion
+//!   (`FLIPBURN_ABSTAND=640` also switches off its pull-back).
 
 use crate::{
     Game, ScreenState, ShipView, View,
@@ -87,15 +99,16 @@ use mission::{
 use sim::{Body, Mode, Quat as DQuat, State, Vec3 as DVec3, time::parse_date, vessel::RCS_MANUAL};
 use std::collections::VecDeque;
 
-/// Bilder, bis Umgebung, Schatten und Belichtung stehen.
+/// Frames until environment, shadows and exposure are stable.
 const SETTLE: u32 = 60;
+/// Texture format of the picture target and of the readback.
 pub const FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
-/// So viele Bilder darf die GPU beim Messen zurückliegen.
+/// How many frames the GPU may lag behind while measuring.
 const IN_FLIGHT: usize = 2;
 
-/// Bremst beim Messen die CPU wie sonst das Vorzeigen im Fenster. Ohne das
-/// stauen sich Tausende Befehlspuffer: etwa 4 GB mehr Speicher, und die
-/// gemessene Bildzeit ist nur die der CPU.
+/// While measuring (`FLIPBURN_MESSEN`), slows the CPU down as presenting to a window would. Without
+/// it thousands of command buffers pile up: about 4 GB more memory, and the measured frame time is
+/// only that of the CPU.
 pub struct PacePlugin;
 
 impl Plugin for PacePlugin {
@@ -109,16 +122,17 @@ impl Plugin for PacePlugin {
     }
 }
 
-/// Wartet auf ein früher abgeschicktes Bild. Der Verschluss verbirgt wgpus
-/// `SubmissionIndex`, den Bevy nicht selbst ausführt.
+/// Waits for a frame submitted earlier. The closure hides wgpu's `SubmissionIndex`, which Bevy does
+/// not re-export.
 type Wait = Box<dyn FnOnce(&RenderDevice) + Send + Sync>;
 
+/// Render world system: keeps at most `IN_FLIGHT` frames queued.
 fn pace(device: Res<RenderDevice>, queue: Res<RenderQueue>, mut pending: Local<VecDeque<Wait>>) {
     let index = queue.submit([]);
     pending.push_back(Box::new(move |device| {
         let wait = PollType::Wait { submission_index: Some(index), timeout: None };
         if let Err(e) = device.poll(wait) {
-            warn!("Warten auf die GPU gescheitert: {e}");
+            warn!("Waiting for the GPU failed: {e}");
         }
     }));
     if pending.len() > IN_FLIGHT
@@ -128,21 +142,30 @@ fn pace(device: Res<RenderDevice>, queue: Res<RenderQueue>, mut pending: Local<V
     }
 }
 
+/// The picture or measurement in progress; present only when one was requested.
 #[derive(Resource)]
 pub struct Shot {
+    /// File to write.
     path: String,
+    /// Image the cameras draw into.
     target: Handle<Image>,
+    /// Size of that image in pixels.
     size: UVec2,
+    /// Frames since everything was loaded.
     frame: u32,
-    /// Zahl der zu messenden Bilder und ihre Dauer in ms.
+    /// Number of frames to measure, 0 for a picture only.
     measure: usize,
+    /// Measured frame times in ms.
     times: Vec<f64>,
 }
 
+/// Numeric environment variable; `None` if unset or not a number.
 fn number(name: &str) -> Option<f64> {
     std::env::var(name).ok()?.parse().ok()
 }
 
+/// Time and place requested by `FLIPBURN_DATUM` / `FLIPBURN_ORT`, and the body stood at (the Sun
+/// without one). `None`: the ship stays where it is.
 fn place(game: &mut Game) -> Option<(State, Body)> {
     let date = std::env::var("FLIPBURN_DATUM").ok().and_then(|d| parse_date(&d));
     let spot = std::env::var("FLIPBURN_ORT").ok();
@@ -166,12 +189,13 @@ fn place(game: &mut Game) -> Option<(State, Body)> {
     Some((State { t, pos, vel: body.state(t).vel + DVec3::Z }, body))
 }
 
-/// Standort nahe der Station nach `FLIPBURN_HAFEN` und die Richtung dorthin.
+/// Place near the station from `FLIPBURN_HAFEN` and the direction from the station to it in scene
+/// axes.
 fn harbor_spot(game: &mut Game) -> Option<(State, DVec3)> {
     let text = std::env::var("FLIPBURN_HAFEN").ok()?;
     let v: Vec<f64> = text.split(',').filter_map(|x| x.trim().parse().ok()).collect();
     let [x, y, z] = v[..] else {
-        error!("FLIPBURN_HAFEN braucht x,y,z");
+        error!("FLIPBURN_HAFEN needs x,y,z");
         return None;
     };
     let voyage = game.voyage();
@@ -183,21 +207,22 @@ fn harbor_spot(game: &mut Game) -> Option<(State, DVec3)> {
     Some((state, to_scene(offset).normalize()))
 }
 
-/// Der Körper aus `FLIPBURN_ORT`.
+/// The body named in `FLIPBURN_ORT` (German or current display name, any case).
 fn body_at_spot() -> Option<Body> {
     let name = std::env::var("FLIPBURN_ORT").ok()?;
     let body = Body::ALL.into_iter().find(|&b| body_name(b).eq_ignore_ascii_case(&name));
     if body.is_none() {
-        error!("Unbekannter Körper: {name}");
+        error!("Unknown body: {name}");
     }
     body
 }
 
-/// Die verlangte Explosion der Bildhilfe.
+/// The explosion requested for the picture.
 #[derive(Resource)]
 pub struct Exploding(Blast);
 
-/// Setzt sie in jedem Bild; beim Messen läuft ihre Zeit.
+/// Every frame: sets the requested explosion as [`Blast`] (advancing its time while measuring) and
+/// applies `FLIPBURN_ZOOM`.
 pub fn explosion(
     mut commands: Commands,
     test: Option<ResMut<Exploding>>,
@@ -208,7 +233,7 @@ pub fn explosion(
     mut frames: Local<u32>,
 ) {
     *frames += 1;
-    // Erst wenn die Kamera den Ausgangsabstand kennt.
+    // Only once the camera knows its initial distance.
     if *frames == 5
         && shot.is_some()
         && let Some(distance) = number("FLIPBURN_ZOOM")
@@ -219,17 +244,17 @@ pub fn explosion(
     if shot.is_some_and(|s| s.measure > 0 && s.frame > SETTLE) {
         test.0.since += time.delta_secs_f64();
     }
-    // Ein echter Aufschlag (`FLIPBURN_VOR`) gibt Ort und Tempo vor.
+    // A real impact (`FLIPBURN_VOR`) provides place and speed.
     if let Some(real) = real {
         test.0 = Blast { since: test.0.since, ..*real };
     }
-    // Vor der Berührung (negative Zeit) gibt es noch nichts.
+    // Before contact (negative time) there is nothing yet.
     if test.0.since >= 0.0 {
         commands.insert_resource(test.0);
     }
 }
 
-/// Richtung am Himmel in Szenenachsen.
+/// Direction on the sky in scene axes for a `FLIPBURN_HIMMEL` name.
 fn sky_direction(name: &str) -> Option<DVec3> {
     let sky = Sky::new(SEED);
     match name {
@@ -242,7 +267,7 @@ fn sky_direction(name: &str) -> Option<DVec3> {
     }
 }
 
-/// Dreht einen Blick um `FLIPBURN_SEITE` und `FLIPBURN_NEIGEN`.
+/// Turns a viewing direction by `FLIPBURN_SEITE` (around scene up) and `FLIPBURN_NEIGEN`.
 fn aside(toward: DVec3) -> DVec3 {
     let angle = |name| number(name).unwrap_or(0.0).to_radians();
     let up = DVec3::new(0.0, 1.0, 0.0);
@@ -251,12 +276,12 @@ fn aside(toward: DVec3) -> DVec3 {
     DQuat::from_axis_angle(side, angle("FLIPBURN_NEIGEN")).rotate(toward)
 }
 
-/// Die Kamera der Karte nach `FLIPBURN_KARTE_*`.
+/// Sets the map camera and selection from the `FLIPBURN_KARTE_*` variables.
 fn chart_view(view: &mut View, game: &mut Game) {
     let focus = |name: &str| {
         let ship = name.eq_ignore_ascii_case("schiff").then_some(Focus::Ship);
         let ship = ship.or(name.eq_ignore_ascii_case("hafen").then_some(Focus::Station));
-        // Die deutschen Namen gelten in beiden Sprachen.
+        // The German names apply in both languages.
         let body = Body::ALL
             .into_iter()
             .find(|&b| lang::with(lang::Lang::German, || body_name(b)).eq_ignore_ascii_case(name));
@@ -273,7 +298,8 @@ fn chart_view(view: &mut View, game: &mut Game) {
     view.cam.settle(map::focus_position(game.voyage(), focus_now));
 }
 
-/// Richtet Schiff und Kamera ein, falls ein Bild verlangt ist.
+/// If a picture is requested: sets up ship, camera, lights and view from the variables, redirects
+/// all cameras into an image and creates [`Shot`].
 #[allow(clippy::type_complexity)]
 #[allow(clippy::too_many_arguments)]
 pub fn setup(
@@ -294,11 +320,12 @@ pub fn setup(
         if voyage.mode() != Mode::Manual {
             voyage.toggle_manual();
         }
-        // Der Vorlauf in `scenario` hat ihn vielleicht schon abgestellt.
+        // The run in `scenario` may already have cut it.
         if std::env::var_os("FLIPBURN_AUS").is_none() {
             voyage.set_throttle(throttle);
         }
     }
+    // Forced thruster levels, shown regardless of the flight.
     if let Ok(text) = std::env::var("FLIPBURN_DUESEN") {
         let v: Vec<f64> = text.split(',').filter_map(|x| x.trim().parse().ok()).collect();
         if let [x, y, z, rx, ry, rz] = v[..] {
@@ -324,6 +351,7 @@ pub fn setup(
         ship = state;
         look = Some(aside(away_from_it));
     }
+    // Camera direction relative to the ship, then the named presets and the sky override it.
     let azimuth = number("FLIPBURN_AZIMUT").unwrap_or(30.0).to_radians();
     let height = number("FLIPBURN_HOEHE").unwrap_or(20.0).to_radians();
     let model =
@@ -337,10 +365,11 @@ pub fn setup(
         _ => {}
     }
     if let Some(direction) = std::env::var("FLIPBURN_HIMMEL").ok().and_then(|n| sky_direction(&n)) {
-        // Die Kamera steht gegenüber und blickt am Schiff vorbei dorthin.
+        // The camera stands opposite and looks past the ship towards it.
         look = Some(-aside(direction));
     }
     let mut toward = look.unwrap_or(toward);
+    // On a surface the angles are measured from the local horizon and the Sun.
     if let Some(since) = number("FLIPBURN_EXPLOSION") {
         let mut normal = DVec3::ZERO;
         if std::env::var_os("FLIPBURN_ORT").is_some()
@@ -368,7 +397,7 @@ pub fn setup(
     if let Some(distance) = number("FLIPBURN_ABSTAND") {
         view.orbit.distance = distance.clamp(scene::MIN_DISTANCE, scene::MAX_DISTANCE);
     }
-    // Zeilenlänge als Vielfaches von 256 Byte, dann füllt das Auslesen nicht auf.
+    // Row length a multiple of 256 bytes, then the readback needs no padding.
     let size = window.physical_size() & UVec2::new(!63, !0);
     let mut image = Image::new_target_texture(size.x, size.y, FORMAT, None);
     image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
@@ -390,7 +419,7 @@ pub fn setup(
     commands.insert_resource(Shot { path, target, size, frame: 0, measure, times: Vec::new() });
 }
 
-/// Blendet für das Bild Schiff oder Schrift aus.
+/// Hides ship and/or UI for the picture (`FLIPBURN_OHNE`).
 #[allow(clippy::type_complexity)]
 pub fn hide(
     shot: Option<Res<Shot>>,
@@ -406,6 +435,8 @@ pub fn hide(
     }
 }
 
+/// Once everything is loaded, counts settling frames, collects frame times and requests the GPU
+/// readback.
 #[allow(clippy::too_many_arguments)]
 pub fn take(
     mut commands: Commands,
@@ -431,8 +462,8 @@ pub fn take(
             sorted.sort_by(f64::total_cmp);
             let mean = sorted.iter().sum::<f64>() / sorted.len() as f64;
             info!(
-                "Bildzeit über {} Bilder: Mittel {mean:.3} ms, Median {:.3} ms, 95 % {:.3} ms, \
-                 größte {:.3} ms",
+                "Frame time over {} frames: mean {mean:.3} ms, median {:.3} ms, 95 % {:.3} ms, \
+                 largest {:.3} ms",
                 sorted.len(),
                 sorted[sorted.len() / 2],
                 sorted[sorted.len() * 95 / 100],
@@ -445,7 +476,7 @@ pub fn take(
     }
 }
 
-/// Schreibt ausgelesene Pixel im Format [`FORMAT`] als Bilddatei.
+/// Writes read back pixels in [`FORMAT`] as an image file.
 pub fn store(data: &[u8], size: UVec2, path: &str) -> Result<(), String> {
     let size = Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 };
     let usage = RenderAssetUsages::MAIN_WORLD;
@@ -454,6 +485,7 @@ pub fn store(data: &[u8], size: UVec2, path: &str) -> Result<(), String> {
     image.to_rgb8().save(path).map_err(|e| e.to_string())
 }
 
+/// Readback observer: writes the file and quits the app.
 fn save(
     read: On<ReadbackComplete>,
     mut commands: Commands,
@@ -463,14 +495,14 @@ fn save(
     let saved = store(&read.data, shot.size, &shot.path);
     exit.write(match saved {
         Ok(()) => {
-            info!("Bild gespeichert: {}", shot.path);
+            info!("Picture saved: {}", shot.path);
             AppExit::Success
         }
         Err(e) => {
-            error!("Bild nicht gespeichert: {e}");
+            error!("Picture not saved: {e}");
             AppExit::error()
         }
     });
-    // Sonst liest es jedes Bild erneut.
+    // Otherwise every picture would be read again.
     commands.entity(read.entity).despawn();
 }

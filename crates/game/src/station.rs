@@ -1,5 +1,9 @@
-//! Hafen 1 in der Schiffsansicht. Ort, Lage und Ring rechnen `sim::station` und
-//! `mission::station`; hier wird nur geladen und gesetzt.
+//! Harbor 1 in the ship view. Position, attitude and ring angle are computed by `sim::station` and
+//! `mission::station`; here the model is only loaded and placed.
+//!
+//! In `Update`: [`load`] then [`progress`] run after the sun light, [`place`] inside the main
+//! chain. [`StationModel`] holds the loader, [`StationShadow`] tells `ship_view::shadows` whether
+//! the station needs its own cascade.
 
 use crate::{
     Game,
@@ -15,36 +19,39 @@ use mission::{
     station::{self, RADIUS, RingSpin},
 };
 
+/// Model file in `assets`.
 const FILE: &str = "hafen1.glb";
-/// Faktor auf die Leuchtstärke der Datei, damit der Bloom greift.
+/// Factor on the emissive strength of the file, so that bloom takes hold.
 const GLOW: f32 = 1.5;
-/// Name des Knotens, der sich dreht.
+/// Name of the node that rotates.
 const RING: &str = "hub.ring";
 
+/// Loading state of the station model; exists once loading has started.
 #[derive(Resource)]
 pub struct StationModel(Loader);
 
-/// Tiefe der Mitte entlang des Blicks und Hüllradius, solange die Station
-/// Schatten braucht.
+/// Depth of the centre along the view and bounding radius in m, while the station needs shadows.
 #[derive(Resource, Default)]
 pub struct StationShadow(pub Option<(f64, f64)>);
 
 impl StationModel {
+    /// Loaded, or failed for good.
     pub fn settled(&self) -> bool {
         self.0.settled()
     }
 }
 
-/// Ort, Lage und Maßstab; unsichtbar, wenn zu klein.
+/// Carries position, attitude and scale; invisible while too small to see.
 #[derive(Component)]
 pub struct Harbor;
-/// Die Szene darunter; unsichtbar, bis alles bereit ist.
+/// The scene below it; invisible until everything is ready.
 #[derive(Component)]
 pub struct Model;
+/// The rotating node of the model.
 #[derive(Component)]
 pub struct Ring;
 
-/// Lädt erst nach dem Schiff, damit der Start nicht länger dauert.
+/// Starts loading only after the ship, so that the start does not take longer.
 pub fn load(
     mut commands: Commands,
     assets: Res<AssetServer>,
@@ -54,7 +61,7 @@ pub fn load(
     if model.is_some() || !ship.settled() {
         return;
     }
-    let loader = Loader::new(&assets, FILE, "Stationsmodell");
+    let loader = Loader::new(&assets, FILE, "Station model");
     let root = commands.spawn((Transform::default(), Visibility::Hidden, Harbor)).id();
     commands
         .spawn((WorldAssetRoot(loader.scene()), Visibility::Hidden, Model, ChildOf(root)))
@@ -62,6 +69,8 @@ pub fn load(
     commands.insert_resource(StationModel(loader));
 }
 
+/// Observer, when the scene is instantiated: adjusts materials, starts the texture work and marks
+/// the ring node.
 #[allow(clippy::too_many_arguments)]
 fn ready(
     scene: On<WorldInstanceReady>,
@@ -82,7 +91,7 @@ fn ready(
         false,
         |material| {
             material.emissive *= GLOW;
-            // Wie beim Schiff, sonst wirken mattschwarze Flächen grau.
+            // As for the ship, otherwise matt black surfaces look grey.
             material.reflectance = REFLECTANCE;
         },
     );
@@ -93,10 +102,11 @@ fn ready(
         Some(ring) => {
             commands.entity(ring).insert(Ring);
         }
-        None => warn!("Stationsmodell ohne Knoten {RING}"),
+        None => warn!("Station model without node {RING}"),
     }
 }
 
+/// Log text after a failed load of the file at `path`.
 fn failed_text(path: &str) -> String {
     t!(
         format!(
@@ -110,6 +120,7 @@ fn failed_text(path: &str) -> String {
     )
 }
 
+/// Drives the loading and shows the model once ready.
 pub fn progress(
     model: Option<ResMut<StationModel>>,
     assets: Res<AssetServer>,
@@ -123,7 +134,8 @@ pub fn progress(
     }
 }
 
-/// Setzt die Station zum selben Zeitpunkt wie das Schiff ins Bild.
+/// Puts the station into the picture at the same instant as the ship, spins the ring and decides
+/// about shadows.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn place(
     time: Res<Time<Real>>,
@@ -143,7 +155,7 @@ pub fn place(
         transform.rotation = Quat::from_rotation_x(angle as f32);
     }
     let Ok((mut transform, mut visibility)) = root.single_mut() else { return };
-    // Erst die Differenz in `f64`, dann alles Weitere.
+    // First the difference in `f64`, then everything else.
     let relative = to_scene(harbor.state(t).pos - frame.ship.pos);
     let (eye, rotation) = frame.pose;
     let pixel = pixel_angle(FOV_Y, f64::from(window.height()));

@@ -1,23 +1,26 @@
-//! Modus „Systemausfall“: Der Spieler schreibt die Bordsysteme selbst. Hier
-//! werden nur `bord` und die Reise verbunden und Tafel, Batterie, Triebwerk und
-//! die Meldungen gezeichnet; Inhalt und Umbruch liegen in `bord`, die Aufteilung in
-//! `mission::layout`.
+//! The learning mode "Systemausfall" (system failure): the player writes the ship systems. Here
+//! only `bord` and the voyage are connected and the board panel, battery, engine gauge and messages
+//! are drawn; content and line wrapping are in `bord`, the layout in `mission::layout`.
 //!
-//! - Einschalten mit `FLIPBURN_SYSTEMAUSFALL=1` oder dem Argument
-//!   `systemausfall`. Mit dem Argument `neu` dazu wandern Programme und
-//!   Fortschritt nach `programme/alt-<Zeit>`, und es beginnt von vorn.
-//! - `FLIPBURN_PROGRAMME=<Ordner>`: Ablage der Programmdateien statt
-//!   `programme`.
-//! - `FLIPBURN_KAPITEL=<n>`: mit freigeschaltetem Kapitel n, ohne den
-//!   gespeicherten Fortschritt anzurühren.
-//! - Geschrieben wird im Bordterminal (`terminal`), Punkt öffnet es.
+//! - Switched on with `FLIPBURN_SYSTEMAUSFALL=1` or the argument `systemausfall`. With the argument
+//!   `neu` in addition, programs and progress move to `programme/alt-<time>` and it starts from
+//!   scratch.
+//! - `FLIPBURN_PROGRAMME=<folder>`: folder of the program files instead of `programme`.
+//! - `FLIPBURN_KAPITEL=<n>`: with chapter n unlocked, without touching the saved progress.
+//! - Code is written in the board terminal (`terminal`), the period key opens it.
 //!
-//! Nur fürs Bild (`FLIPBURN_SCREENSHOT`), nachdem übersetzt ist:
-//! - `FLIPBURN_ABLAUF=A:2,H:6,5:6,-9:40`: Taste und so viele Sekunden
-//!   Flugzeit, nacheinander. `5` bis `9` (mit Minus: Umschalt), `A D W S V C`
-//!   gehalten, `H M B X` einmal gedrückt, `Z` zündet bzw. bricht ab (Taste
-//!   Komma), `ok` klickt eine Meldung weg.
-//! - `FLIPBURN_TIPPS=<n>`: danach so viele Tipps aufdecken.
+//! Only for pictures (`FLIPBURN_SCREENSHOT`), after compiling:
+//!
+//! - `FLIPBURN_ABLAUF=A:2,H:6,5:6,-9:40`: key and that many seconds of flight time, one after the
+//!   other. `5` to `9` (with a minus: Shift), `A D W S V C` held, `H M B X` pressed once, `Z`
+//!   ignites or aborts (comma key), `ok` dismisses a message.
+//! - `FLIPBURN_TIPPS=<n>`: then reveal this many hints.
+//!
+//! [`OutagePlugin`] registers its setups and the terminal's at `Startup`. In `Update`, chained
+//! after the flight keys and before the clock: `keys` (only while the menu is closed),
+//! `terminal::pointer`, [`connect`]; after the clock: [`check`], then ship lights, terminal drawing
+//! and the `draw`, `overlay` and `engine` systems before `ui::markers`; `flush` runs in `Last`. The
+//! module owns [`Outage`]. `check` keeps running with the menu open but lets no time pass.
 
 use crate::{
     Game, ScreenState, input,
@@ -54,27 +57,30 @@ use std::{
     time::UNIX_EPOCH,
 };
 
+/// Default folder of the program files.
 const FOLDER: &str = "programme";
-/// Zeilen der Tafel; mehr passen in kein Fenster.
+/// Lines of the board panel; more do not fit into any window.
 const LINES: usize = 64;
-/// Batterie vor und nach dem Anlaufen des Reaktors in kWh, ihr Verbrauch in kW
-/// und wie schnell sie dann lädt, in kWh je Sekunde. Sie läuft nie leer.
+/// Battery before the reactor starts, in kWh. It never runs empty.
 const LOW: f64 = 4.5;
+/// Battery when fully charged, in kWh.
 const FULL: f64 = 36.0;
+/// Consumption on battery in kW.
 const CONSUMPTION: f64 = 3.0;
+/// How fast it charges once the reactor runs, in kWh per second.
 const CHARGING: f64 = 0.5;
-/// So lange nach dem Einschalten ist das Flackern sicher vorbei.
+/// This long after switching on, the flickering is certainly over.
 const LONG_AGO: f64 = 10.0;
-/// So oft fragt der Scanner neu, in Sekunden Echtzeit.
+/// How often the scanner asks again, in seconds of real time.
 const SCAN: f64 = 1.0;
 
+/// Whether the learning mode was asked for on the command line or environment.
 pub fn requested() -> bool {
     std::env::var("FLIPBURN_SYSTEMAUSFALL").is_ok_and(|v| v == "1")
         || std::env::args().skip(1).any(|a| a == "systemausfall")
 }
 
-/// Was die geschafften Aufgaben an Tasten freigeben. Eine offene Aufgabe gibt
-/// ihre Taste schon zum Ausprobieren frei.
+/// What keys the solved tasks unlock. An open task already releases its key for trying out.
 pub fn systems(session: &Session) -> Systems {
     let hand = System::ManualControl;
     let reached = session.is_unlocked(hand);
@@ -90,68 +96,76 @@ pub fn systems(session: &Session) -> Systems {
     }
 }
 
-/// Der `Mutex` wie bei [`Game`]: Die Empfänger sind nicht `Sync`.
+/// The learning mode. The `Mutex` as with [`Game`]: the channel receivers are not `Sync`.
 #[derive(Resource)]
 pub struct Outage(Mutex<State>);
 
-/// Ein Bordsystem: sein Übersetzer und der Text im Terminal.
+/// One ship system: its compiler and the text in the terminal.
 pub struct Station {
-    /// Oder warum es keinen Bordcomputer gibt.
+    /// Board computer, or why there is none.
     pub computer: Result<BoardComputer, String>,
-    /// Voller Pfad der Datei.
+    /// Full path of the file.
     pub file: PathBuf,
-    /// Der Text im Terminal und die Datei dahinter.
+    /// The text in the terminal and the file behind it.
     pub document: bord::Document,
+    /// Version of the board computer's program that is loaded into the session.
     generation: u64,
-    /// Der Konflikt wurde schon gemeldet.
+    /// The file conflict was already reported.
     warned: bool,
 }
 
+/// Everything the learning mode keeps.
 pub struct State {
-    /// In der Reihenfolge von [`System::ALL`].
+    /// In the order of [`System::ALL`].
     stations: Vec<Station>,
-    /// Der Reiter im Terminal.
+    /// The tab in the terminal.
     pub active: System,
-    /// Das Kapitel, zu dem der Reiter zuletzt gewechselt hat.
+    /// The chapter the tab was last switched to.
     chapter: System,
+    /// Tasks, progress and messages.
     pub session: Session,
+    /// Folder of the program files.
     folder: PathBuf,
-    /// Zuletzt gespeicherter Fortschritt; `None`: nichts speichern.
+    /// Last saved progress; `None`: save nothing.
     saved: Option<Progress>,
+    /// Journey number of the voyage last seen, to notice a new one.
     journey: u64,
-    /// Fehler beim Öffnen des Editors.
+    /// Errors from opening the external editor.
     open_errors: (Sender<String>, Receiver<String>),
-    /// Sekunden seit dem Einschalten des Stroms.
+    /// Seconds since power was switched on.
     power: Option<f64>,
-    /// Inhalt der Batterie in kWh.
+    /// Battery content in kWh.
     charge: f64,
-    /// Seit der letzten Messung des Scanners in s.
+    /// Time since the last scanner measurement in s.
     since_scan: f64,
-    /// Nur fürs Bild: eine Taste mit 0 Sekunden, damit ihr Hinweis stehen
-    /// bleibt, bis das Bild entsteht.
+    /// Only for the picture: a key with 0 seconds, so that its hint stays until the picture is
+    /// taken.
     repeat: Option<String>,
-    /// Das Bild darf entstehen.
+    /// The picture may be taken.
     pub settled: bool,
 }
 
 impl Outage {
+    /// Mutable access without locking.
     pub fn state(&mut self) -> &mut State {
         self.0.get_mut().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Programs compiled and the picture script has run.
     pub fn settled(&self) -> bool {
         self.0.lock().unwrap_or_else(PoisonError::into_inner).settled
     }
 
+    /// Reads folder, the `neu` argument and `FLIPBURN_KAPITEL`.
     fn new() -> Self {
         let folder = std::env::var_os("FLIPBURN_PROGRAMME").map_or(FOLDER.into(), PathBuf::from);
         if std::env::args().skip(1).any(|a| a == "neu") {
             let now = UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs());
             match bord::start_over(&folder, now) {
-                Ok(Some(old)) => println!("Alte Programme liegen in {}", old.display()),
+                Ok(Some(old)) => println!("Old programs are in {}", old.display()),
                 Ok(None) => {}
                 Err(e) => {
-                    eprintln!("Neu beginnen ging nicht: {e}");
+                    eprintln!("Could not start over: {e}");
                     std::process::exit(1);
                 }
             }
@@ -160,23 +174,23 @@ impl Outage {
         Self::with_chapter(folder, chapter)
     }
 
+    /// For tests: a learning mode in `folder`.
     #[cfg(test)]
     pub fn in_folder(folder: PathBuf) -> Self {
         Self::with_chapter(folder, None)
     }
 
-    /// `chapter` (ab 1) ersetzt den gespeicherten Fortschritt, ohne ihn zu
-    /// überschreiben.
+    /// `chapter` (from 1) replaces the saved progress without overwriting it.
     pub fn with_chapter(folder: PathBuf, chapter: Option<usize>) -> Self {
         Self(Mutex::new(State::new(folder, chapter)))
     }
 }
 
 impl State {
+    /// Loads progress, migrates old file names and sets up the stations.
     fn new(folder: PathBuf, chapter: Option<usize>) -> Self {
-        // Vor dem ersten Lesen: Alte Dateien ziehen auf die neuen Namen um. Sie
-        // blieben sonst liegen, sobald daneben eine Vorlage entsteht; das gilt
-        // auch für ein gewähltes Kapitel.
+        // Before the first read: old files move to the new names. They would otherwise stay behind
+        // as soon as a template appears next to them; that also applies to a chosen chapter.
         let mut saved = bord::load_progress(&folder);
         let notes = bord::migrate(&folder, &mut saved);
         let progress = match chapter {
@@ -188,7 +202,7 @@ impl State {
             None => saved,
         };
         let mut session = Session::with_progress(progress);
-        // Alles in einem Hinweis, ein zweiter ersetzte den ersten.
+        // All in one notice, a second one would replace the first.
         if !notes.is_empty() {
             session.start_notice(notes.join(" "));
         }
@@ -212,7 +226,7 @@ impl State {
         }
     }
 
-    /// Was zum Spielstand gehört.
+    /// What belongs to a save.
     pub fn collect(&self) -> std::io::Result<Learning> {
         let documents = System::ALL.into_iter().map(|s| (s, &self.station(s).document));
         Ok(Learning {
@@ -223,24 +237,23 @@ impl State {
         })
     }
 
-    /// Falsch bei gewähltem Kapitel: Dann wird nichts von selbst gesichert.
+    /// `false` with a chosen chapter: then nothing is saved on its own.
     pub fn persistent(&self) -> bool {
         self.saved.is_some()
     }
 
-    /// Alles neu aus dem Ordner, wie beim Programmstart. Die alten Übersetzer
-    /// und Texte fallen dabei weg und können nichts mehr einspielen.
+    /// Everything anew from the folder, as at program start. The old compilers and texts are
+    /// dropped and can no longer feed anything in.
     fn reload(&mut self) {
         let settled = self.settled;
         *self = Self::new(self.folder.clone(), None);
         self.settled = settled;
     }
 
-    /// Ersetzt die Programme und den Fortschritt durch die eines Spielstands.
-    /// Scheitert das, gilt, was auf der Platte liegt.
+    /// Replaces programs and progress with those of a save. If that fails, what is on disk applies.
     pub fn restore(&mut self, learning: &Learning) -> std::io::Result<()> {
         let (charge, active) = (self.charge, self.active);
-        // Vorher weg: Sie dürfen ihre Sicherungen nicht zurückschreiben.
+        // Remove them first: they must not write their backups back.
         self.stations.clear();
         let result = saves::restore_programs(&self.folder, learning);
         self.reload();
@@ -255,7 +268,7 @@ impl State {
         result
     }
 
-    /// Löscht Programme und Fortschritt und beginnt mit den Vorlagen.
+    /// Deletes programs and progress and starts with the templates.
     pub fn erase(&mut self) -> std::io::Result<()> {
         self.stations.clear();
         let result = saves::erase(&self.folder);
@@ -263,9 +276,8 @@ impl State {
         result
     }
 
-    /// Nach dem Umschalten der Sprache: Unveränderte Vorlagen wechseln mit, die
-    /// freien werden gleich neu übersetzt, der Scanner nennt sofort die neuen
-    /// Namen. Liefert, was nicht ging.
+    /// After switching the language: unchanged templates switch along, unlocked ones are recompiled
+    /// at once, the scanner names the new names immediately. Returns what failed.
     pub fn follow_language(&mut self) -> Vec<String> {
         let mut failed = Vec::new();
         for system in System::ALL {
@@ -290,7 +302,7 @@ impl State {
         failed
     }
 
-    /// Ein freies Programm ist noch nicht übersetzt oder noch nicht im Schiff.
+    /// An unlocked program is not yet compiled or not yet in the ship.
     pub fn translating(&self) -> bool {
         System::ALL.into_iter().filter(|&s| self.session.is_unlocked(s)).any(|s| {
             let station = self.station(s);
@@ -303,10 +315,11 @@ impl State {
 }
 
 impl Station {
+    /// Creates the board computer and opens the document with its template.
     fn new(system: System, folder: &Path) -> Self {
         let chapter = system.chapter();
         let computer = BoardComputer::for_system(system, folder).map_err(|e| {
-            eprintln!("Ordner {} nicht beschreibbar: {e}", folder.display());
+            eprintln!("Folder {} is not writable: {e}", folder.display());
             e.to_string()
         });
         let file =
@@ -316,34 +329,37 @@ impl Station {
         Self { computer, file, document, generation: 0, warned: false }
     }
 
+    /// State of the compiled program.
     pub fn status(&self) -> Option<RunState> {
         self.computer.as_ref().ok().map(BoardComputer::status)
     }
 
+    /// The running program, if any.
     fn program(&self) -> Option<Arc<bord::Program>> {
         self.computer.as_ref().ok()?.program()
     }
 }
 
 impl State {
+    /// The station of a system.
     pub fn station(&self, system: System) -> &Station {
         &self.stations[system.number()]
     }
 
-    /// Die Station des Reiters.
+    /// The station of the tab.
     pub fn tab(&self) -> &Station {
         self.station(self.active)
     }
 
+    /// Mutable station of the tab.
     pub fn tab_mut(&mut self) -> &mut Station {
         &mut self.stations[self.active.number()]
     }
 
-    /// Übersetzt, was frei ist, prüft Neues und gibt es ins Schiff; eine neue
-    /// Reise beginnt von vorn.
+    /// Compiles what is unlocked, checks new programs and gives them to the ship; a new journey
+    /// starts from scratch.
     fn connect(&mut self, voyage: &mut Voyage) {
-        // Der Reihe nach: Ein gelöstes Kapitel gibt das nächste noch im selben
-        // Bild frei.
+        // In order: a solved chapter unlocks the next one within the same frame.
         for system in System::ALL {
             if !self.session.is_unlocked(system) {
                 continue;
@@ -377,6 +393,7 @@ impl State {
         voyage.set_engine_program(engine, self.session.long_goal());
     }
 
+    /// Feeds flight readings and burns of the voyage into the session.
     fn check(&mut self, voyage: &mut Voyage) {
         for r in voyage.take_readings() {
             self.session.record_attitude(r.time, r.angle, r.rate, r.aid);
@@ -389,8 +406,8 @@ impl State {
         self.session.set_burn(engine.burning(), engine.temperature());
     }
 
-    /// Nach `dt` Sekunden: höchstens einmal je Sekunde sieht der Scanner neu
-    /// hin, vom Schiff aus zu den Himmelskörpern.
+    /// After `dt` seconds: at most once per second the scanner looks again, from the ship to the
+    /// bodies.
     fn scan(&mut self, dt: f64, voyage: &Voyage) {
         self.since_scan += dt;
         if self.since_scan < SCAN || !self.session.is_unlocked(System::Scanner) {
@@ -401,7 +418,7 @@ impl State {
         self.session.set_objects(mission::scan::objects(ship.pos, ship.t));
     }
 
-    /// Geschafftes überlebt das Spiel.
+    /// What was achieved survives the game.
     fn save(&mut self) {
         let progress = self.session.progress();
         if self.saved.is_none_or(|s| s == progress) {
@@ -418,11 +435,11 @@ impl State {
         }
     }
 
-    /// Strom und Batterie nach `dt` Sekunden.
+    /// Power and battery after `dt` seconds.
     fn electricity(&mut self, dt: f64) -> Power {
         let on = self.session.is_solved(System::EmergencyPower, 0);
         self.power = on.then(|| self.power.map_or(0.0, |t| (t + dt).min(LONG_AGO)));
-        // Fürs Bild ist das Flackern schon vorbei.
+        // For the picture the flickering is already over.
         if std::env::var_os("FLIPBURN_SCREENSHOT").is_some() && on {
             self.power = Some(LONG_AGO);
         }
@@ -435,17 +452,16 @@ impl State {
         }
     }
 
-    /// Die Zeilen der Batterieanzeige; Restzeit und Warnung rechnet das
-    /// Programm des Spielers.
+    /// The lines of the battery display; remaining time and warning are computed by the player's
+    /// program.
     pub fn battery(&self) -> [(String, Tone); 4] {
         let number = |x: f64| hud::decimal(x, 1);
-        // Auf Zehntel, damit sich die Frage nicht in jedem Bild ändert.
+        // Rounded to tenths so that the question does not change every frame.
         let charge = (self.charge * 10.0).floor() / 10.0;
         let program = self.station(System::EmergencyPower).program();
         let counted = self.session.is_solved(System::EmergencyPower, 1);
         let hours = program.as_ref().filter(|_| counted);
-        // 0 Stunden bei geladener Batterie kann nicht stimmen (frische Vorlage
-        // bei geschaffter Aufgabe).
+        // 0 hours with a charged battery cannot be right (fresh template with a solved task).
         let hours = hours.and_then(|p| p.time_left(charge, CONSUMPTION)).filter(|&h| h != 0.0);
         let warning = hours.zip(program).and_then(|(h, p)| p.warning(h)) == Some(true);
         let supply = if self.session.is_done(System::EmergencyPower) {
@@ -468,13 +484,13 @@ impl State {
         ]
     }
 
-    /// Bei Fehlern stehen keine Tipps da, dann wird auch keiner aufgedeckt.
+    /// With errors no hints are shown, so none is revealed.
     fn tips_shown(&self) -> bool {
         let status = self.station(self.session.current()).status();
         matches!(status, Some(RunState::Running | RunState::Compiled))
     }
 
-    /// Startet den Editor, ohne zu warten; Fehler kommen über `open_errors`.
+    /// Starts the external editor without waiting; errors come through `open_errors`.
     pub fn open(&self, system: System) {
         let (file, errors) = (self.station(system).file.clone(), self.open_errors.0.clone());
         thread::spawn(move || {
@@ -490,12 +506,12 @@ impl State {
                 Ok(status) => format!("{program}: {status}"),
                 Err(e) => format!("{program}: {e}"),
             };
-            // Ohne Empfänger ist das Spiel schon zu.
+            // Without a receiver the game is already closed.
             let _ = errors.send(error);
         });
     }
 
-    /// Der Ablauf der Bildhilfe, sobald übersetzt ist.
+    /// The picture helper's script, once compiled.
     fn script(&mut self, voyage: &mut Voyage) {
         let busy = System::ALL.into_iter().any(|s| {
             self.session.is_unlocked(s) && self.station(s).status() == Some(RunState::Compiled)
@@ -513,7 +529,7 @@ impl State {
             self.press(voyage, key, seconds);
             self.repeat = (seconds == 0.0 && key != "ok").then(|| key.to_string());
         }
-        // Mit Terminal deckt `connect` sie nach dem Öffnen auf.
+        // With a terminal, [`connect`] reveals them after opening it.
         if std::env::var_os("FLIPBURN_TERMINAL").is_none() {
             for _ in 0..tips_wanted() {
                 self.session.reveal_tip(self.session.current());
@@ -521,7 +537,7 @@ impl State {
         }
     }
 
-    /// Eine Taste des Ablaufs.
+    /// One key of the script: apply it, fly for `seconds` in fixed steps, release.
     fn press(&mut self, voyage: &mut Voyage, key: &str, seconds: f64) {
         const AIMS: [(Aim, Aim); 5] = [
             (Aim::Prograde, Aim::Prograde),
@@ -569,42 +585,56 @@ impl State {
     }
 }
 
+/// Board panel.
 #[derive(Component)]
 struct Panel;
+/// Its title.
 #[derive(Component)]
 struct Title;
+/// Its status word.
 #[derive(Component)]
 struct Status;
+/// Panel line.
 #[derive(Component)]
 struct Line(usize);
+/// Buttons of the panel.
 #[derive(Component, Clone, Copy, PartialEq)]
 enum Knob {
     Tip,
     Open,
 }
+/// Text of a button.
 #[derive(Component)]
 struct KnobText(Knob);
+/// Battery display.
 #[derive(Component)]
 struct Battery;
+/// Line of it.
 #[derive(Component)]
 struct BatteryLine(usize);
-/// Anzeige des Triebwerks: vier Zeilen und ein Balken für die Temperatur.
+/// Engine display: four lines and a bar for the temperature.
 #[derive(Component)]
 struct Gauge;
+/// Line of the engine display.
 #[derive(Component)]
 struct GaugeLine(usize);
+/// Temperature bar.
 #[derive(Component)]
 struct GaugeBar;
+/// Ignite / abort button.
 #[derive(Component)]
 struct Ignition;
+/// Its text.
 #[derive(Component)]
 struct IgnitionText;
-/// Die Meldung des Bordcomputers, weggeklickt wird sie als Ganzes.
+/// Message of the board computer, dismissed as a whole.
 #[derive(Component)]
 struct Story;
+/// Heading (`true`) or text of the message.
 #[derive(Component, Clone, Copy)]
 struct StoryLine(bool);
 
+/// Adds the learning mode to the app.
 pub struct OutagePlugin;
 
 impl Plugin for OutagePlugin {
@@ -640,10 +670,12 @@ impl Plugin for OutagePlugin {
     }
 }
 
+/// Single-line text of the panel.
 fn line(text: &str) -> impl Bundle {
     (Text::new(text), TextFont::default(), TextColor(ICE), TextLayout::no_wrap(), Node::default())
 }
 
+/// Spawns the board panel with its lines and buttons.
 fn setup(mut commands: Commands) {
     let node = Node {
         position_type: PositionType::Absolute,
@@ -679,6 +711,7 @@ fn setup(mut commands: Commands) {
     }
 }
 
+/// Spawns battery display and message box (`GlobalZIndex` 5).
 fn setup_overlay(mut commands: Commands) {
     let node = || Node {
         position_type: PositionType::Absolute,
@@ -703,6 +736,7 @@ fn setup_overlay(mut commands: Commands) {
     commands.spawn((text, StoryLine(false), ChildOf(story)));
 }
 
+/// Spawns engine display and ignition button.
 fn setup_engine(mut commands: Commands) {
     let node = Node {
         position_type: PositionType::Absolute,
@@ -714,7 +748,7 @@ fn setup_engine(mut commands: Commands) {
     let gauge = commands.spawn((node, BackgroundColor(GROUND), Gauge, UiRoot)).id();
     for i in 0..4 {
         commands.spawn((line(""), GaugeLine(i), ChildOf(gauge)));
-        // Der Balken gehört unter die Temperatur.
+        // The bar belongs below the temperature.
         if i == 2 {
             let track = Node { width: Val::Percent(100.0), ..default() };
             let track =
@@ -737,7 +771,7 @@ fn setup_engine(mut commands: Commands) {
     commands.spawn((line(""), IgnitionText, ChildOf(button)));
 }
 
-/// Knopf und Anzeige des Triebwerks.
+/// Button and display of the engine.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn engine(
     screen: Res<ScreenState>,
@@ -776,14 +810,14 @@ fn engine(
     } else {
         ICE
     };
-    // Unter allem, was die Leistungsanzeige oben rechts belegt.
+    // Below everything the performance display takes at the top right.
     let below = occupied.0.iter().filter(|r| r.min[1] <= 10.0 && r.min[0] > window_right(&l));
     let below = below.map(|r| r.min[1] + r.size[1]).fold(0.0, f64::max);
 
     for (mut node, mut bg, border, interaction) in &mut boxes {
         let button = interaction.is_some();
         let shown = ship && (button || run.is_some());
-        // Neben dem Gesprächsfeld rückt die Anzeige links neben die Batterie.
+        // Next to the chat panel the display moves left beside the battery.
         let r = if button { l.ignition() } else { l.gauge(below, covered.1) };
         let mut new = node.clone();
         new.display = if shown { Display::Flex } else { Display::None };
@@ -861,6 +895,8 @@ fn engine(
     bg.set_if_neq(BackgroundColor(if heat == ICE { TEAL } else { heat }));
 }
 
+/// Keys and clicks of the learning mode: dismiss message, ignite, 3 or button for a hint, open the
+/// terminal.
 fn keys(
     keys: Res<ButtonInput<KeyCode>>,
     knobs: Query<(&Interaction, &Knob), Changed<Interaction>>,
@@ -871,7 +907,7 @@ fn keys(
     mut terminal: ResMut<Terminal>,
 ) {
     let state = outage.state();
-    // Auch bei offenem Terminal: Ein Klick blockiert nie.
+    // Also with the terminal open: a click never blocks.
     if story.iter().any(|&i| i == Interaction::Pressed) {
         state.session.dismiss_message();
     }
@@ -890,6 +926,8 @@ fn keys(
     }
 }
 
+/// Every frame before the clock: hands the programs to the voyage, runs the picture script, saves
+/// progress, reports file conflicts and switches the tab to a new chapter.
 pub fn connect(
     mut game: ResMut<Game>,
     mut outage: ResMut<Outage>,
@@ -922,17 +960,16 @@ pub fn connect(
             )
         });
     }
-    // Ein neues Kapitel holt seinen Reiter nach vorn, aber nie mitten im
-    // Schreiben.
+    // A new chapter brings its tab forward, but never in the middle of writing.
     let chapter = state.session.current();
     if state.chapter != chapter && !terminal.open {
         (state.chapter, state.active) = (chapter, chapter);
     }
-    // Ohne Bordstrom gibt es auch keine Karte.
+    // Without board power there is no map either.
     if !state.session.is_solved(System::EmergencyPower, 0) && screen.0.view == ViewKind::Map {
         screen.0.view = ViewKind::Ship;
     }
-    // Für die Bildhilfe, sobald übersetzt ist.
+    // For the picture helper, once compiled.
     if state.settled && !*screenshot_taken {
         *screenshot_taken = true;
         if let (Some(_), Ok(wanted)) =
@@ -952,10 +989,13 @@ pub fn connect(
     }
 }
 
+/// `FLIPBURN_TIPPS`, default 0.
 fn tips_wanted() -> usize {
     std::env::var("FLIPBURN_TIPPS").ok().and_then(|t| t.parse().ok()).unwrap_or(0)
 }
 
+/// Every frame after the clock: advances session time (not with the menu open), takes flight data,
+/// scans, saves and updates the board power.
 pub(crate) fn check(
     time: Res<Time<Real>>,
     menu: Option<Res<Menu>>,
@@ -964,7 +1004,7 @@ pub(crate) fn check(
     mut power: ResMut<Power>,
 ) {
     let state = outage.state();
-    // Bei offenem Menü steht auch die Zeit an Bord.
+    // With the menu open the time on board stands still too.
     let dt = if menu::closed(menu) { time.delta_secs_f64() } else { 0.0 };
     state.session.tick(dt);
     if let Ok(error) = state.open_errors.1.try_recv() {
@@ -982,8 +1022,8 @@ pub(crate) fn check(
     (power.on, power.lights) = (now.on, now.lights);
 }
 
-/// Beim Beenden auch die letzte halbe Sekunde sichern. In `Last`: Das Fenster
-/// meldet das Ende erst nach `Update`.
+/// On quitting also back up the last half second. In `Last`: the window reports the end only after
+/// `Update`.
 pub(crate) fn flush(mut outage: ResMut<Outage>, mut exit: MessageReader<AppExit>) {
     if exit.read().count() > 0 {
         for station in &mut outage.state().stations {
@@ -992,6 +1032,7 @@ pub(crate) fn flush(mut outage: ResMut<Outage>, mut exit: MessageReader<AppExit>
     }
 }
 
+/// Battery display and message of the board computer.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn overlay(
     screen: Res<ScreenState>,
@@ -1013,7 +1054,7 @@ fn overlay(
     let calm = game.voyage().crash().is_none();
     let message = state.session.message().filter(|_| calm);
     let battery = (calm && power.on && screen.0.view == ViewKind::Ship).then(|| state.battery());
-    // Unter allem, was die Leistungsanzeige oben rechts belegt.
+    // Below everything the performance display takes at the top right.
     let below = occupied.0.iter().filter(|r| r.min[1] <= 10.0 && r.min[0] > window_right(&l));
     let below = below.map(|r| r.min[1] + r.size[1]).fold(0.0, f64::max);
     let px = |v: f64| Val::Px(v as f32);
@@ -1032,7 +1073,7 @@ fn overlay(
         new.border_radius = BorderRadius::all(px(5.0 * s));
         node.set_if_neq(new);
         if shown {
-            // Marken und Namen weichen aus.
+            // Marks and names give way.
             occupied.0.push(Rect { min: r.min, size: r.size });
         }
     }
@@ -1056,11 +1097,12 @@ fn overlay(
     }
 }
 
-/// Ab hier liegt oben nur noch die rechte Ecke.
+/// From here on only the right corner lies at the top.
 fn window_right(l: &Layout) -> f64 {
     0.5 * l.window[0]
 }
 
+/// Text colour of a tone.
 pub fn color(tone: Tone) -> Color {
     match tone {
         Tone::Text => ICE,
@@ -1074,6 +1116,7 @@ pub fn color(tone: Tone) -> Color {
     }
 }
 
+/// Background colour of a tone.
 fn background(tone: Tone) -> Color {
     match tone {
         Tone::Code => Color::srgba(0.0, 0.0, 0.0, 0.55),
@@ -1082,7 +1125,7 @@ fn background(tone: Tone) -> Color {
     }
 }
 
-/// Nur bei Änderung neu setzen: Jeder neue Text kostet ein Layout.
+/// Set only on change: every new text costs a layout.
 fn set(
     text: &mut Mut<Text>,
     font: &mut Mut<TextFont>,
@@ -1101,6 +1144,7 @@ fn set(
     tint.set_if_neq(TextColor(color));
 }
 
+/// The board panel of the learning mode in the ship view.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn draw(
     screen: Res<ScreenState>,
@@ -1168,9 +1212,9 @@ fn draw(
         state.session.sheet(&panel, inner, area.size[1] - bord::MARGIN * s, l.font(12.5), s);
     let (word, tone) = bord::status_word(status.as_ref());
     let next = state.session.next_tip(system);
-    // Bei Fehlern ist der Knopf gedämpft.
+    // With errors the button is dimmed.
     let tip = next.filter(|_| state.tips_shown());
-    // Im winzigen Fenster passen die langen Namen nicht nebeneinander.
+    // In a tiny window the long names do not fit side by side.
     let narrow = area.size[0] < 300.0 * s;
     let label = |knob| match knob {
         Knob::Tip => next.map_or_else(

@@ -1,5 +1,6 @@
-//! Spielstände sammeln, schreiben, laden und der komplette Neustart. Alles
-//! braucht die ganze Welt, weil dabei die Reise ausgetauscht wird.
+//! Collecting, writing and loading saves, and the full restart. All of it needs the whole world,
+//! because the voyage is exchanged. Called from `menu` (`perform` and `keep`); no systems of its
+//! own.
 
 use super::Store;
 use crate::{
@@ -19,34 +20,41 @@ use mission::{
 };
 use std::time::UNIX_EPOCH;
 
-/// Der jetzige Stand und ob er es wert ist, von selbst gesichert zu werden.
+/// The current state and whether it is worth saving on its own.
 pub struct Current {
+    /// What would be written.
     pub game: SaveGame,
+    /// Worth keeping automatically.
     pub worth: bool,
 }
 
+/// Seconds since the Unix epoch.
 fn now() -> u64 {
     UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs())
 }
 
+/// Which set of saves applies: learning mode or free game.
 pub fn mode(world: &World) -> Mode {
     if world.contains_resource::<Outage>() { Mode::Outage } else { Mode::Free }
 }
 
+/// Slot of a menu place: 0 is the automatic one.
 fn slot(place: u8) -> Slot {
     if place == 0 { Slot::Auto } else { Slot::Number(place) }
 }
 
+/// Folder of the saves.
 fn folder(world: &World) -> std::path::PathBuf {
     world.resource::<Store>().folder.clone()
 }
 
-/// Falsch bei Bildern, Messungen und gewähltem Kapitel.
+/// `false` for pictures, measurements and a chosen chapter.
 fn saves_itself(world: &mut World) -> bool {
     let chosen = world.get_resource_mut::<Outage>().is_some_and(|mut o| !o.state().persistent());
     world.resource::<Store>().auto && !chosen
 }
 
+/// View and cameras as to be saved.
 fn look(world: &World) -> Look {
     let (view, ship) = (world.resource::<View>(), world.resource::<ShipView>());
     Look {
@@ -58,8 +66,8 @@ fn look(world: &World) -> Look {
     }
 }
 
-/// Ein Fehler heißt: Die Programme sind nicht vollständig zu haben, also wird
-/// weder gespeichert noch geladen.
+/// Collects the current state. An error means the programs are not completely available, so nothing
+/// is saved or loaded.
 pub fn gather(world: &mut World) -> Result<Current, String> {
     let look = look(world);
     let learning = match world.get_resource_mut::<Outage>() {
@@ -75,25 +83,26 @@ pub fn gather(world: &mut World) -> Result<Current, String> {
     let flight = voyage.to_json();
     let worth = match &learning {
         Some(learning) => !saves::is_untouched(learning),
-        // Im normalen Spiel zählt nur der Flug; nach einem Absturz keiner.
+        // In the free game only the flight counts; after a crash none does.
         None => flight.is_some() && worth_keeping(voyage, start_config()),
     };
     let view = look::to_json(&look, label);
     Ok(Current { game: SaveGame { saved_at: now(), flight, view, learning }, worth })
 }
 
+/// Writes a state into a place.
 fn write(world: &World, place: u8, game: &SaveGame) -> Result<(), String> {
     saves::write_slot(&folder(world), mode(world), slot(place), game).map_err(|e| e.to_string())
 }
 
-/// `Ok(true)`: ohne Flug, weil das Schiff zerstört ist.
+/// Saves into a place. `Ok(true)`: without a flight, because the ship is destroyed.
 pub fn save(world: &mut World, place: u8) -> Result<bool, String> {
     let current = gather(world)?;
     write(world, place, &current.game)?;
     Ok(current.game.flight.is_none())
 }
 
-/// Nach „Automatisch“, wenn es etwas zu bewahren gibt.
+/// Writes to the automatic slot if there is something worth keeping.
 pub fn auto_save(world: &mut World) -> Result<(), String> {
     if !saves_itself(world) {
         return Ok(());
@@ -102,7 +111,7 @@ pub fn auto_save(world: &mut World) -> Result<(), String> {
     if current.worth { write(world, 0, &current.game) } else { Ok(()) }
 }
 
-/// Was [`auto_save`] jetzt schriebe.
+/// What [`auto_save`] would write now.
 pub fn snapshot(world: &mut World) -> Result<Option<SaveGame>, String> {
     if !saves_itself(world) {
         return Ok(None);
@@ -111,7 +120,7 @@ pub fn snapshot(world: &mut World) -> Result<Option<SaveGame>, String> {
     Ok(current.worth.then_some(current.game))
 }
 
-/// Tauscht die Reise aus und setzt alles zurück, was an der alten hing.
+/// Exchanges the voyage and resets everything that depended on the old one.
 fn install(world: &mut World, voyage: Voyage, look: Look) {
     let mut cam = MapCam::new(look.map, look.focus);
     cam.settle(map::focus_position(&voyage, look.focus));
@@ -127,8 +136,8 @@ fn install(world: &mut World, voyage: Voyage, look: Look) {
     }
 }
 
-/// Erst alles lesen und prüfen, dann den jetzigen Stand nach „Automatisch“, dann
-/// ersetzen. `Ok(true)`: Der Stand hat keinen Flug.
+/// First read and check everything, then save the current state to the automatic slot, then replace
+/// it. `Ok(true)`: the save has no flight.
 pub fn load(world: &mut World, place: u8) -> Result<bool, String> {
     let outage = mode(world) == Mode::Outage;
     let game = match saves::read_slot(&folder(world), mode(world), slot(place)) {
@@ -156,8 +165,8 @@ pub fn load(world: &mut World, place: u8) -> Result<bool, String> {
     Ok(crashed)
 }
 
-/// Löscht im Lernmodus Programme und Fortschritt; die Spielstände bleiben. Auch
-/// wenn etwas nicht wegging, beginnt das Spiel neu mit dem, was da ist.
+/// Deletes programs and progress in the learning mode; the saves stay. Even if something could not
+/// be removed, the game starts anew with what is there.
 pub fn restart(world: &mut World) -> Result<(), String> {
     let voyage = fresh_voyage(mode(world) == Mode::Outage)?;
     let result = match world.get_resource_mut::<Outage>() {
@@ -169,7 +178,7 @@ pub fn restart(world: &mut World) -> Result<(), String> {
     result
 }
 
-/// Was in „Automatisch“ und den Plätzen liegt.
+/// What is in the automatic slot and the places.
 pub fn places(world: &World) -> Vec<Place> {
     let (folder, mode, now) = (folder(world), mode(world), now());
     (0..=PLACES)
@@ -181,6 +190,7 @@ pub fn places(world: &World) -> Vec<Place> {
         .collect()
 }
 
+/// One line about a save: age, chapter, date and destination.
 fn describe(game: &SaveGame, now: u64) -> String {
     let mut parts = vec![saves::age(game.saved_at, now)];
     if let Some(learning) = &game.learning {

@@ -1,25 +1,29 @@
-//! Das Gesprächsfeld: Verlauf, Bausteine und Eingabezeile. Antworten und
-//! Umbruch liegen in `bord`, die Aufteilung in `mission::layout`.
+//! The chat panel beside the terminal: history, building blocks and input line. Answers and
+//! wrapping are in `bord`, the layout in `mission::layout`. [`setup`] runs at `Startup`, [`draw`]
+//! in `Update` after the terminal's `draw`, both added by the learning mode.
 
 use super::*;
 use bord::{Context, Conversation, Role, Session};
 use lang::{Text as Both, t};
 
-/// So viele Verlaufszeilen zeigt das Feld höchstens.
+/// At most this many history lines are shown.
 const LINE_COUNT: usize = 96;
 
+/// Hint in the empty input line on a Mac.
 const PLACEHOLDER_MAC: Both = Both::new("Frag mich etwas (Cmd+E)", "Ask me something (Cmd+E)");
+/// Hint in the empty input line elsewhere.
 const PLACEHOLDER_OTHER: Both = Both::new("Frag mich etwas (Strg+E)", "Ask me something (Ctrl+E)");
+/// Shown while the history is empty.
 const GREETING: Both = Both::new(
     "Hallo, ich bin dein Bordcomputer. Ich sage dir, welche Bausteine du für eine Aufgabe \
      brauchst, und erkläre sie. Frag einfach in deinen Worten.",
     "Hello, I am your board computer. I tell you which building blocks you need for a task \
      and explain them. Just ask in your own words.",
 );
+/// Label before the building blocks of the open task.
 const YOU_NEED: Both = Both::new("Du brauchst:", "You need:");
 
-/// Fragt den Bordcomputer mit dem, was er gerade wissen muss, und holt die
-/// Antwort ins Bild.
+/// Asks the board computer with what it needs to know and brings the answer into view.
 fn question(
     terminal: &mut Terminal,
     state: &mut State,
@@ -36,8 +40,7 @@ fn question(
     terminal.chat_jump = true;
 }
 
-/// Zu eben Geschafftem erscheint der Kniff von selbst, auch wenn das Terminal
-/// gerade zu ist.
+/// For what was just solved, the trick appears on its own, also while the terminal is closed.
 fn celebrate(terminal: &mut Terminal, state: &mut State) {
     for (system, number) in state.session.take_solved() {
         terminal.talk.announce_solved(system, number);
@@ -45,7 +48,7 @@ fn celebrate(terminal: &mut Terminal, state: &mut State) {
     }
 }
 
-/// Ein Knopf im Feld.
+/// A button of the panel.
 pub(super) fn click(knob: Knob, terminal: &mut Terminal, state: &mut State) {
     question(terminal, state, |talk, context, session| match knob {
         Knob::Topic(topic) => talk.explain(topic, context),
@@ -57,7 +60,7 @@ pub(super) fn click(knob: Knob, terminal: &mut Terminal, state: &mut State) {
     });
 }
 
-/// Ein Tastenbefehl, während die Tastatur der Frage gehört.
+/// A key command while the keyboard belongs to the question.
 pub(super) fn command(
     command: EditCommand,
     terminal: &mut Terminal,
@@ -74,7 +77,7 @@ pub(super) fn command(
         }
         E::Backspace(Extent::Char) => talk.delete_backward(),
         E::Backspace(extent) => {
-            // Erst die Leerzeichen, dann das Wort bzw. alles davor.
+            // First the spaces, then the word, or everything before.
             let before: Vec<char> = talk.input().chars().take(talk.cursor()).collect();
             let spaces = before.iter().rev().take_while(|&&c| c == ' ').count();
             let word = before.iter().rev().skip(spaces).take_while(|&&c| c != ' ').count();
@@ -87,7 +90,7 @@ pub(super) fn command(
             B::Right | B::WordRight => talk.right(),
             B::Home | B::TextStart => talk.home(),
             B::LineEnd | B::TextEnd => talk.end(),
-            // Hoch und runter rollen den Verlauf.
+            // Up and down scroll the history.
             B::Up => terminal.chat_scroll = terminal.chat_scroll.saturating_sub(1),
             B::Down => terminal.chat_scroll += 1,
             B::PageUp => terminal.chat_scroll = terminal.chat_scroll.saturating_sub(5),
@@ -103,7 +106,7 @@ pub(super) fn command(
     }
 }
 
-/// Die Zustände der Bildhilfe.
+/// The states of the picture helper.
 pub fn scene(terminal: &mut Terminal, state: &mut State, wanted: &str) {
     terminal.focus(true);
     match wanted {
@@ -117,23 +120,33 @@ pub fn scene(terminal: &mut Terminal, state: &mut State, wanted: &str) {
     }
 }
 
+/// Nodes of the panel.
 #[derive(Component, Clone, Copy, PartialEq)]
 pub enum Part {
+    /// Box.
     Panel,
+    /// Heading.
     Title,
+    /// "You need:".
     Label,
+    /// History line.
     Line(usize),
+    /// Note that there is more below.
     More,
+    /// Input field.
     Input,
+    /// Its text.
     InputText,
+    /// Text cursor.
     Cursor,
 }
 
+/// Spawns the panel with its lines, input field and buttons (`GlobalZIndex` 11).
 pub fn setup(mut commands: Commands) {
     let node = Node { display: Display::None, overflow: Overflow::clip(), ..absolute() };
     let panel = commands
         .spawn((node, BackgroundColor(GROUND), BorderColor::all(Color::NONE), Part::Panel))
-        // Über dem Terminal, falls es dort liegen muss.
+        // Above the terminal, in case it has to lie there.
         .insert((Interaction::default(), GlobalZIndex(11), UiRoot))
         .id();
     let part = |commands: &mut Commands, part, parent| {
@@ -158,17 +171,18 @@ pub fn setup(mut commands: Commands) {
     }
 }
 
-/// Ein Eintrag im rollbaren Teil.
+/// An entry of the scrolling part.
 enum Item {
-    /// Eine Zeile Knöpfe: Lage der ersten im Fluss.
+    /// A row of buttons with their places in the flow.
     Knobs(Line),
+    /// A line of history and who said it.
     Line(String, Role),
 }
 
-/// Eine Zeile Knöpfe; `None` steht für „Du brauchst:“.
+/// A row of buttons; `None` stands for "You need:".
 type Line = Vec<(Option<Knob>, Rect)>;
 
-/// Die Knöpfe eines Flusses nach Zeilen.
+/// The buttons of a flow by row.
 fn rows(knobs: &[Option<Knob>], places: &[Rect]) -> Vec<(f64, Line)> {
     let mut rows: Vec<(f64, Line)> = Vec::new();
     for (&knob, &place) in knobs.iter().zip(places) {
@@ -180,6 +194,8 @@ fn rows(knobs: &[Option<Knob>], places: &[Rect]) -> Vec<(f64, Line)> {
     rows
 }
 
+/// Lays out and fills the panel: title, building blocks, scrolling history, suggestions, action
+/// buttons and input line.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn draw(
     time: Res<Time<Real>>,
@@ -206,6 +222,7 @@ pub fn draw(
     >,
 ) {
     let terminal = &mut *terminal;
+    // Also while the terminal is closed.
     celebrate(terminal, outage.state());
     let plan = terminal.plan.as_ref().and_then(|p| Some((p.chat?, p.overlay)));
     let (Some(size), Some((area, overlay))) = (camera.logical_viewport_size(), plan) else {
@@ -226,7 +243,7 @@ pub fn draw(
     let problem = matches!(mark(state), Some(RunState::Problem(_) | RunState::Crashed(_)));
     let asking = terminal.asking;
 
-    // Bausteine der offenen Aufgabe, darunter nur, was nicht schon dort steht.
+    // Building blocks of the open task; below only what is not already listed there.
     let needs: &[Topic] = state
         .session
         .open_task(system)
@@ -270,8 +287,8 @@ pub fn draw(
         lines.into_iter().map(|z| (z.text, z.role)).collect()
     };
 
-    // Was rollt: die Bausteine, falls oben kein Platz ist, der Verlauf, die
-    // Vorschläge ebenso.
+    // What scrolls: the building blocks if there is no room at the top, the history, the
+    // suggestions likewise.
     let row_height = |row: &[(Option<Knob>, Rect)]| row[0].1.size[1] + 5.0 * s;
     let mut items: Vec<(f64, Item)> = Vec::new();
     let push_rows = |items: &mut Vec<(f64, Item)>, knobs: &[Option<Knob>], places: &[Rect]| {
@@ -283,7 +300,7 @@ pub fn draw(
     if t.needs_top.is_none() {
         push_rows(&mut items, &need_knobs, &t.needs.places);
     }
-    // Ab hier zählt die neue Antwort: hinter der letzten Trennzeile.
+    // From here on the new answer counts: after the last blank separator line.
     let before = items.len();
     let answer = lines
         .iter()
@@ -295,7 +312,7 @@ pub fn draw(
     }
 
     let total: f64 = items.iter().map(|i| i.0).sum();
-    // Passt nicht alles, braucht der Hinweis darauf eine eigene Zeile.
+    // If not everything fits, the note about it needs a line of its own.
     let room = if total > t.view.size[1] + 0.5 { t.view.size[1] - lh } else { t.view.size[1] };
     let mut rest = room + 0.5;
     let limit = items
@@ -312,7 +329,7 @@ pub fn draw(
     terminal.chat_scroll = terminal.chat_scroll.min(limit);
     let first = terminal.chat_scroll;
 
-    // Wo welcher Knopf und welche Zeile steht.
+    // Which button and which line goes where.
     let origin = area.min;
     let local = |r: Rect| Rect {
         min: [r.min[0] - origin[0] - 1.0, r.min[1] - origin[1] - 1.0],
@@ -338,7 +355,7 @@ pub fn draw(
     }
     let mut y = t.view.min[1];
     for (height, item) in items.into_iter().skip(first) {
-        // Nur ganze Zeilen.
+        // Only whole lines.
         if y + height > t.view.min[1] + room + 0.5 {
             break;
         }
@@ -363,7 +380,7 @@ pub fn draw(
         placed.push((knob, local(r)));
     }
 
-    // Die Eingabezeile rollt waagerecht, der Cursor bleibt sichtbar.
+    // The input line scrolls sideways, the cursor stays visible.
     let typed: Vec<char> = terminal.talk.input().chars().collect();
     let cursor = terminal.talk.cursor();
     let preedit: Vec<char> = if asking { terminal.preedit.chars().collect() } else { Vec::new() };
@@ -406,7 +423,7 @@ pub fn draw(
                     border.set_if_neq(BorderColor::all(edge));
                 }
                 if let Some(mut bg) = bg {
-                    // Über dem Code deckend.
+                    // Opaque above the code.
                     let alpha = if overlay { 1.0 } else { 0.96 };
                     bg.set_if_neq(BackgroundColor(GROUND.with_alpha(alpha)));
                 }
@@ -426,7 +443,7 @@ pub fn draw(
                 let r = line.map_or(Rect { min: [0.0; 2], size: [0.0; 2] }, |l| l.0);
                 place(&mut node, line.is_some(), r);
                 let Some((_, wanted, role)) = line else { continue };
-                // Der Text sitzt mittig in seiner Zeile.
+                // The text sits in the middle of its line.
                 let mut new = node.clone();
                 new.padding = UiRect::top(px(lift));
                 node.set_if_neq(new);
@@ -494,7 +511,7 @@ pub fn draw(
         border.set_if_neq(BorderColor::all(edge));
     }
 
-    // Beim Zusammensetzen erscheint das Auswahlfeld von macOS am Cursor.
+    // While composing, the macOS candidate window appears at the cursor.
     if window.ime_enabled && asking {
         let pos = Vec2::new(
             (t.input.min[0] + cursor_x) as f32,

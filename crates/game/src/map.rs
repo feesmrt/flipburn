@@ -1,9 +1,14 @@
-//! Die 3D-Karte: Eingabe und Zeichnen. Kamera, Bahnen, Namen und Texte liegen
-//! in `mission::map`.
+//! The 3D map: input and drawing. Camera, orbits, names and panel texts live in `mission::map`.
 //!
-//! Zwei Kameras: Die 3D-Kamera zeigt Himmel und Planeten (Schicht 1), eine
-//! 2D-Kamera legt Linien, Marken und Anzeigen darüber (Schicht 2). Die Linien
-//! sind in `f64` projiziert, so zittert und verdeckt nichts falsch.
+//! Two cameras: the 3D camera shows sky and planets (render layer 2, [`SCENE_LAYER`]), a 2D camera
+//! lays lines, markers and readouts over it (layer 3). Lines are projected in `f64` on the CPU, so
+//! nothing jitters or hides wrongly. The 3D camera stays at the origin and everything is placed
+//! relative to the map eye; the lines live in logical pixels.
+//!
+//! [`setup`] runs at `Startup`. In the `Update` chain of `main`: [`mouse`] directly after the ship
+//! view input (only while the menu is closed), then, after the ship view, [`camera`], [`panels`],
+//! `planets::update_map`, [`sky`] and [`draw`] in this order. [`MapFrame`] carries what was drawn
+//! to the next frame. This module owns `MapFrame`; view state is `View`.
 
 use crate::{
     Game, ScreenState, View,
@@ -37,66 +42,87 @@ use mission::{
     screen::{Rect, ViewKind, zoom_steps},
 };
 
-/// Schicht der 3D-Kamera bzw. der Linien.
-// Schicht 1 gehört der Explosionswolke (`blast`).
+/// Render layer of the 3D camera of the map. Layer 1 belongs to the explosion cloud (`blast`).
 pub const SCENE_LAYER: usize = 2;
+/// Render layer of the 2D camera with the lines.
 const LINE_LAYER: usize = 3;
-/// Ab diesem Mausweg in Pixeln ist es Ziehen statt Klick.
+/// Mouse travel in pixels from which a press counts as a drag instead of a click.
 const DRAG: f32 = 5.0;
-/// Helligkeit des Himmels gegenüber der Schiffsansicht.
+/// Brightness of the sky relative to the ship view.
 const SKY_DIM: f32 = 0.35;
+/// Name labels created in advance.
 const LABELS: usize = 64;
+/// Info panels: flight, orbit, selected object.
 const PANELS: usize = 3;
+/// Rows per panel.
 const ROWS: usize = 4;
+/// Index of the panel about the selected object (the only one with buttons).
 const INFO: usize = 2;
 
-/// Die 3D-Kamera der Karte.
+/// The 3D camera of the map.
 #[derive(Component)]
 pub struct MapScene;
-/// Die 2D-Kamera darüber; an ihr hängen die Anzeigen.
+/// The 2D camera above it; the map readouts are attached to it.
 #[derive(Component)]
 pub struct MapCamera;
+/// The dimmed copy of the star mesh.
 #[derive(Component)]
 pub struct MapStars;
+/// The single mesh that holds all lines and markers of the chart.
 #[derive(Component)]
 pub struct LineMesh;
+/// Name label with its index into the chart labels.
 #[derive(Component)]
 pub struct MapLabel(usize);
+/// Info panel with its index.
 #[derive(Component)]
 pub struct MapPanel(usize);
+/// Title text of a panel.
 #[derive(Component)]
 pub struct PanelTitle(usize);
+/// Row node: panel and row index.
 #[derive(Component)]
 pub struct PanelRow(usize, usize);
+/// Text in a row: panel, row and whether it is the value (right) rather than the name.
 #[derive(Component)]
 pub struct PanelCell(usize, usize, bool);
+/// "Set as target" button of the info panel.
 #[derive(Component)]
 pub struct ChooseButton;
+/// Its text.
 #[derive(Component)]
 pub struct ChooseText;
+/// Closes the info panel.
 #[derive(Component)]
 pub struct CloseButton;
+/// Line with help on the focus at the bottom of the map.
 #[derive(Component)]
 pub struct Footer;
 
-/// Was das letzte Bild zeigte.
+/// What the last frame showed.
 #[derive(Resource, Default)]
 pub struct MapFrame {
+    /// Map camera of this frame; `None` before the first frame with a viewport.
     pub eye: Option<Eye>,
+    /// Lines, labels and clickable spots that were drawn.
     pub chart: Chart,
-    /// Flächen der Anzeigen: Klicks gehören ihnen, Namen weichen aus.
+    /// Areas of the readouts: clicks belong to them, names give way.
     pub blocked: Vec<Rect>,
 }
 
-/// Maustaste gedrückt: wo, zuletzt wo, und ob daraus Ziehen wurde.
+/// Mouse button held down: where it started, where it was last, and whether it became a drag.
 #[derive(Clone, Copy)]
 pub struct Press {
+    /// Cursor position at the press.
     start: Vec2,
+    /// Position up to which the camera has been dragged.
     last: Vec2,
+    /// The travel exceeded the click threshold.
     dragging: bool,
 }
 
-/// Ort des Fokus in diesem Augenblick.
+/// Position of the focused object at this instant in m (heliocentric ecliptic); `None` without a
+/// focus.
 pub fn focus_position(voyage: &Voyage, focus: Option<Focus>) -> Option<sim::Vec3> {
     focus.map(|f| match f {
         Focus::Ship => voyage.render_state().0.pos,
@@ -105,10 +131,12 @@ pub fn focus_position(voyage: &Voyage, focus: Option<Focus>) -> Option<sim::Vec3
     })
 }
 
+/// Render layer set with just layer `n`.
 fn layer(n: usize) -> RenderLayers {
     RenderLayers::layer(n)
 }
 
+/// Hidden, column-wise panel node.
 fn panel_node() -> Node {
     Node {
         position_type: PositionType::Absolute,
@@ -119,6 +147,7 @@ fn panel_node() -> Node {
     }
 }
 
+/// Text bundle with the components the panel systems change.
 fn text(label: &str, color: Color) -> impl Bundle {
     (
         Text::new(label),
@@ -130,6 +159,8 @@ fn text(label: &str, color: Color) -> impl Bundle {
     )
 }
 
+/// Creates both cameras (inactive), the empty line mesh, the label pool, the three panels and the
+/// footer.
 pub fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -155,8 +186,8 @@ pub fn setup(
         Camera {
             is_active: false,
             order: 1,
-            // Eigenes Bild, jedes Mal leer, über das der 3D-Kamera gelegt. Mit
-            // Alpha darin gezeichnet ist es vormultipliziert.
+            // Its own image, empty every time, laid over that of the 3D camera. Drawn into it with
+            // alpha, it is premultiplied.
             clear_color: ClearColorConfig::Custom(Color::NONE),
             output_mode: CameraOutputMode::Write {
                 blend_state: Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
@@ -181,6 +212,7 @@ pub fn setup(
         LineMesh,
     ));
 
+    // Name labels, reused every frame.
     for index in 0..LABELS {
         commands.spawn((
             text("", Color::WHITE),
@@ -191,6 +223,8 @@ pub fn setup(
             UiRoot,
         ));
     }
+    // Panels: title (the info panel also has a close button), rows of name and value, and the
+    // target button.
     for index in 0..PANELS {
         let panel = commands
             .spawn((panel_node(), BackgroundColor(GROUND), BorderColor::all(ICE.with_alpha(0.14))))
@@ -226,6 +260,7 @@ pub fn setup(
             commands.spawn((text("", ICE), ChooseText, ChildOf(button)));
         }
     }
+    // Footer across the whole width.
     let foot = Node {
         position_type: PositionType::Absolute,
         width: Val::Percent(100.0),
@@ -240,7 +275,8 @@ pub fn setup(
     ));
 }
 
-/// Drehen, Zoomen und Anklicken.
+/// Rotating, zooming and clicking. Readouts, buttons and the board terminal swallow the mouse. A
+/// press without noticeable travel selects the object under the cursor and focuses it.
 #[allow(clippy::too_many_arguments)]
 pub fn mouse(
     buttons: Res<ButtonInput<MouseButton>>,
@@ -259,7 +295,7 @@ pub fn mouse(
     let cursor = window.cursor_position();
     let over_ui = |p: Vec2| {
         let p = [f64::from(p.x), f64::from(p.y)];
-        // Anzeigen, Knöpfe und das Bordterminal fangen die Maus ab.
+        // Readouts, buttons and the board terminal catch the mouse.
         knobs.iter().any(|i| *i != Interaction::None)
             || frame
                 .blocked
@@ -303,7 +339,7 @@ pub fn mouse(
     }
 }
 
-/// Kamera nachführen und das Auge dieses Bildes festhalten.
+/// Moves the map camera towards its focus and records the eye of this frame.
 pub fn camera(
     time: Res<Time<Real>>,
     mut game: ResMut<Game>,
@@ -318,12 +354,13 @@ pub fn camera(
     let Some(size) = camera.logical_viewport_size() else { return };
     let window = [f64::from(size.x), f64::from(size.y)];
     let eye = view.cam.eye(window, voyage.clock().time());
-    // Die Kamera bleibt im Ursprung: Alles wird relativ zu ihr gesetzt.
+    // The camera stays at the origin: everything is placed relative to it.
     transform.rotation = quat(eye.rotation());
     frame.eye = Some(eye);
 }
 
-/// Himmel und Sterne, gedämpft.
+/// Sky and stars of the map, dimmed: copies star mesh and skybox from the ship view once they
+/// exist.
 #[allow(clippy::type_complexity)]
 pub fn sky(
     mut commands: Commands,
@@ -360,19 +397,21 @@ pub fn sky(
     }
 }
 
+/// sRGB colour with alpha to linear RGBA.
 fn linear(color: [f32; 4]) -> [f32; 4] {
     let [r, g, b, a] = color;
     Color::srgba(r, g, b, a).to_linear().to_f32_array()
 }
 
-/// Bildpunkte (y nach unten) in die Welt der 2D-Kamera.
+/// Writes the shapes into the line mesh: pixels (y down) to the world of the 2D camera (origin in
+/// the centre, y up).
 fn fill(mesh: &mut Mesh, shapes: &mission::map::lines::Shapes, window: [f64; 2]) {
     let [w, h] = window.map(|v| v as f32);
     let mut positions: Vec<[f32; 3]> =
         shapes.positions.iter().map(|&[x, y]| [x - 0.5 * w, 0.5 * h - y, 0.0]).collect();
     let mut colors: Vec<[f32; 4]> = shapes.colors.iter().map(|&c| linear(c)).collect();
     let mut indices = shapes.indices.clone();
-    // Ein leeres Netz lehnt der Renderer ab.
+    // The renderer rejects an empty mesh.
     if indices.is_empty() {
         positions = vec![[0.0; 3]; 3];
         colors = vec![[0.0; 4]; 3];
@@ -383,11 +422,14 @@ fn fill(mesh: &mut Mesh, shapes: &mission::map::lines::Shapes, window: [f64; 2])
     mesh.insert_indices(Indices::U32(indices));
 }
 
+/// Size factor of the map readouts for this window.
 fn scale(options: &Options, window: [f64; 2]) -> f64 {
-    // Namen bleiben auch im kleinsten Fenster lesbar.
+    // Names stay legible even in the smallest window.
     options.layout(window).scale.max(0.75)
 }
 
+/// Draws the chart of this frame: line mesh and name labels. Outside the map it hides the labels
+/// and clears the chart.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn draw(
     mut game: ResMut<Game>,
@@ -448,11 +490,13 @@ pub fn draw(
     frame.chart = chart;
 }
 
-/// Ob der Scanner schon Werte liefert; ohne Lernmodus immer.
+/// Whether the scanner delivers values yet; always without the learning mode.
 fn scanner(outage: Option<ResMut<Outage>>) -> bool {
     outage.is_none_or(|mut o| o.state().session.is_done(System::Scanner))
 }
 
+/// Handles the panel buttons, fills and lays out the panels and footer, reports the covered areas
+/// in [`MapFrame::blocked`] and the room messages need in `MapInset`.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn panels(
     mut game: ResMut<Game>,
@@ -539,7 +583,8 @@ pub fn panels(
     let contents = [info::flight(voyage, lesson), info::orbit_panel(voyage), chosen.map(|c| c.0)];
     let choice = view.selected.map_or(Choice::Hidden, |f| info::choice(voyage, f, lesson));
 
-    // Unten die Fußzeile, darüber links Flug und Bahn, rechts der Körper.
+    // Footer at the bottom, above it flight and orbit on the left and the selected body on the
+    // right.
     let foot = 1.3 * f64::from(font(10.5)) + 6.0;
     let width = (250.0 * s).min(0.5 * window[0] - 12.0);
     let height = |index: usize| {
@@ -559,7 +604,7 @@ pub fn panels(
             new.row_gap = px(1.0);
             new.border_radius = BorderRadius::all(px(6.0));
             let bottom = match index {
-                // Flug ganz unten, Bahn darüber.
+                // Flight at the very bottom, orbit above it.
                 1 if contents[0].is_some() => foot + height(0) + 6.0 * s,
                 _ => foot,
             };
@@ -593,6 +638,7 @@ pub fn panels(
         }
         node.set_if_neq(new);
     }
+    // Then the texts: titles, names and values, button label, footer.
     for (mut text, mut text_font, mut tint, title, cell, button, parent) in &mut texts {
         let (wanted, size) = if let Some(&PanelTitle(index)) = title {
             if let (INFO, Some([r, g, b])) = (index, color) {
@@ -626,7 +672,7 @@ pub fn panels(
     new.bottom = Val::Px(3.0);
     foot_node.set_if_neq(new);
 
-    // Belegte Flächen des vorigen Bildes.
+    // Areas taken in the previous frame (node sizes are known only after layout).
     let footer = Rect { min: [0.0, window[1] - foot], size: [window[0], foot] };
     frame.blocked = vec![layout.top_left(), layout.target(0.0), footer];
     let mut highest: f64 = foot;
@@ -644,7 +690,7 @@ pub fn panels(
         highest = highest.max(window[1] - rect.min[1]);
         frame.blocked.push(rect);
     }
-    // Passen Meldungen zwischen die Felder, stehen sie tief.
+    // If messages fit between the panels they sit low.
     let between = window[0] - 2.0 * (width + 2.0 * f64::from(margin));
     inset.0 = if between >= 420.0 * s { foot } else { highest };
 }

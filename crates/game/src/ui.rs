@@ -1,8 +1,11 @@
-//! Kamerawechsel und die Marken der Schiffsansicht.
+//! Camera switching and the marks of the ship view: direction marks (prograde, retrograde, target),
+//! Harbor 1 and body names. [`setup`] spawns them at `Startup`; [`cameras`] and [`markers`] run in
+//! the `Update` chain of `main`, markers last so that the HUD has reported its occupied areas.
 //!
-//! Immer ist genau eine Kamera aktiv. Bevys Standardkamera für UI wäre die mit
-//! der höchsten `order`, auch wenn sie ruht; deshalb bekommt jeder UI-Knoten
-//! die aktive Kamera ausdrücklich.
+//! Exactly one camera is active at a time (the map counts its 3D and 2D camera as one view). Bevy's
+//! default UI camera would be the one with the highest `order` even when it is inactive, so every
+//! [`UiRoot`] is given the active camera explicitly. UI stacking is otherwise decided by entity
+//! order, hence the explicit [`BELOW_HUD`].
 
 use crate::{
     Game, ScreenState,
@@ -27,34 +30,43 @@ use mission::{
 };
 use sim::{Aim, Body};
 
-/// UI-Knoten ohne Eltern.
+/// A UI node without a parent; [`cameras`] attaches each to the active camera.
 #[derive(Component)]
 pub struct UiRoot;
 
+/// The drawn symbol in front of a direction mark.
 #[derive(Component)]
 pub struct MarkIcon(Mark);
 
+/// One mark of the ship view.
 #[derive(Component, Clone, Copy, PartialEq)]
 pub enum Mark {
+    /// Direction of motion.
     Prograde,
+    /// Against the direction of motion.
     Retrograde,
+    /// The destination of the flight.
     Target,
+    /// Name label of a body.
     Name(Body),
+    /// The station Harbor 1.
     Harbor,
 }
 
+/// Font size of the marks in logical pixels before zoom.
 const MARK_SIZE: f32 = 14.0;
-/// Zeichenbreite je Punkt Schriftgröße; Fira Mono hat feste Breite.
+/// Character width per point of font size; Fira Mono is monospaced.
 const CHAR_WIDTH: f64 = 0.6;
-/// Kante des Zeichens vor dem Namen einer Richtungsmarke.
+/// Edge length of the symbol before the name of a direction mark, in logical pixels.
 const ICON: f32 = 18.0;
-/// Platz dafür im Text.
+/// Blank room for the symbol inside the label.
 const ICON_SPACE: &str = "   ";
 
-/// Für Marken und Kästen, die unter den weichen Hinterlegungen des HUD liegen.
-/// Ohne Angabe entschiede der Zufall der Entity-Vergabe, wer über wem liegt.
+/// Stacking level for marks and boxes that lie below the soft backdrops of the HUD. Without it the
+/// order of entity allocation would decide who covers whom.
 pub const BELOW_HUD: GlobalZIndex = GlobalZIndex(-1);
 
+/// Absolutely positioned node; the position is replaced on first use.
 fn absolute() -> Node {
     Node {
         position_type: PositionType::Absolute,
@@ -64,6 +76,7 @@ fn absolute() -> Node {
     }
 }
 
+/// Spawns all marks, hidden.
 pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) {
     let marks = [Mark::Prograde, Mark::Retrograde, Mark::Target, Mark::Harbor];
     for mark in marks.into_iter().chain(Body::ALL.map(Mark::Name)) {
@@ -79,7 +92,8 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
             BELOW_HUD,
         ));
     }
-    // Zeichen der Richtungsmarken; ein Textknoten darf keine Kinder haben.
+    // Symbols of the direction marks; a text node must not have children, so they are separate
+    // nodes.
     for (mark, aim) in [
         (Mark::Prograde, Aim::Prograde),
         (Mark::Retrograde, Aim::Retrograde),
@@ -96,7 +110,8 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
     }
 }
 
-/// Schaltet die Kameras um und hängt die UI an die aktive.
+/// When the view changes: activates the matching cameras and attaches all UI roots to the active
+/// one. Acts only on a change.
 #[allow(clippy::type_complexity)]
 pub fn cameras(
     mut commands: Commands,
@@ -123,6 +138,7 @@ pub fn cameras(
     }
 }
 
+/// Components of the mark labels.
 type Marks<'w, 's> = Query<
     'w,
     's,
@@ -136,8 +152,8 @@ type Marks<'w, 's> = Query<
     ),
 >;
 
-/// Zeigt eine Marke an der Stelle, die `place` für ihre Größe findet, und
-/// liefert die belegte Fläche.
+/// Shows a mark at the position `place` finds for its size (width, height in logical pixels) and
+/// returns the covered area. `place` returns `None` to leave it hidden.
 fn show(
     marks: &mut Marks,
     wanted: Mark,
@@ -163,6 +179,9 @@ fn show(
     Some(Rect { min, size })
 }
 
+/// Places all marks of the ship view, every frame. Hidden in the map, without board power and after
+/// a crash. Order of priority, each mark avoiding the areas already taken (HUD areas from
+/// `Occupied` first): target, prograde, retrograde, Harbor 1, body names.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn markers(
     camera: Single<&Camera, With<ShipCamera>>,
@@ -192,13 +211,13 @@ pub fn markers(
         return;
     }
     let destination = voyage.flight().config.destination;
-    // Dieselben Richtungen wie in der Kurslinse.
+    // The same directions as in the course lens of the HUD.
     let directions = voyage.marks();
     let (ship, pose) = (frame.ship, frame.pose);
     let eye = from_scene(pose.0) + ship.pos;
     let project = |direction| project_marker(direction, pose, FOV_Y, size[0] / size[1].max(1.0));
 
-    // Das HUD bleibt frei.
+    // Keep the HUD clear.
     let mut blocked = occupied.0.clone();
 
     let target = hud::body_name(destination).to_string();
@@ -210,19 +229,19 @@ pub fn markers(
         (Mark::Retrograde, Aim::Retrograde, t!("retrograd", "retrograde").into()),
     ] {
         let Some(found) = along(aim) else { continue };
-        // Die Zielmarke zeigt von der Kamera aus auf den Körper.
+        // The target mark points from the camera at the body.
         let direction =
             if mark == Mark::Target { target_direction } else { to_scene(found.direction) };
         let marker = project(direction);
         let label =
             format!("{ICON_SPACE}{}", format!("{} {label}", edge_arrow(marker)).trim_start());
-        // Am Rand gedämpft.
+        // Dimmed when pinned to the screen edge.
         let dim = if marker.on_screen { 1.0 } else { 0.75 };
         let rgb = instruments::color(aim).to_srgba();
         let rgb = [rgb.red * dim, rgb.green * dim, rgb.blue * dim];
         let placed = show(&mut marks, mark, label, rgb, zoom, |extent| {
             let [x, y] = ndc_to_pixel(marker.ndc, size);
-            // Im Bild liegt das Zeichen auf der Richtung.
+            // On screen, the symbol sits on the direction itself.
             let anchor =
                 if marker.on_screen { 0.5 * f64::from(icon_size) } else { 0.5 * extent[0] };
             Some(place_mark([x - anchor, y - 0.5 * extent[1]], extent, size, &blocked))
@@ -260,13 +279,12 @@ pub fn markers(
             let seen = (station::RADIUS / to.length()).min(1.0).asin() / angle;
             let radius = seen.max(4.0);
             show(&mut marks, Mark::Harbor, label, [r, g, b], zoom, |extent| {
-                // Groß im Bild: über den Umriss, sonst verdeckte sie ihn.
+                // Large on screen: above the outline, otherwise the mark would hide it.
                 if seen > 24.0 {
                     let above = [center[0] - 0.5 * extent[0], center[1] - seen - extent[1]];
                     return Some(place_mark(above, extent, size, &blocked));
                 }
-                // Liegt sie unter dem HUD, weicht die Marke aus wie die der
-                // Richtungen.
+                // If it lies under the HUD, the mark gives way like the direction marks.
                 place_name(center, radius, extent, size, &blocked).or_else(|| {
                     let wanted = [center[0] - 0.5 * extent[0], center[1] - 0.5 * extent[1]];
                     Some(place_mark(wanted, extent, size, &blocked))
@@ -301,9 +319,9 @@ pub fn markers(
             .filter(|v| v.2 <= LARGE_DISC)
             .map(|&(_, [x, y], r)| Rect { min: [x - r, y - r], size: [2.0 * r, 2.0 * r] }),
     );
-    // Der Mond weicht der Erde.
+    // The Moon gives way to the Earth.
     visible.sort_by_key(|v| v.0 == Body::Moon);
-    // Das Ziel trägt schon seine eigene Marke.
+    // The destination already has its own mark.
     for (body, center, radius) in visible.into_iter().filter(|v| v.0 != destination) {
         let label = hud::body_name(body).to_string();
         let name = Mark::Name(body);

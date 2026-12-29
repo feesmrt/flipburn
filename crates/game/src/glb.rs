@@ -1,6 +1,16 @@
-//! Ein Modell aus `assets`: laden, Mipmaps im Hintergrund rechnen, dann ist es
-//! bereit. Schiff und Station nutzen das; Bevy sucht `assets` über
-//! `BEVY_ASSET_ROOT`, unter cargo im Paketordner, sonst neben der Programmdatei.
+//! A model from `assets`: load it, compute mipmaps in the background, then it is ready. Ship and
+//! station use this; Bevy finds `assets` through `BEVY_ASSET_ROOT`, under cargo in the package
+//! folder, otherwise next to the executable.
+//!
+//! The stages of a [`Loader`], in order:
+//!
+//! 1. Loading: waiting for Bevy to read the file. The caller spawns [`Loader::scene`] and calls
+//!    [`Loader::collect`] once the scene is instantiated.
+//! 2. Filtering: tasks on the async compute pool build the mip chains (and polish bare metal for
+//!    the ship).
+//! 3. Uploading: the new images are installed; a few frames pass before the materials are touched
+//!    so that they bind to the new textures.
+//! 4. Ready, or Failed with the path of the file (from Loading only).
 
 use crate::textures;
 use bevy::{
@@ -18,41 +28,48 @@ use std::{
     time::Instant,
 };
 
-/// Bilder Abstand, bis die neuen Texturen sicher auf der GPU liegen. Bevy
-/// bereitet Material und Textur ohne feste Reihenfolge vor.
+/// Frames to wait until the new textures are safely on the GPU. Bevy prepares material and texture
+/// in no fixed order.
 const UPLOAD_FRAMES: u32 = 2;
 
+/// Result of one mip task: image, pixel data of all levels, number of levels.
 type Chain = (AssetId<Image>, Vec<u8>, u32);
 
+/// Progress of a [`Loader`].
 enum Stage {
+    /// Waiting for the asset server and the scene instance.
     Loading,
-    Filtering {
-        tasks: Vec<Task<Chain>>,
-        done: Vec<Chain>,
-    },
-    Uploading {
-        frames: u32,
-    },
+    /// Mip tasks running, and their results so far.
+    Filtering { tasks: Vec<Task<Chain>>, done: Vec<Chain> },
+    /// Waiting this many more frames for the upload.
+    Uploading { frames: u32 },
+    /// Done.
     Ready,
-    /// Mit dem Pfad der Datei.
+    /// With the path of the file.
     Failed(String),
 }
 
+/// One model file being loaded.
 pub struct Loader {
+    /// File name in `assets`.
     file: &'static str,
-    /// Für die Meldungen, z. B. „Schiffsmodell“.
+    /// Name for the log messages, e.g. "Ship model".
     what: &'static str,
+    /// The scene asset being loaded.
     scene: Handle<WorldAsset>,
+    /// Materials found in the scene.
     materials: Vec<AssetId<StandardMaterial>>,
+    /// Current loading stage.
     stage: Stage,
+    /// When loading began, for the log.
     started: Instant,
 }
 
 impl Loader {
-    /// Beginnt zu laden; die Szene spawnt der Aufrufer.
+    /// Starts loading; the caller spawns the scene.
     pub fn new(assets: &AssetServer, file: &'static str, what: &'static str) -> Self {
-        // Die Texturen bleiben zunächst im Arbeitsspeicher: Auf die GPU geht
-        // erst die Fassung mit Mipmaps, sonst läge jede kurz dreifach vor.
+        // The textures stay in main memory for now: only the version with mipmaps goes to the GPU,
+        // otherwise each would briefly exist three times.
         let scene: Handle<WorldAsset> = assets
             .load_builder()
             .with_settings(|settings: &mut GltfLoaderSettings| {
@@ -63,24 +80,27 @@ impl Loader {
         Self { file, what, scene, materials, stage: Stage::Loading, started: Instant::now() }
     }
 
+    /// Handle of the first scene of the file.
     pub fn scene(&self) -> Handle<WorldAsset> {
         self.scene.clone()
     }
 
+    /// Materials of the model, filled by `collect`.
     pub fn materials(&self) -> &[AssetId<StandardMaterial>] {
         &self.materials
     }
 
+    /// Everything is loaded and filtered.
     pub fn ready(&self) -> bool {
         matches!(self.stage, Stage::Ready)
     }
 
-    /// Fertig geladen oder endgültig gescheitert.
+    /// Loaded, or failed for good.
     pub fn settled(&self) -> bool {
         matches!(self.stage, Stage::Ready | Stage::Failed(_))
     }
 
-    /// Der Pfad, falls das Laden gescheitert ist.
+    /// The path, if loading failed.
     pub fn failed(&self) -> Option<&str> {
         match &self.stage {
             Stage::Failed(path) => Some(path),
@@ -88,8 +108,9 @@ impl Loader {
         }
     }
 
-    /// Die Szene steht: Materialien merken, mit `adjust` anpassen und die
-    /// Texturen an die Arbeiter geben. `polish`: blankes Metall glätten.
+    /// Called when the scene is instantiated: remembers its materials, adapts them with `adjust`
+    /// and hands their textures to the workers. `polish`: smooth bare metal (in the
+    /// metallic-roughness maps).
     #[allow(clippy::too_many_arguments)]
     pub fn collect(
         &mut self,
@@ -102,7 +123,7 @@ impl Loader {
         mut adjust: impl FnMut(&mut StandardMaterial),
     ) {
         let mut textures = HashMap::new();
-        // Metall-Rauheit-Karten; die werden zuerst poliert.
+        // Metallic-roughness maps; these are polished first.
         let mut orm = HashSet::new();
         for entity in children.iter_descendants(scene) {
             let Ok(handle) = handles.get(entity) else { continue };
@@ -128,6 +149,7 @@ impl Loader {
             }
         }
 
+        // One task per texture; the pixel data move into the task.
         let pool = AsyncComputeTaskPool::get();
         let tasks = textures
             .into_iter()
@@ -135,13 +157,13 @@ impl Loader {
                 if !images.get(id).is_some_and(textures::needs_mips) {
                     if let Some(image) = images.get_mut(id) {
                         let format = image.texture_descriptor.format;
-                        warn!("{}: Textur ohne Mipmaps: {format:?}", self.what);
-                        // Trotzdem hochladen, sonst fehlt das Material.
+                        warn!("{}: texture without mipmaps: {format:?}", self.what);
+                        // Upload it anyway, otherwise the material is missing.
                         image.into_inner().asset_usage = RenderAssetUsages::RENDER_WORLD;
                     }
                     return None;
                 }
-                // Ohne Änderungsmeldung: Die Daten kommen gleich zurück.
+                // Without change notification: the data come back shortly.
                 let image = images.get_mut_untracked(id)?;
                 let (width, height) = (image.width(), image.height());
                 let mut data = image.data.take()?;
@@ -150,8 +172,7 @@ impl Loader {
                     if polish {
                         polish_metal(&mut data);
                     }
-                    // Passt die Größe nicht, gehen die Daten ohne Mipmaps
-                    // zurück.
+                    // If the size does not fit, the data go back without mipmaps.
                     match mip_chain(&data, width, height, kind) {
                         Some((chain, levels)) => (id, chain, levels),
                         None => (id, data, 1),
@@ -159,12 +180,12 @@ impl Loader {
                 }))
             })
             .collect();
-        info!("{} gelesen nach {:.2} s", self.what, self.started.elapsed().as_secs_f64());
+        info!("{} read after {:.2} s", self.what, self.started.elapsed().as_secs_f64());
         self.stage = Stage::Filtering { tasks, done: Vec::new() };
     }
 
-    /// Bringt das Laden voran: Fehler melden (`failed` liefert den Text),
-    /// Mipmaps einsetzen. `true` genau in dem Bild, in dem alles bereit ist.
+    /// Drives the loading: reports errors (`failed` gives the text), installs mipmaps. Returns
+    /// `true` exactly in the frame in which everything is ready.
     pub fn advance(
         &mut self,
         assets: &AssetServer,
@@ -182,8 +203,8 @@ impl Loader {
                 if let Some(error) = error {
                     let path = FileAssetReader::get_base_path().join("assets").join(self.file);
                     let path = path.display().to_string();
-                    let german = lang::with(lang::Lang::German, || failed(&path));
-                    eprintln!("Fehler: {german}\nUrsache: {error}");
+                    let message = lang::with(lang::Lang::English, || failed(&path));
+                    eprintln!("Error: {message}\nCause: {error}");
                     self.stage = Stage::Failed(path);
                 }
             }
@@ -202,13 +223,13 @@ impl Loader {
                         }
                     }
                     let seconds = self.started.elapsed().as_secs_f64();
-                    info!("{}: Mipmaps fertig nach {seconds:.2} s", self.what);
+                    info!("{}: mipmaps done after {seconds:.2} s", self.what);
                     self.stage = Stage::Uploading { frames: UPLOAD_FRAMES };
                 }
             }
             Stage::Uploading { frames: 0 } => {
                 for &id in &self.materials {
-                    // Neu binden, sonst zeigt das Material auf die alte Textur.
+                    // Rebind, otherwise the material points at the old texture.
                     if let Some(material) = materials.get_mut(id) {
                         material.into_inner();
                     }

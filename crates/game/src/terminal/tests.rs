@@ -1,5 +1,5 @@
-//! Echte Tastennachrichten durch Bevys Eingabesysteme, ohne Fenster: Was
-//! erreicht das Schiff, was den Text?
+//! Real key messages through Bevy's input systems, without a window: what
+//! reaches the ship, what the text?
 
 use super::*;
 use crate::{
@@ -78,7 +78,7 @@ impl Play {
         self.up(KeyCode::Escape);
     }
 
-    /// Öffnen und an den Anfang des Texts.
+    /// Open and go to the start of the text.
     fn open_at_top(&mut self) {
         self.type_text(KeyCode::Period, ".");
         let mut outage = self.app.world_mut().resource_mut::<Outage>();
@@ -93,7 +93,7 @@ impl Play {
         self.app.world_mut().resource_mut::<Outage>().state().tab_mut().document.editor.text()
     }
 
-    /// Alles, was das Schiff oder die Anzeige von Tasten merken würde.
+    /// Everything the ship or the display would notice of keys.
     fn snapshot(&mut self) -> (Mode, bool, ViewKind, bool, bool) {
         let screen = self.app.world().resource::<ScreenState>().0;
         let mut game = self.app.world_mut().resource_mut::<Game>();
@@ -124,13 +124,13 @@ fn the_point_opens_without_writing_a_point() {
     s.up(KeyCode::Period);
     let mut outage = s.app.world_mut().resource_mut::<Outage>();
     outage.state().tab_mut().document.editor.move_cursor(bord::Motion::TextStart, false);
-    // Losgelassen und neu gedrückt ist es ein Punkt wie jeder andere.
+    // Released and pressed again it is a period like any other.
     s.type_text(KeyCode::Period, ".");
     s.type_text(KeyCode::KeyR, "r");
     assert_eq!(s.text(), format!(".r{before_code}"));
     s.esc();
     assert!(!s.open_task());
-    // Schließen behält den Text, Öffnen auch.
+    // Closing keeps the text, so does opening.
     s.type_text(KeyCode::Period, ".");
     assert_eq!(s.text(), format!(".r{before_code}"));
 }
@@ -158,7 +158,7 @@ fn keys_stay_in_the_terminal() {
     assert_eq!((s.snapshot(), s.pressed_keys()), (quiet, 0));
     s.up(KeyCode::Space);
     assert_eq!(s.text(), format!("m02t5hrw {before_code}"));
-    // Getippt und im selben Bild geschlossen.
+    // Typed and closed in the same frame.
     s.send_text(print_count(KeyCode::KeyM, Key::Character("m".into()), Some("m")));
     s.send_text(print_count(KeyCode::Escape, Key::Escape, None));
     s.app.update();
@@ -170,12 +170,12 @@ fn keys_stay_in_the_terminal() {
 fn held_keys_neither_stick_nor_fire_after_closing() {
     let mut s = Play::new("hold");
     let quiet = s.snapshot();
-    // Beim Öffnen gehalten.
+    // Held while opening.
     s.down(KeyCode::KeyW, Key::Character("w".into()), Some("w"));
     assert_eq!(s.pressed_keys(), 1);
     s.type_text(KeyCode::Period, ".");
     assert_eq!(s.pressed_keys(), 0);
-    // Weiter gehalten über das Schließen: erst nach dem Loslassen wieder gültig.
+    // Still held across closing: valid again only after release.
     s.esc();
     for _ in 0..3 {
         s.repeated(KeyCode::KeyW, "w");
@@ -186,7 +186,7 @@ fn held_keys_neither_stick_nor_fire_after_closing() {
     assert_eq!(s.pressed_keys(), 1);
     s.up(KeyCode::KeyW);
 
-    // Im Terminal gedrückt und beim Schließen noch unten.
+    // Pressed in the terminal and still down when closing.
     s.type_text(KeyCode::Period, ".");
     s.down(KeyCode::Space, Key::Space, Some(" "));
     s.esc();
@@ -197,7 +197,7 @@ fn held_keys_neither_stick_nor_fire_after_closing() {
     assert_eq!((s.snapshot(), s.pressed_keys()), (quiet, 0));
     s.up(KeyCode::Space);
     s.down(KeyCode::Space, Key::Space, Some(" "));
-    assert!(s.snapshot().1, "danach wirkt die Leertaste wieder");
+    assert!(s.snapshot().1, "afterwards the space bar works again");
 }
 
 #[test]
@@ -210,7 +210,7 @@ fn the_save_shortcut_writes_the_file_and_reloads_the_board_computer() {
     let wait_for = |s: &mut Play, expected| {
         let start = Instant::now();
         while generation(s) < expected {
-            assert!(start.elapsed() < Duration::from_secs(60), "nicht neu geladen");
+            assert!(start.elapsed() < Duration::from_secs(60), "not reloaded");
             thread::sleep(Duration::from_millis(10));
             s.app.update();
         }
@@ -239,7 +239,7 @@ fn the_save_shortcut_writes_the_file_and_reloads_the_board_computer() {
 }
 
 impl Play {
-    /// Cmd bzw. Strg und eine Taste.
+    /// Cmd or Ctrl and a key.
     fn shortcut(&mut self, code: KeyCode, c: &str) {
         let main_part = if cfg!(target_os = "macos") {
             (KeyCode::SuperLeft, Key::Super)
@@ -286,7 +286,7 @@ fn a_question_never_reaches_code_or_ship() {
     assert!(!s.terminal().asking);
     s.shortcut(KeyCode::KeyE, "e");
     assert!(s.terminal().asking);
-    // Alles, was außerhalb das Schiff steuert, ist hier nur ein Buchstabe.
+    // Whatever steers the ship outside is only a letter here.
     s.type_words("m02t5 hrwq");
     s.key_down(KeyCode::Tab, Key::Tab);
     for (key, name) in [
@@ -307,13 +307,13 @@ fn a_question_never_reaches_code_or_ship() {
     assert_eq!(s.terminal().talk.input(), "02t5 hrxw");
     assert_eq!((s.text(), s.snapshot(), s.pressed_keys()), (code.clone(), quiet, 0));
 
-    // Enter fragt und leert die Zeile.
+    // Enter asks and clears the line.
     s.key_down(KeyCode::Enter, Key::Enter);
     assert_eq!(s.terminal().talk.input(), "");
     assert!(s.history(System::EmergencyPower).starts_with("02t5 hrxw\n"));
     assert_eq!((s.text(), s.snapshot()), (code.clone(), quiet));
 
-    // Esc geht erst zum Code, dann erst zu.
+    // Esc first goes to the code, only then closes.
     s.esc();
     assert!(s.open_task() && !s.terminal().asking);
     s.type_words("k");
@@ -325,7 +325,7 @@ fn a_question_never_reaches_code_or_ship() {
     s.esc();
     s.esc();
     assert!(!s.open_task());
-    // Beim Öffnen wieder im Code, der Verlauf ist noch da.
+    // On opening back in the code, the history is still there.
     s.type_text(KeyCode::Period, ".");
     assert!(!s.terminal().asking);
     assert!(s.history(System::EmergencyPower).starts_with("02t5 hrxw\n"));

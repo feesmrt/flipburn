@@ -1,5 +1,6 @@
-//! Zeichnet die Hilfe; Inhalt und Aufteilung aus `mission::help`. Sie gehört
-//! dem Menü: Solange sie offen ist, ruht alles wie beim Pausenmenü.
+//! Draws the help; content and layout from `mission::help`. It belongs to the menu: while it is
+//! open everything rests as with the pause menu. [`setup`] spawns the root (`GlobalZIndex` 110),
+//! [`draw`] rebuilds its children when something they depend on changes.
 
 use super::{Menu, Options};
 use crate::{
@@ -13,19 +14,23 @@ use crate::{
 use bevy::{prelude::*, text::FontSize, ui::FocusPolicy};
 use mission::help::{self, Click, Context, Element, Tone};
 
-/// Über dem Pausenmenü.
+/// Above the pause menu.
 const LAYER: GlobalZIndex = GlobalZIndex(110);
 
+/// Full screen dimmer that carries the help.
 #[derive(Component)]
 pub struct HelpRoot;
 
+/// A clickable element: what it does and whether it is the chosen tab.
 #[derive(Component, Clone, Copy)]
 pub struct HelpButton(pub Click, pub bool);
 
+/// Absolutely positioned node.
 fn absolute() -> Node {
     Node { position_type: PositionType::Absolute, ..default() }
 }
 
+/// Spawns the hidden root.
 pub fn setup(mut commands: Commands) {
     let node = Node {
         width: Val::Percent(100.0),
@@ -33,13 +38,13 @@ pub fn setup(mut commands: Commands) {
         display: Display::None,
         ..absolute()
     };
-    // Er deckt alles ab: Kein Klick erreicht die Knöpfe darunter.
+    // It covers everything: no click reaches the buttons below.
     commands
         .spawn((node, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.8)), FocusPolicy::Block))
         .insert((HelpRoot, Interaction::default(), LAYER, UiRoot));
 }
 
-/// Wovon die Zeichnung abhängt.
+/// What the drawing depends on.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Drawn {
     tab: help::Tab,
@@ -49,6 +54,7 @@ pub struct Drawn {
     language: lang::Lang,
 }
 
+/// Colour of a tone of the help page.
 fn color(tone: Tone) -> Color {
     match tone {
         Tone::Title | Tone::Heading => TEAL,
@@ -61,6 +67,7 @@ fn color(tone: Tone) -> Color {
     }
 }
 
+/// Node for a rectangle in help coordinates, scaled and shifted to the window.
 fn spot(min: [f64; 2], size: [f64; 2], origin: [f64; 2], scale: f64) -> Node {
     let px = |v: f64| Val::Px(v as f32);
     Node {
@@ -72,11 +79,13 @@ fn spot(min: [f64; 2], size: [f64; 2], origin: [f64; 2], scale: f64) -> Node {
     }
 }
 
+/// Single-line text of a size.
 fn label(text: String, size: f64, color: Color) -> impl Bundle {
     let font = TextFont { font_size: FontSize::Px(size as f32), ..default() };
     (Text::new(text), font, TextColor(color), TextLayout::no_wrap())
 }
 
+/// Spawns the panel and all elements of a page below `root`.
 fn build(
     commands: &mut Commands,
     root: Entity,
@@ -110,7 +119,7 @@ fn build(
                 commands.spawn((label(text, size * scale, color(tone)), ChildOf(holder)));
             }
             Element::Cap { rect, mouse, locked } => {
-                // Die Maus bekommt eine runde Kappe, damit sie keine Taste ist.
+                // The mouse gets a round cap so that it is not a key.
                 let node = Node {
                     border,
                     border_radius: radius(if mouse { 10.0 } else { 4.0 }),
@@ -161,6 +170,7 @@ fn build(
     }
 }
 
+/// Rebuilds the page when [`Drawn`] changes and updates the button highlights.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn draw(
     mut commands: Commands,

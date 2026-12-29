@@ -1,5 +1,14 @@
-//! Zeichnet die Explosion beim Aufschlag. Verlauf, Bahnen und Größen kommen
-//! aus `mission::blast`. Ohne [`Blast`] ist alles ausgeblendet und kostet nichts.
+//! Draws the explosion on impact. Course, paths and sizes come from `mission::blast`. Without the
+//! [`Blast`] resource everything is hidden and costs nothing.
+//!
+//! The fireball and smoke are one ray-marched volume (`blast.wgsl`) rendered by its own camera into
+//! a smaller image on render layer [`CLOUD_LAYER`], then put into the ship view by a second shader
+//! (`blast_show.wgsl`). Flashes, ground glow, shock wave, debris, sparks and the point light are
+//! ordinary meshes.
+//!
+//! [`setup`] runs at `Startup`; [`BlastPlugin`] only registers materials and shaders. In `Update`:
+//! [`crash`] (after the clock) turns the voyage's crash into [`Blast`]; [`systems`] ([`ship`],
+//! [`update`], [`lens`], chained) run after the engine lamps. Lengths in m in scene axes.
 
 use crate::{
     Game, ScreenState,
@@ -33,19 +42,19 @@ use mission::{
 };
 use sim::{Body, Vec3 as DVec3, attitude::NOSE};
 
-/// Der Aufschlag. Wer ihn meldet, setzt die Resource in jedem Bild; wird sie
-/// entfernt, ist alles wieder wie zuvor.
+/// The impact. Whoever reports it sets the resource every frame; when it is removed, everything is
+/// as before.
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct Blast {
-    /// Echtzeit in s seit der Berührung.
+    /// Real time in s since contact.
     pub since: f64,
-    /// Normale der Oberfläche in Weltachsen (Ekliptik); Null: frei im Raum.
+    /// Surface normal in world axes (ecliptic); zero: free in space.
     pub normal: DVec3,
-    /// Geschwindigkeit beim Aufschlag relativ zum Körper in m/s (Ekliptik).
+    /// Velocity at impact relative to the body in m/s (ecliptic).
     pub velocity: DVec3,
 }
 
-/// Meldet den Aufschlag aus dem Flug; nach dem Neustart ist er wieder weg.
+/// Reports the impact from the flight; after a restart it is gone again.
 pub fn crash(mut commands: Commands, mut game: ResMut<Game>) {
     match game.voyage().crash() {
         Some(c) => commands.insert_resource(Blast {
@@ -57,23 +66,31 @@ pub fn crash(mut commands: Commands, mut game: ResMut<Game>) {
     }
 }
 
+/// Embedded ray marching shader.
 const SHADER: &str = "embedded://game/blast.wgsl";
+/// Embedded compositing shader.
 const SHOW_SHADER: &str = "embedded://game/blast_show.wgsl";
-/// Die Wolke zeichnet eine eigene Kamera auf dieser Ebene in ein Bild.
+/// A separate camera draws the cloud on this layer into an image.
 const CLOUD_LAYER: usize = 1;
-/// Höchstens dieser Anteil der Bildpunkte des Fensters wird für sie gerechnet,
-/// die Bildzeit hängt fast allein davon ab.
+/// At most this share of the window pixels is computed for it; the frame time depends almost
+/// entirely on that.
 const CLOUD_PIXELS: f64 = 0.09;
-/// Gröber wird ihr Bild nicht.
+/// Its image does not get coarser than this scale.
 const COARSEST: f64 = 0.25;
+/// Edge length of the 3D noise texture.
 const NOISE_SIZE: u32 = 64;
+/// Edge length of the glow pattern of the hull.
 const PATTERN_SIZE: u32 = 256;
-/// Stufen der Glut der Bruchstücke, je ein Material.
+/// Glow levels of the debris, one material each.
 const HEATS: usize = 8;
-/// Bilder der Schiffsansicht, in denen alles unsichtbar klein mitgezeichnet
-/// wird, damit die Pipelines vor dem ersten Zünden fertig sind.
+/// Frames of the ship view in which everything is drawn invisibly small, so that the pipelines are
+/// ready before the first blast.
 const WARM_UP: u32 = 90;
 
+/// Uniform block of both cloud shaders (struct `Cloud` there). `bounds`: centre and radius of the
+/// bounding sphere; `sun`: direction and time since contact; `ground`: normal and 1 if there is
+/// ground; `dust`: ground colour; `screen`: used part of the small image (set by [`lens`]);
+/// `lobes`: centre and radius; `state`: heat, density, dust share, age.
 #[derive(Clone, Copy, Default, ShaderType)]
 struct Uniforms {
     bounds: Vec4,
@@ -85,6 +102,7 @@ struct Uniforms {
     state: [Vec4; blast::LOBES],
 }
 
+/// Ray marched cloud with its noise volume.
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 pub struct CloudMaterial {
     #[uniform(0)]
@@ -117,13 +135,13 @@ impl Material for CloudMaterial {
         _: &MeshVertexBufferLayoutRef,
         _: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        // Die Rückseiten: auch von innen zu sehen.
+        // Back faces: also visible from inside.
         descriptor.primitive.cull_mode = Some(Face::Front);
         Ok(())
     }
 }
 
-/// Setzt das Bild der Wolke in die Szene ein.
+/// Puts the image of the cloud into the scene.
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 pub struct ShowMaterial {
     #[uniform(0)]
@@ -161,32 +179,45 @@ impl Material for ShowMaterial {
     }
 }
 
+/// The camera that renders the cloud into the small image.
 #[derive(Component)]
 pub struct CloudCamera;
 
+/// Which piece of the explosion an entity is.
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
-    /// Die Rechnung in das kleine Bild und dessen Anzeige.
+    /// The ray marching into the small image.
     Cloud,
+    /// Its display in the scene.
     Show,
+    /// Flash with this index.
     Flash(usize),
+    /// Glow on the ground.
     GroundGlow,
-    /// Druckwelle: zur Kamera gewandt oder am Boden.
+    /// Shock wave: facing the camera (`false`) or lying on the ground (`true`).
     Ring(bool),
+    /// Piece of debris with this index.
     Fragment(usize),
+    /// All sparks in one mesh, rebuilt every frame.
     Sparks,
+    /// The point light of the blast.
     Light,
 }
 
+/// Assets the running explosion needs.
 #[derive(Resource)]
 pub struct Parts {
+    /// Mesh of the sparks.
     sparks: Handle<Mesh>,
+    /// Debris materials from cold to hot.
     heats: Vec<Handle<StandardMaterial>>,
+    /// Emissive pattern for the glowing hull.
     pattern: Handle<Image>,
-    /// Bild der Wolke in Fenstergröße; genutzt wird nur ein Teil davon.
+    /// Image of the cloud in window size; only a part of it is used.
     low: Handle<Image>,
 }
 
+/// Embeds the two shaders and registers their materials.
 pub struct BlastPlugin;
 
 impl Plugin for BlastPlugin {
@@ -200,6 +231,7 @@ impl Plugin for BlastPlugin {
     }
 }
 
+/// Sampler that wraps in all directions.
 fn repeating(image: &mut Image) {
     image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::Repeat,
@@ -209,7 +241,7 @@ fn repeating(image: &mut Image) {
     });
 }
 
-/// Additives Leuchten mit der Farbe aus dem Netz.
+/// Additive glow with the colour from the mesh.
 fn light_material() -> StandardMaterial {
     StandardMaterial {
         base_color: Color::BLACK,
@@ -220,7 +252,7 @@ fn light_material() -> StandardMaterial {
     }
 }
 
-/// Ein Stern aus einem Strich, nur um das Netz anzulegen.
+/// A degenerate streak, only to create the mesh.
 fn empty_streaks() -> Mesh {
     let data = mission::model::MeshData {
         positions: vec![[0.0; 3]; 3],
@@ -232,6 +264,8 @@ fn empty_streaks() -> Mesh {
     mesh(data)
 }
 
+/// Creates all pieces of the explosion, hidden: noise and pattern textures, cloud and its camera,
+/// flashes, glow, shock rings, sparks, debris and light.
 pub fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -276,7 +310,7 @@ pub fn setup(
     commands.spawn((
         Camera3d::default(),
         Camera {
-            // Vor der Schiffsansicht, die das Bild braucht.
+            // Before the ship view, which needs the image.
             order: -1,
             clear_color: ClearColorConfig::Custom(Color::NONE),
             is_active: false,
@@ -293,7 +327,7 @@ pub fn setup(
     let disc = meshes.add(mesh(blast::glow_disc()));
     let ring = meshes.add(mesh(blast::ring_mesh()));
     let flash = meshes.add(mesh(blast::flash_disc()));
-    // Leuchten kommt nach der Wolke, sonst deckte sie es zu.
+    // Glow comes after the cloud, otherwise the cloud would cover it.
     let mut glow = |part, shape: &Handle<Mesh>| {
         let material = StandardMaterial { depth_bias: 1e4, ..light_material() };
         commands.spawn((
@@ -317,7 +351,7 @@ pub fn setup(
         Mesh3d(sparks.clone()),
         MeshMaterial3d(materials.add(material)),
         Part::Sparks,
-        // Das Netz ändert sich in jedem Bild.
+        // The mesh changes every frame.
         NoFrustumCulling,
         hidden.clone(),
     ));
@@ -351,7 +385,7 @@ pub fn setup(
             range: 2500.0,
             radius: 20.0,
             intensity: 0.0,
-            // Sechs Schattenbilder wären zu teuer.
+            // Six shadow maps would be too expensive.
             shadow_maps_enabled: false,
             ..default()
         },
@@ -362,8 +396,8 @@ pub fn setup(
     commands.insert_resource(Parts { sparks, heats, pattern: images.add(pattern), low });
 }
 
-/// Stellt die Kamera der Wolke wie die der Schiffsansicht und wählt, wie grob
-/// sie rechnet: je größer die Wolke im Bild, desto gröber.
+/// Sets the cloud camera like the ship camera and chooses how coarsely it computes: the larger the
+/// cloud on screen, the coarser.
 #[allow(clippy::type_complexity)]
 #[allow(clippy::too_many_arguments)]
 pub fn lens(
@@ -399,7 +433,7 @@ pub fn lens(
     {
         image.resize(Extent3d { width: full.x, height: full.y, depth_or_array_layers: 1 });
     }
-    // Radius der Hüllkugel gegen die halbe Bildhöhe.
+    // Radius of the bounding sphere against half the picture height.
     let distance = (bounds.translation - ship.0.translation).length().max(1.0);
     let size = f64::from(bounds.scale.x / distance) / (0.5 * FOV_Y).tan();
     let cover = (0.45 * size * size).min(1.0);
@@ -416,7 +450,7 @@ pub fn lens(
     }
 }
 
-/// Farbe des aufgewirbelten Bodens, linear.
+/// Colour of the whirled up ground, linear.
 fn dust_color(body: Body) -> Vec3 {
     match body {
         Body::Mars => Vec3::new(0.30, 0.13, 0.06),
@@ -427,11 +461,11 @@ fn dust_color(body: Body) -> Vec3 {
     }
 }
 
-/// Was die Außenhaut vor dem Glühen hatte.
+/// What the hull materials were before they glowed.
 type Saved = Vec<(AssetId<StandardMaterial>, StandardMaterial)>;
 
-/// Lässt das Schiff glühen und zittern, blendet es mit dem Blitz aus und stellt
-/// ohne Aufschlag alles wieder her.
+/// Makes the ship glow and shake, blanks it with the flash and restores everything when there is no
+/// impact.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn ship(
     blast: Option<Res<Blast>>,
@@ -460,7 +494,7 @@ pub fn ship(
         let dim = blast::hull_char(t);
         for (index, (id, before)) in saved.iter().enumerate() {
             if let Some(mut material) = materials.get_mut(*id) {
-                // Die Teile heizen sich verschieden schnell auf.
+                // The parts heat up at different rates.
                 let part = 0.7 + 0.8 * (index % 2) as f32;
                 let color = before.base_color.to_linear();
                 material.base_color = Color::linear_rgba(
@@ -471,8 +505,7 @@ pub fn ship(
                 );
                 material.reflectance = before.reflectance * dim;
                 material.metallic = before.metallic * dim;
-                // Nicht zum alten Leuchten: Mit dem neuen Bild glühte sonst
-                // alles weiß.
+                // Not added to the old glow: with the new image everything would glow white.
                 material.emissive = LinearRgba::rgb(r * part, g * part, b * part);
                 material.emissive_texture = Some(parts.pattern.clone());
             }
@@ -491,13 +524,13 @@ pub fn ship(
     }
     let gone = since.is_some_and(|s| s >= blast::GONE_AT);
     visibility.set_if_neq(if gone { Visibility::Hidden } else { Visibility::Inherited });
-    // Triebwerk und Düsen sind aus, sobald das Schiff zerstört ist.
+    // Engine and thrusters are off as soon as the ship is destroyed.
     if since.is_some() {
         off.iter_mut().for_each(|mut v| *v = Visibility::Hidden);
     }
 }
 
-/// Die Umstände in Szenenachsen und der getroffene (nächste) Körper.
+/// The circumstances in scene axes and the body hit (the nearest).
 fn site(blast: &Blast, frame: &Frame) -> (Site, Body) {
     let body = scene::nearest_body(frame.ship.pos, frame.ship.t);
     let axis = quat_to_scene(frame.attitude).rotate(DVec3::new(1.0, 0.0, 0.0));
@@ -506,11 +539,13 @@ fn site(blast: &Blast, frame: &Frame) -> (Site, Body) {
     (site, body)
 }
 
-/// Dreht die Scheibe in der x-z-Ebene zur Kamera.
+/// Turns a disc in the x-z plane towards the camera.
 fn facing(center: DVec3, eye: DVec3) -> Quat {
     Quat::from_rotation_arc(Vec3::Y, vec3((eye - center).normalize()))
 }
 
+/// Places and colours every piece for the time since contact. Without a [`Blast`] it keeps them
+/// hidden, except for the warm-up frames.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn update(
     blast: Option<Res<Blast>>,
@@ -541,7 +576,7 @@ pub fn update(
         if warming || *active {
             *active = warming;
             for (part, mut transform, mut visibility, ..) in &mut query {
-                // Winzig im Schiff versteckt.
+                // Hidden tiny inside the ship.
                 let shown = warming && *part != Part::Light;
                 visibility.set_if_neq(if shown {
                     Visibility::Inherited
@@ -600,11 +635,11 @@ pub fn update(
                         material.data = data;
                     }
                     if let Some(mut material) = show.and_then(|h| shows.get_mut(&h.0)) {
-                        // Den Bildausschnitt setzt `lens`.
+                        // The image section is set by `lens`.
                         data.screen = material.data.screen;
                         material.data = data;
                     }
-                    // Die Hüllkugel ist kantig, daher etwas größer.
+                    // The bounding sphere is faceted, hence a bit larger.
                     *transform = Transform::from_translation(vec3(middle))
                         .with_scale(Vec3::splat(1.05 * radius as f32));
                 }
@@ -613,7 +648,7 @@ pub fn update(
                 let Glow { center, radius, strength } = flashes[i];
                 shown = strength > 0.005;
                 if shown {
-                    // Vor die Mitte gezogen, sonst schnitte der Boden den Schein.
+                    // Pulled in front of the centre, otherwise the ground would cut the glow.
                     let toward = eye - center;
                     let near = center + toward * (radius / toward.length()).min(0.6);
                     let scale = radius * (near - eye).length() / toward.length();
@@ -637,8 +672,8 @@ pub fn update(
                 }
             }
             Part::Ring(on_ground) => {
-                // Am Boden läuft die Welle über ihn, frei im Raum ist sie eine
-                // Kugelschale, deren Rand ein Kreis ist.
+                // On the ground the wave runs over it; free in space it is a spherical shell whose
+                // outline is a circle.
                 if let Some((radius, strength)) = shock.filter(|_| on_ground == site.up.is_some()) {
                     shown = true;
                     let (position, rotation, level) = match site.up {
@@ -682,7 +717,7 @@ pub fn update(
                 let (position, strength) = blast::light(&site, t);
                 shown = strength > 0.0;
                 if let Some(mut light) = light {
-                    // Lumen für 7500 lx (Sonne bei 1 AE) in 100 m je Einheit.
+                    // Lumens for 7500 lx (Sun at 1 AU) at 100 m per unit.
                     let lumen = strength * 7_500.0 * 1e4 * 4.0 * std::f64::consts::PI;
                     light.intensity = lumen as f32;
                 }
@@ -693,7 +728,7 @@ pub fn update(
     }
 }
 
-/// Alle Systeme in ihrer Reihenfolge.
+/// All systems of the explosion in their order.
 pub fn systems() -> ScheduleConfigs<ScheduleSystem> {
     (ship, update, lens).chain()
 }

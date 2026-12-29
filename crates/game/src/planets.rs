@@ -1,6 +1,18 @@
-//! Himmelskörper der Schiffsansicht: eigenes Material, Karten im Hintergrund
-//! laden, Lage und Licht je Bild. Netze, Aussehen und Ladeschwellen liegen in
-//! `mission::globe`, die Drehlage in `sim`.
+//! Celestial bodies of both views: own material (`planet.wgsl`), maps loaded in the background,
+//! place, orientation and light every frame. Meshes, looks and loading thresholds are in
+//! `mission::globe`, the orientation in `sim`.
+//!
+//! Every body has one entity per part (surface, atmosphere shell, Saturn's ring) for the ship view
+//! (render layer 0) and a second set for the map (`map::SCENE_LAYER`), because each needs its own
+//! material uniforms. Each body has its own sun direction; a shared lamp would give wrong phases.
+//!
+//! [`PlanetPlugin`] registers the material and the `load` system; [`setup`] runs at `Startup`,
+//! [`update`] (ship view) and [`update_map`] (map) in the `Update` chain of `main`. The module owns
+//! [`Maps`].
+//!
+//! Positions are computed in `f64` relative to the ship (or map eye) and pulled closer by
+//! `mission::scene::apparent` when far; scene lengths in m, body-relative shader values in body
+//! radii.
 
 use crate::{
     Game, ScreenState,
@@ -36,76 +48,91 @@ use mission::{
 };
 use sim::{Body, Vec3 as DVec3};
 
+/// Embedded shader of the material.
 const SHADER: &str = "embedded://game/planet.wgsl";
-/// Feinheit der Kugeln: Längen- und Breitenstreifen.
+/// Fineness of the spheres: longitude segments.
 const SECTORS: u32 = 192;
+/// Fineness of the spheres: latitude segments.
 const STACKS: u32 = 128;
+/// Segments of the ring mesh.
 const RING_SEGMENTS: u32 = 512;
-/// So viel größer ist das Netz der Oberfläche als der Körper: Seine Facetten
-/// liegen um bis zu 2·10⁻⁴ innen. Den Boden schneidet der Shader selbst.
+/// The surface mesh is this much larger than the body: its facets lie up to 2·10⁻⁴ inside. The
+/// shader cuts the ground itself.
 const HULL: f64 = 1.0005;
-/// Sekunden, in denen eine geladene Karte einblendet.
+/// Seconds over which a loaded map fades in.
 const FADE: f32 = 0.6;
-/// Unter diesem Bildradius in Pixeln lohnt kein Saum.
+/// Below this screen radius in pixels an atmosphere rim is not worth it.
 const AIR_PIXELS: f64 = 3.0;
 
-/// Welche Fläche ein Netz ist; bestimmt Mischung und Seiten im Shader.
+/// Which surface a mesh is; decides blending and culled side in the shader.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Part {
+    /// The ground (or cloud tops of a gas planet, or the Sun).
     Surface,
+    /// The atmosphere rim around the disc.
     Air,
+    /// Saturn's ring.
     Ring,
 }
 
+/// Uniform block of `planet.wgsl` (struct `Planet` there); lengths of the atmosphere in body radii.
 #[derive(Clone, Copy, Default, ShaderType)]
 struct Uniforms {
-    /// Mitte in der Szene, gezeichneter Radius.
+    /// Centre in the scene (m), drawn radius (m).
     center: Vec4,
-    /// Richtung zur Sonne, Helligkeit der Nachtseite.
+    /// Direction to the Sun, brightness of the night side.
     sun: Vec4,
-    /// Nordpol in der Szene, Einblendung der Karte.
+    /// North pole in the scene, fade-in of the map.
     pole: Vec4,
-    /// Farbe ohne Karte.
+    /// Colour without a map (linear).
     flat_color: Vec4,
-    /// Lufthülle, siehe `globe::Air`: Rayleigh-Tiefe und Skalenhöhe.
+    /// Atmosphere, see `globe::Air`: Rayleigh optical depth per colour and scale height.
     rayleigh: Vec4,
-    /// Dunststreuung und seine Skalenhöhe.
+    /// Haze scattering per colour and its scale height.
     haze: Vec4,
-    /// Dunstabsorption und Oberkante (0: keine Luft).
+    /// Haze absorption per colour and top of the atmosphere (0: no air).
     absorb: Vec4,
-    /// Vorwärtsstreuung je Farbe, Sonnenlicht.
+    /// Forward scattering per colour, sunlight strength.
     phase: Vec4,
-    /// Ozontiefe je Farbe und Unterkante der Schicht.
+    /// Ozone optical depth per colour and bottom of the layer.
     ozone: Vec4,
-    /// Hof um die Sonne, je Farbe.
+    /// Halo around the Sun, per colour.
     aureole: Vec4,
-    /// Sättigung, Helligkeit, Randverdunklung, Oberkante des Ozons.
+    /// Saturation, brightness, limb darkening, top of the ozone layer.
     params: Vec4,
-    /// Art (0 Planet, 1 Erde, 2 Sonne, 3 Saturn), Ringradien, `Air::fill`.
+    /// Kind (0 planet, 1 Earth, 2 Sun, 3 Saturn), ring inner and outer radius, `Air::fill`.
     extra: Vec4,
-    /// Auge vom Mittelpunkt aus: Richtung und Höhe in Körperradien.
+    /// Eye seen from the centre: direction and height above the surface in body radii.
     eye: Vec4,
-    /// Körperfeste x- und z-Achse der Karte in der Szene (y ist `pole`).
+    /// Body-fixed x axis of the map in the scene (y is `pole`).
     axis_x: Vec4,
+    /// Body-fixed z axis of the map in the scene.
     axis_z: Vec4,
 }
 
+/// Material of one part of one body; textures are `None` until loaded.
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 #[bind_group_data(Part)]
 pub struct PlanetMaterial {
     #[uniform(0)]
     data: Uniforms,
+    /// Colour map (binding 1).
     #[texture(1)]
     #[sampler(2)]
     map: Option<Handle<Image>>,
+    /// City lights of the Earth.
     #[texture(3)]
     night: Option<Handle<Image>>,
+    /// Cloud cover of the Earth.
     #[texture(4)]
     clouds: Option<Handle<Image>>,
+    /// Water mask of the Earth.
     #[texture(5)]
     water: Option<Handle<Image>>,
+    /// Relief normals of the Earth.
     #[texture(6)]
     normals: Option<Handle<Image>>,
+    /// Radial profile of Saturn's ring.
     #[texture(7)]
     #[sampler(8)]
     ring: Option<Handle<Image>>,
@@ -125,14 +152,14 @@ impl Material for PlanetMaterial {
 
     fn alpha_mode(&self) -> AlphaMode {
         match self.part {
-            // Der Rand entsteht erst im Shader und wird so geglättet.
+            // The edge only arises in the shader and is smoothed this way.
             Part::Surface => AlphaMode::AlphaToCoverage,
             Part::Air => AlphaMode::Add,
             Part::Ring => AlphaMode::Premultiplied,
         }
     }
 
-    /// Der Ring kommt nach dem Saum seines Planeten.
+    /// The ring comes after the rim of its planet.
     fn depth_bias(&self) -> f32 {
         if self.part == Part::Ring { 100.0 } else { 0.0 }
     }
@@ -145,6 +172,7 @@ impl Material for PlanetMaterial {
         false
     }
 
+    /// Selects the fragment shader variant (`SURFACE`, `AIR`, `RING`) and culling for the part.
     fn specialize(
         _: &MaterialPipeline,
         descriptor: &mut RenderPipelineDescriptor,
@@ -152,10 +180,10 @@ impl Material for PlanetMaterial {
         key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         let (def, cull) = match key.bind_group_data {
-            // Die Rückseite der Hülle: auch knapp über dem Boden zu sehen.
+            // The back side of the hull: also visible just above the ground.
             Part::Surface => ("SURFACE", Some(Face::Front)),
-            // Nur die Rückseite: Vor dem Planeten verdeckt er sie, übrig bleibt
-            // der Saum, auch von innen.
+            // Only the back side: in front of the planet it is hidden by it, leaving the rim, also
+            // seen from inside.
             Part::Air => ("AIR", Some(Face::Front)),
             Part::Ring => ("RING", None),
         };
@@ -167,6 +195,7 @@ impl Material for PlanetMaterial {
     }
 }
 
+/// Embeds the shader, registers the material and the map loading system.
 pub struct PlanetPlugin;
 
 impl Plugin for PlanetPlugin {
@@ -176,37 +205,47 @@ impl Plugin for PlanetPlugin {
     }
 }
 
-/// Karten eines Körpers in der Reihenfolge der Texturen im Material.
+/// Maps of a body in the order of the textures in the material.
 struct Set {
     images: [Option<Handle<Image>>; 6],
 }
 
+/// Result of the loading task: (material slot, image) pairs or an error message.
 type Decoded = Result<Vec<(usize, Image)>, String>;
 
+/// Where the maps of a body are.
 #[derive(Default)]
 enum Stage {
+    /// Not loaded, the body is drawn in one colour.
     #[default]
     Flat,
+    /// Reading, decoding and filtering in the background.
     Loading(Task<Decoded>),
+    /// Loaded.
     Ready(Set),
+    /// Loading failed; not tried again.
     Failed,
 }
 
+/// Loading state of one body.
 #[derive(Default)]
 struct Map {
+    /// Decides with hysteresis whether the maps are wanted.
     demand: Demand,
+    /// Loading stage.
     stage: Stage,
+    /// Fade-in, 0 to 1.
     fade: f32,
-    /// Bildradius in Pixeln im letzten Bild der Schiffsansicht.
+    /// Screen radius in pixels in the last frame.
     pixels: f64,
 }
 
-/// Ladezustand je Körper, in der Reihenfolge von `Body::ALL`.
+/// Loading state per body, in the order of `Body::ALL`.
 #[derive(Resource, Default)]
 pub struct Maps([Map; Body::ALL.len()]);
 
 impl Maps {
-    /// Nichts lädt mehr und alles ist eingeblendet.
+    /// Nothing is loading and everything is faded in.
     pub fn settled(&self) -> bool {
         self.0.iter().all(|m| match m.stage {
             Stage::Loading(_) => false,
@@ -217,7 +256,7 @@ impl Maps {
     }
 }
 
-/// Dateien eines Körpers: Platz im Material, Name, Inhalt.
+/// Files of a body: slot in the material, name, content kind.
 fn files(body: Body) -> Vec<(usize, &'static str, TextureKind)> {
     let mut files = vec![(0, globe::look(body).map, TextureKind::Color)];
     match body {
@@ -233,8 +272,8 @@ fn files(body: Body) -> Vec<(usize, &'static str, TextureKind)> {
     files
 }
 
-/// Format für die Plätze, von denen `planet.wgsl` nur einen Teil liest:
-/// Wolken und Wasser nur `.r`, die Normalen nur `.xy`. Sonst alle vier Kanäle.
+/// Format for the slots of which `planet.wgsl` reads only a part: clouds and water only `.r`,
+/// normals only `.xy`. Otherwise all four channels.
 fn narrow(slot: usize) -> Option<(TextureFormat, usize)> {
     match slot {
         2 | 3 => Some((TextureFormat::R8Unorm, 1)),
@@ -243,13 +282,13 @@ fn narrow(slot: usize) -> Option<(TextureFormat, usize)> {
     }
 }
 
-/// Liest, dekodiert und filtert eine Karte; läuft im Hintergrund.
+/// Reads, decodes and filters one map; runs in the background.
 fn read(slot: usize, name: &str, kind: TextureKind) -> Result<Image, String> {
     let path = FileAssetReader::get_base_path().join("assets/planets").join(name);
     let fail = |e: String| format!("{}: {e}", path.display());
     let bytes = std::fs::read(&path).map_err(|e| fail(e.to_string()))?;
     let extension = name.rsplit('.').next().unwrap_or_default();
-    // Der Ring darf am Rand nicht umlaufen, die Kugelkarten in der Länge schon.
+    // The ring must not wrap at its edge; the sphere maps wrap in longitude.
     let u = if slot == 5 { ImageAddressMode::ClampToEdge } else { ImageAddressMode::Repeat };
     let sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: u,
@@ -265,12 +304,12 @@ fn read(slot: usize, name: &str, kind: TextureKind) -> Result<Image, String> {
     )
     .map_err(|e| fail(e.to_string()))?;
     if !textures::needs_mips(&image) {
-        return Err(fail("keine Karte mit 8 Bit je Kanal".into()));
+        return Err(fail("not a map with 8 bits per channel".into()));
     }
     let (width, height) = (image.width(), image.height());
-    let data = image.data.take().ok_or_else(|| fail("leer".into()))?;
+    let data = image.data.take().ok_or_else(|| fail("empty".into()))?;
     let (mut chain, levels) =
-        mip_chain(&data, width, height, kind).ok_or_else(|| fail("unpassende Größe".into()))?;
+        mip_chain(&data, width, height, kind).ok_or_else(|| fail("unsuitable size".into()))?;
     if let Some((format, channels)) = narrow(slot) {
         keep_channels(&mut chain, channels);
         image.texture_descriptor.format = format;
@@ -279,7 +318,7 @@ fn read(slot: usize, name: &str, kind: TextureKind) -> Result<Image, String> {
     Ok(image)
 }
 
-/// Lädt Karten, wenn ein Körper groß genug ist, und gibt sie wieder frei.
+/// Loads maps when a body is large enough and releases them again.
 fn load(time: Res<Time<Real>>, mut maps: ResMut<Maps>, mut images: ResMut<Assets<Image>>) {
     let dt = time.delta_secs_f64();
     for (body, map) in Body::ALL.into_iter().zip(&mut maps.0) {
@@ -304,8 +343,8 @@ fn load(time: Res<Time<Real>>, mut maps: ResMut<Maps>, mut images: ResMut<Assets
                 }
                 Some(Err(e)) => {
                     error!(
-                        "Planetenkarte nicht geladen: {e}\nDer Ordner assets/planets muss neben \
-                         dem Programm liegen. Der Körper bleibt einfarbig."
+                        "Planet map not loaded: {e}\nThe folder assets/planets must be next to \
+                         the program. The body stays single-coloured."
                     );
                     map.stage = Stage::Failed;
                 }
@@ -321,19 +360,21 @@ fn load(time: Res<Time<Real>>, mut maps: ResMut<Maps>, mut images: ResMut<Assets
     }
 }
 
+/// Entity of a body part in the ship view.
 #[derive(Component, Clone, Copy)]
 pub struct BodyView {
     body: Body,
     part: Part,
 }
 
-/// Dasselbe für die Karte, mit eigenem Material.
+/// The same for the map, with its own material.
 #[derive(Component, Clone, Copy)]
 pub struct MapBody {
     body: Body,
     part: Part,
 }
 
+/// Uniform values that do not change per frame: colour, atmosphere and look of a body.
 fn uniforms(body: Body, look: &Look) -> Uniforms {
     let flat_color = if body == Body::Sun {
         Vec3::from(globe::SUN_GLOW)
@@ -376,6 +417,7 @@ fn uniforms(body: Body, look: &Look) -> Uniforms {
     }
 }
 
+/// Spawns for every body its parts twice (ship view and map).
 pub fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -426,15 +468,17 @@ pub fn setup(
     }
 }
 
-/// Wo und wie groß ein Körper gezeichnet wird.
+/// Where and how large a body is drawn.
 struct Shown {
+    /// Centre in the scene.
     position: DVec3,
+    /// Drawn radius in m.
     radius: f64,
-    /// Auge der Kamera in der Szene.
+    /// Camera eye in the scene.
     eye: DVec3,
 }
 
-/// Netz, Drehung, Licht und Karten eines Körpers.
+/// Mesh, rotation, light and maps of one part of a body.
 fn place(
     body: Body,
     part: Part,
@@ -447,7 +491,7 @@ fn place(
     let Shown { position: placed, radius, eye } = shown;
     let rotation = quat(quat_to_scene(body.orientation(t)));
     let scale = match part {
-        // Etwas größer als die Oberkante, das Netz liegt innen an.
+        // Slightly larger than the top of the atmosphere, the mesh lies inside.
         Part::Air => radius * (1.002 + f64::from(globe::air(body).map_or(0.0, |a| a.top()))),
         Part::Surface => radius * HULL,
         Part::Ring => radius,
@@ -465,7 +509,7 @@ fn place(
     material.data.center = vec3(placed).extend(radius as f32);
     material.data.sun = vec3(sun).extend(NIGHT);
     material.data.pole = pole.extend(map.fade);
-    // In `f64`: In `f32` ginge eine Höhe von 100 m über 6400 km verloren.
+    // In `f64`: in `f32` a height of 100 m on top of 6400 km would be lost.
     let (up, height) = globe::eye_above(eye - placed, radius);
     material.data.eye = vec3(up).extend(height as f32);
     material.data.axis_x = (rotation * Vec3::X).extend(0.0);
@@ -483,12 +527,13 @@ fn place(
     material.ring = ring;
 }
 
+/// Position of a body in `Body::ALL`.
 fn index(body: Body) -> usize {
     Body::ALL.iter().position(|&b| b == body).unwrap_or_default()
 }
 
-/// Ort, Drehung, Licht und Karten aller Körper in diesem Bild. Alles folgt
-/// allein aus der Zeit und dem Ort des Schiffs.
+/// Place, rotation, light and maps of all bodies of the ship view in this frame. Everything follows
+/// from the time and the place of the ship alone.
 pub fn update(
     frame: Res<Frame>,
     screen: Res<ScreenState>,
@@ -502,7 +547,7 @@ pub fn update(
         &mut Visibility,
     )>,
 ) {
-    // In der Karte ruht die Schiffsansicht.
+    // In the map the ship view rests.
     if screen.0.view != ViewKind::Ship {
         return;
     }
@@ -528,8 +573,7 @@ pub fn update(
     }
 }
 
-/// Die Körper der Karte, von ihrer Kamera im Ursprung aus. Winzige zeigt die
-/// Karte als Punkt.
+/// The bodies of the map, seen from its camera at the origin. Tiny ones the map shows as a dot.
 pub fn update_map(
     frame: Res<MapFrame>,
     screen: Res<ScreenState>,
@@ -550,7 +594,7 @@ pub fn update_map(
             x > -margin && y > -margin && x < w + margin && y < h + margin
         });
         let map = &mut maps.0[index(body)];
-        // Nur was im Bild ist, braucht Karten.
+        // Only what is in the picture needs maps.
         map.pixels = if seen { real } else { 0.0 };
         let shown = match part {
             Part::Surface => real > 1.5,

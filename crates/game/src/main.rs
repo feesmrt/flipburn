@@ -1,5 +1,35 @@
-//! Schiffsansicht und Karte. Nur Eingabe und Zeichnen; die Logik liegt in
-//! `mission` und `sim`.
+//! The game binary: ship view and map on Bevy 0.19.1. This crate is deliberately thin and only
+//! reads input and draws; flight logic, map maths and layouts live in `mission`, physics in `sim`,
+//! the learning mode in `bord`. Values stay `f64` (SI units, heliocentric ecliptic J2000) until
+//! they are handed to the renderer as `f32`. The ship view uses a floating origin: the ship sits at
+//! the scene origin and scene axes are those of `mission::scene::to_scene` (x = ecliptic x, y =
+//! ecliptic north, z = minus ecliptic y).
+//!
+//! `main` builds the voyage and the initial look, then registers:
+//!
+//! - `Startup`: the `setup` of `map`, `ship_view`, `planets`, `blast`, `ui`, `instruments` and
+//!   `perf` (not chained). `menu` and `outage` add their own setups.
+//! - `PostStartup`: `scenario::setup` then `screenshot::setup` (developer pictures only).
+//! - `Update`, one chain: input and clock (`input::keys`, `input::steering`, `input::mouse`,
+//!   `map::mouse`, `input::advance`), camera switch (`ui::cameras`), ship view (camera, ship,
+//!   plume, puffs, planets, sky, lights, station), map (camera, panels, planets, sky, lines), HUD
+//!   (`instruments::click`, `instruments::update`) and `ui::markers`. The chain fixes the order so
+//!   that everything drawn in a frame shows the same instant.
+//! - Also in `Update`: `blast::systems` after the engine lamps; `blast::crash` and
+//!   `screenshot::explosion` between `input::advance` and the ship camera; model loading, shadows,
+//!   sky environment and the picture helper after the sun light; `perf::update` after the camera
+//!   switch.
+//!
+//! Every system that flies or listens to input runs only while `menu::closed`, so an open menu or
+//! help page freezes the game.
+//!
+//! Camera layers: 0 is the ship view (ship, planets, stars, explosion), 1 the explosion cloud
+//! (`blast`), 2 the 3D map and 3 the 2D overlay of the map (`map`). UI stacking (`GlobalZIndex`):
+//! -1 marks and map labels (`ui::BELOW_HUD`), 0 HUD and map panels, 5 the board computer message of
+//! the learning mode, 10 the board terminal, 11 its chat panel, 100 the pause menu, 110 the help.
+//!
+//! The resources `Game`, `View`, `ShipView` and `ScreenState` are defined here because loading a
+//! save and restarting replace them as a set (`menu`).
 
 mod blast;
 mod environment;
@@ -33,66 +63,75 @@ use mission::{
 use sim::{Body, time::from_date};
 use std::sync::{Mutex, PoisonError};
 
-/// Bevys eingebaute Schrift ist auf ASCII gekürzt, ihr fehlen die Umlaute.
+/// Fira Mono, replaces Bevy's built-in font, which is cut down to ASCII and has no umlauts.
 const FONT: &[u8] = include_bytes!("../fonts/FiraMono-Regular.ttf");
 
-/// Der `Mutex` ist nur nötig, weil die Empfänger der Planung nicht `Sync` sind.
+/// The running voyage: simulation, clock and flight plan. The `Mutex` is only there because the
+/// channel receivers of the background planner are not `Sync`; systems take `ResMut` and use
+/// [`Game::voyage`].
 #[derive(Resource)]
 pub struct Game(pub Mutex<Voyage>);
 
 impl Game {
+    /// Mutable access to the voyage without locking; a poisoned lock is ignored.
     pub fn voyage(&mut self) -> &mut Voyage {
         self.0.get_mut().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
+/// State of the map view. Kept while the ship view is shown.
 #[derive(Resource)]
 pub struct View {
-    /// Kamera der Karte.
+    /// Camera of the map.
     pub cam: MapCam,
-    /// Angeklickt: Feld und Ecken.
+    /// Clicked object whose info panel is open.
     pub selected: Option<Focus>,
-    /// Gedrückte Maustaste in der Karte.
+    /// Left mouse button currently held in the map, if the press started outside the UI.
     pub press: Option<map::Press>,
 }
 
 impl View {
+    /// Map state for a freshly set up camera: nothing selected, no button held.
     pub fn new(cam: MapCam) -> Self {
         Self { cam, selected: None, press: None }
     }
 }
 
-/// Zustand der Schiffsansicht; bleibt beim Wechsel zur Karte erhalten.
+/// State of the ship view; kept when switching to the map.
 #[derive(Resource, Default)]
 pub struct ShipView {
+    /// Orbit camera around the ship (angles and distance in m).
     pub orbit: OrbitCamera,
+    /// How the camera is attached to the ship.
     pub mode: CameraMode,
-    /// Mausposition beim Ziehen.
+    /// Cursor position of the previous frame in logical pixels while dragging the view.
     pub drag: Option<Vec2>,
 }
 
+/// Which view (ship or map) is shown.
 #[derive(Resource, Default)]
 pub struct ScreenState(pub Screen);
 
-/// Der Flug beim Programmstart.
+/// The flight planned at program start: departure on 2035-09-10 to Mars at 0.3 g.
 fn start_config() -> FlightConfig {
     FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination: Body::Mars }
 }
 
-/// Die Reise, wie sie beim Programmstart beginnt.
+/// The voyage as it begins at program start, also used by restart. With `outage` the ship starts
+/// with all systems locked.
 fn fresh_voyage(outage: bool) -> Result<Voyage, String> {
     let config = start_config();
     let flight = Flight::new(config).map_err(|e| mission::hud::error_text(config, e))?;
     let mut voyage = Voyage::new(flight);
     if outage {
         voyage.start_outage();
-        // Schon das erste Bild ist gesperrt; `outage` gibt frei.
+        // Even the first frame is locked; `outage` releases the systems.
         voyage.set_systems(Some(Default::default()));
     }
     Ok(voyage)
 }
 
-/// Ansicht und Kamera beim Programmstart.
+/// View and camera at program start: ship view, camera on the sunlit side, map focused on the Sun.
 fn start_look(voyage: &Voyage) -> Look {
     Look {
         view: ViewKind::Ship,
@@ -103,12 +142,13 @@ fn start_look(voyage: &Voyage) -> Look {
     }
 }
 
+/// Builds the app and runs it. Exits with status 1 if the first flight cannot be planned.
 fn main() {
     let failure = outage::requested();
     let voyage = match fresh_voyage(failure) {
         Ok(voyage) => voyage,
         Err(e) => {
-            eprintln!("Fehler: {e}");
+            eprintln!("Error: {e}");
             std::process::exit(1);
         }
     };
@@ -121,11 +161,11 @@ fn main() {
         primary_window: Some(Window { title: "flipburn".into(), ..default() }),
         ..default()
     }));
-    // Ersetzt die Standardschrift, damit gilt sie für jeden Text.
+    // Replaces the default font asset, so it applies to every text.
     app.world_mut()
         .resource_mut::<Assets<Font>>()
         .insert(AssetId::default(), Font::from_bytes(FONT.to_vec()))
-        .expect("die Standardschrift ist kein Asset mit Generation");
+        .expect("the default font is not an asset with a generation");
     app.add_plugins((
         menu::MenuPlugin,
         play::PlayPlugin,
@@ -208,6 +248,7 @@ fn main() {
             )
                 .after(ship_view::light),
         );
+    // The learning mode adds its systems, resources and terminal only when requested.
     if failure {
         app.add_plugins(outage::OutagePlugin);
     }

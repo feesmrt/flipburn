@@ -1,5 +1,5 @@
-//! Zeichnet das Pausenmenü; Zeilen aus `mission::menu`, Aufteilung aus
-//! `mission::layout`.
+//! Draws the pause menu; rows from `mission::menu`, layout from `mission::layout`. [`setup`] spawns
+//! a fixed grid of cells once (`GlobalZIndex` 100); [`draw`] fills it every frame.
 
 use super::{Cell, Menu, Options};
 use crate::{
@@ -15,30 +15,41 @@ use mission::{
     screen::Rect,
 };
 
-/// Höchstens so viele Zeilen hat eine Seite und so viele Knöpfe eine Zeile.
+/// At most this many rows per page
 const ROWS: usize = 10;
+/// At most this many buttons per row.
 const COLUMNS: usize = 3;
 
+/// Full screen dimmer that carries the menu.
 #[derive(Component)]
 pub struct Overlay;
+/// Fixed parts of the menu box.
 #[derive(Component, Clone, Copy, PartialEq)]
 pub enum Part {
+    /// Box.
     Panel,
+    /// Heading.
     Title,
+    /// Text of the page.
     Body,
+    /// Message at the foot.
     Message,
 }
+/// Text of a cell.
 #[derive(Component)]
 pub struct Label(Cell);
 
+/// Absolutely positioned node.
 fn absolute() -> Node {
     Node { position_type: PositionType::Absolute, ..default() }
 }
 
+/// Empty single-line text.
 fn text() -> impl Bundle {
     (Text::new(""), TextFont::default(), TextColor(ICE), TextLayout::no_wrap(), absolute())
 }
 
+/// Spawns overlay, box, texts and the button grid.
 pub fn setup(mut commands: Commands) {
     let node = Node {
         width: Val::Percent(100.0),
@@ -46,7 +57,7 @@ pub fn setup(mut commands: Commands) {
         display: Display::None,
         ..absolute()
     };
-    // Er deckt alles ab: Kein Klick erreicht die Knöpfe darunter.
+    // It covers everything: no click reaches the buttons below.
     let overlay = commands
         .spawn((node, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.8)), FocusPolicy::Block))
         .insert((Overlay, Interaction::default(), GlobalZIndex(100), UiRoot))
@@ -82,6 +93,7 @@ pub fn setup(mut commands: Commands) {
     }
 }
 
+/// Shows a node at `r` or hides it, only on change.
 fn place(node: &mut Mut<Node>, r: Option<Rect>) {
     let px = |v: f64| Val::Px(v as f32);
     let mut new = (**node).clone();
@@ -93,6 +105,7 @@ fn place(node: &mut Mut<Node>, r: Option<Rect>) {
     node.set_if_neq(new);
 }
 
+/// Sets text, size and colour, only on change.
 fn write(
     text: &mut Mut<Text>,
     font: &mut Mut<TextFont>,
@@ -111,11 +124,12 @@ fn write(
     tint.set_if_neq(TextColor(color));
 }
 
-/// So viele Zeichen passen in diese Breite (Fira Mono: 0,6 je Zeichen).
+/// How many characters fit into this width (Fira Mono: 0.6 per character).
 fn fitting(width: f64, font: f64) -> usize {
     (width / (0.6 * font)) as usize
 }
 
+/// Cuts a text to `columns` characters with an ellipsis.
 fn shortened(text: &str, columns: usize) -> String {
     if text.chars().count() <= columns {
         return text.into();
@@ -123,7 +137,7 @@ fn shortened(text: &str, columns: usize) -> String {
     text.chars().take(columns.saturating_sub(1)).chain(['…']).collect()
 }
 
-/// Die Meldung am Fuß, höchstens so viele Zeilen, wie Platz ist.
+/// The message at the foot, at most as many lines as there is room for.
 fn message_text(message: &str, columns: usize) -> String {
     let mut lines = wrap(message, columns.max(1));
     if lines.len() > MENU_MESSAGE_LINES {
@@ -136,6 +150,7 @@ fn message_text(message: &str, columns: usize) -> String {
     lines.join("\n")
 }
 
+/// Lays out and fills the current page; hidden while the menu is closed or the help is shown.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn draw(
     menu: Res<Menu>,
@@ -220,7 +235,7 @@ pub fn draw(
     for (label, mut text, mut font, mut tint) in &mut labels {
         let Some((item, area)) = at(&label.0) else { continue };
         let color = if item.action.is_some() { ICE } else { DIM.with_alpha(0.45) };
-        // Die schmalen Knöpfe sind für ihren Text gemacht.
+        // The narrow buttons are made for their text.
         let wanted = if label.0.1 == 0 {
             shortened(&item.label, fitting(area.size[0] - m.font, m.font))
         } else {
@@ -275,8 +290,8 @@ mod tests {
     }
 
     fn check(screen: &mission::menu::Screen, window: [f64; 2], ui_scale: u16) {
-        // Was über die angelegten Zellen hinausgeht, fehlte einfach.
-        assert!(screen.rows.len() <= ROWS, "{} Zeilen", screen.rows.len());
+        // Whatever exceeds the spawned cells would simply be missing.
+        assert!(screen.rows.len() <= ROWS, "{} rows", screen.rows.len());
         assert!(screen.rows.iter().all(|row| row.len() <= COLUMNS));
         let extras: Vec<Vec<usize>> = screen
             .rows

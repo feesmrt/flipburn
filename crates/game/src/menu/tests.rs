@@ -1,5 +1,5 @@
-//! Das Menü mit echten Tastennachrichten und den Systemen des Spiels, ohne
-//! Fenster.
+//! The menu with real key messages and the systems of the game, without a
+//! window.
 
 use super::{help, *};
 use crate::{
@@ -36,7 +36,7 @@ impl Drop for Folder {
 }
 
 struct Play {
-    // Vor dem Ordner: Beim Abräumen wird noch geschrieben.
+    // Before the folder: something is still written during teardown.
     app: App,
     dir: Folder,
 }
@@ -117,7 +117,7 @@ impl Play {
         self.menu().pages.page()
     }
 
-    /// Eine Wahl wie per Klick.
+    /// A choice as by a click.
     fn choose(&mut self, action: Action) {
         if !self.open() {
             self.esc();
@@ -131,7 +131,7 @@ impl Play {
         self.menu().message().0.to_string()
     }
 
-    /// Bis alle Programme übersetzt und im Schiff sind.
+    /// Until all programs are compiled and in the ship.
     fn compiled(&mut self) {
         let start = Instant::now();
         loop {
@@ -144,7 +144,7 @@ impl Play {
             if !busy && !self.menu().waiting {
                 return;
             }
-            assert!(start.elapsed() < Duration::from_secs(60), "rustc antwortet nicht");
+            assert!(start.elapsed() < Duration::from_secs(60), "rustc does not answer");
             thread::sleep(Duration::from_millis(20));
         }
     }
@@ -215,7 +215,7 @@ fn esc_opens_and_closes_and_does_not_flicker() {
     assert!(s.open());
     for _ in 0..5 {
         s.event(KeyCode::Escape, Key::Escape, true, true);
-        assert!(s.open(), "gehalten flattert nicht");
+        assert!(s.open(), "holding does not flutter");
     }
     s.up(KeyCode::Escape, Key::Escape);
     s.esc();
@@ -230,7 +230,7 @@ fn esc_goes_back_from_subpages_and_questions() {
     s.esc();
     assert!(s.open() && s.page() == Page::Main);
     s.choose(Action::Open(Page::Restart));
-    // „Abbrechen“ ist vorausgewählt: Eingabe löscht nichts.
+    // "Cancel" is preselected: Enter deletes nothing.
     s.tap(KeyCode::Enter, Key::Enter);
     assert!(s.open() && s.page() == Page::Main && s.message().is_empty());
 }
@@ -242,7 +242,7 @@ fn esc_in_the_terminal_only_closes_the_terminal() {
     assert!(s.app.world().resource::<terminal::Terminal>().open);
     s.down(KeyCode::Escape, Key::Escape);
     assert!(!s.app.world().resource::<terminal::Terminal>().open);
-    assert!(!s.open(), "derselbe Druck öffnet nicht das Menü");
+    assert!(!s.open(), "the same press does not open the menu");
     s.event(KeyCode::Escape, Key::Escape, true, true);
     assert!(!s.open());
     s.up(KeyCode::Escape, Key::Escape);
@@ -271,7 +271,7 @@ fn nothing_moves_and_no_key_gets_through_while_open() {
     s.esc();
     s.fly(2);
     assert!(s.clock() > clock);
-    // Die Pause des Spielers bleibt, wie sie war.
+    // The player's pause stays as it was.
     space(&mut s);
     s.esc();
     s.esc();
@@ -302,12 +302,12 @@ fn zero_and_f1_open_the_help_and_the_flight_rests() {
     s.fly(10);
     assert_eq!((s.flight(), s.clock()), (flight, clock));
     assert_eq!(s.app.world().resource::<ScreenState>().0.view, view);
-    // Esc schließt die Hilfe und öffnet nicht zugleich das Menü.
+    // Esc closes the help and does not open the menu at the same time.
     s.down(KeyCode::Escape, Key::Escape);
     s.event(KeyCode::Escape, Key::Escape, true, true);
     assert!(!s.open() && tab(&s).is_none());
     s.up(KeyCode::Escape, Key::Escape);
-    // Die beim Schließen gehaltene Taste wirkt erst nach dem Loslassen wieder.
+    // The key held while closing works again only after release.
     s.event(KeyCode::KeyV, character("v"), true, true);
     assert!(!s.app.world().resource::<ButtonInput<KeyCode>>().pressed(KeyCode::KeyV));
     s.up(KeyCode::KeyV, character("v"));
@@ -319,7 +319,7 @@ fn zero_and_f1_open_the_help_and_the_flight_rests() {
         s.tap(code, key);
         assert!(!s.open());
     }
-    // Eine Pause bleibt Pause.
+    // A pause stays a pause.
     space(&mut s);
     zero(&mut s);
     zero(&mut s);
@@ -339,7 +339,7 @@ fn keys_and_clicks_switch_the_tabs() {
     s.up(KeyCode::ShiftLeft, Key::Shift);
     s.tap(KeyCode::ArrowLeft, Key::ArrowLeft);
     s.tap(KeyCode::ArrowLeft, Key::ArrowLeft);
-    assert_eq!(tab(&s), Some(Tab::Plan), "ringsum, ohne Bordterminal");
+    assert_eq!(tab(&s), Some(Tab::Plan), "all the way round, without the terminal");
     s.app.world_mut().spawn((help::HelpButton(Click::Tab(Tab::Map), false), Interaction::Pressed));
     s.app.update();
     assert_eq!(tab(&s), Some(Tab::Map));
@@ -388,7 +388,7 @@ fn from_the_menu_closing_the_help_goes_back_to_the_menu() {
     assert!(!s.open());
 }
 
-/// Alle Tasten, die die Quelltexte des Spiels nennen: `KeyCode::…` und `Key::…`.
+/// All keys named by the game's sources: `KeyCode::…` and `Key::…`.
 fn keys_in_the_sources(folder: &Path, found: &mut HashSet<String>) {
     for entry in fs::read_dir(folder).unwrap() {
         let path = entry.unwrap().path();
@@ -397,7 +397,7 @@ fn keys_in_the_sources(folder: &Path, found: &mut HashSet<String>) {
             keys_in_the_sources(&path, found);
             continue;
         }
-        // Der Probelauf tippt Tasten nur, der Editor hat seine eigenen Befehle.
+        // The scripted run only types keys, the editor has its own commands.
         if !name.ends_with(".rs") || ["play.rs", "keymap.rs", "tests.rs"].contains(&name.as_str()) {
             continue;
         }
@@ -419,7 +419,7 @@ fn keys_in_the_sources(folder: &Path, found: &mut HashSet<String>) {
 fn the_help_names_every_key_the_game_reads_and_no_other() {
     let mut read = HashSet::new();
     keys_in_the_sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut read);
-    // Zusatztasten, die nur im Terminal mitzählen, und Zeichen statt Tasten.
+    // Modifiers that only count in the terminal, and characters instead of keys.
     for modifier in [
         "ShiftRight",
         "ControlLeft",
@@ -432,7 +432,7 @@ fn the_help_names_every_key_the_game_reads_and_no_other() {
         "Shift",
         "Super",
         "Character",
-        // Zweite Taste fürs Löschen im Menü.
+        // Second key for deleting in the menu.
         "Backspace",
     ] {
         read.remove(modifier);
@@ -453,8 +453,8 @@ fn the_help_names_every_key_the_game_reads_and_no_other() {
     let mut unknown: Vec<_> = named.difference(&read).collect();
     missing.sort();
     unknown.sort();
-    assert!(missing.is_empty(), "fehlt in der Hilfe: {missing:?}");
-    assert!(unknown.is_empty(), "liest das Spiel nicht: {unknown:?}");
+    assert!(missing.is_empty(), "missing in the help: {missing:?}");
+    assert!(unknown.is_empty(), "the game does not read: {unknown:?}");
 }
 
 #[test]
@@ -477,14 +477,14 @@ fn keys_held_across_the_menu_do_nothing_until_released() {
     s.down(KeyCode::KeyV, character("v"));
     assert!(pressed(&s));
     s.esc();
-    assert!(!pressed(&s), "beim Öffnen gehalten");
+    assert!(!pressed(&s), "held while opening");
     s.esc();
     s.event(KeyCode::KeyV, character("v"), true, true);
-    assert!(!pressed(&s), "nach dem Schließen noch gedrückt");
+    assert!(!pressed(&s), "still pressed after closing");
     s.up(KeyCode::KeyV, character("v"));
     s.down(KeyCode::KeyV, character("v"));
     assert!(pressed(&s));
-    // Ohne Fokus kommt das Loslassen nie an.
+    // Without focus the release never arrives.
     s.esc();
     s.app.world_mut().write_message(KeyboardFocusLost);
     s.app.update();
@@ -493,7 +493,7 @@ fn keys_held_across_the_menu_do_nothing_until_released() {
     assert!(pressed(&s));
 }
 
-/// Kapitel 1 gelöst, die Batterie halb voll: ein Stand mit Fortschritt.
+/// Chapter 1 solved, the battery half full: a save with progress.
 fn advanced_save(s: &mut Play, place: u8) {
     s.choose(Action::Save(place));
     let SlotState::Used(mut game) = s.slot(true, Slot::Number(place)) else { panic!() };
@@ -512,7 +512,7 @@ fn saving_and_loading_brings_everything_back() {
     s.choose(Action::Load(3));
     assert!(s.message().starts_with("Geladen"), "{}", s.message());
     s.resume();
-    // Fliegen, umschalten, tippen ohne zu speichern.
+    // Fly, switch, type without saving.
     s.app.world_mut().resource_mut::<Game>().voyage().toggle_pause();
     s.app.world_mut().resource_mut::<Game>().voyage().toggle_pause();
     s.typed("// gemerkt\n");
@@ -535,23 +535,23 @@ fn saving_and_loading_brings_everything_back() {
     assert_ne!(later_flight, flight);
 
     s.choose(Action::Load(1));
-    assert!(s.open(), "bleibt offen");
+    assert!(s.open(), "stays open");
     assert_eq!(s.flight(), flight);
     assert_eq!(s.text(), code);
     assert_eq!(s.learning(), learning);
     assert_eq!(s.app.world().resource::<ScreenState>().0.view, view);
-    // Bis alles übersetzt ist, geht es nicht weiter.
+    // It does not go on until everything is compiled.
     s.esc();
     assert!(s.open() && s.menu().waiting);
     s.compiled();
     assert_eq!(s.flight()["systems"], flight["systems"]);
 
-    // Was vorher war, liegt in „Automatisch“.
+    // What was there before is in the automatic slot.
     s.choose(Action::Load(0));
     assert_eq!(s.flight(), later_flight);
     assert_eq!(s.text(), later_code);
     s.choose(Action::Load(0));
-    assert_eq!(s.flight(), flight, "„Automatisch“ tauscht");
+    assert_eq!(s.flight(), flight, "the automatic slot swaps");
     assert_eq!(s.text(), code);
 }
 
@@ -572,7 +572,7 @@ fn a_fresh_start_erases_the_code_but_keeps_the_saves() {
     assert_eq!(s.flight(), fresh_voyage(true).unwrap().to_json().unwrap());
     assert!(!s.paused());
     assert!(matches!(s.slot(true, Slot::Number(2)), SlotState::Used(_)));
-    assert!(matches!(s.slot(true, Slot::Auto), SlotState::Empty), "kein Sichern dabei");
+    assert!(matches!(s.slot(true, Slot::Auto), SlotState::Empty), "no backup along the way");
 }
 
 #[test]
@@ -615,7 +615,7 @@ fn programs_that_cannot_be_read_stop_saving_and_loading() {
     s.choose(Action::Load(1));
     assert!(s.message().starts_with("Nicht geladen"), "{}", s.message());
     assert_eq!(s.flight(), flight);
-    // Beenden fragt dann nach.
+    // Quitting then asks.
     s.choose(Action::Open(Page::Main));
     s.choose(Action::Quit);
     assert_eq!(s.page(), Page::QuitFailed);
@@ -626,18 +626,18 @@ fn programs_that_cannot_be_read_stop_saving_and_loading() {
 
 #[test]
 fn closing_the_window_saves_only_what_is_worth_keeping() {
-    // Unberührter Lernmodus: nichts.
+    // Untouched learning mode: nothing.
     let mut s = Play::new("unberuehrt", true);
     s.app.world_mut().write_message(AppExit::Success);
     s.app.update();
     assert!(matches!(s.slot(true, Slot::Auto), SlotState::Empty));
-    // Mit eigenem Code.
+    // With own code.
     let mut s = Play::new("beruehrt", true);
     s.typed("// meins\n");
     s.app.world_mut().write_message(AppExit::Success);
     s.app.update();
     assert!(matches!(s.slot(true, Slot::Auto), SlotState::Used(_)));
-    // Normales Spiel: erst nach einer Minute Flug oder einer Änderung.
+    // Free game: only after a minute of flight or a change.
     let mut s = Play::new("frei-neu", false);
     s.app.world_mut().write_message(AppExit::Success);
     s.app.update();
@@ -651,7 +651,7 @@ fn closing_the_window_saves_only_what_is_worth_keeping() {
 
 #[test]
 fn quitting_without_another_frame_still_saves() {
-    // So endet Cmd+Q auf dem Mac: Die Welt wird nur noch abgeräumt.
+    // This is how Cmd+Q ends on the Mac: the world is only torn down.
     let mut s = Play::new("cmdq", true);
     s.typed("// meins\n");
     s.app.world_mut().resource_mut::<LastState>().taken = None;
@@ -732,7 +732,7 @@ fn the_hint_and_the_buttons_work_with_the_mouse() {
     s.app.world_mut().spawn((MenuHint, Interaction::Pressed));
     s.app.update();
     assert!(s.open());
-    // Zeile 3 der Hauptseite: Einstellungen.
+    // Row 3 of the main page: settings.
     s.app.world_mut().spawn((Cell(3, 0), Interaction::Pressed));
     s.app.update();
     assert_eq!(s.page(), Page::Settings);
@@ -753,11 +753,11 @@ fn switching_the_language_keeps_progress_and_flight_and_waits_for_the_templates(
     s.compiled();
     s.choose(Action::Open(Page::Settings));
     let (flight, progress) = (s.flight(), s.learning().progress);
-    // Die Sprache gilt in Tests je Thread; das Menü läuft in diesem.
+    // In tests the language holds per thread; the menu runs in this one.
     lang::with(lang::Lang::English, || s.choose(Action::Step(Entry::Language, true)));
     assert_eq!(fs::read_to_string(&file).unwrap(), attitude.template.en);
-    assert_eq!(fs::read_to_string(&own).unwrap(), mine, "eigener Code bleibt");
-    assert!(s.menu().waiting, "erst übersetzen, dann weiter");
+    assert_eq!(fs::read_to_string(&own).unwrap(), mine, "own code stays");
+    assert!(s.menu().waiting, "compile first, then resume");
     s.choose(Action::Resume);
     assert!(s.open());
     s.compiled();
@@ -779,5 +779,5 @@ fn a_forced_language_is_only_saved_once_the_player_switches() {
     assert_eq!((saved().language, saved().vsync), (lang::Lang::German, false));
     options.change(|s| s.step(Entry::Language, true));
     options.change(|s| s.step(Entry::Language, true));
-    assert_eq!(saved().language, lang::Lang::English, "selbst gewählt");
+    assert_eq!(saved().language, lang::Lang::English, "chosen by the player");
 }

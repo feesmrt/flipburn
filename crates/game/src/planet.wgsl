@@ -1,9 +1,18 @@
-// Himmelskörper: eine Sonnenrichtung je Körper, Licht linear und ohne Bevys
-// Lampen. Tonemapping und Bloom folgen danach wie bei allem anderen.
 
+// Celestial bodies: one Sun direction per body, linear light without Bevy's lamps. Tonemapping and
+// bloom follow afterwards as for everything else.
+//
+// Passes, selected by shader def: SURFACE (the disc, written with its own depth and
+// alpha-to-coverage), AIR (rim of the atmosphere, additive) and RING (Saturn's ring,
+// premultiplied). The vertex stage is Bevy's default; the meshes are only hulls.
+//
+// Units: scene positions in m; inside the atmosphere maths everything is in body radii around the
+// centre. Vectors are in scene axes. `eye` holds the camera relative to the body, computed in f64
+// on the CPU. Colours are linear radiance before tonemapping.
 #import bevy_pbr::forward_io::VertexOutput
 #import bevy_pbr::mesh_view_bindings::view
 
+// Same layout as `Uniforms` in `planets.rs`; the meaning of each vector is documented there.
 struct Planet {
     center: vec4<f32>,
     sun: vec4<f32>,
@@ -32,71 +41,77 @@ struct Planet {
 @group(#{MATERIAL_BIND_GROUP}) @binding(7) var ring_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(8) var ring_sampler: sampler;
 
+// Body kinds in `extra.x`.
 const PI = 3.14159265;
 const EARTH = 1.0;
 const SUN = 2.0;
 const SATURN = 3.0;
 
+// Moves a colour towards or away from its luminance (amount 1: unchanged).
 fn saturate_color(c: vec3<f32>, amount: f32) -> vec3<f32> {
     let grey = dot(c, vec3(0.2126, 0.7152, 0.0722));
     return mix(vec3(grey), c, amount);
 }
 
-// Lambert mit weichem Übergang an der Tag-Nacht-Grenze.
+// Lambert with a soft transition at the terminator: `mu` is the cosine to the Sun, `soft` the half
+// width.
 fn daylight(mu: f32, soft: f32) -> f32 {
     let x = clamp(mu + soft, 0.0, 2.0 * soft);
     return select(x * x / (4.0 * soft), mu, mu > soft);
 }
 
-// Feste Belichtung: Das Tonemapping drückt Weiß auf halbe Helligkeit. Die
-// beleuchtete Seite wird deshalb angehoben, Helles (Wolken, Eis) stärker.
+// Fixed exposure: tonemapping presses white down to half brightness. The lit side is therefore
+// raised, bright things (clouds, ice) more strongly.
 fn day_gain(c: vec3<f32>) -> f32 {
     let light = min(dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.9);
     return 1.2 + 1.5 * light * light;
 }
 
-// Einfachstreuung in der Lufthülle, dieselbe Rechnung wie `mission::air`.
-// Alles in Körperradien um den Mittelpunkt.
 
-// Schritte je Hälfte des Sehstrahls (vor und hinter dem tiefsten Punkt).
+// Single scattering in the atmosphere, the same computation as `mission::air`. All lengths in body
+// radii around the centre.
+//
+// Steps per half of the view ray (before and after its lowest point).
 const STEPS = 8;
-// Anteil der optischen Tiefe für Sonnen- und Bodenlicht, statt der
-// Mehrfachstreuung (`mission::air::RELIEF`).
+// Share of the optical depth applied to sunlight and ground light, standing in for multiple
+// scattering (`mission::air::RELIEF`). `AUREOLE` is the asymmetry of the halo around the Sun.
 const AUREOLE = 0.82;
 const RELIEF = 0.45;
 const RELIEF_HIGH = 0.15;
 
+// Result of the march: scattered light added and transmission of what lies behind.
 struct Air {
     light: vec3<f32>,
     through: vec3<f32>,
 }
 
-// exp(y²) erfc(y) für y >= 0, auf rund 1 %.
+// exp(y²) erfc(y) for y >= 0, to about 1 %.
 fn erfcx(y: f32) -> f32 {
     let a = 2.0 - (2.0 - 4.0 / PI) / (1.0 + 1.5 * y);
     return 2.0 / (sqrt(PI) * (y + sqrt(y * y + a)));
 }
 
-// Luftsäule von einem Punkt in Richtung `mu` (Kosinus zum Zenit), in senkrechten
-// Säulen ab dem Boden. Näherung der Chapman-Funktion.
+// Air column from a point towards `mu` (cosine to the zenith), in vertical columns from the ground
+// (`r` radius, `h` scale height). Approximation of the Chapman function.
 fn column(r: f32, mu: f32, h: f32) -> f32 {
     let here = exp(-(r - 1.0) / h) * sqrt(0.5 * PI * r / h) * erfcx(sqrt(0.5 * r / h) * abs(mu));
     if mu >= 0.0 {
         return here;
     }
-    // Abwärts: zweimal ab dem tiefsten Punkt, weniger das Stück dahinter.
+    // Downwards: twice from the lowest point, minus the piece behind it.
     let low = max(r * sqrt(max(1.0 - mu * mu, 0.0)), 1.0);
+    // Downwards: twice from the lowest point, minus the piece behind it.
     return 2.0 * exp(-(low - 1.0) / h) * sqrt(0.5 * PI * low / h) - here;
 }
 
-// Weg in der Kugel mit Radius `outer` vom Abstand `r` in Richtung `mu`.
+// Path length inside the sphere of radius `outer` from distance `r` in direction `mu`.
 fn chord(r: f32, mu: f32, outer: f32) -> f32 {
     let half = sqrt(max(outer * outer - r * r * (1.0 - mu * mu), 0.0));
     return max(half - r * mu, 0.0) - max(-half - r * mu, 0.0);
 }
 
-// Ozonsäule für den Lichtweg (`mission::air::ozone_column`); Schicht von
-// `ozone.w` bis `params.w`.
+// Ozone column along the light path (`mission::air::ozone_column`); layer from `ozone.w` to
+// `params.w`, normalised to a vertical column of 1.
 fn ozone_column(r: f32, mu: f32) -> f32 {
     let base = planet.ozone.w;
     let top = planet.params.w;
@@ -106,7 +121,7 @@ fn ozone_column(r: f32, mu: f32) -> f32 {
     return (chord(r, mu, 1.0 + top) - chord(r, mu, 1.0 + base)) / (top - base);
 }
 
-// Ozondichte für den Sehstrahl: Dreieck über der Schicht mit Integral 1.
+// Ozone density for the view ray: triangle over the layer with integral 1.
 fn ozone_density(z: f32) -> f32 {
     let half = 0.5 * (planet.params.w - planet.ozone.w);
     if half <= 0.0 {
@@ -115,7 +130,9 @@ fn ozone_density(z: f32) -> f32 {
     return max(1.0 - abs(z - planet.ozone.w - half) / half, 0.0) / half;
 }
 
-// Ein Schritt am Ort `q` mit Länge `ds`.
+// Integrates one step of length `ds` at point `q`: extinction of gas, haze and ozone, sunlight
+// reaching it, and the scattered source (phase functions `pr` Rayleigh, `pm` haze), solved
+// analytically over the step.
 fn step_air(
     air: ptr<function, Air>,
     q: vec3<f32>,
@@ -126,23 +143,24 @@ fn step_air(
     let hr = planet.rayleigh.w;
     let hm = planet.haze.w;
     let r = max(length(q), 1.0);
-    // Zur Oberkante hin auf null, sonst zeichnet sie sich ab.
+    // Down to zero towards the top edge, otherwise the edge shows.
     let top = planet.absorb.w;
+    // Down to zero towards the top edge, otherwise the edge shows.
     let taper = smoothstep(0.0, 0.5 * top, top - (r - 1.0));
     let gas = planet.rayleigh.rgb * (exp(-(r - 1.0) / hr) / hr * taper);
     let dust = exp(-(r - 1.0) / hm) / hm * taper;
     let ozone = planet.ozone.rgb * ozone_density(r - 1.0);
     let extinction = gas + (planet.haze.rgb + planet.absorb.rgb) * dust + ozone;
     let mu = dot(q, planet.sun.xyz) / max(length(q), 1e-6);
-    // Weicher Schatten des Körpers, sonst zeigen sich die Schritte.
+    // Soft shadow of the body, otherwise the steps show.
     let low = r * sqrt(max(1.0 - mu * mu, 0.0));
-    // Beim Stand im Horizont (`low` = `r`) stetig 1.
+    // With the Sun on the horizon (`low` = `r`) continuously 1.
     let visible = select(smoothstep(1.0 - 2.0 * hr, 1.0, low), 1.0, mu >= 0.0);
     let depth = planet.rayleigh.rgb * column(r, mu, hr)
         + (planet.haze.rgb + planet.absorb.rgb) * column(r, mu, hm);
-    // Bei hoher Sonne füllt die Mehrfachstreuung fast alles auf.
+    // With a high Sun multiple scattering fills up almost everything.
     let share = mix(RELIEF, RELIEF_HIGH, smoothstep(0.0, 0.4, mu));
-    // Verschlucktes füllt keine Mehrfachstreuung auf: Ozon zählt ganz.
+    // What was swallowed is not refilled by multiple scattering: ozone counts fully.
     let way = share * depth + planet.ozone.rgb * ozone_column(r, mu);
     let sunlight = exp(-way) * visible * planet.phase.w;
     let source = (gas * pr + dust * pm) * sunlight;
@@ -152,15 +170,15 @@ fn step_air(
     (*air).through *= through;
 }
 
-// Licht und Durchlass entlang des Sehstrahls `d` vom Auge `eye`, für Scheibe
-// (`ground`) und Saum gleich. Die Schritte liegen am tiefsten Punkt dichter.
+// Light and transmission along the view ray `d` from the eye `eye`, the same for disc (`ground`)
+// and rim. The steps are denser at the lowest point.
 fn atmosphere(eye: vec3<f32>, d: vec3<f32>, ground: bool) -> Air {
     var air = Air(vec3(0.0), vec3(1.0));
     let top = planet.absorb.w;
     if top <= 0.0 || planet.pole.w <= 0.0 {
         return air;
     }
-    // Vom tiefsten Punkt aus gerechnet, so bleibt f32 auch von weit weg genau.
+    // Computed from the lowest point, so f32 stays precise even from far away.
     let along = dot(eye, d);
     let closest = eye - d * along;
     let b = length(closest);
@@ -175,10 +193,11 @@ fn atmosphere(eye: vec3<f32>, d: vec3<f32>, ground: bool) -> Air {
     let c = dot(d, planet.sun.xyz);
     let pr = 3.0 / (16.0 * PI) * (1.0 + c * c);
     let g = planet.phase.rgb;
-    // Halb Keule nach vorn, halb gleichmäßig: heller Ring gegen die Sonne, und
-    // dichter Dunst leuchtet trotzdem auch mit ihr im Rücken.
+    // Half a forward lobe, half uniform: a bright ring against the Sun, while dense haze still
+    // glows with the Sun behind.
     let lobe = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c, vec3(1.5));
-    // Dunst je Farbe samt Aufhellung dichter Wolkenluft (`extra.w`) und Hof.
+    // Haze per colour including the brightening of dense cloud air (`extra.w`) and the halo
+    // (Henyey-Greenstein).
     let halo = (1.0 - AUREOLE * AUREOLE) / pow(1.0 + AUREOLE * AUREOLE - 2.0 * AUREOLE * c, 1.5);
     let pm = (planet.haze.rgb * (0.5 + 0.5 * lobe) * planet.extra.w + planet.aureole.rgb * halo)
         / (4.0 * PI);
@@ -202,9 +221,9 @@ fn atmosphere(eye: vec3<f32>, d: vec3<f32>, ground: bool) -> Air {
     return air;
 }
 
-// Farbe des Lichts am Boden gegenüber dem Sonnenstand im Zenit: an der
-// Tag-Nacht-Grenze warm, durch den langen Weg. Nur zur Hälfte, weil das blaue
-// Himmelslicht (hier nicht gerechnet) einen Teil ausgleicht.
+// Colour of the light on the ground relative to the Sun in the zenith: warm at the terminator
+// because of the long path. Only half, because the blue sky light (not computed here) compensates
+// part of it.
 fn sun_tint(mu: f32) -> vec3<f32> {
     if planet.absorb.w <= 0.0 {
         return vec3(1.0);
@@ -216,14 +235,15 @@ fn sun_tint(mu: f32) -> vec3<f32> {
     return exp(-(RELIEF * (gas + dust) + ozone) * planet.pole.w);
 }
 
+// Integer hash to [0, 1).
 fn hash(p: vec2<u32>) -> f32 {
     var x = p.x * 1597334673u ^ p.y * 3812015801u;
     x = (x ^ (x >> 16u)) * 2246822519u;
     return f32(x >> 8u) / 16777216.0;
 }
 
-// Werterauschen auf der Karte, in der Länge geschlossen. Feiner als ein Pixel
-// wird es zum Mittelwert.
+// Value noise on the map, closed in longitude (`cells` in latitude). Finer than a pixel it turns
+// into the mean.
 fn ripple(uv: vec2<f32>, cells: f32, width: f32) -> f32 {
     let x = uv * vec2(2.0 * cells, cells);
     let i = vec2<i32>(floor(x));
@@ -240,44 +260,44 @@ fn ripple(uv: vec2<f32>, cells: f32, width: f32) -> f32 {
     return mix(value, 0.5, smoothstep(0.35, 0.9, width * cells));
 }
 
-// Sonnenglanz auf rauem Wasser nach der Neigungsverteilung von Cox und Munk:
-// breit und schwach, von Windfeldern und Wellen aufgelöst.
+// Sun glint on rough water after the slope distribution of Cox and Munk: broad and faint, broken up
+// into wind fields and waves. `n` normal, `s` Sun, `v` view direction.
 fn sea_glint(uv: vec2<f32>, width: f32, n: vec3<f32>, s: vec3<f32>, v: vec3<f32>) -> vec3<f32> {
     let h = normalize(s + v);
     let nh = max(dot(n, h), 0.05);
     let wind = ripple(uv, 40.0, width) + 0.6 * ripple(uv, 150.0, width) - 0.8;
-    // Enger Kern als erkennbares Spiegelbild, weiter Schimmer darum.
+    // A narrow core as a recognisable mirror image, a wide shimmer around it.
     let slope = 0.0075 * exp(0.9 * wind);
     let tan2 = 1.0 / (nh * nh) - 1.0;
     let lobe = 0.7 * exp(-tan2 / slope) / (PI * slope) + 0.3 * exp(-tan2 / 0.05) / (PI * 0.05);
     let fresnel = 0.02 + 0.98 * pow(1.0 - max(dot(v, h), 0.0), 5.0);
     let waves = ripple(uv, 500.0, width) + ripple(uv, 1700.0, width) - 1.0;
     let glint = planet.phase.w * fresnel * lobe / (4.0 * max(dot(n, v), 0.3));
-    // Warm wie das gespiegelte Sonnenlicht, sonst liest er sich als Wolke.
+    // Warm like the mirrored sunlight, otherwise it reads as cloud.
     return vec3(1.0, 0.88, 0.70) * min(0.4 * glint * max(1.0 + 0.5 * waves, 0.0), 0.5);
 }
 
-// Feines Rauschen gegen Stufen in dunklen Verläufen (ein Bit in sRGB).
+// Fine noise against steps in dark gradients (one bit in sRGB).
 fn dither(position: vec2<f32>, c: vec3<f32>) -> vec3<f32> {
     let n = fract(52.9829189 * fract(dot(position, vec2(0.06711056, 0.00583715)))) - 0.5;
     return max(c + n * sqrt(max(c, vec3(0.0))) / 160.0, vec3(0.0));
 }
 
-// Lichtdurchlass der Ringe für einen Punkt der Planetenoberfläche (in Radien).
+// Light let through by the rings for a point of the planet surface (in radii).
 fn ring_shadow(p: vec3<f32>, s: vec3<f32>) -> f32 {
     let n = planet.pole.xyz;
     let down = dot(s, n);
     let t = -dot(p, n) / select(down, 1e-4, abs(down) < 1e-4);
     let u = (length(p + s * t) - planet.extra.y) / (planet.extra.z - planet.extra.y);
-    // Ohne Verzweigung, damit die Mip-Stufe überall gleich gewählt wird.
+    // Without branching, so that the mip level is chosen the same everywhere.
     let alpha = textureSample(ring_map, ring_sampler, vec2(u, 0.5)).a;
     let hit = t > 0.0 && u > 0.0 && u < 1.0;
     return 1.0 - select(0.0, 0.88 * alpha, hit) * planet.pole.w;
 }
 
-// Der Sehstrahl gegen die Kugel mit Radius 1, das Auge in der Höhe `eye.w`
-// über ihr. `disc` > 0: Treffer nach `t` Radien, sonst ist `t` der nächste
-// Punkt. So ohne Auslöschung auch 100 m über dem Boden.
+// The view ray against the sphere of radius 1, the eye at height `eye.w` above it. `disc` > 0: hit
+// after `t` radii, otherwise `t` is the nearest point. This form avoids cancellation even 100 m
+// above the ground.
 struct Ground {
     disc: f32,
     t: f32,
@@ -289,13 +309,13 @@ fn ground_hit(d: vec3<f32>) -> Ground {
     let c = h * (2.0 + h);
     let disc = b * b - c;
     if b >= 0.0 {
-        // Vom Körper weg: kein Treffer, stetig zum Rand.
+        // Away from the body: no hit, continuous towards the rim.
         return Ground(min(disc, -c), 0.0);
     }
     return Ground(disc, select(-b, c / (sqrt(max(disc, 0.0)) - b), disc > 0.0));
 }
 
-// Das Auge vom Mittelpunkt aus in Körperradien.
+// The eye from the centre in body radii.
 fn eye_position() -> vec3<f32> {
     return planet.eye.xyz * (1.0 + planet.eye.w);
 }
@@ -306,11 +326,13 @@ struct Surface {
     @builtin(frag_depth) depth: f32,
 }
 
-// Ableitung der Länge ohne den Sprung am Rand der Karte.
+// Derivative of the longitude without the jump at the edge of the map.
 fn wrapped(a: f32, b: f32) -> f32 {
     return select(a, b, abs(b) < abs(a));
 }
 
+// Surface pass: intersect the sphere analytically (the mesh facets lie below the radius), derive
+// normal and map coordinate, shade, then put the atmosphere in front.
 @fragment
 fn fragment(in: VertexOutput) -> Surface {
     let kind = planet.extra.x;
@@ -320,7 +342,7 @@ fn fragment(in: VertexOutput) -> Surface {
     let v = -d;
     let night = planet.sun.w;
 
-    // Ort, Normale und Kartenkoordinate aus dem Schnittpunkt.
+    // Place, normal and map coordinate from the intersection point.
     let ground = ground_hit(d);
     let normal = normalize(eye_position() + d * ground.t);
     let coverage = clamp(0.5 + ground.disc / max(fwidth(ground.disc), 1e-20), 0.0, 1.0);
@@ -346,14 +368,14 @@ fn fragment(in: VertexOutput) -> Surface {
     let water = textureSampleGrad(water_map, map_sampler, uv, ddx, ddy).r;
     let relief = textureSampleGrad(normal_map, map_sampler, uv, ddx, ddy).xy * 2.0 - 1.0;
     let cloud = textureSampleGrad(cloud_map, map_sampler, uv, ddx, ddy).r;
-    // Wolken 0,3 % über dem Boden werfen ihren Schatten sonnenabgewandt.
+    // Clouds 0.3 % above the ground cast their shadow away from the Sun.
     let mu_flat = dot(normal, s);
     let lift = 0.003 / max(mu_flat, 0.15);
     let cos_lat = max(length(east_raw), 0.05);
     let offset = vec2(dot(s, east) / (2.0 * PI * cos_lat), -dot(s, north) / PI) * lift;
     let above = textureSampleGrad(cloud_map, map_sampler, uv + offset, ddx, ddy).r;
     let ring_light = ring_shadow(normal, s);
-    // Erst nach allen Ableitungen: Neben der Kugel ist nichts.
+    // Only after all derivatives: next to the sphere there is nothing.
     if coverage <= 0.0 {
         discard;
     }
@@ -361,7 +383,7 @@ fn fragment(in: VertexOutput) -> Surface {
     let width = max(2.0 * footprint.x, footprint.y);
 
     if kind == SUN {
-        // Nur ein Hauch Struktur, die Scheibe bleibt gleißend.
+        // Only a hint of structure, the disc stays glaring.
         let grain = dot(base, vec3(0.333));
         let texture = mix(1.0, 0.55 + 1.3 * grain, fade);
         return Surface(vec4(planet.flat_color.rgb * texture, coverage), depth);
@@ -373,17 +395,17 @@ fn fragment(in: VertexOutput) -> Surface {
         var mu = mu_flat;
         let soft = select(0.04, 0.1, planet.absorb.w > 0.0);
         if kind == EARTH {
-            // Relief nur dezent. Grün der Karte zeigt nach Süden.
+            // Relief only subtly. The green channel of the map points south.
             let bumped = normalize(normal + 0.5 * (relief.x * east - relief.y * north));
             mu = dot(bumped, s);
         }
         let lit = daylight(mu, soft);
-        // Gasplaneten werden zum Rand dunkler, so läuft die Scheibe in den Saum.
+        // Gas planets darken towards the edge, so the disc runs into the rim.
         var shade = lit * pow(max(dot(normal, v), 1e-3), planet.params.z);
         if kind == SATURN {
             shade *= ring_light;
         }
-        // Die Nachtseite der Erde ist dunkler, dort sollen die Lichter wirken.
+        // The night side of the Earth is darker so that the city lights show.
         let floor_light = select(night, 0.25 * night, kind == EARTH);
         let warm = sun_tint(mu_flat);
         var mapped = albedo * (floor_light + (1.0 - floor_light) * day_gain(albedo) * shade * warm);
@@ -391,7 +413,7 @@ fn fragment(in: VertexOutput) -> Surface {
             let cover = smoothstep(0.02, 1.0, cloud);
             let sunlit = daylight(mu_flat, soft);
             mapped *= 1.0 - 0.4 * above * smoothstep(0.0, 0.3, mu_flat);
-            // Glanz nur auf freiem Wasser.
+            // Glint only on open water.
             let open = 1.0 - smoothstep(0.02, 0.35, cloud);
             mapped += sea_glint(uv, width, normal, s, v)
                 * warm * water * open * smoothstep(0.0, 0.15, mu_flat);
@@ -406,7 +428,7 @@ fn fragment(in: VertexOutput) -> Surface {
         color = mix(color, mapped, fade);
     }
 
-    // Die Luft davor, auch über den Wolken.
+    // The air in front, also above the clouds.
     let air = atmosphere(eye_position(), d, true);
     color = color * pow(air.through, vec3(RELIEF)) + air.light;
     return Surface(vec4(dither(in.position.xy, color), coverage), depth);
@@ -414,12 +436,12 @@ fn fragment(in: VertexOutput) -> Surface {
 #endif
 
 #ifdef AIR
-// Saum außerhalb der Scheibe. Vormultipliziert: Streulicht dazu, das Dahinter
-// um den mittleren Durchlass geschwächt.
+// Rim outside the disc. Premultiplied: scattered light added, what lies behind weakened by the mean
+// transmission.
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let d = normalize(in.world_position.xyz - view.world_position);
-    // Ob der Strahl am Boden endet, entscheidet dieselbe Rechnung wie dort.
+    // Whether the ray ends on the ground is decided by the same computation as there.
     let air = atmosphere(eye_position(), d, ground_hit(d).disc > 0.0);
     let hidden = 1.0 - dot(air.through, vec3(0.2126, 0.7152, 0.0722));
     return vec4(dither(in.position.xy, air.light), hidden);
@@ -427,21 +449,23 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 #endif
 
 #ifdef RING
+// Ring pass: colour and alpha from the radial ring texture, with the shadow of the planet and light
+// from the lit or shaded side.
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let ring = textureSample(ring_map, ring_sampler, in.uv);
     let s = planet.sun.xyz;
     let n = planet.pole.xyz;
     let q = (in.world_position.xyz - planet.center.xyz) / planet.center.w;
-    // Schatten der Kugel: hinter ihr und näher als ein Radius an der Achse.
+    // Shadow of the sphere: behind it and closer than one radius to the axis.
     let along = dot(q, s);
     let beside = length(q - s * along);
     let shadow = select(1.0, smoothstep(0.99, 1.01, beside), along < 0.0);
     let v = normalize(view.world_position - in.world_position.xyz);
     let same_side = dot(s, n) * dot(v, n) > 0.0;
-    // Flacher Sonnenstand beleuchtet schwächer.
+    // A low Sun lights more weakly.
     let height = 0.55 + 0.45 * sqrt(abs(dot(s, n)));
-    // Von der Schattenseite scheint Licht nur durch die dünnen Teile.
+    // From the shaded side light only shines through the thin parts.
     let through = 0.12 + 0.45 * (1.0 - ring.a);
     let lit = height * select(through, 1.0, same_side);
     let night = planet.sun.w;

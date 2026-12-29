@@ -1,60 +1,81 @@
-//! Tastendruck → Editorbefehl, als reine Funktion.
+//! Key press to editor command, as a pure function ([`compile`]), used by the board terminal.
 //!
-//! Zeichen kommen immer aus der logischen Eingabe, nie aus dem `KeyCode`: Auf
-//! der deutschen Tastatur liegen `{ } [ ] | \ ~ @` auf Option bzw. AltGr. So
-//! liefert es winit 0.30:
-//! - macOS: `logical_key` und `text` enthalten die Wirkung von Option und
-//!   Umschalt. Mit Cmd oder Strg bleibt Option außen vor.
-//! - Windows: `text` kommt aus dem Tastaturtreiber, samt Tottasten und AltGr.
-//!   AltGr meldet sich als `AltGraph`, je nach Belegung auch als Strg+Alt;
-//!   beides ist kein Kürzel.
+//! Characters always come from the logical input, never from the key code: on a German keyboard `{
+//! } [ ] | \ ~ @` sit on Option or AltGr. winit 0.30 delivers this as follows:
+//!
+//! - macOS: `logical_key` and `text` include the effect of Option and Shift. With Cmd or Ctrl,
+//!   Option is left out.
+//! - Windows: `text` comes from the keyboard driver, including dead keys and AltGr. AltGr reports
+//!   as `AltGraph`, depending on the layout also as Ctrl+Alt; neither is a shortcut.
 
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bord::{Extent, Motion};
 
+/// Modifier keys held at the time of a press.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Mods {
+    /// Either Shift key.
     pub shift: bool,
+    /// Either Ctrl key.
     pub ctrl: bool,
+    /// Alt / Option.
     pub alt: bool,
+    /// AltGr (right Alt on layouts that use it to type characters).
     pub alt_graph: bool,
-    /// Cmd bzw. Windows-Taste.
+    /// Cmd or Windows key.
     pub cmd: bool,
 }
 
+/// What a key press or terminal button does to the text.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EditCommand {
+    /// Insert these characters.
     Text(String),
+    /// Line break (in the question line: ask).
     NewLine,
+    /// Indent line or selection.
     Indent,
+    /// Remove one level of indentation.
     Outdent,
+    /// Delete backwards by character, word or line.
     Backspace(Extent),
+    /// Delete forwards.
     Delete(Extent),
+    /// Move the cursor; `true` extends the selection.
     Move(Motion, bool),
+    /// Select the whole text.
     SelectAll,
+    /// Copy the selection.
     Copy,
+    /// Copy and remove the selection.
     Cut,
+    /// Insert the clipboard.
     Paste,
+    /// Undo the last change.
     Undo,
+    /// Redo an undone change.
     Redo,
+    /// Comment the lines in or out.
     Comment,
+    /// Save the file and compile it.
     Save,
+    /// Close the terminal (or leave the question line).
     Close,
-    /// Zwischen Code und Frage an den Bordcomputer.
+    /// Switch between the code and the question to the board computer.
     Toggle,
 }
 
-/// Zeichen, die wirklich in den Text gehören; macOS meldet Funktionstasten in
-/// einem privaten Bereich.
+/// Characters that really belong into the text; macOS reports function keys in a private use area.
 fn printable(c: char) -> bool {
     !c.is_control() && !('\u{f700}'..='\u{f8ff}').contains(&c)
 }
 
-/// Was ein gedrückter (auch wiederholter) Tastendruck bedeutet.
+/// What a pressed (also repeated) key means. `mac` selects the macOS conventions (Cmd) over the
+/// others (Ctrl). `None`: the key writes and does nothing.
 pub fn compile(event: &KeyboardInput, mods: Mods, mac: bool) -> Option<EditCommand> {
     use EditCommand as E;
     use Motion as B;
-    // Die Taste, mit der Kürzel beginnen.
+    // The key that starts a shortcut.
     let main_part = if mac { mods.cmd } else { mods.ctrl && !mods.alt && !mods.alt_graph };
     let word = if mac { mods.alt } else { main_part };
     let extent = if word {
@@ -87,7 +108,7 @@ pub fn compile(event: &KeyboardInput, mods: Mods, mac: bool) -> Option<EditComma
         _ => {}
     }
     if main_part {
-        // Nach der logischen Taste: Z und Y sind auf QWERTZ vertauscht.
+        // By the logical key: Z and Y are swapped on QWERTZ.
         let Key::Character(c) = &event.logical_key else { return None };
         return match c.to_lowercase().as_str() {
             "s" => Some(E::Save),
@@ -98,7 +119,7 @@ pub fn compile(event: &KeyboardInput, mods: Mods, mac: bool) -> Option<EditComma
             "c" => Some(E::Copy),
             "v" => Some(E::Paste),
             "a" => Some(E::SelectAll),
-            // Gehalten soll es nicht hin und her springen.
+            // Held down it must not jump back and forth.
             "e" if !event.repeat => Some(E::Toggle),
             "/" | "#" => Some(E::Comment),
             _ => None,
@@ -107,7 +128,7 @@ pub fn compile(event: &KeyboardInput, mods: Mods, mac: bool) -> Option<EditComma
     let shortcut = if mac {
         mods.ctrl
     } else {
-        // Alt allein ist fürs Menü, die Windows-Taste fürs System.
+        // Alt alone is for the menu, the Windows key for the system.
         mods.cmd || mods.alt && !mods.ctrl && !mods.alt_graph
     };
     if shortcut {
@@ -157,7 +178,7 @@ pub mod tests {
 
     #[test]
     fn brackets_on_a_german_mac_need_option() {
-        // Option+8 und Option+9 sind { und }, Option+5 und 7 [ und |.
+        // Option+8 and Option+9 are { and }, Option+5 and 7 are [ and |.
         for (code, c) in [
             (KeyCode::Digit8, "{"),
             (KeyCode::Digit9, "}"),
@@ -174,7 +195,7 @@ pub mod tests {
     #[test]
     fn alt_gr_on_windows_is_no_shortcut() {
         let altgr = Mods { alt_graph: true, ..NOTHING };
-        // So meldet es winit mit AltGr-Belegung bzw. als Strg+Alt.
+        // This is how winit reports it with an AltGr layout, or as Ctrl+Alt.
         for mods in [altgr, Mods { ctrl: true, ..altgr }, Mods { alt: true, ..CTRL }] {
             for (code, c) in [(KeyCode::Digit7, "{"), (KeyCode::KeyQ, "@"), (KeyCode::Minus, "\\")]
             {
@@ -189,7 +210,7 @@ pub mod tests {
     #[test]
     fn shortcuts_follow_the_letter_on_the_key() {
         use EditCommand::*;
-        // QWERTZ: Die Z-Taste liegt an der Stelle von `KeyY`.
+        // QWERTZ: the Z key sits where QWERTY has Y.
         for (mac, main_part) in [(true, CMD), (false, CTRL)] {
             let around = Mods { shift: true, ..main_part };
             for (code, c, mods, expected) in [
@@ -208,7 +229,7 @@ pub mod tests {
                 assert_eq!(compile(&chars(code, c), mods, mac), Some(expected), "{c} {mac}");
             }
         }
-        // Auf dem Mac ist Strg keine Befehlstaste und schreibt auch nichts.
+        // On the Mac, Ctrl is not a command key and writes nothing either.
         assert_eq!(compile(&chars(KeyCode::KeyS, "s"), CTRL, true), None);
     }
 
@@ -216,7 +237,7 @@ pub mod tests {
     fn dead_keys_and_repeats_and_space() {
         let dead = print_count(KeyCode::Backquote, Key::Dead(Some('^')), None);
         assert_eq!(compile(&dead, NOTHING, false), None);
-        // Windows: danach kommt beides oder das zusammengesetzte Zeichen.
+        // Windows: afterwards either both or the composed character arrive.
         let a = print_count(KeyCode::KeyA, Key::Character("â".into()), Some("â"));
         assert_eq!(compile(&a, NOTHING, false), text("â"));
         let x = print_count(KeyCode::KeyX, Key::Character("x".into()), Some("^x"));
@@ -245,7 +266,7 @@ pub mod tests {
             Some(EditCommand::Backspace(Extent::Word))
         );
         assert_eq!(compile(&name(Key::Escape), NOTHING, true), Some(EditCommand::Close));
-        // Funktionstasten schreiben nichts.
+        // Function keys write nothing.
         let f5 = print_count(KeyCode::F5, Key::F5, Some("\u{f708}"));
         assert_eq!(compile(&f5, NOTHING, true), None);
     }

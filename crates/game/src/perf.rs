@@ -1,35 +1,44 @@
-//! Leistungsanzeige oben rechts (F3 oder 3). Auswertung und Text liegen in
-//! `mission::perf`.
+//! Performance display at the top right (F3, or 3 because F3 often needs fn on a Mac). [`setup`]
+//! spawns it at `Startup`, [`update`] runs in `Update` after the camera switch and owns [`Perf`];
+//! evaluation and text are in `mission::perf`.
 //!
-//! Drei Werte fehlen absichtlich, Bevy 0.19.1 misst sie auf dem Mac nicht:
-//! - GPU-Zeit: `RenderDiagnosticsPlugin` liefert auf Metal nur Nullen und kann
-//!   beim Anlegen der Zeitstempel das Gerät verlieren.
-//! - CPU und Arbeitsspeicher: `SystemInformationDiagnosticsPlugin` meldet 0,
-//!   weil Bevy `sysinfo` mit `apple-app-store` baut (ohne Prozessdaten).
+//! Three values are missing on purpose, Bevy 0.19.1 does not measure them on the Mac:
+//!
+//! - GPU time: `RenderDiagnosticsPlugin` delivers only zeros on Metal and can lose the device while
+//!   creating the timestamps.
+//! - CPU and memory: `SystemInformationDiagnosticsPlugin` reports 0, because Bevy builds `sysinfo`
+//!   with `apple-app-store` (without process data).
 
 use crate::{menu::Options, outage::Outage, ui::UiRoot};
 use bevy::{prelude::*, render::renderer::RenderAdapterInfo, text::FontSize, window::PresentMode};
 use mission::perf::{COLUMNS, FrameTimes, Info, text};
 
+/// Font size in logical pixels before zoom.
 const SIZE: f32 = 14.0;
-/// Sekunden zwischen zwei neuen Texten.
+/// Seconds between two new texts.
 const INTERVAL: f32 = 0.25;
-/// Bilder nach dem Umschalten, die nicht zählen: Sie ruckeln durch den Wechsel.
+/// Frames after switching on that do not count: they stutter because of the switch.
 const SKIP: u8 = 5;
 
+/// The panel node; the HUD moves its target block below it.
 #[derive(Component)]
 pub struct PerfPanel;
 
+/// State of the display.
 #[derive(Resource, Default)]
 pub struct Perf {
+    /// Whether it is shown; follows the `performance` setting.
     pub visible: bool,
+    /// Recent frame times in ms.
     times: FrameTimes,
-    /// Sekunden bis zum nächsten Text.
+    /// Seconds until the next text.
     wait: f32,
+    /// Frames still to ignore.
     skip: u8,
 }
 
 impl Perf {
+    /// Starts a fresh measurement.
     fn restart(&mut self) {
         self.times.clear();
         self.wait = 0.0;
@@ -37,10 +46,12 @@ impl Perf {
     }
 }
 
+/// Panel width for a font size: fixed number of columns plus padding.
 fn width(size: f32) -> Val {
     Val::Px(0.6 * size * COLUMNS as f32 + 12.0)
 }
 
+/// Spawns the hidden panel.
 pub fn setup(mut commands: Commands) {
     commands.spawn((
         Text::new(""),
@@ -50,7 +61,7 @@ pub fn setup(mut commands: Commands) {
             position_type: PositionType::Absolute,
             top: Val::Px(10.0),
             right: Val::Px(10.0),
-            // Feste Breite (Fira Mono: 0,6 je Zeichen), damit nichts zappelt.
+            // Fixed width (Fira Mono: 0.6 per character) so that nothing jitters.
             width: width(SIZE),
             padding: UiRect::all(Val::Px(6.0)),
             ..default()
@@ -62,6 +73,8 @@ pub fn setup(mut commands: Commands) {
     ));
 }
 
+/// Toggles with F3 or 3 (with Shift: toggles vsync while visible) and refreshes the text. In the
+/// learning mode the 3 key reveals hints instead.
 #[allow(clippy::too_many_arguments)]
 pub fn update(
     keys: Res<ButtonInput<KeyCode>>,
@@ -75,11 +88,11 @@ pub fn update(
     panel: Single<(&mut Text, &mut TextFont, &mut Node, &mut Visibility), With<PerfPanel>>,
 ) {
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-    // Auf dem Mac kommt F3 oft nur mit fn an, daher auch 3.
+    // On a Mac F3 often arrives only with fn, hence 3 as well.
     let pressed = keys.just_pressed(KeyCode::F3)
-        // Im Systemausfall deckt die 3 den nächsten Tipp auf.
+        // In the learning mode 3 reveals the next hint.
         || outage.is_none() && keys.just_pressed(KeyCode::Digit3);
-    // Die Einstellung gilt, auch die aus dem Menü; angewendet wird sie dort.
+    // The setting rules, including the one from the menu; it is applied there.
     if pressed && shift && perf.visible {
         options.change(|s| s.vsync = !s.vsync);
         perf.restart();

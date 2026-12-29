@@ -1,22 +1,27 @@
-//! Entwicklerhilfe zu `screenshot`: Flugzustand und Fenstergröße fürs Bild.
+//! Developer help for [`screenshot`](crate::screenshot): flight state and window size for a
+//! picture. [`setup`] runs once in `PostStartup`, before `screenshot::setup`.
 //!
-//! - `FLIPBURN_AUSRICHTEN=5` bis `9`: Ausrichthilfe wie mit der Taste; aus dem
-//!   Autopiloten wird dafür abgeschaltet.
-//! - `FLIPBURN_ORBIT=1`: Orbit-Autopilot.
-//! - `FLIPBURN_VOR=<s>`: so viele Sekunden Flugzeit vor dem Bild.
-//! - `FLIPBURN_AUS=<s>`: dabei nach so vielen Sekunden den Schub abschalten.
-//! - `FLIPBURN_FENSTER=BxH`: Fenstergröße in Pixeln, ein Pixel je Punkt.
+//! - `FLIPBURN_AUSRICHTEN=5` to `9`: pointing aid as with the key; the autopilot is switched off
+//!   for it.
+//! - `FLIPBURN_ORBIT=1`: orbit autopilot.
+//! - `FLIPBURN_VOR=<s>`: this many seconds of flight time before the picture.
+//! - `FLIPBURN_AUS=<s>`: cut the thrust after this many seconds of that run.
+//! - `FLIPBURN_FENSTER=WxH`: window size in pixels, one pixel per point.
+//! - `FLIPBURN_SCHUB=0..1`: manual control with this throttle already during the run (see
+//!   `screenshot`).
 //!
-//! Wirkt nur zusammen mit `FLIPBURN_SCREENSHOT`.
+//! All of them only work together with `FLIPBURN_SCREENSHOT`.
 
 use crate::Game;
 use bevy::prelude::*;
 use sim::{Aim, Mode};
 
+/// Numeric environment variable; `None` if unset or not a number.
 fn number(name: &str) -> Option<f64> {
     std::env::var(name).ok()?.parse().ok()
 }
 
+/// Applies the variables above to the voyage and the window.
 pub fn setup(mut game: ResMut<Game>, mut window: Single<&mut Window>) {
     if std::env::var_os("FLIPBURN_SCREENSHOT").is_none() {
         return;
@@ -29,11 +34,12 @@ pub fn setup(mut game: ResMut<Game>, mut window: Single<&mut Window>) {
         window.resolution.set(w as f32, h as f32);
     }
     let voyage = game.voyage();
-    // Schon hier, damit der Vorlauf mit Schub fliegt.
+    // Set here so that the run below already flies with thrust.
     if let Some(throttle) = number("FLIPBURN_SCHUB") {
         voyage.toggle_manual();
         voyage.set_throttle(throttle);
     }
+    // Indexed by key number minus 5.
     let aims = [Aim::Prograde, Aim::Retrograde, Aim::Target, Aim::Normal, Aim::RadialOut];
     let aim = number("FLIPBURN_AUSRICHTEN").and_then(|k| aims.get((k as usize).wrapping_sub(5)));
     if let Some(&aim) = aim {
@@ -45,6 +51,8 @@ pub fn setup(mut game: ResMut<Game>, mut window: Single<&mut Window>) {
     if number("FLIPBURN_ORBIT").is_some_and(|x| x > 0.0) {
         voyage.orbit();
     }
+    // Fast-forward in fixed real-time slices at a higher time warp, then return to the previous
+    // warp.
     if let Some(seconds) = number("FLIPBURN_VOR") {
         for _ in 0..3 {
             voyage.faster();

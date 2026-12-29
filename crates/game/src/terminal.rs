@@ -1,18 +1,19 @@
-//! Das Bordterminal: Der Code wird im Spiel geschrieben. Text, Cursor und Datei
-//! liegen in `bord`, die Übersetzung der Tasten in `keymap`, die Aufteilung in
-//! `mission::layout`; hier wird nur verbunden und gezeichnet.
+//! The board terminal: code is written inside the game. Text, cursor and file are in `bord`, the
+//! translation of keys in `keymap`, the layout in `mission::layout`; here they are only connected
+//! and drawn.
 //!
-//! Solange es offen ist, gehört die Tastatur dem Text: `input` liest die
-//! Tastendrücke selbst und leert danach `ButtonInput`, so dass kein anderes
-//! System sie sieht.
+//! While it is open the keyboard belongs to the text: [`input`] reads the key presses itself and
+//! then clears `ButtonInput`, so that no other system sees them. It runs in `PreUpdate` after
+//! Bevy's input (and after the menu's input). [`pointer()`] (buttons and mouse) and [`draw`] run in
+//! `Update`, added by the learning mode. The module owns [`Terminal`].
 //!
-//! Neben dem Terminal liegt das Gespräch mit dem Bordcomputer (`chat`). Getippt
-//! wird immer nur in eines von beiden; Cmd+E bzw. Strg+E wechselt.
+//! Beside the terminal lies the conversation with the board computer ([`chat`]). Typing goes into
+//! only one of the two; Cmd+E or Ctrl+E switches.
 //!
-//! Nur fürs Bild (`FLIPBURN_SCREENSHOT` mit eigenem `FLIPBURN_PROGRAMME`):
-//! `FLIPBURN_TERMINAL=1`, `auswahl`, `konflikt` oder `vorlage`. Dazu
-//! `FLIPBURN_FRAGE="Text"`: stellt diese Frage, `brauche` und `fehler` drücken
-//! die Knöpfe, `kniff` ebenso, `tippen:Text` lässt den Text in der Zeile stehen.
+//! Only for pictures (`FLIPBURN_SCREENSHOT` with its own `FLIPBURN_PROGRAMME`):
+//! `FLIPBURN_TERMINAL=1`, `auswahl` (selection), `konflikt` (file conflict) or `vorlage` (template
+//! question). With `FLIPBURN_FRAGE="text"` this question is asked; `brauche` and `fehler` press the
+//! buttons, `kniff` likewise, `tippen:text` leaves the text in the line.
 
 pub mod chat;
 
@@ -44,29 +45,34 @@ use mission::{
 };
 use std::collections::HashSet;
 
-/// So viele Codezeilen, Spalten der Auswahl und Textzeilen gibt es höchstens.
+/// At most this many code rows and selection columns.
 const ROWS: usize = 64;
+/// At most this many text lines below the code.
 const INFO_LINES: usize = 120;
+/// Longest time between the clicks of a double click in s.
 const DOUBLE_CLICK: f64 = 0.4;
-/// Periode des Cursorblinkens in s.
+/// Period of the cursor blink in s.
 const BLINK: f64 = 1.06;
 
-/// Wo gerade was steht, für Maus und Rad.
+/// Where things currently are, for mouse and wheel.
 #[derive(Clone, Debug)]
 pub struct Plan {
+    /// Layout of the terminal.
     pub desk: layout::Desk,
-    /// Linker Rand des Codes, Zeichenbreite und Zeilenhöhe.
+    /// Left edge of the code.
     pub text_x: f64,
+    /// Character width.
     pub cw: f64,
+    /// Line height.
     pub lh: f64,
-    /// Das Gesprächsfeld, wenn es zu sehen ist.
+    /// The chat panel, if visible.
     pub chat: Option<Rect>,
-    /// Dafür war neben der Linse kein Platz: Es liegt über dem Code.
+    /// There was no room for it beside the lens: it lies over the code.
     pub overlay: bool,
 }
 
 impl Plan {
-    /// Reihe (ab dem oberen Rand, auch negativ) und Spalte unter der Maus.
+    /// Row (from the top edge, may be negative) and column under the mouse.
     fn cell(&self, at: Vec2) -> (isize, usize) {
         let row = (f64::from(at.y) - self.desk.editor.min[1]) / self.lh;
         let column = ((f64::from(at.x) - self.text_x) / self.cw).round().max(0.0);
@@ -74,6 +80,7 @@ impl Plan {
     }
 }
 
+/// Whether a cursor position lies in a rectangle.
 fn inside(r: Rect, at: Vec2) -> bool {
     [at.x, at.y]
         .into_iter()
@@ -81,50 +88,55 @@ fn inside(r: Rect, at: Vec2) -> bool {
         .all(|(i, v)| f64::from(v) >= r.min[i] && f64::from(v) < r.min[i] + r.size[i])
 }
 
-/// Zustand des Terminals außerhalb von Text und Datei.
+/// State of the terminal apart from text and file.
 #[derive(Resource, Default)]
 pub struct Terminal {
+    /// Shown and owning the keyboard.
     pub open: bool,
-    /// Gedrückte Tasten, unabhängig davon, wer sie bekommt.
+    /// Keys held, no matter who receives them.
     held: HashSet<KeyCode>,
-    /// Beim Schließen noch gedrückt: Sie zählen erst nach dem Loslassen.
+    /// Still held when closing: they count only after release.
     stuck: HashSet<KeyCode>,
-    /// Die Taste, die geöffnet hat; ihre Wiederholungen schreiben nichts.
+    /// The key that opened it; its repeats write nothing.
     opener: Option<KeyCode>,
+    /// AltGr is held.
     alt_graph: bool,
-    /// Angefangene Tottaste (macOS).
+    /// Dead key in progress (macOS).
     preedit: String,
-    /// „Vorlage wiederherstellen“ wartet auf eine Antwort.
+    /// "Restore template" waits for an answer.
     question: bool,
-    /// Meldung an den Spieler, etwa ein Fehler beim Speichern.
+    /// Message to the player, e.g. a failure when saving.
     message: Option<String>,
+    /// Geometry of the last frame drawn.
     pub plan: Option<Plan>,
-    /// Rollen im Feld unter dem Code, in Zeilen.
+    /// Scroll position of the field below the code, in lines.
     info_scroll: usize,
-    /// Zuletzt gezeigter Fehler und Zahl der Tipps, für das Mitrollen.
+    /// Last shown error and hint count, for scrolling along.
     info_key: (Option<String>, Option<(usize, usize)>),
+    /// A mouse selection is in progress.
     dragging: bool,
-    /// Zeit und Zelle des letzten Klicks.
+    /// Time and cell of the last click.
     click_at: Option<(f64, isize, usize)>,
-    /// Zeit der letzten Eingabe; der Cursor blinkt erst danach.
+    /// Time of the last input; the cursor blinks only after that.
     moved: f64,
-    /// Was das Mausrad noch nicht zu einer Zeile ergeben hat.
+    /// What the mouse wheel has not yet added up to a line.
     wheel_remainder: f64,
-    /// Verlauf und Eingabezeile des Bordcomputers.
+    /// History and input line of the board computer.
     pub talk: bord::Conversation,
-    /// Die Tastatur gehört der Frage, nicht dem Code.
+    /// The keyboard belongs to the question, not to the code.
     pub asking: bool,
-    /// Erster gezeigter Eintrag im Verlauf, und ob er zur neuen Antwort soll.
+    /// First entry of the history shown.
     chat_scroll: usize,
+    /// Scroll to the new answer at the next draw.
     chat_jump: bool,
-    /// Erstes gezeigtes Zeichen der Eingabezeile.
+    /// First shown character of the input line.
     chat_offset: usize,
-    /// Holt die Funktion der offenen Aufgabe ins Bild.
+    /// Brings the function of the open task into view.
     jump: bord::Jump,
 }
 
 impl Terminal {
-    /// Nach einem Wechsel des Reiters gilt nichts Angefangenes mehr.
+    /// After changing the tab nothing started before holds any more.
     fn switched(&mut self) {
         (self.question, self.message, self.click_at, self.dragging) = (false, None, None, false);
         (self.info_scroll, self.info_key) = (0, (None, None));
@@ -133,18 +145,19 @@ impl Terminal {
         self.jump.reset();
     }
 
-    /// Eine stehende Meldung wegräumen.
+    /// Removes a standing message.
     pub fn forget_message(&mut self) {
         self.message = None;
     }
 
-    /// Code oder Frage.
+    /// Code or question.
     pub fn focus(&mut self, asking: bool) {
         self.asking = asking;
         self.dragging = false;
         self.preedit.clear();
     }
 
+    /// Opens the terminal with the focus on the code.
     pub fn show(&mut self) {
         self.open = true;
         self.question = false;
@@ -153,12 +166,13 @@ impl Terminal {
         self.jump.reset();
     }
 
-    /// Alles vergessen außer den gedrückten Tasten: für eine andere Reise.
+    /// Forgets everything except the held keys: for another voyage.
     pub fn reset(&mut self) {
         let (held, stuck) = (std::mem::take(&mut self.held), std::mem::take(&mut self.stuck));
         *self = Self { held, stuck, ..Self::default() };
     }
 
+    /// Closes; keys still held only count again after release.
     pub fn close(&mut self) {
         self.open = false;
         self.question = false;
@@ -166,6 +180,7 @@ impl Terminal {
         self.stuck = self.held.iter().copied().filter(|&k| !is_modifier(k)).collect();
     }
 
+    /// Modifier keys from the held keys.
     fn mods(&self) -> Mods {
         let held = |a, b| self.held.contains(&a) || self.held.contains(&b);
         Mods {
@@ -179,6 +194,7 @@ impl Terminal {
     }
 }
 
+/// Shift, Ctrl, Alt or Cmd.
 fn is_modifier(key: KeyCode) -> bool {
     use KeyCode as K;
     matches!(
@@ -194,7 +210,8 @@ fn is_modifier(key: KeyCode) -> bool {
     )
 }
 
-/// Führt einen Editorbefehl oder Knopf aus.
+/// Executes an editor command or button: into the question line or the code, unless a confirmation
+/// is pending.
 pub fn apply(
     command: EditCommand,
     terminal: &mut Terminal,
@@ -203,7 +220,7 @@ pub fn apply(
 ) {
     use EditCommand as E;
     if terminal.question {
-        // Die Rückfrage wartet; nur Esc bricht sie ab.
+        // The confirmation is waiting; only Esc cancels it.
         if command == E::Close {
             terminal.question = false;
         }
@@ -213,7 +230,7 @@ pub fn apply(
         terminal.focus(!terminal.asking);
         return;
     }
-    // Was in die Frage geht, erreicht den Code nie.
+    // What goes into the question never reaches the code.
     if terminal.asking && command != E::Save {
         chat::command(command, terminal, state, clipboard);
         return;
@@ -231,7 +248,7 @@ pub fn apply(
         E::SelectAll => editor.select_all(),
         E::Copy | E::Cut => {
             let Some(clipboard) = clipboard else { return };
-            // Erst ablegen, dann entfernen: sonst wäre der Text weg.
+            // Store first, then remove: otherwise the text would be gone.
             match clipboard.set_text(editor.copy()) {
                 Ok(()) if command == E::Cut => {
                     editor.cut();
@@ -247,7 +264,7 @@ pub fn apply(
         }
         E::Paste => {
             let Some(clipboard) = clipboard else { return };
-            // Ohne Text in der Zwischenablage passiert nichts.
+            // Without text in the clipboard nothing happens.
             if let Some(Ok(text)) = clipboard.fetch_text().poll_result()
                 && !editor.paste(&text)
             {
@@ -277,7 +294,7 @@ pub fn apply(
     }
 }
 
-/// Liest Tastatur und Mausrad und sperrt sie für alle anderen.
+/// Reads keyboard, dead keys and mouse wheel and keeps them from everybody else.
 #[allow(clippy::too_many_arguments)]
 pub fn input(
     time: Res<Time<Real>>,
@@ -294,7 +311,7 @@ pub fn input(
     (mut screen, menu): (ResMut<ScreenState>, Option<Res<Menu>>),
 ) {
     let terminal = &mut *terminal;
-    // Das Menü hat die Tastatur; hier wird nur mitgezählt, was gedrückt ist.
+    // The menu has the keyboard; here we only keep count of what is pressed.
     if menu.is_some_and(|m| m.open) {
         for event in keyboard.read() {
             if event.state == ButtonState::Released {
@@ -357,7 +374,7 @@ pub fn input(
             apply(command, terminal, state, clipboard.as_deref_mut());
         }
     }
-    // Zusammengesetzte Zeichen aus Tottasten.
+    // Composed characters from dead keys.
     for event in ime.read() {
         match event {
             Ime::Commit { value, .. } if terminal.open => {
@@ -377,6 +394,7 @@ pub fn input(
         terminal.preedit.clear();
     }
 
+    // The wheel scrolls whichever of chat, info field or code is under the cursor.
     let cursor = window.as_ref().and_then(|w| w.cursor_position());
     let over = |r: Rect| cursor.is_some_and(|at| inside(r, at));
     if terminal.open
@@ -398,7 +416,7 @@ pub fn input(
         scroll.delta = Vec2::ZERO;
     }
 
-    // macOS setzt Tottasten nur mit eingeschalteter Texteingabe zusammen.
+    // macOS composes dead keys only with text input switched on.
     if let Some(window) = window.as_mut() {
         let wanted = mac && terminal.open;
         if window.ime_enabled != wanted {
@@ -406,8 +424,9 @@ pub fn input(
         }
     }
 
+    // Clear the key state for all other systems; after closing, keep only stuck keys cleared.
     if terminal.open || was_open {
-        // Umschalt bleibt außerhalb des Felds gültig: für „RADIAL IN“ per Klick.
+        // Shift stays valid outside the panel: for "RADIAL IN" by click.
         let outside = terminal.open
             && terminal
                 .plan
@@ -431,36 +450,50 @@ pub fn input(
     }
 }
 
+/// Buttons of the terminal and of the chat panel.
 #[derive(Component, Clone, Copy, PartialEq, Debug)]
 pub enum Knob {
+    /// Save and run.
     Save,
+    /// Reveal a hint.
     Tip,
+    /// Restore the template.
     Template,
+    /// Open in an external editor.
     Extern,
+    /// Close the terminal.
     Close,
-    /// Der Reiter eines freien Systems.
+    /// The tab of an unlocked system.
     TabButton(System),
-    /// Die beiden Antworten auf eine Rückfrage.
+    /// The two answers to a confirmation.
     Yes,
+    /// The second answer.
     No,
-    /// Ein Baustein im Gesprächsfeld.
+    /// A building block in the chat panel.
     Topic(Topic),
+    /// "What do I need?"
     Need,
+    /// Explain the error.
     Explain,
+    /// Hint from the board computer.
     AskTip,
+    /// Can it be shorter?
     Trick,
-    /// Im kleinen Fenster: zwischen Code und Gespräch.
+    /// In a small window: between code and conversation.
     Switch,
 }
 
 impl Knob {
+    /// Whether the button belongs to the chat panel.
     fn in_conversation(self) -> bool {
         matches!(self, Self::Topic(_) | Self::Need | Self::Explain | Self::AskTip | Self::Trick)
     }
 }
 
+/// Buttons at the foot of the terminal, in order.
 const FOOT: [Knob; 5] = [Knob::Save, Knob::Tip, Knob::Template, Knob::Extern, Knob::Close];
 
+/// Caption of a button for the current state.
 fn label(knob: Knob, state: &State, mac: bool, asking: bool) -> String {
     let document = &state.tab().document;
     let question = document.has_conflict();
@@ -494,11 +527,12 @@ fn label(knob: Knob, state: &State, mac: bool, asking: bool) -> String {
     }
 }
 
+/// Caption of the switch back to the code.
 fn to_code() -> &'static str {
     t!("Zum Code", "To code")
 }
 
-/// Knöpfe und Maus im Text.
+/// Buttons and mouse selection in the text.
 #[allow(clippy::too_many_arguments)]
 pub fn pointer(
     time: Res<Time<Real>>,
@@ -521,13 +555,13 @@ pub fn pointer(
         let command = match knob {
             Knob::Save => Some(EditCommand::Save),
             Knob::Close => {
-                // Der Knopf schließt, auch wenn gerade gefragt wird.
+                // The button closes even while a question is being typed.
                 terminal.focus(false);
                 Some(EditCommand::Close)
             }
             Knob::Tip => {
                 state.session.reveal_tip(state.active);
-                // Der Tipp steht unter dem Gespräch.
+                // The hint is shown below the conversation.
                 if terminal.plan.as_ref().is_some_and(|p| p.overlay) {
                     terminal.focus(false);
                 }
@@ -535,7 +569,7 @@ pub fn pointer(
             }
             Knob::Switch => Some(EditCommand::Toggle),
             Knob::Topic(_) | Knob::Need | Knob::Explain | Knob::AskTip | Knob::Trick => {
-                // Die Rückfrage hat Vorrang.
+                // The confirmation takes precedence.
                 if !terminal.question {
                     chat::click(knob, terminal, state);
                 }
@@ -632,14 +666,15 @@ pub fn pointer(
         terminal.moved = now;
     } else if terminal.dragging && terminal.click_at.is_none_or(|(_, r, s)| (r, s) != (row, column))
     {
-        // Über den Rand gezogen rollt der Text mit.
+        // Dragging past the edge scrolls the text along.
         editor.click(absolute_row, column, true);
         terminal.click_at = None;
         terminal.moved = now;
     }
 }
 
-/// Die Fehlerzeile nachführen und den Fehler so liefern, wie er jetzt stimmt.
+/// Updates the error line in the editor and returns the status with the line as it is now (the
+/// saved line number may have shifted).
 pub fn mark(state: &mut State) -> Option<RunState> {
     let station = state.tab_mut();
     let computer = station.computer.as_ref().ok()?;
@@ -655,7 +690,7 @@ pub fn mark(state: &mut State) -> Option<RunState> {
     if let Some(line) = f.line {
         match editor.error_line() {
             Some(z) => f.line = Some(z as u32 + 1),
-            // Lieber keine Zeile als eine falsche.
+            // Better no line than a wrong one.
             None => {
                 f.title = t!(
                     format!("{} (gespeichert in Zeile {line})", f.title),
@@ -668,6 +703,7 @@ pub fn mark(state: &mut State) -> Option<RunState> {
     Some(status)
 }
 
+/// Syntax colour.
 fn color(f: Shade) -> Color {
     match f {
         Shade::Normal => ICE,
@@ -681,49 +717,71 @@ fn color(f: Shade) -> Color {
     }
 }
 
+/// The terminal box.
 #[derive(Component)]
 pub struct Panel;
+/// The two fields of the box.
 #[derive(Component, Clone, Copy, PartialEq)]
 pub enum Area {
+    /// Code.
     Editor,
+    /// Explanation below the code.
     Info,
 }
+/// File name line.
 #[derive(Component)]
 pub struct Head;
+/// Status word at the top right.
 #[derive(Component)]
 pub struct Status;
+/// Line number of a row.
 #[derive(Component)]
 pub struct Gutter(usize);
-/// Eine Codezeile und was gerade in ihr steht.
+/// One code row and what is currently in it.
 #[derive(Component, Default)]
 pub struct Code {
+    /// Row index from the top of the editor field.
     row: usize,
+    /// Coloured runs and font size currently spawned.
     shown: (Vec<(String, Shade)>, f64),
 }
+/// Backgrounds and cursor of the editor.
 #[derive(Component, Clone, Copy, PartialEq)]
 pub enum Highlight {
+    /// The line with the cursor.
     Line,
+    /// Error marking of a row.
     Error(usize),
+    /// Selection in a row.
     Selection(usize),
+    /// The text cursor.
     Cursor,
 }
+/// Text line below the code.
 #[derive(Component)]
 pub struct InfoLine(usize);
+/// Note that there is more below.
 #[derive(Component)]
 pub struct More;
+/// Confirmation text.
 #[derive(Component)]
 pub struct Question;
+/// Caption of a button.
 #[derive(Component)]
 pub struct KnobText(Knob);
 
+/// Absolutely positioned node.
 fn absolute() -> Node {
     Node { position_type: PositionType::Absolute, ..default() }
 }
 
+/// Empty single-line text.
 fn text() -> impl Bundle {
     (Text::new(""), TextFont::default(), TextColor(ICE), TextLayout::no_wrap(), absolute())
 }
 
+/// Spawns the terminal: head, editor with highlights and rows, info field and buttons
+/// (`GlobalZIndex` 10).
 pub fn setup(mut commands: Commands) {
     let node = Node { display: Display::None, overflow: Overflow::clip(), ..absolute() };
     let panel = commands
@@ -737,7 +795,7 @@ pub fn setup(mut commands: Commands) {
         commands.spawn((node, BackgroundColor(Color::NONE), area, ChildOf(panel))).id()
     };
     let editor = area(&mut commands, Area::Editor);
-    // Zuerst die Hinterlegungen, darüber der Text.
+    // First the backgrounds, the text above them.
     let highlights = [Highlight::Line]
         .into_iter()
         .chain((0..ROWS).map(Highlight::Error))
@@ -751,6 +809,7 @@ pub fn setup(mut commands: Commands) {
     }
     commands.spawn((absolute(), BackgroundColor(Color::NONE), Highlight::Cursor, ChildOf(editor)));
 
+    // Field below the code.
     let info = area(&mut commands, Area::Info);
     for i in 0..INFO_LINES {
         commands.spawn((text(), BackgroundColor(Color::NONE), InfoLine(i), ChildOf(info)));
@@ -758,6 +817,7 @@ pub fn setup(mut commands: Commands) {
     commands.spawn((text(), BackgroundColor(GROUND), More, ChildOf(info)));
     commands.spawn((text(), BackgroundColor(GROUND), Question, ChildOf(info)));
 
+    // All buttons; which are visible is decided per frame.
     let tabs = System::ALL.map(Knob::TabButton);
     let others = [Knob::Yes, Knob::No, Knob::Switch];
     for knob in FOOT.into_iter().chain(others).chain(tabs) {
@@ -765,6 +825,7 @@ pub fn setup(mut commands: Commands) {
     }
 }
 
+/// A button with its caption.
 fn spawn_knob(commands: &mut Commands, knob: Knob, parent: Entity) {
     let node = Node {
         border: UiRect::all(Val::Px(1.0)),
@@ -781,11 +842,12 @@ fn spawn_knob(commands: &mut Commands, knob: Knob, parent: Entity) {
     commands.spawn((text(), KnobText(knob), ChildOf(button))).insert(node);
 }
 
+/// Logical pixels.
 fn px(v: f64) -> Val {
     Val::Px(v as f32)
 }
 
-/// Nur bei Änderung neu setzen: Jeder neue Wert kostet ein Layout.
+/// Shows a node at a rectangle or hides it; set only on change, every new value costs a layout.
 fn place(node: &mut Mut<Node>, shown: bool, r: Rect) {
     let mut new = (**node).clone();
     new.display = if shown { Display::Flex } else { Display::None };
@@ -796,6 +858,7 @@ fn place(node: &mut Mut<Node>, shown: bool, r: Rect) {
     node.set_if_neq(new);
 }
 
+/// Shows a node at a position or hides it.
 fn at(node: &mut Mut<Node>, shown: bool, x: f64, y: f64) {
     let mut new = (**node).clone();
     new.display = if shown { Display::Flex } else { Display::None };
@@ -803,6 +866,7 @@ fn at(node: &mut Mut<Node>, shown: bool, x: f64, y: f64) {
     node.set_if_neq(new);
 }
 
+/// Sets text, size and colour, only on change.
 fn write(
     text: &mut Mut<Text>,
     font: &mut Mut<TextFont>,
@@ -821,6 +885,7 @@ fn write(
     tint.set_if_neq(TextColor(color));
 }
 
+/// Text and background colour of a tone.
 fn tone(tone: Tone) -> (Color, Color) {
     let back = match tone {
         Tone::Code => Color::srgba(0.0, 0.0, 0.0, 0.55),
@@ -830,7 +895,7 @@ fn tone(tone: Tone) -> (Color, Color) {
     (outage::color(tone), back)
 }
 
-/// Alles, was unter dem Code steht.
+/// Everything below the code.
 fn info_lines(
     terminal: &Terminal,
     state: &State,
@@ -851,8 +916,9 @@ fn info_lines(
         file: "",
         terminal: true,
     };
-    // Gerollt wird statt gekürzt, darum ohne Grenze für die Höhe.
+    // Scrolled instead of shortened, hence no height limit.
     let mut sheet = state.session.sheet(&panel, width, f64::INFINITY, size, size / 12.0);
+    // A message goes on top, wrapped at word boundaries.
     if let Some(message) = &terminal.message {
         let column_count = (width / (0.6 * sheet.font_px)) as usize;
         let mut lines: Vec<bord::Line> = Vec::new();
@@ -877,6 +943,8 @@ fn info_lines(
     sheet
 }
 
+/// Lays out and fills the terminal every frame; hidden unless open in the ship view. Stores the
+/// [`Plan`] for mouse input and reports the covered areas in `Covered`.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn draw(
     mut commands: Commands,
@@ -936,7 +1004,7 @@ pub fn draw(
     let values = game.voyage().steering();
     let state = outage.state();
     let status = mark(state);
-    // Ein neuer Fehler holt auch seine Zeile ins Bild.
+    // A new error also brings its line into view.
     let problem = match &status {
         Some(RunState::Problem(f) | RunState::Crashed(f)) => Some(f.explanation.clone()),
         _ => None,
@@ -944,7 +1012,7 @@ pub fn draw(
 
     let l = options.layout([f64::from(window_size.x), f64::from(window_size.y)]);
     let s = l.scale;
-    // Unter allem, was die Leistungsanzeige oben rechts belegt.
+    // Below everything the performance display takes at the top right.
     let below = occupied.0.iter().filter(|r| r.min[1] <= 10.0 && r.min[0] > 0.5 * l.window[0]);
     let below = below.map(|r| r.min[1] + r.size[1]).fold(0.0, f64::max);
     let readouts = if state.session.is_unlocked(System::Engine) {
@@ -966,7 +1034,7 @@ pub fn draw(
             "Restore the template? It replaces the whole text. Undo brings it back."
         ))
     };
-    // Über dem Code würde das Gespräch die Rückfrage verdecken.
+    // Over the code the conversation would hide the confirmation.
     if side.is_none() && question.is_some() && terminal.asking {
         terminal.focus(false);
     }
@@ -975,8 +1043,9 @@ pub fn draw(
         knobs.iter().map(|&k| label(k, state, mac, asking).chars().count()).collect()
     };
     let mut foot = FOOT.to_vec();
+    // Same length whether "Ask" or "To code": nothing jumps.
     if side.is_none() {
-        // Gleich lang, ob „Fragen“ oder „Zum Code“: nichts springt.
+        // Same length whether "Ask" or "To code": nothing jumps.
         foot.push(Knob::Switch);
     }
     let tabs: Vec<Knob> = System::ALL
@@ -1002,7 +1071,7 @@ pub fn draw(
     let gutter = (digits + 1) as f64 * cw;
     let rows = ((desk.editor.size[1] / lh) as usize).clamp(1, ROWS);
     let cols = ((desk.editor.size[0] - gutter) / cw) as usize;
-    // Eine Spalte bleibt für den Cursor am Zeilenende.
+    // One column stays free for the cursor at the end of a line.
     document.editor.set_view_size(cols.saturating_sub(1), rows);
     if terminal.info_key.0 != problem
         && let Some(line_no) = document.editor.error_line()
@@ -1019,7 +1088,7 @@ pub fn draw(
     });
 
     let origin = desk.panel.min;
-    // Kinder stehen relativ zu ihrem Elternteil, beim Kasten innerhalb des Rands.
+    // Children are placed relative to their parent, in the box inside the border.
     let local = |r: Rect| Rect {
         min: [r.min[0] - origin[0] - 1.0, r.min[1] - origin[1] - 1.0],
         size: r.size,
@@ -1031,7 +1100,7 @@ pub fn draw(
     node.border = UiRect::all(Val::Px(1.0));
     node.border_radius = BorderRadius::all(px(5.0 * s));
     panel.set_if_neq(node);
-    // Wohin getippt wird, hat den betonten Rand.
+    // Where typing goes has the emphasised border.
     let edge = if terminal.asking { ICE.with_alpha(0.14) } else { TEAL };
     commands.entity(panel_id.into_inner()).insert_if_neq(BorderColor::all(edge));
     for (&area, mut node) in &mut areas {
@@ -1049,16 +1118,17 @@ pub fn draw(
     let selection = editor.selection();
     let x = |col: usize| gutter + col as f64 * cw;
     let y = |row: usize| row as f64 * lh;
-    // Angefangenes erscheint nur dort, wohin getippt wird.
+    // Composing text appears only where typing goes.
     let asking = terminal.asking;
     let preedit = if asking { 0 } else { terminal.preedit.chars().count() };
     let blink = (time.elapsed_secs_f64() - terminal.moved) % BLINK < 0.5 * BLINK
         || std::env::var_os("FLIPBURN_SCREENSHOT").is_some();
 
+    // Highlights: cursor line, error rows, selection, cursor.
     for (&highlight, mut node, mut bg) in &mut highlights {
         let (r, color) = match highlight {
             Highlight::Line => {
-                // Alle Reihen der Zeile mit dem Cursor.
+                // All rows of the line with the cursor.
                 let mine: Vec<usize> = (top_row..wrapped.len().min(top_row + rows))
                     .filter(|&i| wrapped[i].line == cursor_line)
                     .collect();
@@ -1076,7 +1146,7 @@ pub fn draw(
             Highlight::Selection(i) => {
                 let row = wrapped.get(top_row + i).filter(|_| i < rows);
                 let r = row.zip(selection).and_then(|(r, (from, to))| {
-                    // Ein markiertes Zeilenende ist eine Spalte breit.
+                    // A selected line end is one column wide.
                     let row_end = r.end + usize::from(r.is_last);
                     let (a, b) = (from.max(r.start), to.min(row_end));
                     (a < b).then(|| Rect {
@@ -1099,6 +1169,7 @@ pub fn draw(
         bg.set_if_neq(BackgroundColor(if r.is_some() { color } else { Color::NONE }));
     }
 
+    // Code rows: coloured runs, respawned only when they change.
     let colors = editor.colors();
     for (entity, mut code, mut node) in &mut codes {
         let i = code.row;
@@ -1106,14 +1177,14 @@ pub fn draw(
         let mut runs: Vec<(String, Shade)> = Vec::new();
         if let Some(r) = row {
             for k in r.start..r.end {
-                // Leerzeichen haben keine Farbe und verlängern den Lauf.
+                // Spaces have no colour and extend the run.
                 match runs.last_mut() {
                     Some(run) if run.1 == colors[k] || chars[k] == ' ' => run.0.push(chars[k]),
                     _ => runs.push((chars[k].to_string(), colors[k])),
                 }
             }
         }
-        // Die angefangene Tottaste steht vor dem Cursor.
+        // The dead key in progress stands before the cursor.
         if preedit > 0 && top_row + i == cursor_row {
             runs.push((terminal.preedit.clone(), Shade::Lifetime));
         }
@@ -1136,29 +1207,30 @@ pub fn draw(
         }
     }
 
-    // Unter dem Code: Erklärung, Aufgabe, Werte und Tipps.
+    // Below the code: explanation, task, values and hints.
     let info_font = (l.font(11.5).max(10.5) * desk.text).max(9.5);
     let values = values.filter(|_| state.active == System::Attitude);
     let sheet = info_lines(terminal, state, status.as_ref(), values, desk.info.size[0], info_font);
     let heights: Vec<f64> =
         sheet.lines.iter().take(INFO_LINES).map(|z| z.height(sheet.font_px)).collect();
     let progress = (problem, state.session.tip_state(state.active));
-    // Passt nicht alles, braucht der Hinweis darauf eine eigene Zeile.
+    // If not everything fits, the note about it needs a line of its own.
     let more_height = 1.25 * info_font;
     let room = if heights.iter().sum::<f64>() > desk.info.size[1] {
         desk.info.size[1] - more_height
     } else {
         desk.info.size[1]
     };
-    // So viele Zeilen lassen sich höchstens rollen.
+    // At most this many lines can be scrolled.
     let mut rest = room;
     let last = heights.iter().rposition(|h| {
         rest -= h;
         rest < 0.0
     });
     let limit = last.map_or(0, |i| i + 1);
+    // A new hint is at the bottom, a new error at the top.
     if terminal.info_key != progress {
-        // Ein neuer Tipp steht unten, ein neuer Fehler oben.
+        // A new hint is at the bottom, a new error at the top.
         let task = terminal.info_key.1.map(|t| t.0);
         let tip = terminal.info_key.0 == progress.0
             && progress.1.is_some_and(|(n, count)| count > 0 && task.is_none_or(|a| a == n));
@@ -1178,13 +1250,14 @@ pub fn draw(
     };
     let head_font = l.font(12.5).max(11.0);
 
+    // All texts, told apart by their marker component.
     for (mut text, mut tf, mut tint, mut node, bg, head, status, row, line, more, ask, knob) in
         &mut texts
     {
         if head.is_some() {
             let r = local(desk.head);
             at(&mut node, true, r.min[0], r.min[1]);
-            // Neben dem Zustandswort: im schmalen Fenster ohne Dateinamen.
+            // Beside the status word: in a narrow window without file name.
             let space_left = (desk.head.size[0] / (0.6 * head_font)) as usize;
             let space_left = space_left.saturating_sub(word.chars().count() + 1);
             let unsaved = t!("ungespeichert", "unsaved");
@@ -1214,7 +1287,7 @@ pub fn draw(
         } else if let Some(&InfoLine(i)) = line {
             let z = sheet.lines.get(i).filter(|_| i >= first && question.is_none());
             let top: f64 = heights.get(first..i).map_or(0.0, |h| h.iter().sum());
-            // Nur ganze Zeilen.
+            // Only whole lines.
             let z = z.filter(|_| top + heights[i] <= room + 0.5);
             let gap = z.map_or(0.0, |z| z.space_above * sheet.font_px);
             at(&mut node, z.is_some(), 0.0, top + gap);
@@ -1254,7 +1327,7 @@ pub fn draw(
     let mut ordered: Vec<_> = knobs.iter_mut().collect();
     ordered.sort_by_key(|k| *k.0 == Knob::No);
     for (&knob, interaction, mut node, mut bg, mut border) in ordered {
-        // Die setzt das Gesprächsfeld.
+        // Those are placed by the chat panel.
         if knob.in_conversation() {
             continue;
         }
@@ -1268,8 +1341,9 @@ pub fn draw(
                 let chars = label(knob, state, mac, asking).chars().count() as f64;
                 let w = 0.6 * desk.button_font * chars + 14.0 * s;
                 let height = desk.buttons[0].size[1];
-                // Passt der zweite nicht daneben, steht er darunter.
+                // If the second does not fit beside, it goes below.
                 let right = local(desk.info).min[0] + desk.info.size[0];
+                // If the second does not fit beside, it goes below.
                 let below = answer_x + w > right;
                 let x = if below { local(desk.info).min[0] } else { answer_x };
                 let y = answer_y + if below { height + 5.0 * s } else { 0.0 };
@@ -1288,7 +1362,7 @@ pub fn draw(
         border.set_if_neq(BorderColor::all(if main { TEAL } else { ICE.with_alpha(0.3) }));
     }
 
-    // Beim Zusammensetzen erscheint das Auswahlfeld von macOS am Cursor.
+    // While composing, the macOS candidate window appears at the cursor.
     if window.ime_enabled && !asking {
         let pos = Vec2::new(
             (desk.editor.min[0] + x(cursor_col)) as f32,
@@ -1300,12 +1374,12 @@ pub fn draw(
     }
 }
 
-/// Der Hinweis, dass darunter noch etwas steht.
+/// The note that there is more below.
 fn more_text() -> &'static str {
     t!(" mehr: Mausrad ↓", " more: wheel ↓")
 }
 
-/// Umbruch an Leerzeichen für die Rückfrage.
+/// Wrap at spaces for the confirmation.
 fn wrap(text: &str, columns: usize) -> String {
     let mut out = String::new();
     let mut used = 0;
@@ -1324,7 +1398,7 @@ fn wrap(text: &str, columns: usize) -> String {
     out
 }
 
-/// Die Zustände der Bildhilfe.
+/// The states of the picture helper.
 pub fn scene(terminal: &mut Terminal, state: &mut State, wanted: &str) {
     let (template, file) = (state.active.chapter().template, state.tab().file.clone());
     let document = &mut state.tab_mut().document;
@@ -1344,7 +1418,7 @@ pub fn scene(terminal: &mut Terminal, state: &mut State, wanted: &str) {
             if std::env::var_os("FLIPBURN_PROGRAMME").is_some()
                 && let Err(e) = std::fs::write(&file, other)
             {
-                eprintln!("Datei nicht geschrieben: {e}");
+                eprintln!("File not written: {e}");
             }
             document.sync();
         }
@@ -1353,7 +1427,7 @@ pub fn scene(terminal: &mut Terminal, state: &mut State, wanted: &str) {
     }
 }
 
-/// Die Systeme, die ohne Fenster laufen; `outage` hängt `draw` dazu.
+/// The systems that run without a window; `outage` adds `draw`.
 pub fn add_input(app: &mut App) {
     app.init_resource::<Terminal>()
         .init_resource::<Options>()

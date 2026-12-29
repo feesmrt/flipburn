@@ -1,21 +1,24 @@
-// Setzt die Wolke aus `blast.wgsl`, die in ein kleineres Bild gerechnet ist, in
-// voller Auflösung ein. Die Tiefe kommt hier aus den Kernen der Ballen, so
-// verdecken sie Trümmer und Schiff auch bei grobem Bild scharf.
 
+// Puts the cloud from `blast.wgsl`, computed into a smaller image, into the scene at full
+// resolution. The depth comes from the cores of the lobes, so that they occlude debris and ship
+// sharply even with a coarse image.
+//
+// One pass on the same bounding sphere: upsample (averaged in old thin smoke), then write a depth.
+// Output colour is premultiplied.
 #import bevy_pbr::forward_io::VertexOutput
 #import bevy_pbr::mesh_view_bindings::view
 
 const LOBES = 24u;
-// Anteil des Radius, der als undurchsichtiger Kern zählt.
+// Share of the radius that counts as opaque core.
 const CORE = 0.7;
 
-// Wie in `blast.wgsl`.
+// Like in `blast.wgsl`.
 struct Cloud {
     bounds: vec4<f32>,
     sun: vec4<f32>,
     ground: vec4<f32>,
     dust: vec4<f32>,
-    // Genutzter Teil des kleinen Bildes und größte Koordinate darin.
+    // Used part of the small image (xy) and the largest coordinate in it (zw).
     screen: vec4<f32>,
     lobes: array<vec4<f32>, 24>,
     state: array<vec4<f32>, 24>,
@@ -30,6 +33,7 @@ struct Output {
     @builtin(frag_depth) depth: f32,
 }
 
+// Samples the small image, clamped to its used part.
 fn pick(uv: vec2<f32>) -> vec4<f32> {
     return textureSampleLevel(low, low_sampler, clamp(uv, vec2(0.0), cloud.screen.zw), 0.0);
 }
@@ -38,8 +42,8 @@ fn pick(uv: vec2<f32>) -> vec4<f32> {
 fn fragment(in: VertexOutput) -> Output {
     let uv = (in.position.xy - view.viewport.xy) / view.viewport.zw * cloud.screen.xy;
     var color = pick(uv);
-    // Im dünnen Rauch bliebe das Streumuster der Schritte stehen: Mittel über
-    // die Nachbarn. Der Feuerball davor soll scharf bleiben.
+    // In thin smoke the scatter pattern of the steps would remain: average over the neighbours. The
+    // fireball before that stays sharp.
     let calm = smoothstep(2.2, 4.0, cloud.sun.w);
     if calm > 0.0 {
         let texel = 1.0 / vec2<f32>(textureDimensions(low));
@@ -56,7 +60,7 @@ fn fragment(in: VertexOutput) -> Output {
     }
     let eye = view.world_position;
     let ray = normalize(in.world_position.xyz - eye);
-    // Der vorderste Kern auf dem Strahl; sonst der nächste Punkt an den Ballen.
+    // The front core on the ray; otherwise the nearest point to the lobes.
     var core = 1e9;
     var near = 1e9;
     for (var i = 0u; i < LOBES; i++) {
@@ -77,7 +81,7 @@ fn fragment(in: VertexOutput) -> Output {
     if surface > 1e8 {
         surface = max(dot(cloud.bounds.xyz - eye, ray), 1.0);
     }
-    // Nie hinter dem Boden, sonst schnitte er die Wolke ab.
+    // Never behind the ground, otherwise it would cut the cloud off.
     if cloud.ground.w > 0.5 {
         let slope = dot(ray, cloud.ground.xyz);
         let height = dot(eye, cloud.ground.xyz);

@@ -1,16 +1,28 @@
-//! Probelauf: spielt Eingaben im laufenden Spiel ab und macht Bilder davon, mit
-//! Fenster, Uhr und allen Systemen wie beim Spielen.
+//! Scripted run: plays input into the running game and takes pictures of it, with window, clock and
+//! all systems as in real play. [`PlayPlugin`] adds one system, `play`, in `PreUpdate` before
+//! Bevy's input systems, so injected events look like real ones. It does nothing unless
+//! `FLIPBURN_SPIEL` is set, and owns the `Script` resource.
 //!
-//! `FLIPBURN_SPIEL="Escape;bild:menue;ArrowDown;Enter;warte:2;ende"`, Schritte
-//! durch Strichpunkt getrennt:
-//! - `Escape`, `Enter`, `ArrowDown`, `KeyA`, `Period` …: Name des `KeyCode`;
-//!   `KeyA:1.5` hält so viele Sekunden, `Super+KeyS` mit Cmd.
-//! - `text:…` tippt Zeichen (`\n` Zeilenwechsel, `\s` Strichpunkt).
-//! - `klick:x,y` in logischen Pixeln, `warte:Sekunden`, `bild:Name`.
-//! - `ziehen:x0,y0,x1,y1` mit gedrückter Maustaste, `rad:Rasten`.
-//! - `zu` schließt das Fenster, `ende` beendet ohne Weiteres.
+//! `FLIPBURN_SPIEL="Escape;bild:menu;ArrowDown;Enter;warte:2;ende"`: steps separated by semicolons,
+//! surrounding blanks are trimmed. After each step the run pauses 0.12 s. Commands (the words are
+//! German: warte = wait, bild = picture, klick = click, ziehen = drag, rad = wheel, zu = close,
+//! ende = end):
 //!
-//! Bilder landen in `FLIPBURN_SPIEL_BILDER`.
+//! - A key name: `Escape`, `Enter`, `Space`, `Tab`, `Delete`, `Backspace`, `ArrowUp`, `ArrowDown`,
+//!   `ArrowLeft`, `ArrowRight`, `Super` (Cmd), `Shift`, `Period`, `Comma`, `F1`, `F3`, `Digit0` to
+//!   `Digit6`, `KeyA`, `KeyB`, `KeyE`, `KeyH`, `KeyM`, `KeyN`, `KeyP`, `KeyR`, `KeyS`, `KeyT`,
+//!   `KeyV`, `KeyX`, `KeyZ`. The key is pressed for 0.06 s; `KeyA:1.5` holds it for that many
+//!   seconds; `Super+KeyS` presses several together. Unknown names are reported and skipped.
+//! - `text:…` types characters (`\n` is Enter, `\s` a semicolon).
+//! - `klick:x,y` moves the cursor to logical pixel coordinates and left-clicks.
+//! - `ziehen:x0,y0,x1,y1` drags with the left button held.
+//! - `rad:n` turns the mouse wheel by `n` lines (default 1).
+//! - `warte:s` waits `s` seconds (default 1).
+//! - `bild:name` saves `name.png` into `FLIPBURN_SPIEL_BILDER` (default: the current folder).
+//! - `zu` requests closing the window; `ende` quits immediately.
+//!
+//! The steps `foto`, `fenster`, `druck`, `halten`, `hin` and `los` are queued internally by the
+//! commands above (take the readback, restore the window target, press, hold, move, release).
 
 use crate::{
     map::{MapCamera, MapScene},
@@ -35,23 +47,29 @@ use bevy::{
 };
 use std::{collections::VecDeque, path::PathBuf};
 
-/// Pause nach jedem Schritt und Dauer eines Tastendrucks in s.
+/// Pause after every step in s.
 const PAUSE: f64 = 0.12;
+/// Duration of a key press or click in s.
 const TAP: f64 = 0.06;
 
+/// State of the scripted run.
 #[derive(Resource)]
 struct Script {
+    /// Steps still to do, front first.
     steps: VecDeque<String>,
+    /// Where pictures go.
     folder: PathBuf,
-    /// Bis dahin geschieht nichts.
+    /// Real time in s until which nothing happens.
     until: f64,
-    /// Was danach losgelassen wird.
+    /// Keys to release at the next step.
     keys: Vec<(KeyCode, Key)>,
+    /// Whether the left button is to be released at the next step.
     button: bool,
+    /// Offscreen image and its size while a picture is being taken.
     target: Option<(Handle<Image>, UVec2)>,
 }
 
-/// Name, `KeyCode` und Zeichen auf deutscher Tastatur.
+/// Key code and logical key (character as on a German layout) for a key name; `None` if unknown.
 fn key(name: &str) -> Option<(KeyCode, Key)> {
     use KeyCode as K;
     let named = [
@@ -95,6 +113,7 @@ fn key(name: &str) -> Option<(KeyCode, Key)> {
     named.into_iter().find(|k| k.0 == name).map(|(_, code, key)| (code, key))
 }
 
+/// A keyboard message as winit would send it.
 fn event(
     (key_code, logical_key): (KeyCode, Key),
     state: ButtonState,
@@ -107,6 +126,8 @@ fn event(
     KeyboardInput { key_code, logical_key, state, text, repeat: false, window }
 }
 
+/// Executes at most one step per call, after releasing what the previous step pressed. See the
+/// module docs for the commands.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn play(
     mut commands: Commands,
@@ -134,15 +155,15 @@ fn play(
     }
     script.until = now + PAUSE;
     let Some(step) = script.steps.pop_front() else { return };
-    info!("Probelauf: {step}");
+    info!("Scripted run: {step}");
     let (what, value) = step.split_once(':').unwrap_or((&step, ""));
     let seconds = value.parse::<f64>().ok();
     match what {
         "warte" => script.until = now + seconds.unwrap_or(1.0),
-        // Bei schlafendem Bildschirm bleibt das Fenster schwarz: Die Kameras
-        // zeichnen für die Aufnahme kurz in ein eigenes Bild.
+        // With the screen asleep the window stays black: the cameras briefly draw into an image of
+        // their own for the picture.
         "bild" => {
-            // Zeilen als Vielfaches von 256 Byte, wie in `screenshot`.
+            // Rows are multiples of 256 bytes, as in `screenshot`.
             let size = window.physical_size() & UVec2::new(!63, !0);
             let mut image = Image::new_target_texture(size.x, size.y, FORMAT, None);
             image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
@@ -153,7 +174,7 @@ fn play(
                 commands.entity(camera).insert(RenderTarget::Image(render.clone()));
             }
             script.target = Some((target, size));
-            // Für das neue Ziel entstehen erst die Pipelines.
+            // The pipelines for the new target are only built now.
             script.until = now + 1.0;
             script.steps.push_front(format!("foto:{value}"));
         }
@@ -162,7 +183,7 @@ fn play(
             if let Some((target, size)) = script.target.clone() {
                 let save = move |read: On<ReadbackComplete>, mut commands: Commands| {
                     if let Err(e) = store(&read.data, size, &path) {
-                        error!("Bild nicht gespeichert: {e}");
+                        error!("Picture not saved: {e}");
                     }
                     commands.entity(read.entity).try_despawn();
                 };
@@ -191,8 +212,8 @@ fn play(
             let at = value
                 .split_once(',')
                 .and_then(|(x, y)| Some(Vec2::new(x.trim().parse().ok()?, y.trim().parse().ok()?)));
-            // Erst hinfahren, im nächsten Schritt drücken: Bevy braucht ein Bild,
-            // um zu sehen, was unter dem Zeiger liegt.
+            // Move first, press in the next step: Bevy needs a frame to see what lies under the
+            // pointer.
             window.set_cursor_position(at);
             script.steps.push_front("druck".into());
         }
@@ -205,8 +226,7 @@ fn play(
                 phase: TouchPhase::Moved,
             });
         }
-        // Von einem Punkt zum anderen ziehen: hinfahren, drücken, in Schritten
-        // bewegen, loslassen.
+        // Drag from one point to another: move there, press, move in eight steps, release.
         "ziehen" => {
             let v: Vec<f32> = value.split(',').filter_map(|x| x.trim().parse().ok()).collect();
             if let [x0, y0, x1, y1] = v[..] {
@@ -250,7 +270,7 @@ fn play(
             script.until = now + seconds.unwrap_or(TAP);
             for name in keys.split('+') {
                 let Some(key) = key(name) else {
-                    error!("Probelauf: {name} kenne ich nicht");
+                    error!("Scripted run: unknown key {name}");
                     continue;
                 };
                 keyboard.write(event(key.clone(), ButtonState::Pressed, entity));
@@ -260,6 +280,7 @@ fn play(
     }
 }
 
+/// Installs the scripted run if `FLIPBURN_SPIEL` is set.
 pub struct PlayPlugin;
 
 impl Plugin for PlayPlugin {
@@ -274,7 +295,7 @@ impl Plugin for PlayPlugin {
             button: false,
             target: None,
         })
-        // Läuft auch, wenn das Fenster nicht vorne ist.
+        // Keep running even when the window is not in front.
         .insert_resource(WinitSettings {
             focused_mode: UpdateMode::Continuous,
             unfocused_mode: UpdateMode::Continuous,

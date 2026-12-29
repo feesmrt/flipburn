@@ -1,45 +1,51 @@
-//! Das Schiffsmodell `assets/kestrel.glb`: laden (`glb`), dann zeigen.
+//! The ship model `assets/kestrel.glb`: load it (through [`glb`](crate::glb)), then show it.
+//! [`spawn`] is called from `ship_view::setup`; [`progress`] runs in `Update`; [`lights`] is added
+//! by the learning mode. The module owns [`ShipModel`].
 
 use crate::{ScreenState, glb::Loader, instruments::Power, ui::UiRoot};
 use bevy::{prelude::*, text::FontSize, world_serialization::WorldInstanceReady};
 use lang::t;
 use mission::screen::ViewKind;
 
+/// Model file in `assets`.
 const FILE: &str = "kestrel.glb";
-/// Faktor auf die Leuchtstärke der Datei, damit der Bloom greift.
+/// Factor on the emissive strength of the file, so that bloom takes hold.
 const GLOW: f32 = 1.5;
-/// Glanz nichtmetallischer Flächen (Bevys Vorgabe 0,5, also 4 % Spiegelung).
-/// Mit ihr wirkt die mattschwarze Keramik der Radiatoren in der Sonne grau.
+/// Reflectance of non-metallic surfaces (Bevy's default 0.5, i.e. 4 % specular). With the default
+/// the matt black ceramic of the radiators looks grey in sunlight.
 pub(crate) const REFLECTANCE: f32 = 0.15;
+/// Loading state and materials of the ship.
 #[derive(Resource)]
 pub struct ShipModel {
     loader: Loader,
-    /// Leuchten je Material bei vollem Strom und der Anteil, der gerade gilt.
+    /// Emission per material at full power, in the order of the materials.
     glow: Vec<LinearRgba>,
+    /// Share of it currently applied.
     lit: f32,
 }
 
 impl ShipModel {
-    /// Fertig geladen oder endgültig gescheitert.
+    /// Loaded, or failed for good.
     pub fn settled(&self) -> bool {
         self.loader.settled()
     }
 
-    /// Die Materialien der Außenhaut.
+    /// Materials of the hull.
     pub fn materials(&self) -> &[AssetId<StandardMaterial>] {
         self.loader.materials()
     }
 }
 
-/// Die Wurzel des Modells; unsichtbar, bis alles bereit ist.
+/// Root of the model; invisible until everything is ready.
 #[derive(Component)]
 pub struct Model;
+/// Text that reports loading or failure.
 #[derive(Component)]
 pub struct Status;
 
-/// Hängt das Modell unter `ship`.
+/// Attaches the model under `ship`, starts loading and adds the status text.
 pub fn spawn(commands: &mut Commands, assets: &AssetServer, ship: Entity) {
-    let loader = Loader::new(assets, FILE, "Schiffsmodell");
+    let loader = Loader::new(assets, FILE, "Ship model");
     commands
         .spawn((WorldAssetRoot(loader.scene()), Visibility::Hidden, Model, ChildOf(ship)))
         .observe(ready);
@@ -60,7 +66,8 @@ pub fn spawn(commands: &mut Commands, assets: &AssetServer, ship: Entity) {
     ));
 }
 
-/// Die Szene steht: Materialien anpassen, Texturen an die Arbeiter geben.
+/// Observer, when the scene is instantiated: adjusts the materials and hands the textures to the
+/// workers.
 fn ready(
     scene: On<WorldInstanceReady>,
     children: Query<&Children>,
@@ -86,10 +93,12 @@ fn ready(
     );
 }
 
+/// Status while loading.
 fn loading_text() -> &'static str {
     t!("Schiffsmodell wird geladen ...", "Loading the ship model ...")
 }
 
+/// Status after a failed load of the file at `path`.
 fn failed_text(path: &str) -> String {
     t!(
         format!(
@@ -105,7 +114,7 @@ fn failed_text(path: &str) -> String {
     )
 }
 
-/// Bringt das Laden voran: Fehler melden, Mipmaps einsetzen, Modell zeigen.
+/// Drives the loading: report errors, install mipmaps, show the model.
 pub fn progress(
     mut model: ResMut<ShipModel>,
     assets: Res<AssetServer>,
@@ -119,7 +128,7 @@ pub fn progress(
     if model.loader.advance(&assets, &mut images, &mut materials, failed_text) {
         **root = Visibility::Inherited;
     }
-    // Die Texte folgen der Sprache.
+    // The texts follow the language.
     let wanted = match model.loader.failed() {
         Some(path) => failed_text(path),
         None => loading_text().into(),
@@ -131,7 +140,7 @@ pub fn progress(
     visibility.set_if_neq(if shown { Visibility::Inherited } else { Visibility::Hidden });
 }
 
-/// Fenster, Scheinwerfer und Glühen nach dem Bordstrom; nur beim Systemausfall.
+/// Windows, lamps and glow follow the board power; only in the learning mode.
 pub fn lights(
     power: Res<Power>,
     mut model: ResMut<ShipModel>,

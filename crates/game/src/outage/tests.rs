@@ -1,5 +1,5 @@
-//! Der ganze Weg durch die Kapitel: echte Dateien, echter `rustc`, echtes
-//! Schiff, ohne Fenster.
+//! The whole way through the chapters: real files, real `rustc`, real ship,
+//! without a window.
 
 use super::*;
 use crate::{View, keymap::tests::print_count};
@@ -39,7 +39,7 @@ fn voyage() -> Voyage {
     v
 }
 
-/// Lässt laufen, bis alle freien Programme übersetzt und im Schiff sind.
+/// Runs until all unlocked programs are compiled and in the ship.
 fn settle(state: &mut State, v: &mut Voyage) {
     let start = Instant::now();
     loop {
@@ -52,12 +52,12 @@ fn settle(state: &mut State, v: &mut Voyage) {
         if !busy {
             return;
         }
-        assert!(start.elapsed() < Duration::from_secs(120), "nicht übersetzt");
+        assert!(start.elapsed() < Duration::from_secs(120), "not compiled");
         thread::sleep(Duration::from_millis(10));
     }
 }
 
-/// Schreibt die Datei eines Systems und wartet, bis sie gilt.
+/// Writes a system's file and waits until it takes effect.
 fn save(state: &mut State, v: &mut Voyage, system: System, source: &str) {
     settle(state, v);
     let station = state.station(system);
@@ -65,7 +65,7 @@ fn save(state: &mut State, v: &mut Voyage, system: System, source: &str) {
     fs::write(file, source).unwrap();
     let start = Instant::now();
     while state.station(system).generation == old {
-        assert!(start.elapsed() < Duration::from_secs(120), "nicht neu geladen: {source}");
+        assert!(start.elapsed() < Duration::from_secs(120), "not reloaded: {source}");
         thread::sleep(Duration::from_millis(10));
         state.connect(v);
     }
@@ -88,7 +88,7 @@ fn open_tasks(state: &State) -> [Option<usize>; 5] {
     System::ALL.map(|s| state.session.open_task(s))
 }
 
-/// Kapitel 4 mit den letzten Tipps, gezündet wie mit der Taste Komma.
+/// Chapter 4 with the last hints, ignited as with the comma key.
 fn chapter_four(state: &mut State, v: &mut Voyage) {
     let works = System::Engine;
     let mut source = works.chapter().template.to_string();
@@ -103,9 +103,9 @@ fn chapter_four(state: &mut State, v: &mut Voyage) {
     save(state, v, works, &source);
     state.press(v, "Z", 30.0);
     assert_eq!(open_tasks(state)[3], Some(1), "{:?}", v.engine());
-    // Aufgabe 1 schaltet nicht selbst ab: warten, bis es wieder kalt ist.
+    // Task 1 does not cut off by itself: wait until it is cold again.
     state.press(v, "X", 60.0);
-    // Die Fehlersuche braucht keinen Flug.
+    // The bug hunt needs no flight.
     source = with_body(&source, "mean", hint(works, 1));
     save(state, v, works, &source);
     assert_eq!(open_tasks(state)[3], Some(2));
@@ -117,7 +117,7 @@ fn chapter_four(state: &mut State, v: &mut Voyage) {
     assert_eq!(v.throttle(), 0.0);
 }
 
-/// Kapitel 5 mit den letzten Tipps, dann zeigt die Tafel den Himmel.
+/// Chapter 5 with the last hints, then the panel shows the sky.
 fn chapter_five(state: &mut State, v: &mut Voyage) {
     let scan = System::Scanner;
     let mut source = scan.chapter().template.to_string();
@@ -134,10 +134,10 @@ fn chapter_five(state: &mut State, v: &mut Voyage) {
     };
     state.scan(SCAN, v);
     let text = board(state);
-    // Im Erdorbit: Erde und Mond sind nah, die Erde ist am nächsten.
+    // In Earth orbit: Earth and Moon are near, the Earth is nearest.
     assert!(text.contains("count: 10") && text.contains("nearby: 2"), "{text}");
     assert!(text.contains("nearest: Erde") && text.contains("Mond 0.3"), "{text}");
-    // Öfter als einmal je Sekunde wird nicht neu gefragt.
+    // It is not asked more than once per second.
     state.scan(0.5, v);
     assert_eq!(state.since_scan, 0.5);
 }
@@ -153,7 +153,7 @@ fn releases_follow_the_tasks() {
     };
     let (j, n) = (true, false);
     for not in 0..3 {
-        assert_eq!(at(not, 0), [n; 6], "Kapitel 1");
+        assert_eq!(at(not, 0), [n; 6], "chapter 1");
     }
     assert_eq!(at(3, 0), [j, n, n, n, n, n]);
     assert_eq!(at(3, 1), [j, j, j, n, n, n]);
@@ -192,7 +192,7 @@ fn a_beginner_gets_through_all_five_chapters_from_fresh_templates() {
         assert_eq!(lines[2], if task == 0 { "Reicht: ? h" } else { "Reicht: 1,5 h" });
         assert_eq!(lines[3], if task < 2 { "" } else { "WARNUNG: knapp!" });
     }
-    // Licht und Anzeige kommen nach und nach, dann lädt der Reaktor.
+    // Light and readouts come up gradually, then the reactor charges.
     state.power = None;
     let first = state.electricity(0.0);
     assert!(!first.on && first.lights == 0.0);
@@ -209,15 +209,15 @@ fn a_beginner_gets_through_all_five_chapters_from_fresh_templates() {
     let hand = System::ManualControl;
     let mut source = hand.chapter().template.to_string();
     state.press(&mut v, "A", 1.0);
-    assert_eq!(v.vessel().rates(), DVec3::ZERO, "die Vorlage dreht nicht");
+    assert_eq!(v.vessel().rates(), DVec3::ZERO, "the template does not turn");
 
     source = with_body(&source, "turn", hint(hand, 0));
     save(state, &mut v, hand, &source);
     assert_eq!(open_tasks(state)[1], Some(1));
     source = with_body(&source, "hold", hint(hand, 1));
     save(state, &mut v, hand, &source);
-    assert_eq!(open_tasks(state)[1], Some(1), "erst im Flug");
-    // Wie auf der Tafel: A eine Sekunde, dann H.
+    assert_eq!(open_tasks(state)[1], Some(1), "only in flight");
+    // As on the panel: A for one second, then H.
     state.press(&mut v, "A", 1.0);
     assert!(v.vessel().rates().length().to_degrees() >= 1.0);
     state.press(&mut v, "H", 6.0);
@@ -235,12 +235,12 @@ fn a_beginner_gets_through_all_five_chapters_from_fresh_templates() {
     let attitude = System::Attitude;
     let body = |code: &str| with_body(attitude.chapter().template.get(), "align", code);
     save(state, &mut v, attitude, &body("0.3"));
-    // Ein fester Wert dreht irgendwann auch in die richtige Richtung.
+    // A fixed value also turns the right way at some point.
     state.press(&mut v, "6", 60.0);
     assert_eq!(open_tasks(state)[2], Some(1));
     let fixed = with_body(&body("0.3"), "shortest_way", hint(attitude, 1));
     save(state, &mut v, attitude, &fixed);
-    assert_eq!(open_tasks(state)[2], Some(2), "die Fehlersuche braucht keinen Flug");
+    assert_eq!(open_tasks(state)[2], Some(2), "the bug hunt needs no flight");
     save(state, &mut v, attitude, &with_body(&fixed, "align", hint(attitude, 2)));
     state.press(&mut v, "6", 60.0);
     assert_eq!(open_tasks(state)[..3], [None; 3]);
@@ -248,7 +248,7 @@ fn a_beginner_gets_through_all_five_chapters_from_fresh_templates() {
     chapter_five(state, &mut v);
     assert_eq!(open_tasks(state), [None; 5]);
 
-    // Beim nächsten Start ist alles noch da.
+    // At the next start everything is still there.
     state.save();
     let mut again = Outage::in_folder(dir.0.clone());
     assert_eq!(open_tasks(again.state()), [None; 5]);
@@ -264,7 +264,7 @@ fn the_old_prototype_file_stays_and_a_chosen_chapter_saves_nothing() {
     let state = outage.state();
     assert_eq!(state.session.current(), System::Attitude);
     assert_eq!(state.active, System::Attitude);
-    // Unten ist die neue Funktion dazugekommen, der alte Stand liegt daneben.
+    // The new function has been added at the bottom, the old version lies beside it.
     let text = state.tab().document.editor.text();
     assert!(text.starts_with("// meins\n") && text.contains("fn shortest_way("), "{text}");
     assert!(state.electricity(0.0).on);
@@ -292,7 +292,7 @@ fn old_files_reopen_the_bug_hunt_and_a_chosen_chapter_saves_no_progress_of_its_o
         assert_eq!(state.session.open_task(system), chapter.is_none().then_some(1));
         assert_eq!(state.session.is_unlocked(System::Engine), chapter.is_some());
         state.save();
-        // Gespeichert ist nur, was wirklich wieder offen ist.
+        // Only what is really open again is saved.
         let saved = bord::load_progress(&dir.0);
         assert_eq!(saved[system.number()], [true, false, true]);
         assert_eq!(saved[System::Engine.number()], [false; 3]);
@@ -300,7 +300,7 @@ fn old_files_reopen_the_bug_hunt_and_a_chosen_chapter_saves_no_progress_of_its_o
     }
 }
 
-/// Die Tasten wie im Spiel, durch Bevys Eingabe.
+/// The keys as in the game, through Bevy's input.
 struct Play {
     app: App,
     _dir: Folder,
@@ -335,7 +335,7 @@ impl Play {
         {
             let mut game = self.app.world_mut().resource_mut::<Game>();
             game.voyage().coast();
-            // Der alte Hinweis läuft ab.
+            // The old hint runs out.
             for _ in 0..16 {
                 game.voyage().advance(0.25);
             }
@@ -356,7 +356,7 @@ fn every_key_is_locked_until_its_chapter() {
     let aims = [K::Digit5, K::Digit6, K::Digit7, K::Digit8, K::Digit9];
     let auto = [K::KeyP, K::Digit4];
     let works = [K::Comma];
-    // Kapitel 1: Nichts geht.
+    // Chapter 1: nothing works.
     let mut s = Play::new("zu", 1);
     for key in manual.into_iter().chain(more).chain(aims).chain(auto).chain(works) {
         let (mode, hint) = s.tap(key);
@@ -365,19 +365,19 @@ fn every_key_is_locked_until_its_chapter() {
     }
     assert_eq!(s.tap(K::KeyX), (Mode::Coast, None));
     assert_eq!(s.tap(K::KeyN), (Mode::Coast, None));
-    // Die Karte bleibt ohne Strom dunkel.
+    // Without power the map stays dark.
     s.key(K::KeyT, true);
     s.key(K::KeyT, false);
     assert_eq!(s.app.world().resource::<ScreenState>().0.view, ViewKind::Ship);
 
-    // Kapitel 2, erste Aufgabe: M, A, D.
+    // Chapter 2, first task: M, A, D.
     let mut s = Play::new("turn", 2);
     for key in manual.into_iter().chain(more).chain(aims).chain(auto).chain(works) {
         let open = [K::KeyM, K::KeyA, K::KeyD].contains(&key);
         assert_eq!(s.tap(key).0 == Mode::Manual, open, "{key:?}");
     }
 
-    // Kapitel 3: Von Hand alles, ausrichten ja, Autopilot und Orbit nie.
+    // Chapter 3: everything by hand, pointing yes, autopilot and orbit never.
     let mut s = Play::new("lage", 3);
     for key in manual.into_iter().chain(more).chain(aims) {
         assert_eq!(s.tap(key), (Mode::Manual, None), "{key:?}");
@@ -387,7 +387,7 @@ fn every_key_is_locked_until_its_chapter() {
     }
     assert_eq!(s.tap(K::Comma), (Mode::Coast, Some("Triebwerk ausgefallen")));
 
-    // Kapitel 4: Komma zündet.
+    // Chapter 4: comma ignites.
     let mut s = Play::new("werk", 4);
     assert_eq!(s.tap(K::Comma), (Mode::Manual, None));
 }
@@ -407,20 +407,20 @@ fn comma_ignites_and_aborts_and_the_hand_takes_over() {
     press(&mut s, K::Comma);
     assert!(burning(&mut s));
     press(&mut s, K::Comma);
-    assert!(!burning(&mut s), "nochmal Komma bricht ab");
+    assert!(!burning(&mut s), "comma again aborts");
     for key in [K::KeyX, K::KeyV, K::KeyC, K::KeyB, K::KeyN, K::KeyM, K::KeyR] {
         press(&mut s, K::Comma);
         assert!(burning(&mut s), "{key:?}");
         press(&mut s, key);
         assert!(!burning(&mut s), "{key:?}");
     }
-    // Ausrichten und Drehen lassen das Programm weiterlaufen.
+    // Pointing and turning let the program keep running.
     press(&mut s, K::Comma);
     for key in [K::Digit5, K::KeyA, K::KeyH, K::KeyP, K::Digit4] {
         press(&mut s, key);
         assert!(burning(&mut s), "{key:?}");
     }
-    // Im Terminal ist das Komma nur Text.
+    // In the terminal the comma is only text.
     press(&mut s, K::Comma);
     press(&mut s, K::Period);
     press(&mut s, K::Comma);
@@ -434,7 +434,7 @@ fn quitting_keeps_what_was_typed_a_moment_ago() {
     let mut outage = s.app.world_mut().resource_mut::<Outage>();
     let station = outage.state().tab_mut();
     let backup = station.file.with_extension("rs.sicherung");
-    // Gerade erst geprüft: Die gedrosselte Sicherung ist noch nicht dran.
+    // Only just checked: the throttled backup is not due yet.
     station.document.poll();
     station.document.editor.type_text("// eben");
     s.app.world_mut().write_message(AppExit::Success);

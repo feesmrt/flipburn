@@ -1,15 +1,22 @@
-//! Pausenmenü (Esc): Weiter, Speichern, Laden, Einstellungen, kompletter
-//! Neustart, Beenden. Zustand und Zeilen liegen in `mission::menu`, die Stände
-//! in `bord::saves`; hier werden Eingabe, Spiel und Zeichnen verbunden.
+//! Pause menu (Esc): resume, save, load, settings, full restart, quit; also the help (0 or F1).
+//! State and rows are in `mission::menu`, the save files in `bord::saves`; here input, game and
+//! drawing are connected. The submodules are `draw` and `help` (drawing), `options` (settings) and
+//! `saving` (saves and restart).
 //!
-//! Solange es offen ist, steht alles still: Die Systeme, die fliegen oder auf
-//! Eingaben hören, laufen nur bei [`closed`]. Die Tastatur gehört dem Menü.
+//! While it is open everything stands still: the systems that fly or listen to input run only when
+//! [`closed`]. The keyboard belongs to the menu.
 //!
-//! - `FLIPBURN_SPIELSTAENDE=<Ordner>`: Ablage der Stände statt `spielstaende`.
-//! - `FLIPBURN_EINSTELLUNGEN=<Datei>`: statt `einstellungen.json`.
+//! [`MenuPlugin`] registers: [`input`] in `PreUpdate` after Bevy's input and before the terminal's
+//! input; `clicks` then [`act`] in `Update` before the flight input; `options::apply`, `draw::draw`
+//! and `help::draw` after `act`, the clock and the camera switch; `keep` in `Last` after the window
+//! exit systems. Its `setup`s run in `PostStartup`. It owns [`Menu`], [`Store`], [`Options`] and
+//! [`LastState`].
 //!
-//! Nur fürs Bild (`FLIPBURN_SCREENSHOT`):
-//! `FLIPBURN_MENUE=haupt|speichern|laden|einstellungen|neustart`.
+//! - `FLIPBURN_SPIELSTAENDE=<folder>`: saves there instead of `spielstaende`.
+//! - `FLIPBURN_EINSTELLUNGEN=<file>`: instead of `einstellungen.json`.
+//!
+//! Only for pictures (`FLIPBURN_SCREENSHOT`):
+//! `FLIPBURN_MENUE=haupt|speichern|laden|einstellungen|neustart`, `FLIPBURN_HILFE=<tab number>`.
 
 mod draw;
 mod help;
@@ -41,60 +48,75 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Default folder of the saves.
 const FOLDER: &str = "spielstaende";
-/// So oft wird festgehalten, was beim Beenden mit Cmd+Q geschrieben würde.
+/// How often the state that would be written on quitting with Cmd+Q is captured.
 const SNAPSHOT: Duration = Duration::from_secs(1);
 
-/// Bilder und Messungen schreiben nichts von selbst.
+/// Pictures and measurements write nothing on their own.
 pub(crate) fn picture() -> bool {
     ["FLIPBURN_SCREENSHOT", "FLIPBURN_MESSEN"].iter().any(|v| std::env::var_os(v).is_some())
 }
 
+/// A button of the menu by row and column.
 #[derive(Component, Clone, Copy, PartialEq)]
 pub struct Cell(pub usize, pub usize);
 
-/// Wo die Stände liegen.
+/// Where the saves are.
 #[derive(Resource)]
 pub struct Store {
+    /// Folder of the save files.
     pub folder: PathBuf,
-    /// „Automatisch“ beim Beenden.
+    /// Whether the automatic slot is written on quitting.
     pub auto: bool,
 }
 
-/// Die offene Hilfe.
+/// The open help.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Help {
+    /// Shown tab.
     pub tab: Tab,
-    /// Schließen führt ins Pausenmenü zurück.
+    /// Closing leads back to the pause menu.
     pub from_menu: bool,
 }
 
+/// State of pause menu and help.
 #[derive(Resource, Default)]
 pub struct Menu {
-    /// Menü oder Hilfe: In beiden Fällen ruht alles.
+    /// Menu or help: in both cases everything rests.
     pub open: bool,
+    /// The help, if shown.
     help: Option<Help>,
+    /// Page stack and cursor.
     pages: logic::Menu,
+    /// Summaries of the save slots.
     places: Vec<Place>,
+    /// Learning mode.
     outage: bool,
+    /// The ship is destroyed.
     crashed: bool,
-    /// Die Sprache, in der alles Aufgehobene steht.
+    /// The language in which everything kept was produced.
     spoken: Lang,
-    /// Nach Laden und Neustart, bis die Programme übersetzt sind.
+    /// After loading and restart, until the programs are compiled.
     waiting: bool,
+    /// Message at the foot of the menu.
     message: String,
+    /// Whether it reports a problem.
     problem: bool,
+    /// Actions chosen and not yet performed by [`act`].
     queue: Vec<Action>,
-    /// Die Plätze sind neu zu lesen.
+    /// The slots are to be read again.
     stale: bool,
-    /// Seite, die nach dem Öffnen kommt; nur fürs Bild.
+    /// Page to show after opening; only for the picture.
     wanted: Option<Page>,
+    /// Keys currently held.
     held: HashSet<KeyCode>,
-    /// Beim Schließen noch gedrückt: Sie zählen erst nach dem Loslassen.
+    /// Still held when closing: they count only after release.
     stuck: HashSet<KeyCode>,
 }
 
 impl Menu {
+    /// What `mission::menu` needs to build a page.
     fn context<'a>(&'a self, settings: &'a mission::settings::Settings) -> Context<'a> {
         Context {
             outage: self.outage,
@@ -105,34 +127,40 @@ impl Menu {
         }
     }
 
+    /// Title, text and rows of the current page.
     pub fn screen(&self, settings: &mission::settings::Settings) -> Screen {
         self.pages.screen(&self.context(settings))
     }
 
+    /// Selected row and column.
     pub fn cursor(&self) -> (usize, usize) {
         self.pages.cursor()
     }
 
-    /// Meldung am Fuß und ob sie ein Problem meldet.
+    /// Message at the foot and whether it reports a problem.
     pub fn message(&self) -> (&str, bool) {
         (&self.message, self.problem)
     }
 
+    /// The open help, if any.
     pub fn help(&self) -> Option<Help> {
         self.help
     }
 
+    /// Opens the help on `tab`, on top of the menu if that is open.
     fn show_help(&mut self, tab: Tab) {
         self.help = Some(Help { tab, from_menu: self.open });
         self.open = true;
     }
 
+    /// Closes the help; if it was opened from the game, also unfreezes it.
     fn close_help(&mut self) {
         if self.help.take().is_some_and(|h| !h.from_menu) {
             self.close();
         }
     }
 
+    /// Opens the menu on its main page.
     pub fn show(&mut self, crashed: bool) {
         self.help = None;
         self.open = true;
@@ -142,17 +170,19 @@ impl Menu {
         self.say(String::new(), false);
     }
 
+    /// Closes menu and help and blocks the keys held at this moment.
     fn close(&mut self) {
         self.open = false;
         self.waiting = false;
         self.stuck = self.held.clone();
     }
 
+    /// Sets the message at the foot.
     fn say(&mut self, message: String, problem: bool) {
         (self.message, self.problem) = (message, problem);
     }
 
-    /// Eine Wahl; Blättern geschieht gleich, der Rest in [`act`].
+    /// A choice; paging happens at once, the rest in [`act`].
     fn choose(&mut self, action: Action, settings: &mission::settings::Settings) {
         let mut pages = std::mem::take(&mut self.pages);
         let before = pages.page();
@@ -166,6 +196,7 @@ impl Menu {
         self.pages = pages;
     }
 
+    /// A navigation key, with the same handling of page changes as [`Menu::choose`].
     fn press(&mut self, key: logic::Key, settings: &mission::settings::Settings) {
         let mut pages = std::mem::take(&mut self.pages);
         let before = pages.page();
@@ -180,11 +211,12 @@ impl Menu {
     }
 }
 
-/// Bedingung der Systeme, die bei offenem Menü ruhen.
+/// Run condition of the systems that rest while the menu is open. `true` also without the resource.
 pub fn closed(menu: Option<Res<Menu>>) -> bool {
     menu.is_none_or(|m| !m.open)
 }
 
+/// Menu meaning of a key press; repeats only for the arrows.
 fn meaning(event: &KeyboardInput) -> Option<logic::Key> {
     use logic::Key as K;
     let key = match event.logical_key {
@@ -200,9 +232,9 @@ fn meaning(event: &KeyboardInput) -> Option<logic::Key> {
     Some(key)
 }
 
-/// Esc öffnet das Menü, 0 und F1 die Hilfe; offen gehört die Tastatur ihnen, und kein anderes System
-/// sieht sie oder das Mausrad. Läuft vor dem Terminal: Ist das offen, gehört
-/// Esc ihm, auch wenn es dabei schließt.
+/// Esc opens the menu, 0 and F1 the help; while open the keyboard is theirs and no other system
+/// sees it or the mouse wheel. Runs before the terminal: if that is open, Esc belongs to it, even
+/// when it closes it.
 #[allow(clippy::too_many_arguments)]
 pub fn input(
     mut keyboard: MessageReader<KeyboardInput>,
@@ -227,7 +259,7 @@ pub fn input(
             continue;
         }
         menu.held.insert(code);
-        // Auf dem Mac liegt F1 auf der Bildschirmhelligkeit, daher auch 0.
+        // On a Mac F1 is screen brightness, hence 0 as well.
         let help_key = matches!(code, KeyCode::Digit0 | KeyCode::F1) && !event.repeat;
         if let Some(help) = menu.help {
             let shift = [KeyCode::ShiftLeft, KeyCode::ShiftRight];
@@ -277,7 +309,7 @@ pub fn input(
     }
 }
 
-/// Maus: die Knöpfe des Menüs, der Hilfe und „Esc: Menü“ im HUD.
+/// Mouse: the buttons of the menu, of the help and "Esc: menu" in the HUD.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn clicks(
     cells: Query<(&Interaction, &Cell), Changed<Interaction>>,
@@ -295,7 +327,7 @@ fn clicks(
             Some(Click::Tab(tab)) => menu.help = Some(Help { tab, ..help }),
             Some(Click::Close) => {
                 menu.close_help();
-                // Der Klick zieht nicht an der Kamera.
+                // The click does not drag the camera.
                 if let Some(mut mouse) = mouse {
                     mouse.reset_all();
                 }
@@ -324,7 +356,7 @@ fn clicks(
                 if let Some(action) = item.action {
                     menu.pages.select(row, column);
                     menu.choose(action, &options.settings);
-                    // Die Seite kann gewechselt haben.
+                    // The page may have changed.
                     break;
                 }
             }
@@ -333,11 +365,13 @@ fn clicks(
     }
 }
 
+/// Quits without saving again.
 fn quit(world: &mut World) {
     world.resource_mut::<LastState>().done = true;
     world.write_message(AppExit::Success);
 }
 
+/// Performs one chosen action on the whole world.
 fn perform(world: &mut World, action: Action) {
     let outage = world.contains_resource::<Outage>();
     let say = |world: &mut World, message: String, problem: bool| {
@@ -352,7 +386,7 @@ fn perform(world: &mut World, action: Action) {
                 return;
             }
             menu.close();
-            // Der Klick auf „Weiter“ zieht nicht an der Kamera.
+            // The click on "Resume" does not drag the camera.
             if let Some(mut buttons) = world.get_resource_mut::<ButtonInput<MouseButton>>() {
                 buttons.reset_all();
             }
@@ -419,17 +453,17 @@ fn perform(world: &mut World, action: Action) {
             }
         },
         Action::ForceQuit => quit(world),
-        // Blättern erledigt `mission::menu` selbst.
+        // Paging is handled by `mission::menu` itself.
         Action::Open(_) | Action::Back => {}
     }
-    // Stände, Reise oder Programme können jetzt andere sein.
+    // Saves, voyage or programs may be different now.
     world.resource_mut::<Menu>().stale |=
         !matches!(action, Action::Step(..) | Action::Resume | Action::Help);
     world.resource_mut::<LastState>().taken = None;
 }
 
-/// Nach dem Umschalten: was nicht in jedem Bild neu entsteht. Flug, Fortschritt
-/// und laufende Programme bleiben.
+/// After switching the language: whatever is not rebuilt every frame. Flight, progress and running
+/// programs stay.
 fn follow_language(world: &mut World) {
     let mut failed = Vec::new();
     let mut outage = false;
@@ -441,7 +475,7 @@ fn follow_language(world: &mut World) {
         terminal.forget_message();
     }
     let mut menu = world.resource_mut::<Menu>();
-    // „Weiter“ wartet, bis die getauschten Vorlagen übersetzt sind.
+    // "Resume" waits until the exchanged templates are compiled.
     menu.waiting = outage && menu.open;
     menu.stale = true;
     if !failed.is_empty() {
@@ -450,7 +484,7 @@ fn follow_language(world: &mut World) {
     world.resource_mut::<LastState>().taken = None;
 }
 
-/// Führt die Wahlen aus und hält nach, was das Menü anzeigt.
+/// Performs the queued choices, applies a language change and keeps what the menu shows up to date.
 pub fn act(world: &mut World) {
     let queue = std::mem::take(&mut world.resource_mut::<Menu>().queue);
     for action in queue {
@@ -483,15 +517,19 @@ pub fn act(world: &mut World) {
     }
 }
 
-/// Der zuletzt festgehaltene Stand. Cmd+Q auf dem Mac beendet ohne ein weiteres
-/// Bild: winit räumt nur noch die Welt ab, und dabei wird er geschrieben.
+/// The last captured state. Cmd+Q on a Mac quits without another frame: winit only tears down the
+/// world, and on that occasion it is written (see `Drop`).
 #[derive(Resource)]
 pub struct LastState {
+    /// Where to write.
     folder: PathBuf,
+    /// Which set of saves.
     mode: saves::Mode,
+    /// The captured state.
     game: Option<SaveGame>,
+    /// When it was captured.
     taken: Option<Instant>,
-    /// Schon gesichert oder bewusst nicht.
+    /// Already saved, or deliberately not.
     done: bool,
 }
 
@@ -505,8 +543,8 @@ impl Drop for LastState {
     }
 }
 
-/// Beim Beenden (auch Fenster schließen) nach „Automatisch“, sonst jede Sekunde
-/// festhalten. Nach den Fenstersystemen: Die melden das Ende erst in `Last`.
+/// On quitting (also by closing the window) saves to the automatic slot, otherwise captures the
+/// state every second. After the window systems: they report the end only in `Last`.
 fn keep(world: &mut World) {
     let exiting = !world.resource::<Messages<AppExit>>().is_empty();
     let last = world.resource::<LastState>();
@@ -524,14 +562,14 @@ fn keep(world: &mut World) {
         let mode = saving::mode(world);
         let mut last = world.resource_mut::<LastState>();
         (last.mode, last.taken) = (mode, Some(Instant::now()));
-        // Gerade nicht zu haben: Der vorige gilt weiter.
+        // Not available right now: the previous one stays valid.
         if let Ok(game) = game {
             last.game = game;
         }
     }
 }
 
-/// Alles außer dem Zeichnen; so läuft es auch ohne Fenster.
+/// Everything except drawing; this way it also runs without a window (tests).
 pub fn add(app: &mut App, store: Store, options: Options) {
     let last = LastState {
         folder: store.folder.clone(),
@@ -552,7 +590,7 @@ pub fn add(app: &mut App, store: Store, options: Options) {
         .add_systems(Last, keep.after(ExitSystems));
 }
 
-/// Für die Bildhilfe: `FLIPBURN_HILFE=1..6` öffnet den Reiter mit der Nummer.
+/// For the picture helper: `FLIPBURN_HILFE=1..6` opens the tab with that number.
 fn help_for_picture(mut menu: ResMut<Menu>, outage: Option<Res<Outage>>) {
     let number = std::env::var("FLIPBURN_HILFE").ok().and_then(|v| v.parse::<usize>().ok());
     let tabs = mission::help::tabs(outage.is_some());
@@ -562,7 +600,7 @@ fn help_for_picture(mut menu: ResMut<Menu>, outage: Option<Res<Outage>>) {
     }
 }
 
-/// Für die Bildhilfe.
+/// For the picture helper: opens the menu on the page of `FLIPBURN_MENUE`.
 fn open_for_picture(mut menu: ResMut<Menu>) {
     let Ok(wanted) = std::env::var("FLIPBURN_MENUE") else { return };
     if std::env::var_os("FLIPBURN_SCREENSHOT").is_none() {
@@ -578,14 +616,15 @@ fn open_for_picture(mut menu: ResMut<Menu>) {
     };
 }
 
+/// The whole pause menu including drawing.
 pub struct MenuPlugin;
 
 impl Plugin for MenuPlugin {
     fn build(&self, app: &mut App) {
         let folder = std::env::var_os("FLIPBURN_SPIELSTAENDE").map_or(FOLDER.into(), PathBuf::from);
         add(app, Store { folder, auto: !picture() }, Options::from_env());
-        // Erst nach `Startup`: Ein weiteres System dort änderte die Reihenfolge,
-        // in der HUD und Marken übereinander liegen.
+        // Only after `Startup`: another system there would change the order in which HUD and marks
+        // lie on top of each other.
         let pictures = (open_for_picture, help_for_picture).chain().after(screenshot::setup);
         app.add_systems(PostStartup, (draw::setup, help::setup, pictures)).add_systems(
             Update,

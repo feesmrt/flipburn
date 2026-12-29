@@ -1,6 +1,11 @@
-//! Das HUD der Schiffsansicht: Kurslinse, Zahlen, Ausrichtleiste und
-//! Meldungen. Nur Zeichnen; Werte aus `mission::hud` und `mission::lens`,
-//! Aufteilung aus `mission::layout`.
+//! The HUD: course lens, numbers, row of pointing aids and messages. Only drawing; values come from
+//! `mission::hud` and `mission::lens`, the layout from `mission::layout`. The lens, the aid symbols
+//! and the soft backdrops are drawn by the UI material `instruments.wgsl`.
+//!
+//! [`InstrumentPlugin`] registers the material and the resources [`Power`], [`Occupied`],
+//! [`Covered`] and [`MapInset`]; [`setup`] runs at `Startup`; [`click`] (only while the menu is
+//! closed) and then [`update`] run in the `Update` chain of `main`, before `ui::markers`, which
+//! reads the areas [`update`] puts into `Occupied`.
 
 use crate::{Game, ScreenState, menu::Options, perf::PerfPanel, ship_view::ShipCamera, ui::UiRoot};
 use bevy::{
@@ -20,17 +25,26 @@ use mission::{
 };
 use sim::{Aim, Mode};
 
+/// Embedded shader of the UI material.
 const SHADER: &str = "embedded://game/instruments.wgsl";
 
+/// Ice white, the main text colour of the HUD.
 pub const ICE: Color = Color::srgb(0.863, 0.922, 0.949);
+/// Dimmed text.
 pub const DIM: Color = Color::srgb(0.70, 0.79, 0.84);
+/// Accent: prograde, active, good.
 pub const TEAL: Color = Color::srgb(0.310, 0.890, 0.757);
+/// Warning and retrograde.
 pub const AMBER: Color = Color::srgb(1.0, 0.690, 0.341);
+/// Target direction.
 const CORAL: Color = Color::srgb(1.0, 0.435, 0.569);
+/// Critical.
 pub const RED: Color = Color::srgb(1.0, 0.30, 0.37);
+/// Normal and radial directions.
 const VIOLET: Color = Color::srgb(0.561, 0.659, 1.0);
+/// Dark translucent background of boxes.
 pub const GROUND: Color = Color::srgba(0.027, 0.075, 0.102, 0.86);
-/// Die fünf Knöpfe: Richtung, Gegenrichtung (Shift) und ihre Namen.
+/// The five buttons: direction, opposite direction (Shift) and their names.
 const ASSISTS: [(Aim, Aim, [Both; 2]); layout::BUTTONS] = [
     (Aim::Prograde, Aim::Prograde, [PROGRADE, PROGRADE]),
     (Aim::Retrograde, Aim::Retrograde, [RETROGRADE, RETROGRADE]),
@@ -50,15 +64,17 @@ const ASSISTS: [(Aim, Aim, [Both; 2]); layout::BUTTONS] = [
         [Both::new("RADIAL", "RADIAL"), Both::new("RADIAL IN", "RADIAL IN")],
     ),
 ];
+/// Button name for prograde.
 const PROGRADE: Both = Both::new("PROGRAD", "PROGRADE");
+/// Button name for retrograde.
 const RETROGRADE: Both = Both::new("RETROGRAD", "RETROGRADE");
-/// So viele Sekunden nach dem Aufschlag erscheint die Meldung; bis dahin gehört
-/// das Bild der Explosion.
+/// Seconds after the impact when the report appears; until then the picture belongs to the
+/// explosion.
 const REPORT_AFTER: f64 = 3.0;
-/// Höchstzahl gleichzeitiger Meldungen.
+/// Maximum number of messages at once.
 const PILLS: usize = 6;
 
-/// Farbe einer Richtung, wie im Shader.
+/// Colour of a direction, the same as in the shader.
 pub fn color(aim: Aim) -> Color {
     match aim {
         Aim::Prograde => TEAL,
@@ -68,11 +84,15 @@ pub fn color(aim: Aim) -> Color {
     }
 }
 
-/// Platz des Zeichens im Shader.
+/// Index of the direction's symbol in the shader.
 fn kind(aim: Aim) -> f32 {
     Aim::ALL.iter().position(|&a| a == aim).map_or(-1.0, |i| i as f32)
 }
 
+/// Uniforms of `instruments.wgsl`: `head` = (kind: 0 lens, 1 symbol, 2 backdrop; half width;
+/// symbol; opacity), `arcs` = (engine, throttle lever or negative, delta-v, unused), `rings` =
+/// radii of the 10°, 30°, 90° rings and rim, `marks` = position, symbol (negative: invisible) and
+/// opacity (2: active).
 #[derive(Clone, Copy, Default, ShaderType)]
 pub struct Params {
     head: Vec4,
@@ -81,6 +101,7 @@ pub struct Params {
     marks: [Vec4; 8],
 }
 
+/// UI material of the HUD shapes.
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 pub struct Instrument {
     #[uniform(0)]
@@ -93,6 +114,7 @@ impl UiMaterial for Instrument {
     }
 }
 
+/// Embeds the shader and initialises the HUD resources.
 pub struct InstrumentPlugin;
 
 impl Plugin for InstrumentPlugin {
@@ -106,12 +128,12 @@ impl Plugin for InstrumentPlugin {
     }
 }
 
-/// Bordstrom; nur bei einem Systemausfall je aus.
+/// Board power; off only in the learning mode.
 #[derive(Resource)]
 pub struct Power {
-    /// Anzeigen und Marken sind da.
+    /// Readouts and marks are there.
     pub on: bool,
-    /// Helligkeit der Lichter am Schiff, 0 bis 1.
+    /// Brightness of the ship's lights, 0 to 1.
     pub lights: f32,
 }
 
@@ -121,20 +143,20 @@ impl Default for Power {
     }
 }
 
-/// Vom HUD belegte Flächen; Marken und Namen weichen aus.
+/// Areas taken by the HUD in logical pixels; marks and names give way.
 #[derive(Resource, Default)]
 pub struct Occupied(pub Vec<Rect>);
 
-/// So viele Pixel belegen die Felder der Karte unten; Meldungen stehen darüber.
+/// How many pixels the panels of the map take at the bottom; messages stand above them.
 #[derive(Resource, Default)]
 pub struct MapInset(pub f64);
 
-/// Fläche des offenen Bordterminals und des Gesprächsfelds rechts daneben: Was
-/// darunter läge, weicht oder ruht.
+/// Area of the open board terminal and of the chat panel to its right: what would lie below gives
+/// way or rests.
 #[derive(Resource, Default)]
 pub struct Covered(pub Option<Rect>, pub Option<Rect>);
 
-/// Material für ein einzelnes Zeichen.
+/// Material node for a single direction symbol.
 pub fn symbol(
     materials: &mut Assets<Instrument>,
     aim: Aim,
@@ -144,86 +166,131 @@ pub fn symbol(
     MaterialNode(materials.add(Instrument { params: Params { head, ..default() } }))
 }
 
+/// Root node of the whole HUD.
 #[derive(Component)]
 pub struct Root;
 
-/// Schrift in Entwurfspunkten: Größe, Sperrung und Abstand nach oben.
+/// Type in design points: size, letter spacing and gap above.
 #[derive(Component, Clone, Copy)]
 pub struct Style {
+    /// Font size.
     size: f32,
+    /// Letter spacing.
     spacing: f32,
+    /// Margin above.
     gap: f32,
 }
 
+/// Which value a HUD text shows.
 #[derive(Component, Clone, Copy, PartialEq)]
 pub enum Field {
+    /// Date and time of the flight.
     Date,
+    /// Time warp.
     Warp,
+    /// Pause notice.
     Pause,
+    /// Control mode and flight phase.
     Mode,
+    /// The flight selected next.
     Next,
+    /// Help key hint.
     Help,
+    /// Text of the menu button.
     Menu,
+    /// Destination name.
     TargetName,
+    /// Distance to it.
     TargetDistance,
+    /// Relative speed.
     TargetSpeed,
+    /// Speed.
     Speed,
+    /// What that speed is relative to.
     SpeedName,
+    /// Engine thrust.
     Thrust,
+    /// Label, with the throttle lever if it differs.
     ThrustName,
+    /// Angle to the active aid.
     Angle,
+    /// Rotation rate and hold state.
     Turn,
+    /// Altitude in orbit.
     Height,
+    /// Label with the body.
     HeightName,
+    /// Remaining delta-v.
     DeltaV,
+    /// Label with the propellant.
     DeltaVName,
+    /// Lowest and highest point of the orbit.
     Low,
+    /// Orbital period.
     Period,
+    /// Degree label of the lens ring with this index.
     Ring(usize),
+    /// Line 0 or 1 of the crash report.
     Destroyed(usize),
 }
 
+/// A group of HUD texts with its own place and backdrop.
 #[derive(Component, Clone, Copy, PartialEq)]
 pub enum Block {
+    /// Date, mode, help and menu.
     TopLeft,
+    /// Destination, top right.
     Target,
+    /// Column left of the lens.
     Left,
+    /// Column right of the lens.
     Right,
+    /// Crash report.
     Destroyed,
 }
 
+/// The course lens node.
 #[derive(Component)]
 pub struct Lens;
-/// Der Knopf zum Pausenmenü neben „0: Hilfe“; er bleibt auch ohne Strom und
-/// nach einem Absturz.
+/// The button to the pause menu next to "0: help"; it stays without power and after a crash.
 #[derive(Component)]
 pub struct MenuHint;
-/// Die übrigen Zeilen oben links.
+/// The other lines at the top left.
 #[derive(Component)]
 pub struct Detail;
+/// Soft dark background behind a block.
 #[derive(Component)]
 pub struct Backdrop(Block);
+/// Stack of messages.
 #[derive(Component)]
 pub struct Pills;
+/// Message box with its index.
 #[derive(Component)]
 pub struct Pill(usize);
+/// Button of a pointing aid, index into `ASSISTS`.
 #[derive(Component)]
 pub struct AssistButton(usize);
+/// Symbol on that button.
 #[derive(Component)]
 pub struct AssistIcon(usize);
+/// Name on that button.
 #[derive(Component)]
 pub struct AssistText(usize);
+/// Key number on a button.
 #[derive(Component)]
 pub struct AssistKey;
 
+/// Absolutely positioned node.
 fn absolute() -> Node {
     Node { position_type: PositionType::Absolute, ..default() }
 }
 
+/// Text shadow of the HUD.
 fn shadow() -> TextShadow {
     TextShadow { offset: Vec2::splat(1.0), color: Color::srgba(0.0, 0.0, 0.0, 0.85) }
 }
 
+/// Bundle of a HUD text; content and size are set by [`update`].
 fn text(label: Field, size: f32, spacing: f32, gap: f32, color: Color) -> impl Bundle {
     (
         Text::new(""),
@@ -238,16 +305,18 @@ fn text(label: Field, size: f32, spacing: f32, gap: f32, color: Color) -> impl B
     )
 }
 
+/// Absolute flex column.
 fn column(align: AlignItems) -> Node {
     Node { flex_direction: FlexDirection::Column, align_items: align, ..absolute() }
 }
 
+/// Builds the whole HUD tree, initially without positions.
 pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) {
     use Field as L;
     let screen = Node { width: Val::Percent(100.0), height: Val::Percent(100.0), ..absolute() };
     let root = commands.spawn((screen, Visibility::Hidden, Root, UiRoot)).id();
 
-    // Zuerst der Grund, dann alles Übrige darüber.
+    // First the backdrops, everything else above them.
     for block in [Block::TopLeft, Block::Target, Block::Left, Block::Right, Block::Destroyed] {
         let head = Vec4::new(2.0, 1.0, 0.0, 0.8);
         let material = materials.add(Instrument { params: Params { head, ..default() } });
@@ -259,6 +328,7 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
         commands.spawn((text(L::Ring(i), 8.5, 0.0, 0.0, DIM), ChildOf(root))).insert(absolute());
     }
 
+    // Top left block: date, warp, pause, mode, next flight, help and menu button.
     let block =
         |commands: &mut Commands, block, node| commands.spawn((node, block, ChildOf(root))).id();
     let top = block(&mut commands, Block::TopLeft, column(AlignItems::FlexStart));
@@ -279,6 +349,7 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
         .id();
     commands.spawn((text(L::Menu, 10.0, 0.0, 0.0, DIM.with_alpha(0.7)), ChildOf(button)));
 
+    // Destination block.
     let target = block(&mut commands, Block::Target, column(AlignItems::FlexEnd));
     commands.spawn((text(L::TargetName, 12.0, 1.5, 0.0, CORAL), ChildOf(target)));
     commands.spawn((text(L::TargetDistance, 18.0, 0.0, 4.0, ICE), ChildOf(target)));
@@ -286,7 +357,7 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
 
     let left = block(&mut commands, Block::Left, column(AlignItems::FlexEnd));
     let right = block(&mut commands, Block::Right, column(AlignItems::FlexStart));
-    // Beide Spalten haben dieselben Zeilen, damit sie sich entsprechen.
+    // Both columns have the same rows so that they correspond.
     for (parent, [big, big_name, value, name, first, second]) in [
         (left, [L::Speed, L::SpeedName, L::Thrust, L::ThrustName, L::Angle, L::Turn]),
         (right, [L::Height, L::HeightName, L::DeltaV, L::DeltaVName, L::Low, L::Period]),
@@ -307,6 +378,7 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
     commands.spawn((text(L::Destroyed(0), 24.0, 0.0, 0.0, RED), ChildOf(destroyed)));
     commands.spawn((text(L::Destroyed(1), 13.0, 1.0, 8.0, ICE), ChildOf(destroyed)));
 
+    // Buttons of the pointing aids with symbol, name and key number.
     for (index, _) in ASSISTS.iter().enumerate() {
         let node = Node { border: UiRect::all(Val::Px(1.0)), ..absolute() };
         let button = commands
@@ -334,7 +406,7 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
         }
     }
 
-    // Meldungen stapeln sich über der Linse.
+    // Messages stack above the lens.
     let stack =
         Node { width: Val::Percent(100.0), row_gap: Val::Px(6.0), ..column(AlignItems::Center) };
     let stack = commands.spawn((stack, Pills, ChildOf(root))).id();
@@ -362,7 +434,7 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
     }
 }
 
-/// Ein Klick wirkt wie die Taste, mit Shift auf die Gegenrichtung.
+/// A click acts like the key, with Shift on the opposite direction.
 pub fn click(
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Query<(&Interaction, &AssistButton), Changed<Interaction>>,
@@ -377,7 +449,7 @@ pub fn click(
     }
 }
 
-/// Inhalt und Farbe eines Textes; `None` behält die Farbe.
+/// Content and colour of a text; `None` keeps the colour.
 fn content(label: Field, i: &Instruments, mode: Mode) -> (String, Option<Color>) {
     use Field as L;
     let orbit = i.orbit.as_ref();
@@ -458,6 +530,7 @@ fn content(label: Field, i: &Instruments, mode: Mode) -> (String, Option<Color>)
     (text, None)
 }
 
+/// Sets position and optionally size, only on change.
 fn place(node: &mut Mut<Node>, min: [f64; 2], size: Option<[f64; 2]>) {
     let px = |v: f64| Val::Px(v as f32);
     let mut new = (**node).clone();
@@ -468,6 +541,8 @@ fn place(node: &mut Mut<Node>, min: [f64; 2], size: Option<[f64; 2]>) {
     node.set_if_neq(new);
 }
 
+/// Every frame: fills all texts, positions all nodes from `mission::layout`, sets the lens uniforms
+/// and publishes the covered areas in `Occupied`.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn update(
     time: Res<Time<Real>>,
@@ -517,7 +592,7 @@ pub fn update(
     entities: Query<Entity, With<Style>>,
     pills: Query<&Pill>,
 ) {
-    // In der Karte bleiben Datum, Ziel und Meldungen.
+    // In the map, date, destination and messages remain.
     let chart = screen.0.view == ViewKind::Map;
     root.set_if_neq(Visibility::Inherited);
     occupied.0.clear();
@@ -533,7 +608,7 @@ pub fn update(
         && !voyage.is_replanning();
     let crash = voyage.crash().map(|c| c.since);
     let active = voyage.assist().map(|a| a.aim);
-    // Ausgefallene Ausrichthilfen sind sichtbar gedämpft.
+    // Failed pointing aids are visibly dimmed.
     let locked = voyage.systems().is_some_and(|s| !s.aim);
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     let shown_aim = |index: usize| {
@@ -542,7 +617,7 @@ pub fn update(
         if other { (opposite, names[1]) } else { (aim, names[0]) }
     };
 
-    // Die Leistungsanzeige liegt oben rechts, das Ziel rückt darunter.
+    // The performance display sits at the top right, the target block moves below it.
     let (node, visibility) = *perf;
     let panel = (*visibility != Visibility::Hidden).then(|| {
         let [width, height] = (node.size * node.inverse_scale_factor).to_array().map(f64::from);
@@ -564,26 +639,27 @@ pub fn update(
     } else if voyage.attitude_failed() && voyage.crash().is_none() {
         occupied.0.push(l.board());
     }
-    // Wo das Terminal aufhört; dort beginnen Meldungen und Absturzbericht.
+    // Where the terminal ends; messages and crash report start there.
     let clear = covered.0.map_or(0.0, |c| c.min[0] + c.size[0]);
     let pulse = 0.5 + 0.5 * (time.elapsed_secs() * 3.5).sin();
 
+    // After the impact only the report remains.
     let details = crash.is_none() && power.on;
     let detail = if details { Display::Flex } else { Display::None };
-    // Nach dem Aufschlag bleibt nur die Meldung.
+    // After the impact only the report remains.
     let display = |block: Option<Block>| {
         let under = |c: Rect| c.overlaps(&l.columns()[0]);
         let on = match block {
             Some(Block::Left | Block::Right) if chart => false,
             Some(Block::Left) if covered.0.is_some_and(under) => false,
             Some(Block::Destroyed) => crash.is_some_and(|t| t >= REPORT_AFTER),
-            // Er trägt den Knopf zum Menü; seine Zeilen verschwinden einzeln.
+            // It carries the menu button; its lines vanish one by one.
             Some(Block::TopLeft) => true,
             _ => crash.is_none() && power.on,
         };
         if on { Display::Flex } else { Display::None }
     };
-    // Ohne Strom fehlen auch Linse und Ausrichtleiste, Meldungen bleiben.
+    // Without power lens and aid row are missing too, messages stay.
     let lit = if power.on && !chart { display(None) } else { Display::None };
     let rect_of = |block: Block| -> Rect {
         let [left, right] = l.columns();
@@ -732,7 +808,7 @@ pub fn update(
             let bottom = if chart { inset.0 + 8.0 } else { l.window[1] - l.alerts_bottom() + 2.0 };
             new.bottom = Val::Px(bottom as f32);
             new.left = Val::Px(clear as f32);
-            // Und vor dem Gesprächsfeld.
+            // And it ends before the chat panel.
             let to = covered.1.map_or(l.window[0], |c| c.min[0]);
             new.width = Val::Px((to - clear) as f32);
             node.set_if_neq(new);
@@ -760,6 +836,7 @@ pub fn update(
         }
     }
 
+    // Then all texts: content, size, spacing and place.
     for entity in &entities {
         let Ok((style, label, mut text, mut font, mut spacing, mut tint, mut node, parent, own)) =
             texts.get_mut(entity)
@@ -784,7 +861,7 @@ pub fn update(
             }
             if let Field::Ring(n) = label {
                 let r = layout::LENS * lens::radius(lens::RINGS[n].to_radians());
-                // Auf der Diagonale rechts unten, wo selten eine Marke liegt.
+                // On the lower right diagonal, where a mark rarely lies.
                 let d = r * std::f64::consts::FRAC_1_SQRT_2;
                 let mut new = node.clone();
                 new.display = lit;
@@ -830,8 +907,8 @@ pub fn update(
         spacing.set_if_neq(LetterSpacing::Px(style.spacing * s as f32));
         let mut new = node.clone();
         new.margin.top = Val::Px(margin as f32);
-        // Leere Zeilen halten ihren Platz, damit nichts springt.
-        // Meldungen brechen um und wachsen mit ihrem Text.
+        // Empty lines keep their room so that nothing jumps.
+        // Messages wrap and grow with their text.
         if label.is_some() && !(label == Some(&Field::Pause) && !i.paused) {
             new.min_height = Val::Px(1.2 * size);
         } else if label == Some(&Field::Pause) {

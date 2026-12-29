@@ -1,4 +1,9 @@
-//! Tastatur, Maus und Uhr.
+//! Keyboard, mouse and clock of the flight. Registered by `main` as the first links of the `Update`
+//! chain, in this order: [`keys`], [`steering`], [`mouse`] (then `map::mouse`), [`advance`]. All of
+//! them run only while `menu::closed`; the open board terminal and the menu clear `ButtonInput`
+//! before these systems see it, so typing never flies the ship.
+//!
+//! Keys are read by their physical position (key code), not by the character they produce.
 
 use crate::{Game, ScreenState, ShipView, View, menu::Options};
 use bevy::{
@@ -13,6 +18,15 @@ use mission::{
 };
 use sim::{Aim, Vec3 as DVec3, time::DAY};
 
+/// One-shot keys, every frame:
+///
+/// - 1 ship view, 2 map, T toggle; Tab cycle the map focus (Shift: backwards).
+/// - Space pause, Up / Down faster / slower time.
+/// - M manual control, P autopilot, N coast, 4 orbit autopilot.
+/// - 5 to 9 pointing aids (Shift on 7 to 9: opposite direction).
+/// - Comma start or abort the engine program, H attitude hold, X throttle 0, B full throttle.
+/// - G / F raise / lower the planned acceleration, Right / Left move the departure date by 1 day
+///   (Shift: 30), Z (or Y) next destination, Enter plan the new flight, R restart the flight.
 pub fn keys(
     keys: Res<ButtonInput<KeyCode>>,
     mut game: ResMut<Game>,
@@ -42,7 +56,7 @@ pub fn keys(
     if keys.just_pressed(KeyCode::Tab) {
         let focus = cycle_focus(view.cam.focus, shift);
         view.cam.set_focus(focus);
-        // Ein offenes Feld folgt.
+        // An open info panel follows the focus.
         view.selected = view.selected.and(Some(focus));
     }
     if keys.just_pressed(KeyCode::KeyM) {
@@ -57,7 +71,7 @@ pub fn keys(
     if keys.just_pressed(KeyCode::Digit4) {
         voyage.orbit();
     }
-    // Ausrichthilfen; mit Shift bei 7 bis 9 die Gegenrichtung.
+    // Pointing aids; with Shift 7 to 9 aim the opposite way.
     for (key, aim, opposite) in [
         (KeyCode::Digit5, Aim::Prograde, Aim::Prograde),
         (KeyCode::Digit6, Aim::Retrograde, Aim::Retrograde),
@@ -69,8 +83,7 @@ pub fn keys(
             voyage.aim(if shift { opposite } else { aim });
         }
     }
-    // Triebwerksprogramm; alle Buchstaben sind schon belegt. Wirkt nur bei
-    // einem Systemausfall.
+    // Engine program; all letters are taken. It only has an effect in the learning mode.
     if keys.just_pressed(KeyCode::Comma) {
         voyage.ignite();
     }
@@ -96,7 +109,8 @@ pub fn keys(
             voyage.pending.date = date;
         }
     }
-    // `KeyCode` meint die Position: auf deutscher Tastatur ist Z bei `KeyY`.
+    // A key code names the position: on a German keyboard the key labelled Z reports as the Y
+    // position, so both work.
     if keys.just_pressed(KeyCode::KeyZ) || keys.just_pressed(KeyCode::KeyY) {
         voyage.pending.destination = next_destination(voyage.pending.destination);
     }
@@ -108,7 +122,8 @@ pub fn keys(
     }
 }
 
-/// Die gehaltenen Tasten der Handsteuerung.
+/// Held keys of manual control, handed to the voyage every frame: Q/E roll, S/W pitch, D/A yaw,
+/// K/I, L/J, O/U thrusters back/forward, right/left, down/up, C/V less/more throttle.
 pub fn steering(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut game: ResMut<Game>) {
     let axis =
         |plus, minus| f64::from(i8::from(keys.pressed(plus)) - i8::from(keys.pressed(minus)));
@@ -130,7 +145,8 @@ pub fn steering(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut game: ResM
     game.voyage().control(controls, time.delta_secs_f64());
 }
 
-/// Kamera der Schiffsansicht; die Karte hat ihre eigene Eingabe.
+/// Camera of the ship view: scroll zooms, left drag orbits. Does nothing in the map, which has its
+/// own input (`map::mouse`).
 pub fn mouse(
     buttons: Res<ButtonInput<MouseButton>>,
     scroll: Res<AccumulatedMouseScroll>,
@@ -146,7 +162,7 @@ pub fn mouse(
     }
     let cursor = window.cursor_position();
     let sensitivity = options.mouse();
-    // Ein Klick auf das HUD zieht nicht an der Kamera.
+    // A click on the HUD does not drag the camera: remember where the press started.
     if buttons.just_pressed(MouseButton::Left) {
         *on_knob = knobs.iter().any(|i| *i != Interaction::None);
     }
@@ -160,7 +176,8 @@ pub fn mouse(
     ship.drag = held;
 }
 
-/// Reise weiterrechnen.
+/// Advances the voyage by the real frame time; the voyage applies time warp and pause and steps in
+/// fixed ticks, so the result does not depend on the frame rate.
 pub fn advance(time: Res<Time>, mut game: ResMut<Game>) {
     game.voyage().advance(time.delta_secs_f64());
 }

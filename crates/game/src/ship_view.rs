@@ -1,5 +1,12 @@
-//! Außenansicht des Schiffs. Das Schiff steht im Ursprung; alle Rechnungen
-//! liegen in `mission`, hier wird nur nach `f32` gewandelt.
+//! Outside view of the ship: camera, hull, engine plume, thruster puffs, stars and lights. All
+//! maths is in `mission` and `sim`; here values are only converted to `f32`. The ship stands at the
+//! scene origin (floating origin), scene axes are those of `mission::scene::to_scene` (y = ecliptic
+//! north), lengths in m.
+//!
+//! [`setup`] runs at `Startup`. In the `Update` chain of `main`, after input and camera switch:
+//! [`camera`] (computes [`Frame`], which everything later reads), [`ship`], [`plume`], [`puffs`],
+//! `planets::update`, [`sky`], [`light()`], [`shine`], [`engine`]; [`shadows`] follows after `light`.
+//! The module owns `Frame`; [`Place`] and [`Firing`] are inserted only by the picture helper.
 
 use crate::{
     Game, ShipView,
@@ -26,35 +33,41 @@ use mission::{
 };
 use sim::{Quat as DQuat, State, Vec3 as DVec3};
 
+/// Vertical field of view of the ship camera in radians.
 pub const FOV_Y: f64 = 0.9;
-/// Die Sterne liegen hinter allem Sichtbaren.
+/// The stars lie behind everything visible; in m from the camera.
 const STAR_DISTANCE: f64 = 2e7;
-/// Zählt nur beim Sortieren des Durchsichtigen: Die Sterne kommen vor Ringen
-/// und Säumen, sonst schienen sie durch. Ihr Netz hat die Kamera als Mitte.
+/// Depth bias that only matters when sorting transparent things: the stars come before rings and
+/// atmosphere rims, otherwise they would shine through. Their mesh is centred on the camera.
 const STARS_FIRST: f32 = -4e6;
+/// Number of stars.
 const STARS: usize = 8000;
+/// Seed of the star field.
 const SEED: u64 = 1;
-/// Beleuchtungsstärke bei 1 AE in Lux. Bei Bevys Standardbelichtung bleibt
-/// Weiß unter dem Ausbrennen und Mattschwarz dunkel.
+/// Illuminance at 1 AU in lux. At Bevy's default exposure white stays below burning out and matt
+/// black stays dark.
 const SUNLIGHT: f64 = 7_500.0;
-/// Fülllicht in cd/m², farblos: nur so viel, dass der Umriss nicht verschwindet.
+/// Fill light in cd/m², colourless: just enough that the outline does not vanish.
 const AMBIENT: f32 = 6.0;
-/// Erst ab dieser Helligkeit (nach der Belichtung) streut etwas: Glühen,
-/// Fenster, Strahl, Sonne und helle Sterne, nicht aber der Lack in der Sonne.
+/// Only from this brightness (after exposure) does light spread: glow, windows, plume, Sun and
+/// bright stars, but not the paint in sunlight.
 const BLOOM_THRESHOLD: f32 = 1.6;
+/// Strength of the bloom.
 const BLOOM_INTENSITY: f32 = 0.10;
 
-/// So hoch bleibt die Kamera mindestens über einer Oberfläche, in m; bei einer
-/// Explosion höher, damit man von oben in sie hineinsieht.
+/// The camera stays at least this high above a surface, in m.
 const CLEARANCE: f64 = 30.0;
+/// Higher during an explosion, so that one looks into it from above.
 const BLAST_CLEARANCE: f64 = 110.0;
 
-/// Kamera und Schiff dieses Bildes, von [`camera`] berechnet.
+/// Camera and ship of this frame, computed by [`camera`].
 #[derive(Resource)]
 pub struct Frame {
+    /// Ship state (heliocentric ecliptic, m and m/s) at the rendered instant.
     pub ship: State,
+    /// Body to ecliptic rotation of the ship.
     pub attitude: DQuat,
-    /// Ort und Drehung der Kamera in der Szene.
+    /// Position and rotation of the camera in the scene.
     pub pose: (DVec3, DQuat),
 }
 
@@ -65,38 +78,46 @@ impl Default for Frame {
     }
 }
 
-/// Ersetzt Ort und Zeit des Schiffs im Bild; nur für die Bildhilfe.
+/// Replaces place and time of the ship in the picture; only for the picture helper.
 #[derive(Resource)]
 pub struct Place(pub State);
 
+/// The camera of the ship view (order 0, render layer 0).
 #[derive(Component)]
 pub struct ShipCamera;
+/// Parent of hull, plume, thrusters and engine lamps; carries the attitude.
 #[derive(Component)]
 pub struct ShipRoot;
+/// Exhaust jet of the main engine.
 #[derive(Component)]
 pub struct Plume;
-/// Gasstoß der Düse mit diesem Platz in [`thrusters::THRUSTERS`].
+/// Gas puff of the thruster at this index in [`thrusters::THRUSTERS`].
 #[derive(Component)]
 pub struct Puff(usize);
+/// The star mesh.
 #[derive(Component)]
 pub struct Sky;
+/// Directional light of the Sun.
 #[derive(Component)]
 pub struct Sunlight;
-/// Rückstrahlung eines Körpers, Platz 0 oder 1 in [`light::planetshine`].
+/// Reflected light of a body, slot 0 or 1 of [`light::planetshine`].
 #[derive(Component)]
 pub struct Shine(usize);
-/// Eine der Lampen des Abgasstrahls.
+/// One of the lamps of the exhaust jet.
 #[derive(Component)]
 pub struct EngineLamp;
 
+/// Narrows a scene vector to `f32`.
 pub fn vec3(v: DVec3) -> Vec3 {
     Vec3::new(v.x as f32, v.y as f32, v.z as f32)
 }
 
+/// Narrows a rotation to `f32`.
 pub fn quat(q: DQuat) -> Quat {
     Quat::from_xyzw(q.x as f32, q.y as f32, q.z as f32, q.w as f32)
 }
 
+/// Bevy triangle mesh from mesh data; UVs and colours only if present.
 pub fn mesh(data: MeshData) -> Mesh {
     let usage = RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD;
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, usage)
@@ -112,28 +133,30 @@ pub fn mesh(data: MeshData) -> Mesh {
     mesh
 }
 
-/// Farbe kommt aus dem Netz, unabhängig vom Licht.
+/// Unlit material: the colour comes from the mesh, independent of light.
 fn glowing(base_color: Color) -> StandardMaterial {
     StandardMaterial { base_color, unlit: true, ..default() }
 }
 
-/// Leuchten, das sich zum Hintergrund addiert: Strahl und Sterne.
+/// Glow that adds to the background: plume and stars.
 fn additive() -> StandardMaterial {
     StandardMaterial { alpha_mode: AlphaMode::Add, ..glowing(Color::WHITE) }
 }
 
-/// Leuchtende Körper und der Strahl gehören nicht in die Schattenkarte.
+/// Glowing bodies and the plume do not belong into the shadow map.
 const NO_SHADOWS: (NotShadowCaster, NotShadowReceiver) = (NotShadowCaster, NotShadowReceiver);
 
+/// Resolution of the sun shadow map.
 pub fn shadow_map() -> DirectionalLightShadowMap {
     DirectionalLightShadowMap { size: 4096 }
 }
 
+/// The global ambient light resource.
 pub fn ambient() -> GlobalAmbientLight {
     GlobalAmbientLight { color: Color::WHITE, brightness: AMBIENT, ..default() }
 }
 
-/// Streut nur helle Stellen und nimmt dem Rest nichts weg.
+/// Spreads only bright spots and takes nothing away from the rest.
 pub fn bloom() -> Bloom {
     Bloom {
         intensity: BLOOM_INTENSITY,
@@ -143,6 +166,8 @@ pub fn bloom() -> Bloom {
     }
 }
 
+/// Spawns camera (with sky environment), ship root with plume, thruster puffs and model, star
+/// field, sunlight, two planetshine lights and three engine spot lights.
 pub fn setup(
     mut commands: Commands,
     window: Single<&Window>,
@@ -157,12 +182,11 @@ pub fn setup(
         Projection::Perspective(PerspectiveProjection {
             fov: FOV_Y as f32,
             near: 0.5,
-            // Die Tiefe reicht unendlich weit, `far` begrenzt nur das Culling.
+            // Depth reaches infinitely far (reversed z), `far` only limits culling.
             far: 1e9,
             ..default()
         }),
-        // Hält die Farbtöne: TonyMcMapface ließ das orangerote Glühen blass
-        // werden.
+        // Keeps the hues: TonyMcMapface made the orange-red glow look pale.
         Tonemapping::ReinhardLuminance,
         bloom(),
         Transform::default(),
@@ -170,6 +194,7 @@ pub fn setup(
         ShipCamera,
     ));
 
+    // Ship: root, plume and one puff per thruster nozzle, then the model.
     let plume = (meshes.add(mesh(model::plume())), materials.add(additive()));
     let ship = commands.spawn((Transform::default(), Visibility::default(), ShipRoot)).id();
     commands.spawn((
@@ -196,7 +221,7 @@ pub fn setup(
     }
     ship_model::spawn(&mut commands, &assets, ship);
 
-    // Die Sterngröße richtet sich nach dem Fenster beim Start.
+    // Star size follows the window at start.
     let angle = pixel_angle(FOV_Y, f64::from(window.height()));
     let sky = model::star_mesh(&scene::stars(STARS, SEED), STAR_DISTANCE, angle);
     commands.spawn((
@@ -212,6 +237,7 @@ pub fn setup(
         Transform::default(),
         Sunlight,
     ));
+    // Planetshine, hidden until a body is near.
     for slot in 0..2 {
         commands.spawn((
             DirectionalLight::default(),
@@ -221,6 +247,7 @@ pub fn setup(
             Shine(slot),
         ));
     }
+    // Lamps of the exhaust: without them the jet lights nothing.
     for index in 0..3 {
         let position = vec3(light::engine_position(index));
         commands.spawn((
@@ -229,7 +256,7 @@ pub fn setup(
                 range: light::ENGINE_RANGE as f32,
                 radius: 1.0,
                 intensity: 0.0,
-                // Ohne Schatten schiene der Strahl durch Schild und Tanks.
+                // Without shadows the jet would shine through shield and tanks.
                 shadow_maps_enabled: true,
                 outer_angle: light::ENGINE_ANGLE as f32,
                 inner_angle: 0.6 * light::ENGINE_ANGLE as f32,
@@ -243,10 +270,13 @@ pub fn setup(
     }
 }
 
+/// Linear RGB colour.
 fn linear([r, g, b]: [f32; 3]) -> Color {
     Color::linear_rgb(r, g, b)
 }
 
+/// Takes the state to draw from the voyage, poses the camera (orbit or other mode, kept above the
+/// ground), adds pull-back and shake of an explosion, and stores [`Frame`].
 pub fn camera(
     mut game: ResMut<Game>,
     view: Res<ShipView>,
@@ -254,7 +284,7 @@ pub fn camera(
     explosion: Option<Res<Blast>>,
     mut frame: ResMut<Frame>,
     mut camera: Single<&mut Transform, With<ShipCamera>>,
-    // Kameraabstand beim Aufschlag.
+    // Camera distance at the moment of impact.
     mut start: Local<Option<f64>>,
 ) {
     let (mut ship, attitude) = game.voyage().render_state();
@@ -266,7 +296,7 @@ pub fn camera(
     let (mut eased, mut shake) = (0.0, [0.0; 2]);
     match since {
         Some(t) => {
-            // Zurück als Faktor, so zoomt die Maus weiter.
+            // Pull back by a factor, so that the mouse keeps zooming.
             let back = (blast::PULL_DISTANCE / *start.get_or_insert(orbit.distance)).max(1.0);
             eased = blast::pull(t);
             orbit.distance *= 1.0 + (back - 1.0) * eased;
@@ -280,7 +310,7 @@ pub fn camera(
         let center = to_scene(body.position(ship.t) - ship.pos);
         let margin = CLEARANCE + (BLAST_CLEARANCE - CLEARANCE) * eased;
         pose = scene::above_ground(pose, center, body.radius(), margin);
-        // Am Boden liegt beim Aufschlag der Horizont waagrecht.
+        // On the ground the horizon is level during the impact.
         if explosion.is_some_and(|b| b.normal.length() > 0.0) {
             pose.1 = scene::level(pose.1, -center, eased);
         }
@@ -294,10 +324,12 @@ pub fn camera(
     camera.rotation = quat(pose.1);
 }
 
+/// Turns the ship root to the attitude.
 pub fn ship(frame: Res<Frame>, mut root: Single<&mut Transform, With<ShipRoot>>) {
     root.rotation = quat(quat_to_scene(frame.attitude));
 }
 
+/// Shows the exhaust jet with length and width from the engine output.
 pub fn plume(
     mut game: ResMut<Game>,
     mut plume: Single<(&mut Transform, &mut Visibility), With<Plume>>,
@@ -312,11 +344,11 @@ pub fn plume(
     transform.scale = Vec3::new(length as f32, radius as f32, radius as f32);
 }
 
-/// Erzwungene Stärken der Steuerdüsen, nur für die Bildhilfe.
+/// Forced thruster levels, only for the picture helper.
 #[derive(Resource)]
 pub struct Firing(pub [f64; thrusters::COUNT]);
 
-/// Gasstöße der Steuerdüsen, in Echtzeit geglättet.
+/// Thruster gas puffs, smoothed in real time.
 pub fn puffs(
     time: Res<Time<Real>>,
     menu: Option<Res<Menu>>,
@@ -327,8 +359,8 @@ pub fn puffs(
 ) {
     let target = firing.map_or_else(|| game.voyage().thruster_levels(), |f| f.0);
     let shown = shown.get_or_insert([0.0; thrusters::COUNT]);
-    // Bei offenem Menü gibt es kein Nachleuchten: Nach dem Laden zeigte es
-    // sonst die alte Reise.
+    // With the menu open there is no afterglow: after loading it would otherwise show the old
+    // voyage.
     let dt = if menu::closed(menu) { time.delta_secs_f64() } else { 1e3 };
     thrusters::smooth(shown, &target, dt);
     for (&Puff(index), mut transform, mut visibility) in &mut puffs {
@@ -341,23 +373,24 @@ pub fn puffs(
     }
 }
 
-/// Die Sterne wandern mit der Kamera und stehen so unendlich fern.
+/// The stars travel with the camera and thus stand infinitely far.
 pub fn sky(frame: Res<Frame>, mut sky: Single<&mut Transform, With<Sky>>) {
     sky.translation = vec3(frame.pose.0);
 }
 
+/// Direction and strength of the sunlight at the ship.
 pub fn light(
     frame: Res<Frame>,
     mut light: Single<(&mut Transform, &mut DirectionalLight), With<Sunlight>>,
 ) {
     let (transform, light) = &mut *light;
-    // Das Licht läuft von der Sonne weg.
+    // The light runs away from the Sun.
     let away = to_scene(frame.ship.pos).normalize();
     **transform = Transform::default().looking_to(vec3(away), Vec3::Y);
     light.illuminance = (SUNLIGHT * scene::render_light(frame.ship.pos)) as f32;
 }
 
-/// Planetenschein aus den wahren Positionen.
+/// Planetshine from the true positions.
 pub fn shine(
     frame: Res<Frame>,
     mut lights: Query<(&Shine, &mut Transform, &mut DirectionalLight, &mut Visibility)>,
@@ -369,19 +402,20 @@ pub fn shine(
             continue;
         };
         visibility.set_if_neq(Visibility::Inherited);
-        // Das Licht läuft vom Körper weg.
+        // The light runs away from the body.
         *transform = Transform::default().looking_to(vec3(-shine.toward), Vec3::Y);
         lamp.color = linear(shine.color);
         lamp.illuminance = (SUNLIGHT * shine.strength) as f32;
     }
 }
 
-/// Lampen des Abgasstrahls, Stärke nach der Triebwerksleistung.
+/// Lamps of the exhaust jet, strength according to engine output.
 pub fn engine(
     mut game: ResMut<Game>,
     mut lamps: Query<(&mut SpotLight, &mut Visibility), With<EngineLamp>>,
 ) {
-    // Bevy rechnet mit Lumen: I = Φ / 4π und E = I / d².
+    // Bevy computes with lumens: I = Φ / 4π and E = I / d². The lux value is meant for 20 m
+    // distance.
     let lux = SUNLIGHT * light::engine_strength(game.voyage().exhaust());
     let lumen = (lux * 20.0 * 20.0 * 4.0 * std::f64::consts::PI) as f32;
     for (mut lamp, mut visibility) in &mut lamps {
@@ -390,8 +424,8 @@ pub fn engine(
     }
 }
 
-/// Eine Schattenkaskade eng um das Schiff je gerichtetem Licht; die Sonne hat
-/// dazu welche für eine nahe Station.
+/// One shadow cascade tight around the ship per directional light; the Sun additionally gets one
+/// for a near station.
 pub fn shadows(
     frame: Res<Frame>,
     station: Res<StationShadow>,
@@ -400,13 +434,13 @@ pub fn shadows(
     mut last: Local<Option<f64>>,
 ) {
     let distance = frame.pose.0.length();
-    // Nur beim Zoomen neu, sonst bleibt das Raster der Karte ruhig.
+    // Recompute only when zooming, otherwise the shadow map grid stays calm.
     let held = match *last {
         Some(last) if (last - distance).abs() <= 0.5 => last,
         _ => distance,
     };
     *last = Some(held);
-    // Auch die Tiefe der Station nur in Schritten.
+    // The station depth also changes only in steps.
     let station = station.0.map(|(depth, radius)| ((depth / 10.0).round() * 10.0, radius + 10.0));
     let ship = scene::shadow_cascades(held, None);
     let both = scene::shadow_cascades(held, station);
@@ -416,7 +450,7 @@ pub fn shadows(
         let Some(wanted) = wanted else { continue };
         let new = CascadeShadowConfig {
             bounds: wanted.bounds.iter().map(|&b| b as f32).collect(),
-            // Harte Grenze: Die Kaskade des Schiffs bleibt, wie sie allein wäre.
+            // Hard boundary: the ship's cascade stays as it would be alone.
             overlap_proportion: 0.0,
             minimum_distance: wanted.near as f32,
         };

@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [features]
-# Schnellere Neubauten beim Entwickeln.
+# Faster rebuilds during development.
 dev = ["bevy/dynamic_linking"]
 
 [dependencies]
@@ -14,7 +14,7 @@ bevy = { version = "0.19.1", default-features = false, features = [
     "3d",
     "ui",
     "jpeg",
-    # Zwischenablage des Systems fürs Bordterminal.
+    # The system clipboard, for the board terminal.
     "system_clipboard",
 ] }
 bord = { path = "../bord" }

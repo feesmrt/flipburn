@@ -1,25 +1,29 @@
-// Instrumente des HUD aus Distanzfunktionen: bei jeder Pixeldichte scharf.
-// Maße in Entwurfspunkten, Ursprung in der Mitte, y nach unten.
+// HUD instruments from signed distance functions, sharp at any pixel density. UI material shader
+// with one fragment pass; `head.x` selects lens, single symbol or soft backdrop.
+//
+// Units: design points, origin in the middle of the node, y down. Colours are given in sRGB and
+// converted to linear; the accumulated colour is premultiplied and un-premultiplied at the end.
 #import bevy_ui::ui_vertex_output::UiVertexOutput
 
+// Same layout as `Params` in `instruments.rs`.
 struct Params {
-    // Art (0 Linse, 1 Zeichen, 2 Grund), halbe Breite, Zeichen, Deckung.
+    // Kind (0 lens, 1 symbol, 2 backdrop), half width, symbol, opacity.
     head: vec4<f32>,
-    // Triebwerk, Regler (< 0: keiner), Delta-v, -.
+    // Engine, throttle lever (< 0: none), delta-v, unused.
     arcs: vec4<f32>,
-    // Radien der Ringe 10°, 30°, 90° und Rand.
+    // Radii of the rings at 10°, 30°, 90° and the rim.
     rings: vec4<f32>,
-    // Ort, Zeichen und Deckung; Zeichen < 0: unsichtbar. Die aktive hat
-    // Deckung 2.
+    // Position, symbol and opacity; symbol < 0: invisible. The active one has opacity 2.
     marks: array<vec4<f32>, 8>,
 };
 
 @group(1) @binding(0) var<uniform> u: Params;
 
 const PI: f32 = 3.14159265;
-// Grenzen der Bögen, gemessen von der Waagerechten.
+// Ends of the arcs, measured from the horizontal (40°).
 const SPAN: f32 = 0.69813170;
 
+// sRGB to linear (approximation without the linear toe).
 fn lin(c: vec3<f32>) -> vec3<f32> {
     return pow((c + 0.055) / 1.055, vec3<f32>(2.4));
 }
@@ -30,6 +34,7 @@ fn amber() -> vec3<f32> { return lin(vec3<f32>(1.0, 0.690, 0.341)); }
 fn coral() -> vec3<f32> { return lin(vec3<f32>(1.0, 0.435, 0.569)); }
 fn violet() -> vec3<f32> { return lin(vec3<f32>(0.561, 0.659, 1.0)); }
 
+// Colour of a symbol kind: the order of `Aim::ALL`.
 fn tint(kind: i32) -> vec3<f32> {
     switch kind {
         case 0: { return teal(); }
@@ -39,31 +44,35 @@ fn tint(kind: i32) -> vec3<f32> {
     }
 }
 
-// Einheiten je Bildpunkt, für die Kantenglättung.
+// Units per pixel, for antialiasing.
 var<private> aa: f32;
-// Aufgesammelte Farbe, vormultipliziert.
+// Accumulated colour, premultiplied.
 var<private> acc: vec4<f32>;
 
+// Coverage of a signed distance, antialiased over one pixel.
 fn cover(d: f32) -> f32 {
     return clamp(0.5 - d / aa, 0.0, 1.0);
 }
 
+// Paints a colour with alpha over what is there.
 fn over(rgb: vec3<f32>, a: f32) {
     acc = vec4<f32>(rgb * a, a) + acc * (1.0 - a);
 }
 
+// Distance to the line segment from `a` to `b`.
 fn segment(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
     let pa = p - a;
     let ba = b - a;
     return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
 }
 
-// Linie der Breite `w`, nie dünner als ein Bildpunkt.
+// Line of width `w`, never thinner than a pixel.
 fn line(d: f32, w: f32) -> f32 {
     return cover(d - 0.5 * max(w, aa));
 }
 
-// Abstand zur Mittellinie des Zeichens und, falls gefüllt, zur Fläche.
+// Distance to the centre line of a symbol of size `s` (and, if filled, to its area): diamond,
+// diamond with bar, corner brackets (with dot), chevrons up and down, circle, dashed circle.
 fn outline(p: vec2<f32>, kind: i32, s: f32) -> f32 {
     let q = abs(p);
     switch kind {
@@ -85,7 +94,7 @@ fn outline(p: vec2<f32>, kind: i32, s: f32) -> f32 {
         default: {
             let d = abs(length(p) - 0.85 * s);
             if kind == 6 { return d; }
-            // Gestrichelt: acht Striche, an beiden Enden gerundet.
+            // Dashed: eight strokes, rounded at both ends.
             let step = PI / 4.0;
             let angle = atan2(p.y, p.x);
             let off = angle - (floor(angle / step) + 0.5) * step;
@@ -95,13 +104,13 @@ fn outline(p: vec2<f32>, kind: i32, s: f32) -> f32 {
     }
 }
 
+// Draws a symbol with dark outline so that covered ones and bright ground stand out.
 fn symbol(p: vec2<f32>, kind: i32, s: f32, alpha: f32) {
     let color = tint(kind);
     let width = 0.25 * s;
     var d = outline(p, kind, s);
     let dotted = kind == 0 || kind == 2 || kind == 6;
     if dotted { d = min(d, max(length(p) - 0.12 * s, 0.0)); }
-    // Dunkler Saum, damit sich Überdeckte und heller Grund absetzen.
     over(ground(), cover(d - 0.5 * width - 0.22 * s) * 0.85 * alpha);
     if kind == 0 {
         over(color, cover((abs(p.x) + abs(p.y) - s) * 0.7071) * 0.12 * alpha);
@@ -110,8 +119,8 @@ fn symbol(p: vec2<f32>, kind: i32, s: f32, alpha: f32) {
     if dotted { over(color, cover(length(p) - 0.21 * s) * alpha); }
 }
 
-// Abstand zu einem Bogen rechts der Mitte mit runden Enden; `from` und `to`
-// sind Winkel, unten positiv.
+// Distance to an arc right of the centre with round ends; `a0` and `a1` are angles, positive
+// downwards.
 fn arc(p: vec2<f32>, radius: f32, a0: f32, a1: f32) -> f32 {
     let angle = atan2(p.y, p.x);
     if angle >= a0 && angle <= a1 { return abs(length(p) - radius); }
@@ -120,7 +129,7 @@ fn arc(p: vec2<f32>, radius: f32, a0: f32, a1: f32) -> f32 {
     return min(length(p - a), length(p - b));
 }
 
-// Skala von unten nach oben, gefüllt bis `share`.
+// Scale from bottom to top, filled up to `share` (0 to 1).
 fn gauge(p: vec2<f32>, radius: f32, share: f32, color: vec3<f32>) {
     let track = arc(p, radius, -SPAN, SPAN);
     over(ground(), cover(track - 4.5) * 0.8);
@@ -131,18 +140,20 @@ fn gauge(p: vec2<f32>, radius: f32, share: f32, color: vec3<f32>) {
     }
 }
 
+// The course lens: ground, rings, ticks, dashed line to the active mark, nose, marks and the two
+// gauges.
 fn lens(p: vec2<f32>) {
     let rim = u.rings.w;
     let r = length(p);
     over(ground(), cover(r - rim - 4.0) * 0.86);
-    // Leiser Schimmer zum Rand.
+    // Faint shimmer towards the rim.
     over(ice(), cover(r - rim - 4.0) * 0.008 * smoothstep(0.4, 1.0, r / rim));
     over(ice(), line(abs(r - rim - 4.0), 0.8) * 0.06);
     over(ice(), line(abs(r - u.rings.x), 0.8) * 0.085);
     over(ice(), line(abs(r - u.rings.y), 0.8) * 0.065);
     over(ice(), line(abs(r - u.rings.z), 1.2) * 0.19);
     over(ice(), line(abs(r - rim), 0.8) * 0.045);
-    // Teilstriche alle 10°, jeder dritte länger.
+    // Ticks every 10°, every third one longer.
     let step = PI / 18.0;
     let angle = atan2(p.y, p.x);
     let index = round(angle / step);
@@ -152,7 +163,7 @@ fn lens(p: vec2<f32>) {
     let along = max(max(inner - r, r - rim), 0.0);
     over(ice(), line(length(vec2<f32>(across, along)), 0.9) * select(0.1, 0.3, long));
 
-    // Gestrichelt von der Nase zur aktiven Marke.
+    // Dashed from the nose to the active mark.
     for (var i = 0; i < 8; i++) {
         let m = u.marks[i];
         if m.z < 0.0 || m.w < 1.5 { continue; }
@@ -165,7 +176,7 @@ fn lens(p: vec2<f32>) {
         over(tint(i32(m.z)), line(length(vec2<f32>(length(p - dir * t), gap)), 1.4) * 0.9);
     }
 
-    // Nase.
+    // Nose.
     let q = vec2<f32>(abs(p.x), p.y);
     var nose = segment(q, vec2<f32>(7.0, 0.0), vec2<f32>(19.0, 0.0));
     nose = min(nose, segment(p, vec2<f32>(0.0, -13.0), vec2<f32>(0.0, -7.0)));
@@ -184,7 +195,7 @@ fn lens(p: vec2<f32>) {
         symbol(at, i32(m.z), select(6.8, 8.6, lit), min(m.w, 1.0));
     }
 
-    // Links Triebwerk (mit Kerbe für den Regler), rechts Delta-v.
+    // Left the engine (with a notch for the throttle lever), right delta-v.
     let left = vec2<f32>(-p.x, p.y);
     let radius = rim + 14.0;
     gauge(left, radius, u.arcs.x, amber());
@@ -203,8 +214,9 @@ fn lens(p: vec2<f32>) {
 fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     acc = vec4<f32>(0.0);
     let mode = i32(u.head.x);
+    // Soft dark ground behind text.
     if mode == 2 {
-        // Weicher dunkler Grund hinter Text.
+        // Soft dark ground behind text.
         let q = abs(in.uv - 0.5) * 2.0;
         let d = length(pow(q, vec2<f32>(2.0)));
         return vec4<f32>(vec3<f32>(0.0), u.head.w * (1.0 - smoothstep(0.35, 1.0, d)));
