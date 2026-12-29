@@ -89,6 +89,34 @@ pub fn text(stats: Option<Stats>, info: &Info) -> String {
     lines.join("\n")
 }
 
+/// So viele fertige Bilder läuft eine [`Refresh`]-Rechnung nach einer
+/// Änderung noch, als Reserve für das Hochladen der Quelle.
+const REFRESH_FRAMES: u8 = 4;
+
+/// Eine Rechnung auf der GPU, deren Ergebnis stehen bleibt: Sie muss nur nach
+/// einer Änderung ihrer Quelle laufen.
+#[derive(Default)]
+pub struct Refresh {
+    seen: Option<u64>,
+    left: u8,
+}
+
+impl Refresh {
+    /// Ob sie in diesem Bild laufen muss. `revision` zählt die Änderungen der
+    /// Quelle; solange `busy` (noch nicht bereit), zählt das Bild nicht.
+    pub fn due(&mut self, revision: u64, busy: bool) -> bool {
+        if self.seen != Some(revision) {
+            self.seen = Some(revision);
+            self.left = REFRESH_FRAMES;
+        }
+        let due = self.left > 0;
+        if due && !busy {
+            self.left -= 1;
+        }
+        due
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,5 +189,16 @@ mod tests {
             assert!(out.lines().all(|l| l.chars().count() <= COLUMNS), "{out}");
             assert!(out.is_ascii() && out.contains("Pixel   2560 x 1440"), "{out}");
         }
+    }
+
+    #[test]
+    fn refresh_runs_only_after_changes() {
+        let mut refresh = Refresh::default();
+        // Noch nicht bereit: läuft, ohne aufzuhören.
+        assert!((0..100).all(|_| refresh.due(0, true)));
+        assert!((0..REFRESH_FRAMES).all(|_| refresh.due(0, false)));
+        assert!(!refresh.due(0, false) && !refresh.due(0, true));
+        // Eine neue Fassung der Quelle stößt sie wieder an.
+        assert!(refresh.due(1, false));
     }
 }

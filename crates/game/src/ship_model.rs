@@ -4,7 +4,10 @@
 
 use crate::{ScreenState, instruments::Power, textures, ui::UiRoot};
 use bevy::{
-    asset::{LoadState, RecursiveDependencyLoadState, io::file::FileAssetReader},
+    asset::{
+        LoadState, RecursiveDependencyLoadState, RenderAssetUsages, io::file::FileAssetReader,
+    },
+    gltf::GltfLoaderSettings,
     prelude::*,
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
     text::FontSize,
@@ -33,7 +36,7 @@ type Chain = (AssetId<Image>, Vec<u8>, u32);
 
 enum Stage {
     Loading,
-    Filtering { tasks: Vec<Task<Option<Chain>>>, done: Vec<Chain> },
+    Filtering { tasks: Vec<Task<Chain>>, done: Vec<Chain> },
     Uploading { frames: u32 },
     Ready,
     Failed,
@@ -70,7 +73,14 @@ pub struct Status;
 
 /// Hängt das Modell unter `ship`.
 pub fn spawn(commands: &mut Commands, assets: &AssetServer, ship: Entity) {
-    let scene: Handle<WorldAsset> = assets.load(GltfAssetLabel::Scene(0).from_asset(FILE));
+    // Die Texturen bleiben zunächst im Arbeitsspeicher: Auf die GPU geht erst
+    // die Fassung mit Mipmaps, sonst läge jede kurz dreifach vor.
+    let scene: Handle<WorldAsset> = assets
+        .load_builder()
+        .with_settings(|settings: &mut GltfLoaderSettings| {
+            settings.load_materials = RenderAssetUsages::MAIN_WORLD;
+        })
+        .load(GltfAssetLabel::Scene(0).from_asset(FILE));
     commands
         .spawn((WorldAssetRoot(scene.clone()), Visibility::Hidden, Model, ChildOf(ship)))
         .observe(ready);
@@ -138,12 +148,16 @@ fn ready(
     let tasks = textures
         .into_iter()
         .filter_map(|(id, kind)| {
-            // Ohne Änderungsmeldung: Die Daten kommen gleich zurück.
-            let image = images.get_mut_untracked(id)?;
-            if !textures::needs_mips(image) {
-                warn!("Schiffstextur ohne Mipmaps: {:?}", image.texture_descriptor.format);
+            if !images.get(id).is_some_and(textures::needs_mips) {
+                if let Some(image) = images.get_mut(id) {
+                    warn!("Schiffstextur ohne Mipmaps: {:?}", image.texture_descriptor.format);
+                    // Trotzdem hochladen, sonst fehlt das Material.
+                    image.into_inner().asset_usage = RenderAssetUsages::RENDER_WORLD;
+                }
                 return None;
             }
+            // Ohne Änderungsmeldung: Die Daten kommen gleich zurück.
+            let image = images.get_mut_untracked(id)?;
             let (width, height) = (image.width(), image.height());
             let mut data = image.data.take()?;
             let polish = orm.contains(&id);
@@ -151,7 +165,11 @@ fn ready(
                 if polish {
                     polish_metal(&mut data);
                 }
-                mip_chain(&data, width, height, kind).map(|(chain, levels)| (id, chain, levels))
+                // Passt die Größe nicht, gehen die Daten ohne Mipmaps zurück.
+                match mip_chain(&data, width, height, kind) {
+                    Some((chain, levels)) => (id, chain, levels),
+                    None => (id, data, 1),
+                }
             }))
         })
         .collect();
@@ -193,7 +211,7 @@ pub fn progress(
         Stage::Filtering { tasks, done } => {
             tasks.retain_mut(|task| match check_ready(task) {
                 Some(chain) => {
-                    done.extend(chain);
+                    done.push(chain);
                     false
                 }
                 None => true,

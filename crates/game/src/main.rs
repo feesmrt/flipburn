@@ -91,7 +91,13 @@ fn main() {
         .resource_mut::<Assets<Font>>()
         .insert(AssetId::default(), Font::from_bytes(FONT.to_vec()))
         .expect("die Standardschrift ist kein Asset mit Generation");
-    app.add_plugins((planets::PlanetPlugin, blast::BlastPlugin, instruments::InstrumentPlugin));
+    app.add_plugins((
+        planets::PlanetPlugin,
+        blast::BlastPlugin,
+        instruments::InstrumentPlugin,
+        screenshot::PacePlugin,
+        environment::FilterPlugin,
+    ));
     app.insert_resource(ClearColor(Color::BLACK))
         .insert_resource(Game(Mutex::new(voyage)))
         .insert_resource(View { map, focus: Some(Focus::Body(Body::Sun)), drag: None })

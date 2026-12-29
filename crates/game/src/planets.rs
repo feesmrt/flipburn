@@ -18,6 +18,7 @@ use bevy::{
     prelude::*,
     render::render_resource::{
         AsBindGroup, Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+        TextureFormat,
     },
     shader::ShaderRef,
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
@@ -28,7 +29,7 @@ use mission::{
     model::NIGHT,
     scene::{apparent, quat_to_scene, to_scene},
     screen::{ViewKind, min_pixels, min_radius, pixel_angle},
-    texture::{TextureKind, mip_chain},
+    texture::{TextureKind, keep_channels, mip_chain},
 };
 use sim::{Body, Vec3 as DVec3};
 
@@ -229,14 +230,24 @@ fn files(body: Body) -> Vec<(usize, &'static str, TextureKind)> {
     files
 }
 
+/// Format für die Plätze, von denen `planet.wgsl` nur einen Teil liest:
+/// Wolken und Wasser nur `.r`, die Normalen nur `.xy`. Sonst alle vier Kanäle.
+fn narrow(slot: usize) -> Option<(TextureFormat, usize)> {
+    match slot {
+        2 | 3 => Some((TextureFormat::R8Unorm, 1)),
+        4 => Some((TextureFormat::Rg8Unorm, 2)),
+        _ => None,
+    }
+}
+
 /// Liest, dekodiert und filtert eine Karte; läuft im Hintergrund.
-fn read(name: &str, kind: TextureKind, ring: bool) -> Result<Image, String> {
+fn read(slot: usize, name: &str, kind: TextureKind) -> Result<Image, String> {
     let path = FileAssetReader::get_base_path().join("assets/planets").join(name);
     let fail = |e: String| format!("{}: {e}", path.display());
     let bytes = std::fs::read(&path).map_err(|e| fail(e.to_string()))?;
     let extension = name.rsplit('.').next().unwrap_or_default();
     // Der Ring darf am Rand nicht umlaufen, die Kugelkarten in der Länge schon.
-    let u = if ring { ImageAddressMode::ClampToEdge } else { ImageAddressMode::Repeat };
+    let u = if slot == 5 { ImageAddressMode::ClampToEdge } else { ImageAddressMode::Repeat };
     let sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: u,
         ..ImageSamplerDescriptor::linear()
@@ -255,8 +266,12 @@ fn read(name: &str, kind: TextureKind, ring: bool) -> Result<Image, String> {
     }
     let (width, height) = (image.width(), image.height());
     let data = image.data.take().ok_or_else(|| fail("leer".into()))?;
-    let (chain, levels) =
+    let (mut chain, levels) =
         mip_chain(&data, width, height, kind).ok_or_else(|| fail("unpassende Größe".into()))?;
+    if let Some((format, channels)) = narrow(slot) {
+        keep_channels(&mut chain, channels);
+        image.texture_descriptor.format = format;
+    }
     textures::apply(&mut image, chain, levels);
     Ok(image)
 }
@@ -271,7 +286,7 @@ fn load(time: Res<Time<Real>>, mut maps: ResMut<Maps>, mut images: ResMut<Assets
                 map.stage = Stage::Loading(AsyncComputeTaskPool::get().spawn(async move {
                     files(body)
                         .into_iter()
-                        .map(|(slot, name, kind)| Ok((slot, read(name, kind, slot == 5)?)))
+                        .map(|(slot, name, kind)| Ok((slot, read(slot, name, kind)?)))
                         .collect()
                 }));
             }

@@ -101,6 +101,18 @@ fn average(four: &[[u8; 4]; 4], kind: TextureKind, srgb: &Srgb) -> [u8; 4] {
     out
 }
 
+/// Behält je Pixel einer RGBA8-Kette nur die ersten `channels` Kanäle und gibt
+/// den Rest des Speichers frei. Für Karten, von denen der Shader nur diese liest.
+pub fn keep_channels(data: &mut Vec<u8>, channels: usize) {
+    let channels = channels.clamp(1, 4);
+    let pixels = data.len() / 4;
+    for i in 1..pixels {
+        data.copy_within(4 * i..4 * i + channels, channels * i);
+    }
+    data.truncate(channels * pixels);
+    data.shrink_to_fit();
+}
+
 /// Um diesen Anteil ist blankes Metall glatter als in der Datei.
 const POLISH: f64 = 0.35;
 
@@ -167,6 +179,18 @@ mod tests {
         assert_eq!(chain[40], 12);
         assert_eq!(mip_chain(&data, 4, 2, TextureKind::Linear), None);
         assert_eq!(mip_chain(&[], 0, 0, TextureKind::Linear), None);
+    }
+
+    #[test]
+    fn channels_are_cut_without_changing_values() {
+        let rgba: Vec<u8> = (0..12).collect();
+        for (channels, expected) in
+            [(1, vec![0, 4, 8]), (2, vec![0, 1, 4, 5, 8, 9]), (4, rgba.clone())]
+        {
+            let mut data = rgba.clone();
+            keep_channels(&mut data, channels);
+            assert_eq!(data, expected);
+        }
     }
 
     #[test]

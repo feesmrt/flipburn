@@ -9,12 +9,21 @@ use bevy::{
     asset::RenderAssetUsages,
     camera::Exposure,
     light::{GeneratedEnvironmentMapLight, Skybox},
+    pbr::generate::{
+        GeneratorBindGroups, RenderEnvironmentMap,
+        prepare_generated_environment_map_intermediate_textures,
+    },
     prelude::*,
-    render::render_resource::{
-        Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
+    render::{
+        Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
+        render_resource::{
+            Extent3d, PipelineCache, TextureDimension, TextureFormat, TextureViewDescriptor,
+            TextureViewDimension,
+        },
     },
 };
 use mission::{
+    perf::Refresh,
     scene::to_scene,
     sky::{SEED, Sky},
     sky_map,
@@ -46,12 +55,55 @@ pub struct Surroundings {
     /// Sonnenrichtung, für die die Umgebung gilt.
     sun: Option<[i32; 3]>,
     fade: f32,
+    /// Zählt die Fassungen der Umgebung.
+    revision: u64,
 }
 
 impl Surroundings {
     /// Nichts rechnet mehr und der Himmel ist eingeblendet.
     pub fn settled(&self) -> bool {
         self.task.is_none() && self.fade >= 1.0
+    }
+}
+
+/// [`Surroundings::revision`] in der Render-Welt.
+#[derive(Resource, Default)]
+struct Revision(u64);
+
+/// Bevy filtert die Spiegelumgebung in jedem Bild neu, obwohl sie sich nur
+/// beim Sonnenschritt ändert. Das kostet GPU-Zeit ohne sichtbare Wirkung.
+pub struct FilterPlugin;
+
+impl Plugin for FilterPlugin {
+    fn build(&self, app: &mut App) {
+        if let Some(render) = app.get_sub_app_mut(RenderApp) {
+            render.init_resource::<Revision>().add_systems(ExtractSchedule, revision).add_systems(
+                Render,
+                filter_once
+                    .in_set(RenderSystems::PrepareResources)
+                    .before(prepare_generated_environment_map_intermediate_textures),
+            );
+        }
+    }
+}
+
+fn revision(state: Extract<Option<Res<Surroundings>>>, mut revision: ResMut<Revision>) {
+    revision.0 = state.as_ref().map_or(0, |s| s.revision);
+}
+
+/// Ohne diesen Bauteil ruhen Bevys Filterschritte; das Ergebnis bleibt.
+fn filter_once(
+    mut commands: Commands,
+    revision: Res<Revision>,
+    pipelines: Res<PipelineCache>,
+    maps: Query<(Entity, Has<GeneratorBindGroups>), With<RenderEnvironmentMap>>,
+    mut refresh: Local<Refresh>,
+) {
+    let compiling = pipelines.waiting_pipelines().next().is_some();
+    for (entity, bound) in &maps {
+        if !refresh.due(revision.0, compiling || !bound) {
+            commands.entity(entity).remove::<RenderEnvironmentMap>();
+        }
     }
 }
 
@@ -88,6 +140,7 @@ pub fn light(commands: &mut Commands, images: &mut Assets<Image>) -> GeneratedEn
         base: Vec::new(),
         sun: None,
         fade: 0.0,
+        revision: 0,
     });
     GeneratedEnvironmentMapLight { environment_map: map, intensity: INTENSITY, ..default() }
 }
@@ -127,6 +180,7 @@ pub fn update(
     let sun = sky_map::sun_step(to_scene(-frame.ship.pos));
     if state.sun != Some(sun) {
         state.sun = Some(sun);
+        state.revision += 1;
         if let Err(e) = images.insert(state.map.id(), surroundings(&state.base, sun)) {
             error!("Spiegelumgebung nicht erneuert: {e}");
         }

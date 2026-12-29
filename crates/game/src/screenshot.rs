@@ -56,8 +56,10 @@ use bevy::{
     camera::{ImageRenderTarget, RenderTarget},
     prelude::*,
     render::{
+        Render, RenderApp, RenderSystems,
         gpu_readback::{Readback, ReadbackComplete},
-        render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
+        render_resource::{Extent3d, PollType, TextureDimension, TextureFormat, TextureUsages},
+        renderer::{RenderDevice, RenderQueue},
     },
     window::PresentMode,
     winit::{UpdateMode, WinitSettings},
@@ -71,10 +73,48 @@ use mission::{
     thrusters,
 };
 use sim::{Body, Mode, Quat as DQuat, State, Vec3 as DVec3, time::parse_date, vessel::RCS_MANUAL};
+use std::collections::VecDeque;
 
 /// Bilder, bis Umgebung, Schatten und Belichtung stehen.
 const SETTLE: u32 = 60;
 const FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
+/// So viele Bilder darf die GPU beim Messen zurückliegen.
+const IN_FLIGHT: usize = 2;
+
+/// Bremst beim Messen die CPU wie sonst das Vorzeigen im Fenster. Ohne das
+/// stauen sich Tausende Befehlspuffer: etwa 4 GB mehr Speicher, und die
+/// gemessene Bildzeit ist nur die der CPU.
+pub struct PacePlugin;
+
+impl Plugin for PacePlugin {
+    fn build(&self, app: &mut App) {
+        if number("FLIPBURN_MESSEN").is_none() {
+            return;
+        }
+        if let Some(render) = app.get_sub_app_mut(RenderApp) {
+            render.add_systems(Render, pace.in_set(RenderSystems::Cleanup));
+        }
+    }
+}
+
+/// Wartet auf ein früher abgeschicktes Bild. Der Verschluss verbirgt wgpus
+/// `SubmissionIndex`, den Bevy nicht selbst ausführt.
+type Wait = Box<dyn FnOnce(&RenderDevice) + Send + Sync>;
+
+fn pace(device: Res<RenderDevice>, queue: Res<RenderQueue>, mut pending: Local<VecDeque<Wait>>) {
+    let index = queue.submit([]);
+    pending.push_back(Box::new(move |device| {
+        let wait = PollType::Wait { submission_index: Some(index), timeout: None };
+        if let Err(e) = device.poll(wait) {
+            warn!("Warten auf die GPU gescheitert: {e}");
+        }
+    }));
+    if pending.len() > IN_FLIGHT
+        && let Some(wait) = pending.pop_front()
+    {
+        wait(&device);
+    }
+}
 
 #[derive(Resource)]
 pub struct Shot {
