@@ -21,7 +21,7 @@
 
 use crate::{
     Game, ScreenState, input,
-    instruments::{self, AMBER, DIM, GROUND, ICE, Occupied, Power, RED, TEAL},
+    instruments::{self, AMBER, Covered, DIM, GROUND, ICE, Occupied, Power, RED, TEAL},
     ship_model,
     ship_view::ShipCamera,
     terminal::{self, Terminal},
@@ -475,7 +475,10 @@ impl Plugin for OutagePlugin {
     fn build(&self, app: &mut App) {
         terminal::add_input(app);
         app.insert_resource(Outage::new())
-            .add_systems(Startup, (setup, setup_overlay, setup_engine, terminal::setup))
+            .add_systems(
+                Startup,
+                (setup, setup_overlay, setup_engine, terminal::setup, terminal::chat::setup),
+            )
             .add_systems(Last, flush);
         app.add_systems(
             Update,
@@ -486,7 +489,10 @@ impl Plugin for OutagePlugin {
                     .before(input::advance),
                 check.after(input::advance).before(instruments::update),
                 ship_model::lights.after(check),
-                terminal::draw.after(check).before(instruments::update),
+                (terminal::draw, terminal::chat::draw)
+                    .chain()
+                    .after(check)
+                    .before(instruments::update),
                 (draw, overlay, engine)
                     .after(check)
                     .after(instruments::update)
@@ -596,7 +602,7 @@ fn setup_engine(mut commands: Commands) {
 fn engine(
     screen: Res<ScreenState>,
     mut game: ResMut<Game>,
-    (power, mut occupied): (Res<Power>, ResMut<Occupied>),
+    (power, mut occupied, covered): (Res<Power>, ResMut<Occupied>, Res<Covered>),
     camera: Single<&Camera, With<ShipCamera>>,
     mut boxes: Query<
         (&mut Node, &mut BackgroundColor, Option<&mut BorderColor>, Option<&Interaction>),
@@ -637,7 +643,8 @@ fn engine(
     for (mut node, mut bg, border, interaction) in &mut boxes {
         let button = interaction.is_some();
         let shown = ship && (button || run.is_some());
-        let r = if button { l.ignition() } else { l.engine(below) };
+        // Neben dem Gesprächsfeld rückt die Anzeige links neben die Batterie.
+        let r = if button { l.ignition() } else { l.gauge(below, covered.1) };
         let mut new = node.clone();
         new.display = if shown { Display::Flex } else { Display::None };
         (new.left, new.top) = (px(r.min[0]), px(r.min[1]));
@@ -774,6 +781,11 @@ pub fn connect(
             terminal::scene(&mut terminal, state, &wanted);
             for _ in 0..tips_wanted() {
                 state.session.tipp(state.active);
+            }
+            if std::env::var_os("FLIPBURN_PROGRAMME").is_some()
+                && let Ok(frage) = std::env::var("FLIPBURN_FRAGE")
+            {
+                terminal::chat::scene(&mut terminal, state, &frage);
             }
         }
     }

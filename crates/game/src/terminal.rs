@@ -6,12 +6,19 @@
 //! Tastendrücke selbst und leert danach `ButtonInput`, so dass kein anderes
 //! System sie sieht.
 //!
+//! Neben dem Terminal liegt das Gespräch mit dem Bordcomputer (`chat`). Getippt
+//! wird immer nur in eines von beiden; Cmd+E bzw. Strg+E wechselt.
+//!
 //! Nur fürs Bild (`FLIPBURN_SCREENSHOT` mit eigenem `FLIPBURN_PROGRAMME`):
-//! `FLIPBURN_TERMINAL=1`, `auswahl`, `konflikt` oder `vorlage`.
+//! `FLIPBURN_TERMINAL=1`, `auswahl`, `konflikt` oder `vorlage`. Dazu
+//! `FLIPBURN_FRAGE="Text"`: stellt diese Frage, `brauche` und `fehler` drücken
+//! die Knöpfe, `kniff` ebenso, `tippen:Text` lässt den Text in der Zeile stehen.
+
+pub mod chat;
 
 use crate::{
     ScreenState,
-    instruments::{AMBER, Covered, DIM, GROUND, ICE, RED, TEAL},
+    instruments::{AMBER, Covered, DIM, GROUND, ICE, Occupied, RED, TEAL},
     keymap::{Eingabe, Mods, uebersetze},
     outage::{self, Outage, State},
     ship_view::ShipCamera,
@@ -28,9 +35,9 @@ use bevy::{
     text::FontSize,
     window::Ime,
 };
-use bord::{Anzeige, Farbe, Satz, System, Ton, Zustand};
+use bord::{Anzeige, Farbe, Satz, System, Thema, Ton, Zustand};
 use mission::{
-    layout::{self, Layout},
+    layout::{self, Layout, Readouts},
     screen::{Rect, ViewKind},
 };
 use std::collections::HashSet;
@@ -50,6 +57,10 @@ pub struct Plan {
     pub text_x: f64,
     pub cw: f64,
     pub lh: f64,
+    /// Das Gesprächsfeld, wenn es zu sehen ist.
+    pub chat: Option<Rect>,
+    /// Dafür war neben der Linse kein Platz: Es liegt über dem Code.
+    pub overlay: bool,
 }
 
 impl Plan {
@@ -97,6 +108,15 @@ pub struct Terminal {
     bewegt: f64,
     /// Was das Mausrad noch nicht zu einer Zeile ergeben hat.
     rad: f64,
+    /// Verlauf und Eingabezeile des Bordcomputers.
+    pub talk: bord::Gespraech,
+    /// Die Tastatur gehört der Frage, nicht dem Code.
+    pub fragen: bool,
+    /// Erster gezeigter Eintrag im Verlauf, und ob er zur neuen Antwort soll.
+    chat_scroll: usize,
+    chat_jump: bool,
+    /// Erstes gezeigtes Zeichen der Eingabezeile.
+    chat_ab: usize,
 }
 
 impl Terminal {
@@ -104,20 +124,28 @@ impl Terminal {
     fn switched(&mut self) {
         (self.frage, self.meldung, self.klick, self.ziehen) = (false, None, None, false);
         (self.info_scroll, self.info_stand) = (0, (None, None));
+        self.focus(false);
+        (self.chat_scroll, self.chat_jump) = (0, true);
+    }
+
+    /// Code oder Frage.
+    pub fn focus(&mut self, fragen: bool) {
+        self.fragen = fragen;
+        self.ziehen = false;
         self.preedit.clear();
     }
 
     pub fn show(&mut self) {
         self.open = true;
         self.frage = false;
-        self.preedit.clear();
+        self.focus(false);
+        self.chat_jump = true;
     }
 
     pub fn close(&mut self) {
         self.open = false;
         self.frage = false;
-        self.ziehen = false;
-        self.preedit.clear();
+        self.focus(false);
         self.stuck = self.held.iter().copied().filter(|&k| !is_modifier(k)).collect();
     }
 
@@ -164,6 +192,15 @@ pub fn apply(
         }
         return;
     }
+    if command == E::Wechseln {
+        terminal.focus(!terminal.fragen);
+        return;
+    }
+    // Was in die Frage geht, erreicht den Code nie.
+    if terminal.fragen && command != E::Speichern {
+        chat::command(command, terminal, state, clipboard);
+        return;
+    }
     let station = state.tab_mut();
     let editor = &mut station.datei.editor;
     match command {
@@ -208,6 +245,7 @@ pub fn apply(
             Err(meldung) => terminal.meldung = Some(meldung),
         },
         E::Schliessen => terminal.close(),
+        E::Wechseln => {}
     }
 }
 
@@ -297,14 +335,16 @@ pub fn input(
     let over = |r: Rect| cursor.is_some_and(|at| inside(r, at));
     if terminal.open
         && let (Some(scroll), Some(plan)) = (scroll.as_mut(), terminal.plan.as_ref())
-        && over(plan.desk.panel)
+        && (over(plan.desk.panel) || plan.chat.is_some_and(over))
     {
         let pixels = matches!(scroll.unit, MouseScrollUnit::Pixel);
         let lines = f64::from(scroll.delta.y) * if pixels { 1.0 / plan.lh } else { 3.0 };
         terminal.rad -= lines;
         let ganz = terminal.rad.trunc();
         terminal.rad -= ganz;
-        if over(plan.desk.info) {
+        if plan.chat.is_some_and(over) {
+            terminal.chat_scroll = terminal.chat_scroll.saturating_add_signed(ganz as isize);
+        } else if over(plan.desk.info) {
             terminal.info_scroll = terminal.info_scroll.saturating_add_signed(ganz as isize);
         } else {
             state.tab_mut().datei.editor.rollen(ganz as isize);
@@ -322,7 +362,11 @@ pub fn input(
 
     if terminal.open || was_open {
         // Umschalt bleibt außerhalb des Felds gültig: für „RADIAL IN“ per Klick.
-        let outside = terminal.open && terminal.plan.as_ref().is_some_and(|p| !over(p.desk.panel));
+        let outside = terminal.open
+            && terminal
+                .plan
+                .as_ref()
+                .is_some_and(|p| !over(p.desk.panel) && !p.chat.is_some_and(over));
         keys.reset_all();
         logical.reset_all();
         for key in [KeyCode::ShiftLeft, KeyCode::ShiftRight] {
@@ -353,18 +397,41 @@ pub enum Knob {
     /// Die beiden Antworten auf eine Rückfrage.
     Ja,
     Nein,
+    /// Ein Baustein im Gesprächsfeld.
+    Thema(Thema),
+    Brauche,
+    Erklaere,
+    FrageTipp,
+    Kniff,
+    /// Im kleinen Fenster: zwischen Code und Gespräch.
+    Umschalten,
+}
+
+impl Knob {
+    fn im_gespraech(self) -> bool {
+        matches!(
+            self,
+            Self::Thema(_) | Self::Brauche | Self::Erklaere | Self::FrageTipp | Self::Kniff
+        )
+    }
 }
 
 const FOOT: [Knob; 5] =
     [Knob::Speichern, Knob::Tipp, Knob::Vorlage, Knob::Extern, Knob::Schliessen];
 
-fn label(knob: Knob, state: &State, mac: bool) -> String {
+fn label(knob: Knob, state: &State, mac: bool, fragen: bool) -> String {
     let datei = &state.tab().datei;
     let frage = datei.konflikt();
     match knob {
         Knob::Speichern if mac => "Speichern und starten (Cmd+S)".into(),
         Knob::Speichern => "Speichern und starten (Strg+S)".into(),
-        Knob::Tipp => {
+        Knob::Thema(thema) => thema.eintrag().titel.into(),
+        Knob::Brauche => "Was brauche ich?".into(),
+        Knob::Erklaere => "Erklär den Fehler".into(),
+        Knob::Kniff => "Geht es kürzer?".into(),
+        Knob::Umschalten if fragen => "Zum Code".into(),
+        Knob::Umschalten => "Fragen".into(),
+        Knob::Tipp | Knob::FrageTipp => {
             let next = state.session.naechster_tipp(state.active);
             next.map_or("Keine Tipps".into(), |n| format!("Tipp {n}"))
         }
@@ -404,9 +471,25 @@ pub fn pointer(
         terminal.bewegt = now;
         let command = match knob {
             Knob::Speichern => Some(Eingabe::Speichern),
-            Knob::Schliessen => Some(Eingabe::Schliessen),
+            Knob::Schliessen => {
+                // Der Knopf schließt, auch wenn gerade gefragt wird.
+                terminal.focus(false);
+                Some(Eingabe::Schliessen)
+            }
             Knob::Tipp => {
                 state.session.tipp(state.active);
+                // Der Tipp steht unter dem Gespräch.
+                if terminal.plan.as_ref().is_some_and(|p| p.overlay) {
+                    terminal.focus(false);
+                }
+                None
+            }
+            Knob::Umschalten => Some(Eingabe::Wechseln),
+            Knob::Thema(_) | Knob::Brauche | Knob::Erklaere | Knob::FrageTipp | Knob::Kniff => {
+                // Die Rückfrage hat Vorrang.
+                if !terminal.frage {
+                    chat::click(knob, terminal, state);
+                }
                 None
             }
             Knob::Reiter(system) => {
@@ -463,6 +546,19 @@ pub fn pointer(
         terminal.ziehen = false;
     }
     let Some(at) = cursor else { return };
+    if buttons.just_pressed(MouseButton::Left) && !terminal.frage {
+        if plan.chat.is_some_and(|r| inside(r, at)) {
+            terminal.focus(true);
+            terminal.bewegt = now;
+            return;
+        }
+        if inside(plan.desk.editor, at) {
+            terminal.focus(false);
+        }
+    }
+    if plan.chat.is_some_and(|r| inside(r, at)) && !terminal.ziehen {
+        return;
+    }
     let (reihe, spalte) = plan.zelle(at);
     let editor = &mut state.tab_mut().datei.editor;
     let absolut = editor.oben().saturating_add_signed(reihe);
@@ -605,20 +701,26 @@ pub fn setup(mut commands: Commands) {
     commands.spawn((text(), BackgroundColor(GROUND), Question, ChildOf(info)));
 
     let tabs = System::ALLE.map(Knob::Reiter);
-    for knob in FOOT.into_iter().chain([Knob::Ja, Knob::Nein]).chain(tabs) {
-        let node = Node {
-            border: UiRect::all(Val::Px(1.0)),
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-            ..absolute()
-        };
-        let button = commands
-            .spawn((Button, node, BackgroundColor(Color::NONE), BorderColor::all(Color::NONE)))
-            .insert((knob, ChildOf(panel)))
-            .id();
-        let node = Node::default();
-        commands.spawn((text(), KnobText(knob), ChildOf(button))).insert(node);
+    let others = [Knob::Ja, Knob::Nein, Knob::Umschalten];
+    for knob in FOOT.into_iter().chain(others).chain(tabs) {
+        spawn_knob(&mut commands, knob, panel);
     }
+}
+
+fn spawn_knob(commands: &mut Commands, knob: Knob, parent: Entity) {
+    let node = Node {
+        border: UiRect::all(Val::Px(1.0)),
+        justify_content: JustifyContent::Center,
+        align_items: AlignItems::Center,
+        overflow: Overflow::clip(),
+        ..absolute()
+    };
+    let button = commands
+        .spawn((Button, node, BackgroundColor(Color::NONE), BorderColor::all(Color::NONE)))
+        .insert((knob, ChildOf(parent)))
+        .id();
+    let node = Node::default();
+    commands.spawn((text(), KnobText(knob), ChildOf(button))).insert(node);
 }
 
 fn px(v: f64) -> Val {
@@ -725,10 +827,10 @@ pub fn draw(
     mut game: ResMut<crate::Game>,
     mut outage: ResMut<Outage>,
     mut terminal: ResMut<Terminal>,
-    mut covered: ResMut<Covered>,
+    (mut covered, occupied): (ResMut<Covered>, Res<Occupied>),
     camera: Single<&Camera, With<ShipCamera>>,
     mut window: Single<&mut Window>,
-    mut panel: Single<&mut Node, With<Panel>>,
+    (mut panel, panel_id): (Single<&mut Node, With<Panel>>, Single<Entity, With<Panel>>),
     mut areas: Query<(&Area, &mut Node), Without<Panel>>,
     mut highlights: Query<
         (&Highlight, &mut Node, &mut BackgroundColor),
@@ -764,7 +866,7 @@ pub fn draw(
     let size = camera.logical_viewport_size();
     let shown = terminal.open && screen.0.view == ViewKind::Ship;
     let Some(window_size) = size.filter(|_| shown) else {
-        covered.0 = None;
+        (covered.0, covered.1) = (None, None);
         terminal.plan = None;
         let mut node = (**panel).clone();
         node.display = Display::None;
@@ -784,13 +886,46 @@ pub fn draw(
 
     let l = Layout::new([f64::from(window_size.x), f64::from(window_size.y)]);
     let s = l.scale;
-    let lengths = |knobs: &[Knob]| -> Vec<usize> {
-        knobs.iter().map(|&k| label(k, state, mac).chars().count()).collect()
+    // Unter allem, was die Leistungsanzeige oben rechts belegt.
+    let below = occupied.0.iter().filter(|r| r.min[1] <= 10.0 && r.min[0] > 0.5 * l.window[0]);
+    let below = below.map(|r| r.min[1] + r.size[1]).fold(0.0, f64::max);
+    let readouts = if state.session.frei(System::Triebwerk) {
+        Readouts::Engine
+    } else if state.session.geschafft_in(System::Notstrom, 0) {
+        Readouts::Battery
+    } else {
+        Readouts::None
     };
+    let side = l.talk(below, readouts);
+    let question = if state.tab().datei.konflikt() {
+        Some("Die Datei wurde außerhalb geändert. Welcher Stand soll gelten?")
+    } else {
+        terminal.frage.then_some(
+            "Vorlage wiederherstellen? Sie ersetzt den ganzen Text. Rückgängig holt ihn zurück.",
+        )
+    };
+    // Über dem Code würde das Gespräch die Rückfrage verdecken.
+    if side.is_none() && question.is_some() && terminal.fragen {
+        terminal.focus(false);
+    }
+    let lengths = |knobs: &[Knob]| -> Vec<usize> {
+        let fragen = terminal.fragen;
+        knobs.iter().map(|&k| label(k, state, mac, fragen).chars().count()).collect()
+    };
+    let mut foot = FOOT.to_vec();
+    if side.is_none() {
+        // Gleich lang, ob „Fragen“ oder „Zum Code“: nichts springt.
+        foot.push(Knob::Umschalten);
+    }
     let tabs: Vec<Knob> =
         System::ALLE.into_iter().filter(|&s| state.session.frei(s)).map(Knob::Reiter).collect();
-    let desk = l.desk(&lengths(&FOOT), &lengths(&tabs));
-    covered.0 = Some(desk.panel);
+    let mut foot_lengths = lengths(&foot);
+    if side.is_none() {
+        foot_lengths[FOOT.len()] = "Zum Code".len();
+    }
+    let desk = l.desk(&foot_lengths, &lengths(&tabs));
+    let talk_area = side.or_else(|| terminal.fragen.then(|| desk.over()));
+    (covered.0, covered.1) = (Some(desk.panel), side);
     let font = desk.font;
     let cw = 0.6 * font;
     let lh = (1.35 * font).round();
@@ -807,7 +942,14 @@ pub fn draw(
     {
         datei.editor.zeige(zeile);
     }
-    terminal.plan = Some(Plan { text_x: desk.editor.min[0] + gutter, cw, lh, desk: desk.clone() });
+    terminal.plan = Some(Plan {
+        text_x: desk.editor.min[0] + gutter,
+        cw,
+        lh,
+        desk: desk.clone(),
+        chat: talk_area,
+        overlay: side.is_none(),
+    });
 
     let origin = desk.panel.min;
     // Kinder stehen relativ zu ihrem Elternteil, beim Kasten innerhalb des Rands.
@@ -822,6 +964,9 @@ pub fn draw(
     node.border = UiRect::all(Val::Px(1.0));
     node.border_radius = BorderRadius::all(px(5.0 * s));
     panel.set_if_neq(node);
+    // Wohin getippt wird, hat den betonten Rand.
+    let edge = if terminal.fragen { ICE.with_alpha(0.14) } else { TEAL };
+    commands.entity(panel_id.into_inner()).insert_if_neq(BorderColor::all(edge));
     for (&area, mut node) in &mut areas {
         let r = if area == Area::Editor { desk.editor } else { desk.info };
         place(&mut node, true, local(r));
@@ -837,7 +982,9 @@ pub fn draw(
     let selection = editor.auswahl();
     let x = |col: usize| gutter + col as f64 * cw;
     let y = |row: usize| row as f64 * lh;
-    let preedit = terminal.preedit.chars().count();
+    // Angefangenes erscheint nur dort, wohin getippt wird.
+    let fragen = terminal.fragen;
+    let preedit = if fragen { 0 } else { terminal.preedit.chars().count() };
     let blink = (time.elapsed_secs_f64() - terminal.bewegt) % BLINKEN < 0.5 * BLINKEN
         || std::env::var_os("FLIPBURN_SCREENSHOT").is_some();
 
@@ -873,7 +1020,7 @@ pub fn draw(
                 (r, Color::srgba(0.25, 0.55, 0.85, 0.45))
             }
             Highlight::Cursor => {
-                let visible = (oben..oben + rows).contains(&cursor_row) && blink;
+                let visible = (oben..oben + rows).contains(&cursor_row) && blink && !fragen;
                 let r = visible.then(|| Rect {
                     min: [x(cursor_col + preedit) - 1.0, y(cursor_row - oben) + 1.0],
                     size: [2.0, lh - 2.0],
@@ -927,13 +1074,6 @@ pub fn draw(
     let werte = werte.filter(|_| state.active == System::Lageregelung);
     let satz = info_lines(terminal, state, zustand.as_ref(), werte, desk.info.size[0], info_font);
     let heights: Vec<f64> = satz.zeilen.iter().take(INFO).map(|z| z.hoehe(satz.schrift)).collect();
-    let question = if state.tab().datei.konflikt() {
-        Some("Die Datei wurde außerhalb geändert. Welcher Stand soll gelten?")
-    } else {
-        terminal.frage.then_some(
-            "Vorlage wiederherstellen? Sie ersetzt den ganzen Text. Rückgängig holt ihn zurück.",
-        )
-    };
     let stand = (fehler, state.session.aufgedeckt(state.active));
     // Passt nicht alles, braucht der Hinweis darauf eine eigene Zeile.
     let more_height = 1.25 * info_font;
@@ -1028,9 +1168,11 @@ pub fn draw(
                 write(&mut text, &mut tf, &mut tint, &wanted, head_font, AMBER);
             }
         } else if let Some(&KnobText(knob)) = knob {
-            let dim = knob == Knob::Tipp && state.session.naechster_tipp(state.active).is_none();
+            let dim = matches!(knob, Knob::Tipp | Knob::FrageTipp)
+                && state.session.naechster_tipp(state.active).is_none();
             let color = if dim { DIM.with_alpha(0.45) } else { ICE };
-            write(&mut text, &mut tf, &mut tint, &label(knob, state, mac), desk.button_font, color);
+            let wanted = label(knob, state, mac, fragen);
+            write(&mut text, &mut tf, &mut tint, &wanted, desk.button_font, color);
         }
     }
     let mut answer_x = local(desk.info).min[0];
@@ -1040,13 +1182,18 @@ pub fn draw(
     let mut ordered: Vec<_> = knobs.iter_mut().collect();
     ordered.sort_by_key(|k| *k.0 == Knob::Nein);
     for (&knob, interaction, mut node, mut bg, mut border) in ordered {
-        let r = match FOOT.iter().position(|&k| k == knob) {
+        // Die setzt das Gesprächsfeld.
+        if knob.im_gespraech() {
+            continue;
+        }
+        let r = match foot.iter().position(|&k| k == knob) {
             Some(i) => Some(local(desk.buttons[i])),
             None if matches!(knob, Knob::Reiter(_)) => {
                 tabs.iter().position(|&k| k == knob).map(|i| local(desk.tabs[i]))
             }
+            None if knob == Knob::Umschalten => None,
             None => question.map(|_| {
-                let chars = label(knob, state, mac).chars().count() as f64;
+                let chars = label(knob, state, mac, fragen).chars().count() as f64;
                 let w = 0.6 * desk.button_font * chars + 14.0 * s;
                 let height = desk.buttons[0].size[1];
                 // Passt der zweite nicht daneben, steht er darunter.
@@ -1070,7 +1217,7 @@ pub fn draw(
     }
 
     // Beim Zusammensetzen erscheint das Auswahlfeld von macOS am Cursor.
-    if window.ime_enabled {
+    if window.ime_enabled && !fragen {
         let pos = Vec2::new(
             (desk.editor.min[0] + x(cursor_col)) as f32,
             (desk.editor.min[1] + y(cursor_row.saturating_sub(oben) + 1)) as f32,

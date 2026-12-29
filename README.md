@@ -201,6 +201,15 @@ Terminal offen ist, gehen alle Tasten an den Text. „Extern öffnen“ nimmt
 stattdessen den Texteditor des Systems. 3 deckt einen Tipp auf (im Terminal:
 Knopf „Tipp“).
 
+Rechts neben dem Terminal beantwortet der Bordcomputer Fragen: Er nennt die
+Bausteine der offenen Aufgabe, erklärt sie an Beispielen und erklärt Fehler,
+die Lösung verrät er nicht. Ist eine Aufgabe geschafft, zeigt er einen Kniff, mit
+dem sie kürzer oder klarer geht („Geht es kürzer?“ holt ihn wieder). Cmd+E (Windows und Linux: Strg+E) oder ein Klick
+wechselt zwischen Code und Frage, Enter fragt, Esc geht zurück zum Code.
+Mausrad und Hoch/Runter rollen den Verlauf. In kleinen Fenstern liegt das
+Gespräch über dem Code und wird mit „Fragen“ bzw. „Zum Code“ umgeschaltet. Zum
+Ansehen: `FLIPBURN_FRAGE` (`game/src/terminal.rs`).
+
 Der Fortschritt steht in `programme/fortschritt.json`; fehlt die Datei, beginnt
 es von vorn, der eigene Code bleibt. Ungespeicherter Text liegt als
 `<Datei>.sicherung` daneben und kommt beim nächsten Start zurück. `neu`

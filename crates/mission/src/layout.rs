@@ -28,6 +28,11 @@ const BOARD_GAP: f64 = 6.0;
 /// auch über die Linse reichen.
 const DESK_WIDTH: f64 = 560.0;
 const DESK_MIN_WIDTH: f64 = 250.0;
+/// Breite des Gesprächsfelds höchstens, und so viele Zeichen und Verlaufszeilen
+/// braucht es neben der Linse mindestens.
+const TALK_WIDTH: f64 = 560.0;
+pub const TALK_CHARS: f64 = 30.0;
+pub const TALK_LINES: f64 = 5.0;
 
 /// Aufteilung des Bordterminals.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,6 +51,55 @@ pub struct Desk {
     /// Schrift des Codes und der Knöpfe.
     pub font: f64,
     pub button_font: f64,
+}
+
+impl Desk {
+    /// Kopf, Code und Erklärung zusammen: Hier liegt das Gespräch, wenn neben
+    /// der Linse kein Platz ist.
+    pub fn over(&self) -> Rect {
+        let bottom = self.info.min[1] + self.info.size[1];
+        Rect { min: self.head.min, size: [self.head.size[0], bottom - self.head.min[1]] }
+    }
+}
+
+/// Was oben rechts unter dem Ziel zu sehen sein kann.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Readouts {
+    None,
+    Battery,
+    /// Batterie und Anzeige des Triebwerks.
+    Engine,
+}
+
+/// Knöpfe, die Zeile um Zeile füllen; Lage relativ zum Anfang.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Flow {
+    pub places: Vec<Rect>,
+    /// Alle Zeilen samt dem Abstand danach.
+    pub height: f64,
+}
+
+/// Aufteilung des Gesprächsfelds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Talk {
+    pub head: Rect,
+    /// Der rollbare Verlauf.
+    pub view: Rect,
+    /// „Du brauchst:“ und die Bausteine. `needs_top` ist ihre Oberkante, wenn
+    /// sie fest über dem Verlauf stehen; sonst rollen sie mit ihm.
+    pub needs: Flow,
+    pub needs_top: Option<f64>,
+    /// Ebenso die Vorschläge unter dem Verlauf.
+    pub suggestions: Flow,
+    pub suggestions_top: Option<f64>,
+    pub actions: Vec<Rect>,
+    /// Die Eingabezeile.
+    pub input: Rect,
+    pub left: f64,
+    pub font: f64,
+    pub button_font: f64,
+    /// Zeilenhöhe des Verlaufs.
+    pub line: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -134,37 +188,20 @@ impl Layout {
         let font = (12.5 * s).max(11.0);
         let button_font = self.font(11.0);
 
-        // Knöpfe und Reiter füllen Zeile um Zeile.
         let gap = 5.0 * s;
-        let height = 1.25 * button_font + 7.0 * s;
-        let fill = |lengths: &[usize]| {
-            let (mut x, mut row) = (0.0, 0);
-            let mut places = Vec::new();
-            for &chars in lengths {
-                let w = (0.6 * button_font * chars as f64 + 14.0 * s).min(inner);
-                if x > 0.0 && x + w > inner {
-                    (x, row) = (0.0, row + 1);
-                }
-                places.push((x, row, w));
-                x += w + gap;
-            }
-            let rows = places.last().map_or(0, |p: &(f64, i32, f64)| p.1 + 1);
-            (places, f64::from(rows) * (height + gap))
-        };
-        let at = |places: Vec<(f64, i32, f64)>, top: f64| -> Vec<Rect> {
-            places
+        let at = |flow: Flow, top: f64| -> Vec<Rect> {
+            flow.places
                 .into_iter()
-                .map(|(x, row, w)| Rect {
-                    min: [left + x, top + f64::from(row) * (height + gap)],
-                    size: [w, height],
-                })
+                .map(|r| Rect { min: [left + r.min[0], top + r.min[1]], size: r.size })
                 .collect()
         };
-        let (places, below) = fill(labels);
+        let flow = self.flow(labels, inner, button_font);
+        let below = flow.height;
         let foot = bottom - pad + gap - below;
-        let buttons = at(places, foot);
-        let (places, above) = fill(tabs);
-        let tabs = at(places, top + pad);
+        let buttons = at(flow, foot);
+        let flow = self.flow(tabs, inner, button_font);
+        let above = flow.height;
+        let tabs = at(flow, top + pad);
 
         let head = Rect { min: [left, top + pad + above], size: [inner, 1.6 * font] };
         let body = head.min[1] + head.size[1] + gap;
@@ -173,6 +210,120 @@ impl Layout {
         let editor = Rect { min: [left, body], size: [inner, room - info - gap] };
         let info = Rect { min: [left, editor.min[1] + editor.size[1] + gap], size: [inner, info] };
         Desk { panel, tabs, head, editor, info, buttons, font, button_font }
+    }
+
+    /// Höhe eines Knopfs in Terminal und Gespräch.
+    fn knob_height(&self, font: f64) -> f64 {
+        1.25 * font + 7.0 * self.scale
+    }
+
+    /// Knöpfe mit so langen Beschriftungen füllen Zeile um Zeile.
+    fn flow(&self, lengths: &[usize], inner: f64, font: f64) -> Flow {
+        let (gap, height) = (5.0 * self.scale, self.knob_height(font));
+        let (mut x, mut y) = (0.0, 0.0);
+        let mut places = Vec::new();
+        for &chars in lengths {
+            let w = (0.6 * font * chars as f64 + 14.0 * self.scale).min(inner);
+            if x > 0.0 && x + w > inner {
+                (x, y) = (0.0, y + height + gap);
+            }
+            places.push(Rect { min: [x, y], size: [w, height] });
+            x += w + gap;
+        }
+        let height = places.last().map_or(0.0, |p: &Rect| p.min[1] + height + gap);
+        Flow { places, height }
+    }
+
+    /// Das Gesprächsfeld rechts neben der Kurslinse: unter dem Ziel und dem, was
+    /// dort angezeigt wird, über den Messwerten. `None`: dafür ist das Fenster
+    /// zu klein, das Gespräch liegt dann über dem Code ([`Desk::over`]).
+    pub fn talk(&self, below: f64, shown: Readouts) -> Option<Rect> {
+        let s = self.scale;
+        let lens = self.lens();
+        let left = lens.min[0] + lens.size[0] + BOARD_GAP;
+        let width = (self.window[0] - MARGIN - left).min(TALK_WIDTH * s);
+        let right = left + width;
+        let bottom_of = |r: Rect| r.min[1] + r.size[1] + BOARD_GAP;
+        let mut top = MARGIN;
+        let target = self.target(below);
+        if right > target.min[0] - BOARD_GAP {
+            top = bottom_of(target);
+            if shown != Readouts::None {
+                top = bottom_of(self.battery(below));
+            }
+            if shown == Readouts::Engine {
+                top = top.max(bottom_of(self.engine_beside(below)));
+            }
+        }
+        let story = self.story();
+        if left < story.min[0] + story.size[0] && right > story.min[0] {
+            top = top.max(bottom_of(story));
+        }
+        let height = self.columns()[1].min[1] - BOARD_GAP - top;
+        let (font, button_font) = ((12.5 * s).max(11.0), self.font(11.0));
+        let pad = 8.0 * s;
+        // Kopf, zwei Zeilen Knöpfe, Eingabe und der Verlauf.
+        let needed = 2.0 * pad
+            + 1.5 * font
+            + 2.0 * (self.knob_height(button_font) + 5.0 * s)
+            + (1.6 * font + 4.0 * s)
+            + 10.0 * s
+            + TALK_LINES * (1.35 * font).round();
+        let fits = width >= TALK_CHARS * 0.6 * font + 2.0 * pad && height >= needed;
+        fits.then_some(Rect { min: [left, top], size: [width, height] })
+    }
+
+    /// Das Innere des Gesprächsfelds. Die Längen der Beschriftungen in Zeichen:
+    /// „Du brauchst:“ samt Bausteinen, Vorschläge und die Knöpfe am Fuß. Reicht
+    /// die Höhe nicht für den Verlauf, rollen erst die Vorschläge, dann die
+    /// Bausteine mit ihm.
+    pub fn talk_parts(
+        &self,
+        area: Rect,
+        needs: &[usize],
+        suggestions: &[usize],
+        actions: &[usize],
+    ) -> Talk {
+        let s = self.scale;
+        let (font, button_font) = ((12.5 * s).max(11.0), self.font(11.0));
+        let (pad, gap) = (8.0 * s, 5.0 * s);
+        let line = (1.35 * font).round();
+        let (left, inner) = (area.min[0] + pad, area.size[0] - 2.0 * pad);
+        let head = Rect { min: [left, area.min[1] + pad], size: [inner, 1.5 * font] };
+        let height = 1.6 * font + 4.0 * s;
+        let input =
+            Rect { min: [left, area.min[1] + area.size[1] - pad - height], size: [inner, height] };
+        let flow = self.flow(actions, inner, button_font);
+        let actions_top = input.min[1] - flow.height;
+        let actions = flow
+            .places
+            .into_iter()
+            .map(|r| Rect { min: [left + r.min[0], actions_top + r.min[1]], size: r.size })
+            .collect();
+        let needs = self.flow(needs, inner, button_font);
+        let suggestions = self.flow(suggestions, inner, button_font);
+        let top = head.min[1] + head.size[1] + gap;
+        let room = actions_top - gap - top;
+        let enough = TALK_LINES * line;
+        let needs_fixed = room - needs.height >= enough;
+        let above = if needs_fixed { needs.height } else { 0.0 };
+        let suggestions_fixed = needs_fixed && room - above - suggestions.height >= enough;
+        let under = if suggestions_fixed { suggestions.height } else { 0.0 };
+        let view = Rect { min: [left, top + above], size: [inner, room - above - under] };
+        Talk {
+            head,
+            view,
+            needs_top: needs_fixed.then_some(top),
+            needs,
+            suggestions_top: suggestions_fixed.then_some(view.min[1] + view.size[1]),
+            suggestions,
+            actions,
+            input,
+            left,
+            font,
+            button_font,
+            line,
+        }
     }
 
     /// Ziel oben rechts, unter allem, was bis `below` reicht.
@@ -204,6 +355,30 @@ impl Layout {
         let lowest = self.columns()[1].min[1] - height - BOARD_GAP;
         let top = (battery.min[1] + battery.size[1] + BOARD_GAP).min(lowest);
         Rect { min: [battery.min[0], top], size: [battery.size[0], height] }
+    }
+
+    /// Dieselbe Anzeige links neben der Batterie, wenn das Gesprächsfeld ihren
+    /// Platz braucht; unter der Meldung, wenn die bis hierher reicht.
+    pub fn engine_beside(&self, below: f64) -> Rect {
+        let battery = self.battery(below);
+        let x = battery.min[0] - BOARD_GAP - battery.size[0];
+        let story = self.story();
+        let under = story.min[0] + story.size[0] > x;
+        let top = if under {
+            battery.min[1].max(story.min[1] + story.size[1] + BOARD_GAP)
+        } else {
+            battery.min[1]
+        };
+        Rect { min: [x, top], size: self.engine(below).size }
+    }
+
+    /// Wo die Anzeige des Triebwerks steht, neben einem Gesprächsfeld `talk`.
+    pub fn gauge(&self, below: f64, talk: Option<Rect>) -> Rect {
+        let usual = self.engine(below);
+        match talk {
+            Some(t) if t.min[0] + t.size[0] > usual.min[0] => self.engine_beside(below),
+            _ => usual,
+        }
     }
 
     /// Platz für die Meldung des Bordcomputers: oben, zwischen Datum und Ziel.
@@ -375,6 +550,109 @@ mod tests {
                 }
             }
             assert!(!l.ignition().overlaps(&l.engine(0.0)), "{window:?}");
+        }
+    }
+
+    /// Fenster von 640×480 bis 3840×2160, auch sehr breite und sehr schmale.
+    fn many_windows() -> impl Iterator<Item = [f64; 2]> {
+        let widths = (640..=3840).step_by(40);
+        widths.flat_map(|w| (480..=2160).step_by(40).map(move |h| [f64::from(w), f64::from(h)]))
+    }
+
+    fn inside(r: &Rect, outer: &Rect) -> bool {
+        (0..2).all(|i| {
+            r.min[i] >= outer.min[i] - 1e-9
+                && r.min[i] + r.size[i] <= outer.min[i] + outer.size[i] + 1e-9
+        })
+    }
+
+    #[test]
+    fn talk_covers_nothing() {
+        let labels = [29, 6, 7, 13, 15];
+        let tabs = [10, 15, 14, 9];
+        for window in many_windows() {
+            let l = Layout::new(window);
+            let all = Rect { min: [0.0; 2], size: window };
+            for shown in [Readouts::None, Readouts::Battery, Readouts::Engine] {
+                for below in [0.0, 150.0] {
+                    let Some(talk) = l.talk(below, shown) else { continue };
+                    assert!(inside(&talk, &all), "{window:?} {talk:?}");
+                    let font = l.desk(&labels, &tabs).font;
+                    assert!(talk.size[0] >= TALK_CHARS * 0.6 * font, "{window:?} {talk:?}");
+                    let gauge = l.gauge(below, Some(talk));
+                    let mut others = vec![
+                        l.lens(),
+                        l.top_left(),
+                        l.target(below),
+                        l.desk(&labels, &tabs).panel,
+                        l.ignition(),
+                    ];
+                    others.extend(l.columns());
+                    others.extend((0..BUTTONS).map(|i| l.button(i)));
+                    if shown != Readouts::None {
+                        others.push(l.battery(below));
+                    }
+                    if shown == Readouts::Engine {
+                        others.push(gauge);
+                        assert!(inside(&gauge, &all), "{window:?} {gauge:?}");
+                        // Nur die verschobene: An ihrem Platz drängt sie mit
+                        // Leistungsanzeige in niedrigen Fenstern an die Batterie.
+                        if gauge != l.engine(below) {
+                            for r in [l.lens(), l.desk(&labels, &tabs).panel, l.battery(below)] {
+                                assert!(!gauge.overlaps(&r), "{window:?} {gauge:?} {r:?}");
+                            }
+                        }
+                    }
+                    for r in others {
+                        assert!(!talk.overlaps(&r), "{window:?} {shown:?} {talk:?} {r:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn talk_sits_right_of_the_lens_where_it_fits() {
+        let l = Layout::new([1280.0, 720.0]);
+        for shown in [Readouts::None, Readouts::Battery, Readouts::Engine] {
+            let talk = l.talk(0.0, shown).unwrap();
+            assert_eq!((talk.min[0], talk.size[0]), (766.0, 502.0));
+            assert_eq!(talk.min[1] + talk.size[1], 464.0);
+            assert!(talk.min[1] <= 202.0, "{talk:?}");
+        }
+        for window in [[1920.0, 1080.0], [900.0, 600.0], [1440.0, 900.0], [3840.0, 2160.0]] {
+            assert!(Layout::new(window).talk(0.0, Readouts::Engine).is_some(), "{window:?}");
+        }
+        assert!(Layout::new([640.0, 480.0]).talk(0.0, Readouts::None).is_none());
+    }
+
+    #[test]
+    fn talk_keeps_room_for_the_history() {
+        // „Du brauchst:“ mit sieben Bausteinen, fünf Vorschläge, drei Knöpfe.
+        let needs = [12, 24, 9, 7, 16, 14, 9, 9];
+        let suggestions = [22, 9, 8, 19, 12];
+        let actions = [16, 17, 6];
+        for window in many_windows() {
+            let l = Layout::new(window);
+            let desk = l.desk(&[29, 6, 7, 13, 15, 8], &[10, 15, 14, 9]);
+            let area = l.talk(0.0, Readouts::Engine).unwrap_or_else(|| desk.over());
+            let t = l.talk_parts(area, &needs, &suggestions, &actions);
+            assert!(t.view.size[1] >= TALK_LINES * t.line, "{window:?} {t:?}");
+            assert!(t.font >= desk.font && t.button_font >= l.font(11.0));
+            let mut parts = vec![t.head, t.view, t.input];
+            parts.extend(t.actions.clone());
+            for (flow, top) in [(&t.needs, t.needs_top), (&t.suggestions, t.suggestions_top)] {
+                let Some(top) = top else { continue };
+                parts.extend(
+                    flow.places
+                        .iter()
+                        .map(|r| Rect { min: [t.left + r.min[0], top + r.min[1]], size: r.size }),
+                );
+            }
+            for (i, a) in parts.iter().enumerate() {
+                assert!(inside(a, &area), "{window:?} {a:?} {area:?}");
+                assert!(parts[i + 1..].iter().all(|b| !a.overlaps(b)), "{window:?} {a:?} {t:?}");
+            }
         }
     }
 

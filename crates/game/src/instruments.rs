@@ -109,9 +109,10 @@ impl Default for Power {
 #[derive(Resource, Default)]
 pub struct Occupied(pub Vec<Rect>);
 
-/// Fläche des offenen Bordterminals: Was darunter läge, weicht oder ruht.
+/// Fläche des offenen Bordterminals und des Gesprächsfelds rechts daneben: Was
+/// darunter läge, weicht oder ruht.
 #[derive(Resource, Default)]
-pub struct Covered(pub Option<Rect>);
+pub struct Covered(pub Option<Rect>, pub Option<Rect>);
 
 /// Material für ein einzelnes Zeichen.
 pub fn symbol(materials: &mut Assets<Instrument>, aim: Aim) -> MaterialNode<Instrument> {
@@ -521,6 +522,7 @@ pub fn update(
         .collect();
     occupied.0 = l.blocked(below, pill_texts.len());
     occupied.0.extend(panel);
+    occupied.0.extend(covered.1);
     if let Some(desk) = covered.0 {
         occupied.0.push(desk);
     } else if voyage.attitude_failed() && voyage.crash().is_none() {
@@ -662,7 +664,9 @@ pub fn update(
             new.display = if crash.is_none() { Display::Flex } else { Display::None };
             new.bottom = Val::Px((l.window[1] - l.alerts_bottom() + 2.0) as f32);
             new.left = Val::Px(clear as f32);
-            new.width = Val::Px((l.window[0] - clear) as f32);
+            // Und vor dem Gesprächsfeld.
+            let to = covered.1.map_or(l.window[0], |c| c.min[0]);
+            new.width = Val::Px((to - clear) as f32);
             node.set_if_neq(new);
         } else if let Some(&Pill(index)) = pill {
             let mut new = node.clone();

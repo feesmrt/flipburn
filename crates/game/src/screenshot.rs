@@ -25,6 +25,7 @@
 //!   `FLIPBURN_PROGRAMME`, `FLIPBURN_ABLAUF` und `FLIPBURN_TIPPS`. Statt
 //!   `FLIPBURN_AUSRICHTEN` und `FLIPBURN_VOR` dort `FLIPBURN_ABLAUF`.
 //!   `FLIPBURN_TERMINAL=1|auswahl|konflikt|vorlage`: mit offenem Bordterminal.
+//!   Dazu `FLIPBURN_FRAGE`, siehe `terminal`.
 //! - `FLIPBURN_LEISTUNG=1`: mit der Leistungsanzeige (F3).
 //! - `FLIPBURN_DUESEN=x,y,z,rx,ry,rz`: Steuerdüsen für Schub und Drehung im
 //!   Körpersystem, je -1 bis 1.

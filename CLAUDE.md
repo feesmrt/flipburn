@@ -101,6 +101,9 @@ Aufbau und Tasten stehen in `README.md`, die nächsten Schritte in `PLAN.md`.
   Screenshots geprüft. Echte Tastatur, Maus und Verständlichkeit der Aufgaben
   sind noch zu beurteilen. Entwurf für alle sechs Kapitel:
   `docs/superpowers/specs/2026-12-29-kaltstart-design.md`.
+- Bordcomputer zum Fragen (`bord::gespraech`, `lexikon`, `regeln`): festes Lexikon
+  ohne LLM, Tests grün, an Screenshots geprüft, Tastatur und Maus noch zu
+  beurteilen. Ein LLM soll später an `antworte` ansetzen.
 - Später: Ego-Perspektive im Cockpit, die in die Schiffsansicht umschaltet
   (`CameraMode::Cockpit` ist vorbereitet).
 - Bekannte Lücken: kein Luftwiderstand, kein Landen, der Autopilot weicht der

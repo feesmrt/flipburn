@@ -40,6 +40,8 @@ pub enum Eingabe {
     Kommentar,
     Speichern,
     Schliessen,
+    /// Zwischen Code und Frage an den Bordcomputer.
+    Wechseln,
 }
 
 /// Zeichen, die wirklich in den Text gehören; macOS meldet Funktionstasten in
@@ -96,6 +98,8 @@ pub fn uebersetze(event: &KeyboardInput, mods: Mods, mac: bool) -> Option<Eingab
             "c" => Some(E::Kopieren),
             "v" => Some(E::Einfuegen),
             "a" => Some(E::Alles),
+            // Gehalten soll es nicht hin und her springen.
+            "e" if !event.repeat => Some(E::Wechseln),
             "/" | "#" => Some(E::Kommentar),
             _ => None,
         };
@@ -197,6 +201,7 @@ pub mod tests {
                 (KeyCode::KeyX, "x", haupt, Ausschneiden),
                 (KeyCode::KeyV, "v", haupt, Einfuegen),
                 (KeyCode::KeyA, "a", haupt, Alles),
+                (KeyCode::KeyE, "e", haupt, Wechseln),
                 (KeyCode::Digit7, "/", um, Kommentar),
                 (KeyCode::Backslash, "#", haupt, Kommentar),
             ] {
