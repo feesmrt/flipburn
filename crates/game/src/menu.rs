@@ -12,12 +12,13 @@
 //! `FLIPBURN_MENUE=haupt|speichern|laden|einstellungen|neustart`.
 
 mod draw;
+mod help;
 mod options;
 mod saving;
 
 pub use options::Options;
 
-use crate::{Game, instruments::MenuHint, outage::Outage, screenshot, terminal};
+use crate::{Game, ScreenState, instruments::MenuHint, outage::Outage, screenshot, terminal};
 use bevy::{
     input::{
         ButtonState, InputSystems,
@@ -29,7 +30,11 @@ use bevy::{
 };
 use bord::saves::{self, SaveGame, Slot};
 use lang::Lang;
-use mission::menu::{self as logic, Action, Context, Page, Place, Screen, text};
+use mission::{
+    help::{Click, Tab},
+    menu::{self as logic, Action, Context, Page, Place, Screen, text},
+};
+use sim::Mode;
 use std::{
     collections::HashSet,
     path::PathBuf,
@@ -56,9 +61,19 @@ pub struct Store {
     pub auto: bool,
 }
 
+/// Die offene Hilfe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Help {
+    pub tab: Tab,
+    /// Schließen führt ins Pausenmenü zurück.
+    pub from_menu: bool,
+}
+
 #[derive(Resource, Default)]
 pub struct Menu {
+    /// Menü oder Hilfe: In beiden Fällen ruht alles.
     pub open: bool,
+    help: Option<Help>,
     pages: logic::Menu,
     places: Vec<Place>,
     outage: bool,
@@ -103,7 +118,23 @@ impl Menu {
         (&self.message, self.problem)
     }
 
+    pub fn help(&self) -> Option<Help> {
+        self.help
+    }
+
+    fn show_help(&mut self, tab: Tab) {
+        self.help = Some(Help { tab, from_menu: self.open });
+        self.open = true;
+    }
+
+    fn close_help(&mut self) {
+        if self.help.take().is_some_and(|h| !h.from_menu) {
+            self.close();
+        }
+    }
+
     pub fn show(&mut self, crashed: bool) {
+        self.help = None;
         self.open = true;
         self.pages = logic::Menu::default();
         (self.crashed, self.stale) = (crashed, true);
@@ -169,7 +200,7 @@ fn meaning(event: &KeyboardInput) -> Option<logic::Key> {
     Some(key)
 }
 
-/// Esc öffnet; offen gehört die Tastatur dem Menü, und kein anderes System
+/// Esc öffnet das Menü, 0 und F1 die Hilfe; offen gehört die Tastatur ihnen, und kein anderes System
 /// sieht sie oder das Mausrad. Läuft vor dem Terminal: Ist das offen, gehört
 /// Esc ihm, auch wenn es dabei schließt.
 #[allow(clippy::too_many_arguments)]
@@ -183,6 +214,8 @@ pub fn input(
     terminal: Option<Res<terminal::Terminal>>,
     options: Res<Options>,
     mut game: ResMut<Game>,
+    screen: Option<Res<ScreenState>>,
+    outage: Option<Res<Outage>>,
 ) {
     let was_open = menu.open;
     let in_terminal = terminal.is_some_and(|t| t.open);
@@ -194,10 +227,31 @@ pub fn input(
             continue;
         }
         menu.held.insert(code);
-        if menu.open {
+        // Auf dem Mac liegt F1 auf der Bildschirmhelligkeit, daher auch 0.
+        let help_key = matches!(code, KeyCode::Digit0 | KeyCode::F1) && !event.repeat;
+        if let Some(help) = menu.help {
+            let shift = [KeyCode::ShiftLeft, KeyCode::ShiftRight];
+            let back = shift.iter().any(|k| menu.held.contains(k));
+            let step = match event.logical_key {
+                Key::ArrowLeft => Some(false),
+                Key::ArrowRight => Some(true),
+                Key::Tab => Some(!back),
+                _ => None,
+            };
+            if help_key || event.logical_key == Key::Escape && !event.repeat {
+                menu.close_help();
+            } else if let Some(forward) = step {
+                let tab = help.tab.step(forward, outage.is_some());
+                menu.help = Some(Help { tab, ..help });
+            }
+        } else if menu.open {
             if let Some(key) = meaning(event) {
                 menu.press(key, &options.settings);
             }
+        } else if help_key && !in_terminal && !menu.stuck.contains(&code) {
+            let view = screen.as_ref().map(|s| s.0.view).unwrap_or_default();
+            let manual = game.voyage().mode() == Mode::Manual;
+            menu.show_help(Tab::first(view, manual, outage.is_some()));
         } else if event.logical_key == Key::Escape
             && !event.repeat
             && !in_terminal
@@ -223,16 +277,33 @@ pub fn input(
     }
 }
 
-/// Maus: die Knöpfe des Menüs und „Esc: Menü“ im HUD.
-#[allow(clippy::type_complexity)]
+/// Maus: die Knöpfe des Menüs, der Hilfe und „Esc: Menü“ im HUD.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn clicks(
     cells: Query<(&Interaction, &Cell), Changed<Interaction>>,
     hint: Query<&Interaction, (With<MenuHint>, Changed<Interaction>)>,
+    tabs: Query<(&Interaction, &help::HelpButton), Changed<Interaction>>,
+    mouse: Option<ResMut<ButtonInput<MouseButton>>>,
     mut menu: ResMut<Menu>,
     terminal: Option<ResMut<terminal::Terminal>>,
     options: Res<Options>,
     mut game: ResMut<Game>,
 ) {
+    if let Some(help) = menu.help {
+        let pressed = tabs.iter().find(|(i, _)| **i == Interaction::Pressed);
+        match pressed.map(|(_, b)| b.0) {
+            Some(Click::Tab(tab)) => menu.help = Some(Help { tab, ..help }),
+            Some(Click::Close) => {
+                menu.close_help();
+                // Der Klick zieht nicht an der Kamera.
+                if let Some(mut mouse) = mouse {
+                    mouse.reset_all();
+                }
+            }
+            None => {}
+        }
+        return;
+    }
     if !menu.open {
         if hint.iter().any(|&i| i == Interaction::Pressed) {
             if let Some(mut terminal) = terminal
@@ -285,6 +356,11 @@ fn perform(world: &mut World, action: Action) {
             if let Some(mut buttons) = world.get_resource_mut::<ButtonInput<MouseButton>>() {
                 buttons.reset_all();
             }
+        }
+        Action::Help => {
+            let manual = world.resource_mut::<Game>().voyage().mode() == Mode::Manual;
+            let view = world.get_resource::<ScreenState>().map(|s| s.0.view).unwrap_or_default();
+            world.resource_mut::<Menu>().show_help(Tab::first(view, manual, outage));
         }
         Action::Save(place) => {
             let result = saving::save(world, place);
@@ -347,7 +423,8 @@ fn perform(world: &mut World, action: Action) {
         Action::Open(_) | Action::Back => {}
     }
     // Stände, Reise oder Programme können jetzt andere sein.
-    world.resource_mut::<Menu>().stale |= !matches!(action, Action::Step(..) | Action::Resume);
+    world.resource_mut::<Menu>().stale |=
+        !matches!(action, Action::Step(..) | Action::Resume | Action::Help);
     world.resource_mut::<LastState>().taken = None;
 }
 
@@ -475,6 +552,16 @@ pub fn add(app: &mut App, store: Store, options: Options) {
         .add_systems(Last, keep.after(ExitSystems));
 }
 
+/// Für die Bildhilfe: `FLIPBURN_HILFE=1..6` öffnet den Reiter mit der Nummer.
+fn help_for_picture(mut menu: ResMut<Menu>, outage: Option<Res<Outage>>) {
+    let number = std::env::var("FLIPBURN_HILFE").ok().and_then(|v| v.parse::<usize>().ok());
+    let tabs = mission::help::tabs(outage.is_some());
+    let tab = number.and_then(|n| tabs.get(n.checked_sub(1)?));
+    if let Some(&tab) = tab.filter(|_| std::env::var_os("FLIPBURN_SCREENSHOT").is_some()) {
+        menu.show_help(tab);
+    }
+}
+
 /// Für die Bildhilfe.
 fn open_for_picture(mut menu: ResMut<Menu>) {
     let Ok(wanted) = std::env::var("FLIPBURN_MENUE") else { return };
@@ -499,14 +586,15 @@ impl Plugin for MenuPlugin {
         add(app, Store { folder, auto: !picture() }, Options::from_env());
         // Erst nach `Startup`: Ein weiteres System dort änderte die Reihenfolge,
         // in der HUD und Marken übereinander liegen.
-        app.add_systems(PostStartup, (draw::setup, open_for_picture.after(screenshot::setup)))
-            .add_systems(
-                Update,
-                (
-                    options::apply,
-                    draw::draw.after(act).after(crate::input::advance).after(crate::ui::cameras),
-                ),
-            );
+        let pictures = (open_for_picture, help_for_picture).chain().after(screenshot::setup);
+        app.add_systems(PostStartup, (draw::setup, help::setup, pictures)).add_systems(
+            Update,
+            (
+                options::apply,
+                draw::draw.after(act).after(crate::input::advance).after(crate::ui::cameras),
+                help::draw.after(act).after(crate::input::advance).after(crate::ui::cameras),
+            ),
+        );
     }
 }
 

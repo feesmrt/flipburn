@@ -345,7 +345,6 @@ pub fn input(
                 terminal.opener = Some(code);
                 terminal.moved = now;
                 screen.0.view = ViewKind::Ship;
-                screen.0.help = false;
             }
             continue;
         }

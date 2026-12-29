@@ -72,6 +72,10 @@ Umlaufbahnen folgen schon aus der Schwerkraft.
 - [x] Oberfläche umschaltbar Deutsch / Englisch; englische Texte noch selbst zu
       beurteilen
 
+## Hilfe
+- [x] Eigene Seite mit Reitern und gezeichneten Tasten statt Textblock; selbst
+      zu beurteilen, ob Einsteiger damit zurechtkommen
+
 ## Lernmodus „Systemausfall“
 Das Spiel bringt Rust bei: Ausgefallene Schiffssysteme werden mit eigenem Code
 neu gestartet.

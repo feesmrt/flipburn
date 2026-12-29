@@ -10,11 +10,10 @@ pub enum ViewKind {
     Map,
 }
 
-/// Welche Ansicht zu sehen ist und ob die Hilfe offen ist.
+/// Welche Ansicht zu sehen ist.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Screen {
     pub view: ViewKind,
-    pub help: bool,
 }
 
 impl Screen {
@@ -161,7 +160,7 @@ mod tests {
     #[test]
     fn views_toggle_and_zoom() {
         let mut screen = Screen::default();
-        assert_eq!((screen.view, screen.help), (ViewKind::Ship, false));
+        assert_eq!(screen.view, ViewKind::Ship);
         screen.toggle_view();
         assert_eq!(screen.view, ViewKind::Map);
         screen.toggle_view();

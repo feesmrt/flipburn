@@ -331,7 +331,6 @@ pub fn setup(
         }
         commands.insert_resource(Exploding(Blast { since, normal, velocity: DVec3::ZERO }));
     }
-    screen.0.help = number("FLIPBURN_HILFE").is_some_and(|x| x > 0.0);
     if number("FLIPBURN_LEISTUNG").is_some_and(|x| x > 0.0) {
         options.settings.performance = true;
     }

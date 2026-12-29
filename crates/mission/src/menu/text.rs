@@ -20,6 +20,7 @@ pub const RESUME: Text = Text::new("Weiter", "Resume");
 pub const SAVE: Text = Text::new("Speichern", "Save");
 pub const LOAD: Text = Text::new("Laden", "Load");
 pub const SETTINGS: Text = Text::new("Einstellungen", "Settings");
+pub const HELP: Text = Text::new("Hilfe", "Help");
 pub const RESTART: Text = Text::new("Kompletter Neustart", "Full Restart");
 pub const QUIT: Text = Text::new("Beenden", "Quit");
 pub const BACK: Text = Text::new("Zurück", "Back");

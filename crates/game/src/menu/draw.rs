@@ -154,9 +154,13 @@ pub fn draw(
 ) {
     let size = cameras.iter().find(|c| c.is_active).and_then(Camera::logical_viewport_size);
     let mut node = (**overlay).clone();
-    node.display = if menu.open && size.is_some() { Display::Flex } else { Display::None };
+    node.display = if menu.open && menu.help().is_none() && size.is_some() {
+        Display::Flex
+    } else {
+        Display::None
+    };
     overlay.set_if_neq(node);
-    let Some(window) = size.filter(|_| menu.open) else { return };
+    let Some(window) = size.filter(|_| menu.open && menu.help().is_none()) else { return };
     let screen = menu.screen(&options.settings);
     let extras: Vec<Vec<usize>> = screen
         .rows

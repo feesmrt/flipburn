@@ -119,7 +119,7 @@ pub struct Systems {
 }
 
 impl Systems {
-    fn manual(self) -> bool {
+    pub(crate) fn manual(self) -> bool {
         self.yaw
             || self.thrusters
             || self.hold

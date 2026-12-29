@@ -70,6 +70,8 @@ fn key(name: &str) -> Option<(KeyCode, Key)> {
         ("Period", K::Period, Key::Character(".".into())),
         ("Comma", K::Comma, Key::Character(",".into())),
         ("F3", K::F3, Key::F3),
+        ("F1", K::F1, Key::F1),
+        ("Digit3", K::Digit3, Key::Character("3".into())),
         ("Digit0", K::Digit0, Key::Character("0".into())),
         ("Digit1", K::Digit1, Key::Character("1".into())),
         ("Digit2", K::Digit2, Key::Character("2".into())),

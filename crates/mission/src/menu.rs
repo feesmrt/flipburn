@@ -39,6 +39,8 @@ pub enum Action {
     Load(u8),
     Delete(u8),
     Step(Entry, bool),
+    /// Die Hilfe über dem Menü.
+    Help,
     /// Kompletter Neustart, bestätigt.
     Restart,
     Quit,
@@ -286,6 +288,9 @@ impl Menu {
                     (text::SETTINGS.get(), Page::Settings),
                     (text::RESTART.get(), Page::Restart),
                 ] {
+                    if page == Page::Restart {
+                        rows.push(vec![item(text::HELP.get(), Action::Help)]);
+                    }
                     rows.push(vec![item(label, Action::Open(page))]);
                 }
                 rows.push(vec![item(text::QUIT.get(), Action::Quit)]);

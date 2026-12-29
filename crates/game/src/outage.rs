@@ -763,8 +763,7 @@ fn engine(
     let l = options.layout([f64::from(window.x), f64::from(window.y)]);
     let s = l.scale;
     let px = |v: f64| Val::Px(v as f32);
-    let ship =
-        screen.0.view == ViewKind::Ship && !screen.0.help && power.on && voyage.crash().is_none();
+    let ship = screen.0.view == ViewKind::Ship && power.on && voyage.crash().is_none();
     let engine = voyage.engine();
     let run = engine.shown();
     let burning = engine.burning().is_some();
@@ -1011,7 +1010,7 @@ fn overlay(
     let state = outage.state();
     let l = options.layout([f64::from(window.x), f64::from(window.y)]);
     let s = l.scale;
-    let calm = !screen.0.help && game.voyage().crash().is_none();
+    let calm = game.voyage().crash().is_none();
     let message = state.session.message().filter(|_| calm);
     let battery = (calm && power.on && screen.0.view == ViewKind::Ship).then(|| state.battery());
     // Unter allem, was die Leistungsanzeige oben rechts belegt.
@@ -1131,10 +1130,7 @@ fn draw(
 ) {
     let Some(window) = camera.logical_viewport_size() else { return };
     let voyage = game.voyage();
-    let shown = screen.0.view == ViewKind::Ship
-        && !screen.0.help
-        && !terminal.open
-        && voyage.crash().is_none();
+    let shown = screen.0.view == ViewKind::Ship && !terminal.open && voyage.crash().is_none();
     let mut node = (**panel).clone();
     node.display = if shown { Display::Flex } else { Display::None };
     if !shown {

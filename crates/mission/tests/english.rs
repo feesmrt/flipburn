@@ -84,7 +84,18 @@ fn check(out: &str) {
 /// Alles, was die Anzeigen zu diesem Zustand sagen.
 fn shown(voyage: &Voyage) {
     check(&hud::text(voyage));
-    check(&hud::help(voyage.attitude_failed()));
+    use mission::help;
+    let outage = voyage.attitude_failed();
+    let context = help::Context { outage, systems: voyage.systems(), from_menu: false };
+    for &tab in help::tabs(outage) {
+        for element in help::page(tab, context).elements {
+            match element {
+                help::Element::Text { text, .. } => check(&text),
+                help::Element::Button { label, .. } => check(&label),
+                _ => {}
+            }
+        }
+    }
     use mission::{Focus, map::info};
     for panel in [info::flight(voyage, false), info::orbit_panel(voyage)]
         .into_iter()

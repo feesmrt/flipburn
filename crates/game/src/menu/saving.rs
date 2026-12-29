@@ -120,7 +120,7 @@ fn install(world: &mut World, voyage: Voyage, look: Look) {
     *world.resource_mut::<ShipView>() =
         ShipView { orbit: look.orbit, mode: look.camera, drag: None };
     let mut screen = world.resource_mut::<ScreenState>();
-    (screen.0.view, screen.0.help) = (look.view, false);
+    screen.0.view = look.view;
     world.remove_resource::<Blast>();
     if let Some(mut terminal) = world.get_resource_mut::<Terminal>() {
         terminal.reset();

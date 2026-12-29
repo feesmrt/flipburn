@@ -94,18 +94,11 @@ impl Play {
     }
 
     /// Alles, was das Schiff oder die Anzeige von Tasten merken würde.
-    fn snapshot(&mut self) -> (Mode, bool, ViewKind, bool, bool, bool) {
+    fn snapshot(&mut self) -> (Mode, bool, ViewKind, bool, bool) {
         let screen = self.app.world().resource::<ScreenState>().0;
         let mut game = self.app.world_mut().resource_mut::<Game>();
         let v = game.voyage();
-        (
-            v.mode(),
-            v.clock().is_paused(),
-            screen.view,
-            screen.help,
-            v.assist().is_some(),
-            v.journey() == 0,
-        )
+        (v.mode(), v.clock().is_paused(), screen.view, v.assist().is_some(), v.journey() == 0)
     }
 
     fn pressed_keys(&self) -> usize {

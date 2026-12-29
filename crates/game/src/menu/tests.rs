@@ -1,14 +1,19 @@
 //! Das Menü mit echten Tastennachrichten und den Systemen des Spiels, ohne
 //! Fenster.
 
-use super::*;
+use super::{help, *};
 use crate::{
     ScreenState, ShipView, View, fresh_voyage, input as control, instruments::Power,
     keymap::tests::print_count, map::MapCamera, outage, ship_view::ShipCamera,
 };
 use bevy::{input::InputPlugin, time::TimeUpdateStrategy};
 use bord::saves::SlotState;
-use mission::{map::MapCam, screen::ViewKind, settings::Entry};
+use mission::{
+    help::{Click, Tab},
+    map::MapCam,
+    screen::ViewKind,
+    settings::Entry,
+};
 use serde_json::{Value, json};
 use std::{fs, path::Path, sync::Mutex, thread};
 
@@ -261,7 +266,7 @@ fn nothing_moves_and_no_key_gets_through_while_open() {
     assert_eq!(s.flight(), flight);
     assert_eq!(s.clock(), clock);
     assert_eq!(s.app.world().resource::<ScreenState>().0.view, screen.view);
-    assert!(!s.app.world().resource::<ScreenState>().0.help);
+    assert!(s.menu().help().is_none());
     assert!(!s.paused());
     s.esc();
     s.fly(2);
@@ -271,6 +276,197 @@ fn nothing_moves_and_no_key_gets_through_while_open() {
     s.esc();
     s.esc();
     assert!(s.paused());
+}
+
+fn zero(s: &mut Play) {
+    s.tap(KeyCode::Digit0, character("0"));
+}
+
+fn tab(s: &Play) -> Option<Tab> {
+    s.menu().help().map(|h| h.tab)
+}
+
+#[test]
+fn zero_and_f1_open_the_help_and_the_flight_rests() {
+    let mut s = Play::new("hilfe", false);
+    s.fly(3);
+    zero(&mut s);
+    assert_eq!(tab(&s), Some(Tab::Start));
+    let (flight, clock) = (s.flight(), s.clock());
+    let view = s.app.world().resource::<ScreenState>().0.view;
+    space(&mut s);
+    for (code, c) in [(KeyCode::KeyT, "t"), (KeyCode::KeyM, "m"), (KeyCode::Digit2, "2")] {
+        s.tap(code, character(c));
+    }
+    s.down(KeyCode::KeyV, character("v"));
+    s.fly(10);
+    assert_eq!((s.flight(), s.clock()), (flight, clock));
+    assert_eq!(s.app.world().resource::<ScreenState>().0.view, view);
+    // Esc schließt die Hilfe und öffnet nicht zugleich das Menü.
+    s.down(KeyCode::Escape, Key::Escape);
+    s.event(KeyCode::Escape, Key::Escape, true, true);
+    assert!(!s.open() && tab(&s).is_none());
+    s.up(KeyCode::Escape, Key::Escape);
+    // Die beim Schließen gehaltene Taste wirkt erst nach dem Loslassen wieder.
+    s.event(KeyCode::KeyV, character("v"), true, true);
+    assert!(!s.app.world().resource::<ButtonInput<KeyCode>>().pressed(KeyCode::KeyV));
+    s.up(KeyCode::KeyV, character("v"));
+    s.fly(3);
+    assert!(s.clock() > clock && !s.paused());
+    for (code, key) in [(KeyCode::F1, Key::F1), (KeyCode::Digit0, character("0"))] {
+        s.tap(code, key.clone());
+        assert!(tab(&s).is_some());
+        s.tap(code, key);
+        assert!(!s.open());
+    }
+    // Eine Pause bleibt Pause.
+    space(&mut s);
+    zero(&mut s);
+    zero(&mut s);
+    assert!(s.paused());
+}
+
+#[test]
+fn keys_and_clicks_switch_the_tabs() {
+    let mut s = Play::new("reiter", false);
+    zero(&mut s);
+    s.tap(KeyCode::ArrowRight, Key::ArrowRight);
+    assert_eq!(tab(&s), Some(Tab::Fly));
+    s.tap(KeyCode::Tab, Key::Tab);
+    assert_eq!(tab(&s), Some(Tab::Aim));
+    s.down(KeyCode::ShiftLeft, Key::Shift);
+    s.tap(KeyCode::Tab, Key::Tab);
+    s.up(KeyCode::ShiftLeft, Key::Shift);
+    s.tap(KeyCode::ArrowLeft, Key::ArrowLeft);
+    s.tap(KeyCode::ArrowLeft, Key::ArrowLeft);
+    assert_eq!(tab(&s), Some(Tab::Plan), "ringsum, ohne Bordterminal");
+    s.app.world_mut().spawn((help::HelpButton(Click::Tab(Tab::Map), false), Interaction::Pressed));
+    s.app.update();
+    assert_eq!(tab(&s), Some(Tab::Map));
+    s.app.world_mut().spawn((help::HelpButton(Click::Close, false), Interaction::Pressed));
+    s.app.update();
+    assert!(!s.open());
+}
+
+#[test]
+fn the_help_opens_on_the_fitting_tab() {
+    let mut s = Play::new("passend", false);
+    s.tap(KeyCode::KeyM, character("m"));
+    zero(&mut s);
+    assert_eq!(tab(&s), Some(Tab::Fly));
+    zero(&mut s);
+    s.app.world_mut().resource_mut::<ScreenState>().0.view = ViewKind::Map;
+    zero(&mut s);
+    assert_eq!(tab(&s), Some(Tab::Map));
+    let mut s = Play::new("passend-lernen", true);
+    zero(&mut s);
+    assert_eq!(tab(&s), Some(Tab::Terminal));
+}
+
+#[test]
+fn zero_in_the_terminal_is_just_text() {
+    let mut s = Play::new("hilfe-terminal", true);
+    s.tap(KeyCode::Period, character("."));
+    zero(&mut s);
+    s.tap(KeyCode::F1, Key::F1);
+    assert!(tab(&s).is_none() && !s.open());
+}
+
+#[test]
+fn from_the_menu_closing_the_help_goes_back_to_the_menu() {
+    let mut s = Play::new("hilfe-menue", false);
+    for close in 0..2 {
+        s.choose(Action::Help);
+        assert!(s.open() && s.menu().help().is_some_and(|h| h.from_menu), "{close}");
+        match close {
+            0 => s.esc(),
+            _ => zero(&mut s),
+        }
+        assert!(s.open() && tab(&s).is_none() && s.page() == Page::Main, "{close}");
+    }
+    s.esc();
+    assert!(!s.open());
+}
+
+/// Alle Tasten, die die Quelltexte des Spiels nennen: `KeyCode::…` und `Key::…`.
+fn keys_in_the_sources(folder: &Path, found: &mut HashSet<String>) {
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if path.is_dir() {
+            keys_in_the_sources(&path, found);
+            continue;
+        }
+        // Der Probelauf tippt Tasten nur, der Editor hat seine eigenen Befehle.
+        if !name.ends_with(".rs") || ["play.rs", "keymap.rs", "tests.rs"].contains(&name.as_str()) {
+            continue;
+        }
+        let source = fs::read_to_string(&path).unwrap();
+        for marker in ["KeyCode::", "Key::"] {
+            for (at, _) in source.match_indices(marker) {
+                let inner = source[..at].chars().next_back().is_some_and(char::is_alphanumeric);
+                let rest = &source[at + marker.len()..];
+                let key: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+                if !inner && !key.is_empty() {
+                    found.insert(key);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_help_names_every_key_the_game_reads_and_no_other() {
+    let mut read = HashSet::new();
+    keys_in_the_sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut read);
+    // Zusatztasten, die nur im Terminal mitzählen, und Zeichen statt Tasten.
+    for modifier in [
+        "ShiftRight",
+        "ControlLeft",
+        "ControlRight",
+        "AltLeft",
+        "AltRight",
+        "SuperLeft",
+        "SuperRight",
+        "AltGraph",
+        "Shift",
+        "Super",
+        "Character",
+        // Zweite Taste fürs Löschen im Menü.
+        "Backspace",
+    ] {
+        read.remove(modifier);
+    }
+    let mut named = HashSet::new();
+    for outage in [false, true] {
+        let context = mission::help::Context {
+            outage,
+            systems: outage.then(Default::default),
+            from_menu: false,
+        };
+        for &tab in mission::help::tabs(outage) {
+            let inputs = mission::help::page(tab, context).inputs;
+            named.extend(inputs.into_iter().filter_map(mission::help::Input::code));
+        }
+    }
+    let mut missing: Vec<_> = read.difference(&named).collect();
+    let mut unknown: Vec<_> = named.difference(&read).collect();
+    missing.sort();
+    unknown.sort();
+    assert!(missing.is_empty(), "fehlt in der Hilfe: {missing:?}");
+    assert!(unknown.is_empty(), "liest das Spiel nicht: {unknown:?}");
+}
+
+#[test]
+fn the_shortcuts_of_the_terminal_are_real() {
+    use crate::keymap::{EditCommand, Mods, compile};
+    let mac = cfg!(target_os = "macos");
+    let mods = Mods { cmd: mac, ctrl: !mac, ..Mods::default() };
+    for (code, c, wanted) in
+        [(KeyCode::KeyS, "s", EditCommand::Save), (KeyCode::KeyE, "e", EditCommand::Toggle)]
+    {
+        assert_eq!(compile(&print_count(code, character(c), Some(c)), mods, mac), Some(wanted));
+    }
 }
 
 #[test]

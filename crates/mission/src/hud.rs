@@ -13,64 +13,6 @@ use sim::{
     time::{DAY, to_date},
 };
 
-pub const HELP: &str = "Leertaste: Pause    Hoch/Runter: Zeitraffer    R: Neustart\n\
-1: Schiff    2: Karte    T: wechseln    0: Hilfe    Esc: Menü\n\
-F3 oder 3: Leistungsanzeige    dazu Shift: Vsync\n\
-Mausrad: Zoom    Ziehen: drehen und kippen\n\
-Karte: Klick wählt    Tab / Shift+Tab: Fokus\n\
-M: Handsteuerung    P: Autopilot    N: antriebslos    4: Orbit\n\
-Nase ausrichten: 5 prograd, 6 retrograd, 7 Ziel, 8 normal, 9 radial (Shift bei 7 bis 9: Gegenrichtung)\n\
-A/D: Gieren    W/S: Nicken    Q/E: Rollen    H: Drehung halten\n\
-V/C: Schub mehr/weniger    B: voll    X: aus\n\
-I/K: vor/zurück    J/L: links/rechts    U/O: hoch/runter\n\
-Neuer Flug: G/F Schub, Rechts/Links Datum (Shift: 30 Tage), Z Ziel, Enter\n\
-Planetenkarten: Solar System Scope, CC BY 4.0, bearbeitet";
-
-const HELP_EN: &str = "Space: pause    Up/Down: time warp    R: restart\n\
-1: ship    2: map    T: switch    0: help    Esc: menu\n\
-F3 or 3: performance    with Shift: VSync\n\
-Wheel: zoom    Drag: rotate and tilt\n\
-Map: click selects    Tab / Shift+Tab: focus\n\
-M: manual control    P: autopilot    N: coast    4: orbit\n\
-Point the nose: 5 prograde, 6 retrograde, 7 target, 8 normal, 9 radial (Shift with 7 to 9: opposite)\n\
-A/D: yaw    W/S: pitch    Q/E: roll    H: hold rotation\n\
-V/C: more/less thrust    B: full    X: off\n\
-I/K: forward/back    J/L: left/right    U/O: up/down\n\
-New flight: G/F thrust, Right/Left date (Shift: 30 days), Z target, Enter\n\
-Planet maps: Solar System Scope, CC BY 4.0, edited";
-
-/// Die Hilfe; bei ausgefallener Lageregelung mit den Tasten dazu.
-pub fn help(outage: bool) -> String {
-    let help = t!(HELP, HELP_EN);
-    if !outage {
-        return help.into();
-    }
-    t!(
-        {
-            let keys = help
-                .replace("F3 oder 3: Leistungsanzeige", "F3: Leistungsanzeige")
-                .replace("P: Autopilot", "P: Autopilot (gesperrt)")
-                .replace("4: Orbit", "4: Orbit (gesperrt)");
-            format!(
-                "Systemausfall: 3: nächster Tipp    Punkt: programmieren (Esc: zurück)    Tasten kommen Kapitel für Kapitel wieder\n\
-                 Komma: Triebwerksprogramm zünden / abbrechen (X bricht auch ab, V/C/B übernehmen)\n\
-                 {keys}"
-            )
-        },
-        {
-            let keys = help
-                .replace("F3 or 3: performance", "F3: performance")
-                .replace("P: autopilot", "P: autopilot (locked)")
-                .replace("4: orbit", "4: orbit (locked)");
-            format!(
-                "System failure: 3: next hint    Period: write code (Esc: back)    Keys return chapter by chapter\n\
-                 Comma: ignite / abort the engine program (X aborts too, V/C/B take over)\n\
-                 {keys}"
-            )
-        }
-    )
-}
-
 pub fn body_name(body: Body) -> &'static str {
     match body {
         Body::Sun => t!("Sonne", "Sun"),
@@ -795,7 +737,6 @@ mod tests {
         safe(&out);
         voyage.toggle_manual();
         assert!(text(&voyage).contains("Modus: Handsteuerung\n"));
-        safe(HELP);
 
         let near = Flight::new(FlightConfig { date: from_date(2036, 9, 1), ..config }).unwrap();
         let out = text(&Voyage::new(near));
@@ -811,16 +752,11 @@ mod tests {
     fn outage_hud() {
         let config = FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination: Body::Mars };
         let mut voyage = Voyage::new(Flight::new(config).unwrap());
-        assert_eq!(help(false), HELP);
         voyage.start_outage();
         voyage.aim(Aim::Prograde);
         let i = instruments(&voyage);
         assert_eq!(i.next_flight, "");
         assert_eq!(i.assist.unwrap().remaining, None);
-        let help = help(true);
-        safe(&help);
-        assert!(help.contains("nächster Tipp") && !help.contains("oder 3:"));
-        assert!(help.contains("P: Autopilot (gesperrt)") && help.contains("4: Orbit (gesperrt)"));
     }
 
     #[test]

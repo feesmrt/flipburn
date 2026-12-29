@@ -28,10 +28,6 @@ pub fn keys(
     if keys.just_pressed(KeyCode::KeyT) {
         screen.0.toggle_view();
     }
-    // Auf dem Mac liegt F1 auf der Bildschirmhelligkeit, daher auch 0.
-    if keys.just_pressed(KeyCode::F1) || keys.just_pressed(KeyCode::Digit0) {
-        screen.0.help = !screen.0.help;
-    }
     let voyage = game.voyage();
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     if keys.just_pressed(KeyCode::Space) {

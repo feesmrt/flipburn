@@ -1,0 +1,882 @@
+//! Die Hilfe (Taste 0): Reiter, Zeilen, Tasten und Texte als Daten samt
+//! Aufteilung. `game` zeichnet nur.
+//!
+//! Alles liegt in Entwurfspunkten auf einer Tafel fester Größe, die als Ganzes
+//! ins Fenster skaliert wird; so wird nirgends etwas abgeschnitten.
+
+use crate::{
+    Systems,
+    menu::wrap,
+    screen::{Rect, ViewKind},
+};
+use lang::{Text, t};
+use sim::Aim;
+
+/// Größe der Tafel in Entwurfspunkten.
+pub const SIZE: [f64; 2] = [880.0, 470.0];
+const PAD: f64 = 22.0;
+const INNER: f64 = SIZE[0] - 2.0 * PAD;
+/// Zwischen diesen Höhen steht der Inhalt eines Reiters.
+const TOP: f64 = 92.0;
+const BOTTOM: f64 = 422.0;
+const COLUMN_GAP: f64 = 26.0;
+/// Zeichenbreite je Punkt Schriftgröße; Fira Mono hat feste Breite.
+const CHAR: f64 = 0.6;
+/// Schriftgrößen.
+const BODY: f64 = 13.0;
+const SMALL: f64 = 11.5;
+const KEY: f64 = 12.0;
+const CAP: f64 = 20.0;
+const ROW: f64 = 23.0;
+const HEADING: f64 = 22.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Start,
+    Fly,
+    Aim,
+    Map,
+    Plan,
+    /// Nur im Lernmodus.
+    Terminal,
+}
+
+/// Die Reiter in ihrer Reihenfolge.
+pub fn tabs(outage: bool) -> &'static [Tab] {
+    const ALL: [Tab; 6] = [Tab::Start, Tab::Fly, Tab::Aim, Tab::Map, Tab::Plan, Tab::Terminal];
+    if outage { &ALL } else { &ALL[..5] }
+}
+
+impl Tab {
+    pub fn title(self) -> Text {
+        match self {
+            Self::Start => Text::new("Erste Schritte", "First steps"),
+            Self::Fly => Text::new("Fliegen", "Flying"),
+            Self::Aim => Text::new("Ausrichten", "Pointing"),
+            Self::Map => Text::new("Karte", "Map"),
+            Self::Plan => Text::new("Flug planen", "Plan a flight"),
+            Self::Terminal => Text::new("Bordterminal", "Terminal"),
+        }
+    }
+
+    /// Womit die Hilfe öffnet.
+    pub fn first(view: ViewKind, manual: bool, outage: bool) -> Self {
+        match view {
+            ViewKind::Map => Self::Map,
+            _ if manual => Self::Fly,
+            _ if outage => Self::Terminal,
+            _ => Self::Start,
+        }
+    }
+
+    /// Der Nachbar, ringsum.
+    pub fn step(self, forward: bool, outage: bool) -> Self {
+        let tabs = tabs(outage);
+        let i = tabs.iter().position(|&t| t == self).unwrap_or(0);
+        let n = tabs.len();
+        tabs[(i + if forward { 1 } else { n - 1 }) % n]
+    }
+}
+
+/// Eine Taste oder eine Geste der Maus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Input {
+    Space,
+    Enter,
+    Escape,
+    Tab,
+    Delete,
+    Shift,
+    /// Cmd bzw. Strg.
+    Command,
+    Up,
+    Down,
+    Left,
+    Right,
+    Comma,
+    Period,
+    F1,
+    F3,
+    Digit(u8),
+    Letter(char),
+    Wheel,
+    Drag,
+    Click,
+}
+
+impl Input {
+    /// Name des `KeyCode` in Bevy; die Maus und Cmd haben keinen.
+    pub fn code(self) -> Option<String> {
+        let fixed = match self {
+            Self::Space => "Space",
+            Self::Enter => "Enter",
+            Self::Escape => "Escape",
+            Self::Tab => "Tab",
+            Self::Delete => "Delete",
+            Self::Shift => "ShiftLeft",
+            Self::Up => "ArrowUp",
+            Self::Down => "ArrowDown",
+            Self::Left => "ArrowLeft",
+            Self::Right => "ArrowRight",
+            Self::Comma => "Comma",
+            Self::Period => "Period",
+            Self::F1 => "F1",
+            Self::F3 => "F3",
+            Self::Digit(n) => return Some(format!("Digit{n}")),
+            Self::Letter(c) => return Some(format!("Key{c}")),
+            Self::Command | Self::Wheel | Self::Drag | Self::Click => return None,
+        };
+        Some(fixed.into())
+    }
+
+    /// Aufschrift der Kappe.
+    pub fn label(self) -> String {
+        match self {
+            Self::Space => t!("Leertaste", "Space").into(),
+            Self::Enter => "Enter".into(),
+            Self::Escape => "Esc".into(),
+            Self::Tab => "Tab".into(),
+            Self::Delete => t!("Entf", "Del").into(),
+            Self::Shift => "Shift".into(),
+            Self::Command if cfg!(target_os = "macos") => "Cmd".into(),
+            Self::Command => t!("Strg", "Ctrl").into(),
+            Self::Up => "↑".into(),
+            Self::Down => "↓".into(),
+            Self::Left => "←".into(),
+            Self::Right => "→".into(),
+            Self::Comma => ",".into(),
+            Self::Period => ".".into(),
+            Self::F1 => "F1".into(),
+            Self::F3 => "F3".into(),
+            Self::Digit(n) => n.to_string(),
+            Self::Letter(c) => c.to_string(),
+            Self::Wheel => t!("Mausrad", "Wheel").into(),
+            Self::Drag => t!("Ziehen", "Drag").into(),
+            Self::Click => t!("Klick", "Click").into(),
+        }
+    }
+
+    pub fn mouse(self) -> bool {
+        matches!(self, Self::Wheel | Self::Drag | Self::Click)
+    }
+}
+
+/// Was im Lernmodus erst repariert sein muss.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Need {
+    Nothing,
+    /// Irgendein Teil der Handsteuerung.
+    Manual,
+    Yaw,
+    Thrusters,
+    Hold,
+    Throttle,
+    Boost,
+    Aim,
+    Engine,
+    /// Autopilot und Orbit kommen nicht zurück.
+    Autopilot,
+}
+
+impl Need {
+    /// Fehlt das gerade? `None` im normalen Spiel.
+    fn missing(self, systems: Option<Systems>) -> bool {
+        let Some(s) = systems else { return false };
+        !match self {
+            Self::Nothing => true,
+            Self::Manual => s.manual(),
+            Self::Yaw => s.yaw,
+            Self::Thrusters => s.thrusters,
+            Self::Hold => s.hold,
+            Self::Throttle => s.throttle,
+            Self::Boost => s.boost,
+            Self::Aim => s.aim,
+            Self::Engine => s.engine,
+            Self::Autopilot => false,
+        }
+    }
+
+    /// Der Name des fehlenden Systems.
+    pub fn system(self) -> &'static str {
+        match self {
+            Self::Aim => t!("Lageregelung", "Attitude control"),
+            Self::Engine => t!("Triebwerk", "Engine"),
+            Self::Autopilot => "Autopilot",
+            _ => t!("Handsteuerung", "Manual control"),
+        }
+    }
+
+    fn tag(self) -> String {
+        t!(format!("gesperrt: {}", self.system()), format!("locked: {}", self.system()))
+    }
+}
+
+/// Was die Hilfe vom Spiel wissen muss.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Context {
+    /// Lernmodus.
+    pub outage: bool,
+    pub systems: Option<Systems>,
+    /// Aus dem Pausenmenü geöffnet.
+    pub from_menu: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Title,
+    Heading,
+    Text,
+    Dim,
+    Faint,
+    /// Gedämpft, weil gesperrt.
+    Off,
+    /// „gesperrt: …“.
+    Lock,
+    /// Name einer Ausrichthilfe in ihrer Farbe.
+    Aim(Aim),
+}
+
+/// Was ein Klick tut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Click {
+    Tab(Tab),
+    Close,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Element {
+    Text {
+        rect: Rect,
+        text: String,
+        size: f64,
+        tone: Tone,
+        center: bool,
+    },
+    /// Kasten einer Taste; die Aufschrift ist ein eigener Text darauf.
+    Cap {
+        rect: Rect,
+        mouse: bool,
+        locked: bool,
+    },
+    Symbol {
+        rect: Rect,
+        aim: Aim,
+        locked: bool,
+    },
+    /// Trennlinie.
+    Rule(Rect),
+    Button {
+        rect: Rect,
+        label: String,
+        size: f64,
+        click: Click,
+        chosen: bool,
+    },
+}
+
+/// Eine ganze Seite der Hilfe.
+pub struct Page {
+    pub elements: Vec<Element>,
+    /// Alle genannten Tasten, für den Vollständigkeitstest.
+    pub inputs: Vec<Input>,
+}
+
+fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
+    Rect { min: [x, y], size: [w, h] }
+}
+
+fn width(text: &str, size: f64) -> f64 {
+    CHAR * size * text.chars().count() as f64
+}
+
+fn cap_width(label: &str) -> f64 {
+    (width(label, KEY) + 12.0).max(24.0).ceil()
+}
+
+struct Sheet {
+    page: Page,
+    context: Context,
+}
+
+/// Eine Spalte, die von oben nach unten gefüllt wird.
+struct Column {
+    x: f64,
+    w: f64,
+    /// Platz für die Kappen vor dem Text.
+    keys: f64,
+    y: f64,
+}
+
+impl Column {
+    fn new(x: f64, w: f64, keys: f64) -> Self {
+        Self { x, w, keys, y: TOP }
+    }
+}
+
+impl Sheet {
+    fn text(&mut self, r: Rect, text: impl Into<String>, size: f64, tone: Tone, center: bool) {
+        let text = text.into();
+        self.page.elements.push(Element::Text { rect: r, text, size, tone, center });
+    }
+
+    /// Umbrochener Text ab `(x, y)`; liefert seine Höhe.
+    fn lines(&mut self, x: f64, y: f64, w: f64, text: &str, size: f64, tone: Tone) -> f64 {
+        let line = (1.35 * size).ceil();
+        let lines = wrap(text, (w / (CHAR * size)) as usize);
+        for (i, l) in lines.iter().enumerate() {
+            self.text(rect(x, y + i as f64 * line, w, line), l.clone(), size, tone, false);
+        }
+        lines.len() as f64 * line
+    }
+
+    fn paragraph(&mut self, c: &mut Column, text: &str, tone: Tone) {
+        c.y += self.lines(c.x, c.y, c.w, text, BODY, tone) + 8.0;
+    }
+
+    fn heading(&mut self, c: &mut Column, text: &str) {
+        if c.y > TOP {
+            c.y += 8.0;
+        }
+        self.text(rect(c.x, c.y, c.w, HEADING - 4.0), text, BODY, Tone::Heading, false);
+        c.y += HEADING;
+    }
+
+    fn cap(&mut self, x: f64, y: f64, input: Input, locked: bool) -> f64 {
+        let label = input.label();
+        let w = cap_width(&label);
+        let r = rect(x, y, w, CAP);
+        self.page.elements.push(Element::Cap { rect: r, mouse: input.mouse(), locked });
+        let tone = if locked { Tone::Off } else { Tone::Text };
+        self.text(r, label, KEY, tone, true);
+        self.page.inputs.push(input);
+        w
+    }
+
+    /// Tasten nebeneinander; nach Shift und Cmd steht ein Plus.
+    fn caps(&mut self, x: f64, y: f64, keys: &[Input], locked: bool) {
+        let mut x = x;
+        for (i, &key) in keys.iter().enumerate() {
+            x += self.cap(x, y, key, locked) + 4.0;
+            if i + 1 < keys.len() && matches!(key, Input::Shift | Input::Command) {
+                self.text(rect(x - 3.0, y, 9.0, CAP), "+", KEY, Tone::Dim, true);
+                x += 7.0;
+            }
+        }
+    }
+
+    /// Tasten und was sie tun; gesperrt steht rechts, welches System fehlt.
+    fn row(&mut self, c: &mut Column, keys: &[Input], text: &str, need: Need) {
+        let locked = need.missing(self.context.systems);
+        self.caps(c.x, c.y, keys, locked);
+        let tag = if locked { need.tag() } else { String::new() };
+        let tag_width = if locked { width(&tag, SMALL) + 8.0 } else { 0.0 };
+        let (x, w) = (c.x + c.keys, c.w - c.keys - tag_width);
+        let tone = if locked { Tone::Off } else { Tone::Text };
+        // Einzeilig mittig zur Kappe.
+        let h = self.lines(x, c.y + 1.0, w, text, BODY, tone);
+        if locked {
+            let r = rect(c.x + c.w - tag_width + 8.0, c.y + 1.0, tag_width - 8.0, CAP - 2.0);
+            self.text(r, tag, SMALL, Tone::Lock, false);
+        }
+        c.y += ROW.max(h + 5.0);
+    }
+
+    /// Ein Satz je Zeile, mit viel Luft: „Erste Schritte“.
+    fn step(&mut self, c: &mut Column, keys: &[Input], text: &str) {
+        self.caps(c.x, c.y, keys, false);
+        let h = self.lines(c.x + c.keys, c.y + 1.0, c.w - c.keys, text, 14.0, Tone::Text);
+        c.y += h.max(CAP) + 22.0;
+    }
+
+    /// Tasten in ihrer Anordnung auf der Tastatur, mit der Bewegung darunter.
+    fn pad(&mut self, c: &mut Column, keys: [[(char, Text, Need); 3]; 2]) {
+        const SIZE: [f64; 2] = [94.0, 46.0];
+        for (line, row) in keys.into_iter().enumerate() {
+            for (i, (letter, name, need)) in row.into_iter().enumerate() {
+                let locked = need.missing(self.context.systems);
+                // Die untere Reihe ist wie auf der Tastatur versetzt.
+                let x = c.x + i as f64 * (SIZE[0] + 4.0) + line as f64 * 12.0;
+                let y = c.y + line as f64 * (SIZE[1] + 4.0);
+                let r = rect(x, y, SIZE[0], SIZE[1]);
+                self.page.elements.push(Element::Cap { rect: r, mouse: false, locked });
+                let tone = if locked { Tone::Off } else { Tone::Text };
+                let dim = if locked { Tone::Off } else { Tone::Dim };
+                self.text(rect(x, y + 4.0, SIZE[0], 20.0), letter.to_string(), 15.0, tone, true);
+                self.text(rect(x, y + 25.0, SIZE[0], 16.0), name.get(), SMALL, dim, true);
+                self.page.inputs.push(Input::Letter(letter));
+            }
+        }
+        c.y += 2.0 * SIZE[1] + 4.0;
+    }
+
+    fn start(&mut self) {
+        use Input as I;
+        let mut c = Column::new(PAD, INNER, 170.0);
+        c.y += 6.0;
+        let intro = if self.context.outage {
+            t!(
+                "Die Bordsysteme sind ausgefallen und dein Schiff treibt. Du schreibst sie Schritt für Schritt neu.",
+                "The ship's systems have failed and you are drifting. You will rewrite them step by step."
+            )
+        } else {
+            t!(
+                "Der Autopilot bringt dich allein zum Ziel (oben rechts): Gas geben, wenden, bremsen.",
+                "The autopilot can take you to the target (top right) alone: speed up, flip, brake."
+            )
+        };
+        c.y += self.lines(c.x, c.y, c.w, intro, 14.0, Tone::Text) + 24.0;
+        if self.context.outage {
+            self.step(
+                &mut c,
+                &[I::Period],
+                t!(
+                    "Der Punkt öffnet das Bordterminal. Dort steht deine nächste Aufgabe.",
+                    "The period key opens the terminal. Your next task is waiting there."
+                ),
+            );
+        }
+        self.step(
+            &mut c,
+            &[I::Drag, I::Wheel],
+            t!(
+                "Umsehen: mit gedrückter Maustaste ziehen. Das Mausrad holt dich näher heran.",
+                "Look around: drag with the mouse button held. The wheel zooms."
+            ),
+        );
+        self.step(
+            &mut c,
+            &[I::Up, I::Down, I::Space],
+            t!(
+                "Die Zeit schneller oder langsamer laufen lassen. Die Leertaste hält sie an.",
+                "Make time run faster or slower. Space stops it."
+            ),
+        );
+        self.step(
+            &mut c,
+            &[I::Digit(2), I::Digit(1)],
+            t!(
+                "2 zeigt die Karte mit der ganzen Reise, 1 bringt dich zurück zum Schiff.",
+                "2 shows the map with the whole journey, 1 takes you back to the ship."
+            ),
+        );
+        if !self.context.outage {
+            self.step(
+                &mut c,
+                &[I::Letter('M'), I::Letter('P')],
+                t!(
+                    "Selbst fliegen: M gibt dir das Steuer, P gibt es dem Autopiloten zurück.",
+                    "Fly yourself: M gives you the controls, P hands them back to the autopilot."
+                ),
+            );
+        }
+        self.step(
+            &mut c,
+            &[I::Escape],
+            t!("Das Menü: speichern, laden, Einstellungen.", "The menu: save, load, settings."),
+        );
+    }
+
+    fn fly(&mut self) {
+        use Input as I;
+        use Need as N;
+        let right = 306.0;
+        let mut c = Column::new(PAD, INNER - right - COLUMN_GAP, 90.0);
+        self.heading(&mut c, t!("Wer steuert?", "Who is flying?"));
+        for (keys, text, need) in [
+            (I::Letter('M'), t!("Selbst steuern an / aus", "Fly by hand on / off"), N::Manual),
+            (
+                I::Letter('P'),
+                t!("Der Autopilot fliegt weiter", "Autopilot takes over"),
+                N::Autopilot,
+            ),
+            (I::Letter('N'), t!("Antrieb aus, nur treiben", "Engines off, just drift"), N::Nothing),
+            (
+                I::Digit(4),
+                t!("In eine Umlaufbahn einschwenken", "Settle into an orbit"),
+                N::Autopilot,
+            ),
+            (
+                I::Letter('H'),
+                t!("Drehung selbst bremsen an / aus", "Stop spinning by itself on/off"),
+                N::Hold,
+            ),
+        ] {
+            self.row(&mut c, &[keys], text, need);
+        }
+        if self.context.outage {
+            let text = t!("Triebwerksprogramm an / aus", "Engine program on / off");
+            self.row(&mut c, &[I::Comma], text, N::Engine);
+        }
+        self.heading(&mut c, t!("Haupttriebwerk (Schub)", "Main engine (thrust)"));
+        let more = t!("mehr / weniger Schub", "more / less thrust");
+        self.row(&mut c, &[I::Letter('V'), I::Letter('C')], more, N::Throttle);
+        self.row(&mut c, &[I::Letter('B')], t!("voller Schub", "full thrust"), N::Boost);
+        self.row(&mut c, &[I::Letter('X')], t!("Schub aus", "thrust off"), N::Nothing);
+        if !self.context.outage {
+            self.heading(&mut c, t!("Zeit", "Time"));
+            self.time(&mut c);
+        }
+
+        let mut c = Column::new(PAD + INNER - right, right, 0.0);
+        self.heading(&mut c, t!("Drehen", "Turning"));
+        let turn = |de, en| Text::new(de, en);
+        self.pad(
+            &mut c,
+            [
+                [
+                    ('Q', turn("Rollen links", "roll left"), N::Thrusters),
+                    ('W', turn("Nase runter", "nose down"), N::Thrusters),
+                    ('E', turn("Rollen rechts", "roll right"), N::Thrusters),
+                ],
+                [
+                    ('A', turn("Nase links", "nose left"), N::Yaw),
+                    ('S', turn("Nase hoch", "nose up"), N::Thrusters),
+                    ('D', turn("Nase rechts", "nose right"), N::Yaw),
+                ],
+            ],
+        );
+        self.heading(&mut c, t!("Schieben (Steuerdüsen)", "Shifting (thrusters)"));
+        let t = N::Thrusters;
+        self.pad(
+            &mut c,
+            [
+                [
+                    ('U', turn("hoch", "up"), t),
+                    ('I', turn("vor", "forward"), t),
+                    ('O', turn("runter", "down"), t),
+                ],
+                [
+                    ('J', turn("links", "left"), t),
+                    ('K', turn("zurück", "back"), t),
+                    ('L', turn("rechts", "right"), t),
+                ],
+            ],
+        );
+        if N::Thrusters.missing(self.context.systems) {
+            let note = t!("Gedämpft = gesperrt: Handsteuerung", "Dimmed = locked: Manual control");
+            self.text(rect(c.x, c.y + 8.0, c.w, 16.0), note, SMALL, Tone::Lock, false);
+        }
+    }
+
+    fn time(&mut self, c: &mut Column) {
+        use Input as I;
+        let faster = t!("Zeit schneller / langsamer", "time faster / slower");
+        self.row(c, &[I::Up, I::Down], faster, Need::Nothing);
+        self.row(c, &[I::Space], t!("Pause", "pause"), Need::Nothing);
+    }
+
+    fn aim(&mut self) {
+        use Input as I;
+        let mut c = Column::new(PAD, INNER, 0.0);
+        self.paragraph(
+            &mut c,
+            t!(
+                "Die Nase dreht sich in die gewählte Richtung und bleibt dort. Dieselbe Taste noch einmal schaltet ab. Die Zeichen findest du auch in der Anzeige unten.",
+                "The nose turns to the chosen direction and stays there. Press the same key again to stop. You find the same symbols on the display below."
+            ),
+            Tone::Text,
+        );
+        let locked = Need::Aim.missing(self.context.systems);
+        if locked {
+            self.paragraph(&mut c, &Need::Aim.tag(), Tone::Lock);
+        }
+        let shift = |n| vec![I::Shift, I::Digit(n)];
+        let digit = |n| vec![I::Digit(n)];
+        let rows = [
+            (
+                digit(5),
+                Aim::Prograde,
+                Text::new("Prograd", "Prograde"),
+                Text::new(
+                    "in Flugrichtung: Schub macht dich schneller",
+                    "along your path: thrust speeds you up",
+                ),
+            ),
+            (
+                digit(6),
+                Aim::Retrograde,
+                Text::new("Retrograd", "Retrograde"),
+                Text::new(
+                    "gegen die Flugrichtung: Schub bremst dich",
+                    "against your path: thrust slows you down",
+                ),
+            ),
+            (
+                digit(7),
+                Aim::Target,
+                Text::new("Zum Ziel", "Target"),
+                Text::new("direkt auf dein Flugziel", "straight at your destination"),
+            ),
+            (
+                shift(7),
+                Aim::AntiTarget,
+                Text::new("Vom Ziel weg", "Antitarget"),
+                Text::new("genau vom Flugziel weg", "straight away from your destination"),
+            ),
+            (
+                digit(8),
+                Aim::Normal,
+                Text::new("Normal", "Normal"),
+                Text::new(
+                    "quer zur Bahnebene: Schub kippt deine Bahn",
+                    "across your orbit plane: thrust tilts your path",
+                ),
+            ),
+            (
+                shift(8),
+                Aim::AntiNormal,
+                Text::new("Antinormal", "Antinormal"),
+                Text::new("die Gegenrichtung von Normal", "the opposite of normal"),
+            ),
+            (
+                digit(9),
+                Aim::RadialOut,
+                Text::new("Radial", "Radial"),
+                Text::new(
+                    "weg vom Körper, den du gerade umkreist",
+                    "away from the body you are circling",
+                ),
+            ),
+            (
+                shift(9),
+                Aim::RadialIn,
+                Text::new("Radial innen", "Radial in"),
+                Text::new("zu diesem Körper hin", "towards that body"),
+            ),
+        ];
+        c.y += 4.0;
+        for (keys, aim, name, what) in rows {
+            self.caps(c.x, c.y, &keys, locked);
+            let symbol = rect(c.x + 86.0, c.y + 1.0, 18.0, 18.0);
+            self.page.elements.push(Element::Symbol { rect: symbol, aim, locked });
+            let tone = if locked { Tone::Off } else { Tone::Aim(aim) };
+            self.text(rect(c.x + 112.0, c.y + 1.0, 120.0, 18.0), name.get(), BODY, tone, false);
+            let tone = if locked { Tone::Off } else { Tone::Text };
+            let r = rect(c.x + 240.0, c.y + 1.0, c.w - 240.0, 18.0);
+            self.text(r, what.get(), BODY, tone, false);
+            c.y += 27.0;
+        }
+    }
+
+    fn columns(keys: f64) -> [Column; 2] {
+        let w = (INNER - COLUMN_GAP) / 2.0;
+        [Column::new(PAD, w, keys), Column::new(PAD + w + COLUMN_GAP, w, keys)]
+    }
+
+    fn map(&mut self) {
+        use Input as I;
+        use Need::Nothing as free;
+        let [mut l, mut r] = Self::columns(104.0);
+        self.heading(&mut l, t!("Ansicht wechseln", "Switch view"));
+        self.row(&mut l, &[I::Digit(1)], t!("Schiffsansicht", "ship view"), free);
+        self.row(&mut l, &[I::Digit(2)], t!("Karte", "map"), free);
+        self.row(
+            &mut l,
+            &[I::Letter('T')],
+            t!("zwischen beiden wechseln", "switch between them"),
+            free,
+        );
+        self.heading(&mut l, t!("Mit der Maus", "With the mouse"));
+        self.row(
+            &mut l,
+            &[I::Drag],
+            t!("drehen, in der Karte auch kippen", "rotate, on the map also tilt"),
+            free,
+        );
+        self.row(&mut l, &[I::Wheel], t!("näher heran / weiter weg", "zoom in / out"), free);
+        self.row(
+            &mut l,
+            &[I::Click],
+            t!("Karte: Körper oder Schiff wählen", "map: pick a body or the ship"),
+            free,
+        );
+        self.row(
+            &mut l,
+            &[I::Tab],
+            t!("Karte: zum nächsten springen", "map: jump to the next one"),
+            free,
+        );
+        self.row(
+            &mut l,
+            &[I::Shift, I::Tab],
+            t!("Karte: zum vorigen springen", "map: jump to the previous"),
+            free,
+        );
+
+        self.heading(&mut r, t!("Zeit", "Time"));
+        self.time(&mut r);
+        self.heading(&mut r, t!("Menü und Anzeige", "Menu and display"));
+        self.row(&mut r, &[I::Escape], t!("Menü: speichern, laden …", "menu: save, load …"), free);
+        self.row(
+            &mut r,
+            &[I::Delete],
+            t!("im Menü: Spielstand löschen", "in the menu: delete a save"),
+            free,
+        );
+        self.row(&mut r, &[I::Digit(0), I::F1], t!("diese Hilfe", "this help"), free);
+        // Im Lernmodus deckt die 3 einen Tipp auf.
+        let speed: &[I] = if self.context.outage { &[I::F3] } else { &[I::Digit(3), I::F3] };
+        let show = t!("Bildrate anzeigen an / aus", "show frame rate on / off");
+        self.row(&mut r, speed, show, free);
+        let key = if self.context.outage { I::F3 } else { I::Digit(3) };
+        let vsync = t!("dann: VSync aus / an", "then: VSync off / on");
+        self.row(&mut r, &[I::Shift, key], vsync, free);
+    }
+
+    fn plan(&mut self) {
+        use Input as I;
+        use Need::Nothing as free;
+        let [mut l, mut r] = Self::columns(124.0);
+        // Rechts stehen nur einzelne Tasten.
+        r.keys = 44.0;
+        self.heading(&mut l, t!("Neuen Flug wählen", "Choose a new flight"));
+        self.paragraph(
+            &mut l,
+            t!(
+                "Oben links steht deine Wahl („Neuer Flug“). Sie gilt erst mit Enter.",
+                "Your choice is shown top left (“New flight”). It counts once you press Enter."
+            ),
+            Tone::Dim,
+        );
+        let target = t!("nächstes Ziel (Z oder Y, egal)", "next target (Z or Y, both work)");
+        self.row(&mut l, &[I::Letter('Z'), I::Letter('Y')], target, free);
+        let day = t!("Start 1 Tag früher / später", "start 1 day earlier / later");
+        self.row(&mut l, &[I::Left, I::Right], day, free);
+        let month = t!("Start 30 Tage früher / später", "start 30 days earlier / later");
+        self.row(&mut l, &[I::Shift, I::Left, I::Right], month, free);
+        let thrust = t!("mehr / weniger Schub (g)", "more / less thrust (g)");
+        self.row(&mut l, &[I::Letter('G'), I::Letter('F')], thrust, free);
+        self.row(&mut l, &[I::Enter], t!("planen und losfliegen", "plan and go"), free);
+
+        self.heading(&mut r, t!("Laufender Flug", "Current flight"));
+        let again = t!("derselbe Flug von vorn, voller Tank", "same flight again, full tank");
+        self.row(&mut r, &[I::Letter('R')], again, free);
+        let resume =
+            t!("Autopilot: weiter oder neu planen", "autopilot: resume or replan the flight");
+        self.row(&mut r, &[I::Letter('P')], resume, Need::Autopilot);
+        r.y += 6.0;
+        self.paragraph(
+            &mut r,
+            t!(
+                "Während neu geplant wird, steht die Zeit. Klappt es nicht, bleibt der alte Flug.",
+                "Time stands still while replanning. If planning fails, the old flight remains."
+            ),
+            Tone::Dim,
+        );
+    }
+
+    fn terminal(&mut self) {
+        use Input as I;
+        use Need::Nothing as free;
+        let mut c = Column::new(PAD, INNER, 120.0);
+        self.paragraph(
+            &mut c,
+            t!(
+                "Die ausgefallenen Systeme schreibst du neu, in der Programmiersprache Rust. Ist eine Aufgabe geschafft, kommt die Taste zurück.",
+                "You rewrite the failed systems in the Rust programming language. Solve a task and its key comes back."
+            ),
+            Tone::Text,
+        );
+        c.y += 6.0;
+        self.row(&mut c, &[I::Period], t!("Bordterminal öffnen", "open the terminal"), free);
+        let save = t!(
+            "speichern: das Schiff lädt deinen Code sofort",
+            "save: the ship loads your code at once"
+        );
+        self.row(&mut c, &[I::Command, I::Letter('S')], save, free);
+        let ask = t!(
+            "zwischen Code und Frage an den Bordcomputer wechseln",
+            "switch between code and asking the computer"
+        );
+        self.row(&mut c, &[I::Command, I::Letter('E')], ask, free);
+        self.row(
+            &mut c,
+            &[I::Escape],
+            t!("Terminal schließen, zurück zum Flug", "close the terminal, back to flying"),
+            free,
+        );
+        let hint = t!(
+            "nächsten Tipp aufdecken (bei offenem Terminal: Knopf „Tipp“)",
+            "show the next hint (terminal open: button “Tip”)"
+        );
+        self.row(&mut c, &[I::Digit(3)], hint, free);
+        let engine = t!("Triebwerksprogramm zünden / abbrechen", "start / stop the engine program");
+        self.row(&mut c, &[I::Comma], engine, Need::Engine);
+        c.y += 10.0;
+        self.paragraph(
+            &mut c,
+            t!(
+                "Rechts neben dem Terminal beantwortet der Bordcomputer Fragen. Die Lösung verrät er nicht.",
+                "Next to the terminal the board computer answers questions. It will not give away the solution."
+            ),
+            Tone::Dim,
+        );
+    }
+}
+
+/// Die Seite zum Reiter.
+pub fn page(tab: Tab, context: Context) -> Page {
+    let mut s = Sheet { page: Page { elements: Vec::new(), inputs: Vec::new() }, context };
+    s.text(rect(PAD, 12.0, 200.0, 28.0), t!("HILFE", "HELP"), 20.0, Tone::Title, false);
+    let close = if context.from_menu {
+        t!("Zurück zum Menü · Esc", "Back to menu · Esc")
+    } else {
+        t!("Schließen · Esc", "Close · Esc")
+    };
+    let w = width(close, KEY) + 24.0;
+    s.page.elements.push(Element::Button {
+        rect: rect(PAD + INNER - w, 13.0, w, 26.0),
+        label: close.into(),
+        size: KEY,
+        click: Click::Close,
+        chosen: false,
+    });
+    let mut x = PAD;
+    for &t in tabs(context.outage) {
+        let label = t.title().get();
+        let w = width(label, BODY) + 24.0;
+        s.page.elements.push(Element::Button {
+            rect: rect(x, 48.0, w, 28.0),
+            label: label.into(),
+            size: BODY,
+            click: Click::Tab(t),
+            chosen: t == tab,
+        });
+        x += w + 6.0;
+    }
+    s.page.elements.push(Element::Rule(rect(PAD, 82.0, INNER, 1.0)));
+    match tab {
+        Tab::Start => s.start(),
+        Tab::Fly => s.fly(),
+        Tab::Aim => s.aim(),
+        Tab::Map => s.map(),
+        Tab::Plan => s.plan(),
+        Tab::Terminal => s.terminal(),
+    }
+    s.page.elements.push(Element::Rule(rect(PAD, BOTTOM + 4.0, INNER, 1.0)));
+    let foot = t!(
+        "← → oder Tab: Reiter wechseln    Esc oder 0: schließen    Der Flug ruht.",
+        "← → or Tab: switch tabs    Esc or 0: close    The flight is paused."
+    );
+    s.text(rect(PAD, BOTTOM + 10.0, INNER, 17.0), foot, KEY, Tone::Dim, false);
+    for key in [Input::Left, Input::Right, Input::Tab, Input::Escape, Input::Digit(0)] {
+        s.page.inputs.push(key);
+    }
+    let license = t!(
+        "Planetenkarten: Solar System Scope, CC BY 4.0, bearbeitet",
+        "Planet maps: Solar System Scope, CC BY 4.0, edited"
+    );
+    s.text(rect(PAD, BOTTOM + 28.0, INNER, 15.0), license, SMALL - 1.0, Tone::Faint, false);
+    s.page
+}
+
+/// Maßstab und linke obere Ecke der Tafel im Fenster. `size` ist die
+/// eingestellte Größe der Anzeigen.
+pub fn place(window: [f64; 2], size: f64) -> (f64, [f64; 2]) {
+    let fits = ((window[0] - 16.0) / SIZE[0]).min((window[1] - 16.0) / SIZE[1]);
+    let scale = (crate::layout::wanted(window) * size).min(fits).max(0.1);
+    (scale, [0.5 * (window[0] - scale * SIZE[0]), 0.5 * (window[1] - scale * SIZE[1])])
+}
+
+#[cfg(test)]
+mod tests;

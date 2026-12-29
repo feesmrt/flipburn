@@ -8,6 +8,7 @@ pub mod control;
 pub mod flight;
 pub mod galaxy;
 pub mod globe;
+pub mod help;
 pub mod hud;
 pub mod layout;
 pub mod lens;

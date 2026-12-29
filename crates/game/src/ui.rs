@@ -86,7 +86,7 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
             height: Val::Px(ICON),
             ..default()
         };
-        let icon = instruments::symbol(&mut materials, aim);
+        let icon = instruments::symbol(&mut materials, aim, 1.0);
         commands.spawn((icon, node, Visibility::Hidden, MarkIcon(mark), BELOW_HUD, UiRoot));
     }
 }

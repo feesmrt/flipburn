@@ -144,6 +144,10 @@ Aufbau und Tasten stehen in `README.md`, die nächsten Schritte in `PLAN.md`.
 - Sprachen Deutsch / Englisch: Tests grün, englisch an Screenshots geprüft.
   Umschalten mit echter Maus und Tastatur und die englischen Texte sind noch zu
   beurteilen. Bei 640×360 stoßen die Knöpfe der Ausrichthilfen an ihre Ziffer.
+- Hilfe (0 / F1) als eigene Seite mit Reitern (`mission::help`): Tests grün,
+  deutsch und englisch von 640×360 bis 4K an Bildern geprüft. Echte Tastatur
+  und Maus sowie die Verständlichkeit für Einsteiger sind noch zu beurteilen.
+  Neue Tasten gehören in die Hilfe, sonst schlägt ein Test fehl.
 - `bord::migration` stellt Spielerdateien mit den früheren deutschen Namen beim
   Start um (Alt bleibt als `.vorher`).
 - Später: Ego-Perspektive im Cockpit, die in die Schiffsansicht umschaltet

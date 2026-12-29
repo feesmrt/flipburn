@@ -130,7 +130,7 @@ misst.
 | Hoch / Runter | Zeitraffer 1x bis 100.000x |
 | 1 / 2 / T | Schiffsansicht / Karte / wechseln |
 | Esc | Pausenmenü auf / zu (bei offenem Terminal: erst das Terminal zu) |
-| 0 (oder F1) | Hilfe an / aus |
+| 0 (oder F1) | Hilfe auf / zu (Reiter: Links/Rechts, Tab oder Klick; Esc schließt) |
 | 3 (oder F3) | Leistungsanzeige an / aus |
 | Shift+3 (bei offener Anzeige) | Vsync aus / an |
 | Mausrad | Zoom |
@@ -161,10 +161,20 @@ misst.
 | J / L | Steuerdüsen links / rechts |
 | U / O | Steuerdüsen hoch / runter |
 
+## Hilfe
+
+0 oder F1 (oder „Hilfe“ im Pausenmenü) öffnet eine eigene Seite mit den
+Reitern Erste Schritte, Fliegen, Ausrichten, Karte, Flug planen und im
+Lernmodus Bordterminal; zuerst offen ist der zur Lage passende. Solange sie
+offen ist, ruht der Flug. Im Lernmodus sind gesperrte Tasten gedämpft und nennen
+das fehlende System. Inhalt und Aufteilung stehen in `mission::help`,
+gezeichnet in `game/src/menu/help.rs`; ein Test vergleicht die genannten Tasten
+mit denen in den Quelltexten des Spiels. Fürs Bild: `FLIPBURN_HILFE=1..6`.
+
 ## Pausenmenü, Spielstände, Einstellungen
 
 Esc (oder ein Klick auf „Esc: Menü“ oben links) öffnet das Menü: Weiter,
-Speichern, Laden, Einstellungen, Kompletter Neustart, Beenden. Bedienung mit
+Speichern, Laden, Einstellungen, Hilfe, Kompletter Neustart, Beenden. Bedienung mit
 Maus oder Pfeiltasten, Enter, Esc (zurück) und Entf (Stand löschen). Solange es
 offen ist, steht alles still.
 

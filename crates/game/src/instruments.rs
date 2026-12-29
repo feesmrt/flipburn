@@ -135,8 +135,12 @@ pub struct MapInset(pub f64);
 pub struct Covered(pub Option<Rect>, pub Option<Rect>);
 
 /// Material für ein einzelnes Zeichen.
-pub fn symbol(materials: &mut Assets<Instrument>, aim: Aim) -> MaterialNode<Instrument> {
-    let head = Vec4::new(1.0, 10.0, kind(aim), 1.0);
+pub fn symbol(
+    materials: &mut Assets<Instrument>,
+    aim: Aim,
+    alpha: f32,
+) -> MaterialNode<Instrument> {
+    let head = Vec4::new(1.0, 10.0, kind(aim), alpha);
     MaterialNode(materials.add(Instrument { params: Params { head, ..default() } }))
 }
 
@@ -177,7 +181,6 @@ pub enum Field {
     Period,
     Ring(usize),
     Destroyed(usize),
-    HelpText,
 }
 
 #[derive(Component, Clone, Copy, PartialEq)]
@@ -187,7 +190,6 @@ pub enum Block {
     Left,
     Right,
     Destroyed,
-    HelpPanel,
 }
 
 #[derive(Component)]
@@ -311,7 +313,7 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
             .spawn((Button, node, BackgroundColor(GROUND), BorderColor::all(Color::NONE)))
             .insert((AssistButton(index), ChildOf(root)))
             .id();
-        let icon = symbol(&mut materials, ASSISTS[index].0);
+        let icon = symbol(&mut materials, ASSISTS[index].0, 1.0);
         commands.spawn((icon, absolute(), AssistIcon(index), ChildOf(button)));
         for (key, size) in [(false, 10.5), (true, 8.5)] {
             let mut entity = commands.spawn((
@@ -358,29 +360,6 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
             ChildOf(pill),
         ));
     }
-
-    let wrap = Node { width: Val::Percent(100.0), ..column(AlignItems::Center) };
-    let wrap = commands.spawn((wrap, Block::HelpPanel, ChildOf(root))).id();
-    let card = Node {
-        border: UiRect::all(Val::Px(1.0)),
-        border_radius: BorderRadius::all(Val::Px(6.0)),
-        padding: UiRect::all(Val::Px(16.0)),
-        max_width: Val::Percent(96.0),
-        ..default()
-    };
-    let card = commands
-        .spawn((card, BackgroundColor(GROUND.with_alpha(0.94)), ChildOf(wrap)))
-        .insert(BorderColor::all(ICE.with_alpha(0.12)))
-        .id();
-    commands.spawn((
-        Text::new(hud::HELP),
-        TextFont::default(),
-        LetterSpacing::default(),
-        TextColor(ICE),
-        Style { size: 12.5, spacing: 0.0, gap: 0.0 },
-        Field::HelpText,
-        ChildOf(card),
-    ));
 }
 
 /// Ein Klick wirkt wie die Taste, mit Shift auf die Gegenrichtung.
@@ -399,7 +378,7 @@ pub fn click(
 }
 
 /// Inhalt und Farbe eines Textes; `None` behält die Farbe.
-fn content(label: Field, i: &Instruments, mode: Mode, help: &str) -> (String, Option<Color>) {
+fn content(label: Field, i: &Instruments, mode: Mode) -> (String, Option<Color>) {
     use Field as L;
     let orbit = i.orbit.as_ref();
     let assist = i.assist.as_ref();
@@ -474,7 +453,6 @@ fn content(label: Field, i: &Instruments, mode: Mode, help: &str) -> (String, Op
             let line = i.destroyed.as_ref().map(|d| d[n].clone()).unwrap_or_default();
             line.replace("    ", " · ")
         }
-        L::HelpText => help.into(),
         L::Pause => String::new(),
     };
     (text, None)
@@ -539,7 +517,7 @@ pub fn update(
     entities: Query<Entity, With<Style>>,
     pills: Query<&Pill>,
 ) {
-    // In der Karte bleiben Datum, Ziel, Meldungen und Hilfe.
+    // In der Karte bleiben Datum, Ziel und Meldungen.
     let chart = screen.0.view == ViewKind::Map;
     root.set_if_neq(Visibility::Inherited);
     occupied.0.clear();
@@ -547,7 +525,6 @@ pub fn update(
     let l = options.layout([f64::from(window.x), f64::from(window.y)]);
     let s = l.scale;
     let voyage = game.voyage();
-    let help = hud::help(voyage.attitude_failed());
     let i = hud::instruments(voyage);
     let mode = voyage.mode();
     let marks = voyage.marks();
@@ -593,13 +570,12 @@ pub fn update(
 
     let details = crash.is_none() && power.on;
     let detail = if details { Display::Flex } else { Display::None };
-    // Nach dem Aufschlag bleiben nur die Meldung und die Hilfe.
+    // Nach dem Aufschlag bleibt nur die Meldung.
     let display = |block: Option<Block>| {
         let under = |c: Rect| c.overlaps(&l.columns()[0]);
         let on = match block {
             Some(Block::Left | Block::Right) if chart => false,
             Some(Block::Left) if covered.0.is_some_and(under) => false,
-            Some(Block::HelpPanel) => screen.0.help,
             Some(Block::Destroyed) => crash.is_some_and(|t| t >= REPORT_AFTER),
             // Er trägt den Knopf zum Menü; seine Zeilen verschwinden einzeln.
             Some(Block::TopLeft) => true,
@@ -621,7 +597,6 @@ pub fn update(
                 let min = [(0.5 * (l.window[0] - w)).max(clear), 0.8 * l.window[1]];
                 Rect { min, size: [w, 72.0 * s] }
             }
-            Block::HelpPanel => Rect { min: [0.0, 0.14 * l.window[1]], size: [l.window[0], 0.0] },
         }
     };
 
@@ -662,8 +637,7 @@ pub fn update(
             let mut new = node.clone();
             new.display = display(Some(block));
             node.set_if_neq(new);
-            let size = (block != Block::HelpPanel).then_some(r.size);
-            place(&mut node, r.min, size);
+            place(&mut node, r.min, Some(r.size));
         } else if let Some(&Backdrop(block)) = backdrop {
             let r = rect_of(block);
             let grow = [0.2 * r.size[0], 0.3 * r.size[1]];
@@ -801,31 +775,22 @@ pub fn update(
         let parent = parent.map(ChildOf::parent);
         let mut margin = f64::from(style.gap) * s;
         if let Some(&label) = label {
-            let (wanted, colored) = content(label, &i, mode, &help);
+            let (wanted, colored) = content(label, &i, mode);
             if text.0 != wanted {
                 text.0 = wanted;
             }
             if let Some(c) = colored {
                 tint.set_if_neq(TextColor(c));
             }
-            match label {
-                Field::Ring(n) => {
-                    let r = layout::LENS * lens::radius(lens::RINGS[n].to_radians());
-                    // Auf der Diagonale rechts unten, wo selten eine Marke liegt.
-                    let d = r * std::f64::consts::FRAC_1_SQRT_2;
-                    let mut new = node.clone();
-                    new.display = lit;
-                    node.set_if_neq(new);
-                    place(&mut node, l.at(d + 1.0, d - 4.0), None);
-                    margin = 0.0;
-                }
-                Field::HelpText => {
-                    // Die längste Zeile passt auch ins schmale Fenster.
-                    let longest = help.lines().map(|s| s.chars().count()).max().unwrap_or(1);
-                    let fit = (l.window[0] - 60.0) / (0.6 * longest as f64);
-                    size = size.min(fit as f32);
-                }
-                _ => {}
+            if let Field::Ring(n) = label {
+                let r = layout::LENS * lens::radius(lens::RINGS[n].to_radians());
+                // Auf der Diagonale rechts unten, wo selten eine Marke liegt.
+                let d = r * std::f64::consts::FRAC_1_SQRT_2;
+                let mut new = node.clone();
+                new.display = lit;
+                node.set_if_neq(new);
+                place(&mut node, l.at(d + 1.0, d - 4.0), None);
+                margin = 0.0;
             }
         } else if let Ok((assist, key)) = assist_texts.get(entity) {
             let alpha = match (locked, free) {
@@ -866,9 +831,8 @@ pub fn update(
         let mut new = node.clone();
         new.margin.top = Val::Px(margin as f32);
         // Leere Zeilen halten ihren Platz, damit nichts springt.
-        // Meldungen und Hilfe brechen um und wachsen mit ihrem Text.
-        let one_line = label.is_some_and(|&l| l != Field::HelpText);
-        if one_line && !(label == Some(&Field::Pause) && !i.paused) {
+        // Meldungen brechen um und wachsen mit ihrem Text.
+        if label.is_some() && !(label == Some(&Field::Pause) && !i.paused) {
             new.min_height = Val::Px(1.2 * size);
         } else if label == Some(&Field::Pause) {
             new.min_height = Val::Auto;

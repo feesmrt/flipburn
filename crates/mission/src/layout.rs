@@ -146,7 +146,7 @@ const MENU_ROW: f64 = 30.0;
 const MENU_FONT: f64 = 14.0;
 
 /// Der Maßstab, den das Fenster allein verlangt.
-fn wanted([w, h]: [f64; 2]) -> f64 {
+pub(crate) fn wanted([w, h]: [f64; 2]) -> f64 {
     let base = (w / 1280.0).min(h / 720.0);
     if base > 1.0 { 1.0 + 0.6 * (base - 1.0) } else { base.max(0.85) }
 }
