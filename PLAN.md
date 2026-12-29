@@ -97,7 +97,8 @@ The game teaches Rust: failed ship systems are restarted with your own code.
 ## 5. Playable core
 - [x] Harbor 1 (Hafen 1) in Earth orbit, in ship view and map (`sim::station`,
       `mission::station`); look in motion still to be judged
-- [ ] Docking at a station and collision with it
+- [ ] Docking at a station and collision with it: draft in
+      `docs/superpowers/specs/2026-12-30-docking-design.md`, waiting for approval
 - [ ] Crew strain from high thrust, waste heat and radiators
 - [ ] Sensors with light-travel time
 
