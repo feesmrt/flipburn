@@ -1,7 +1,12 @@
-//! Gemeinsamer Anfang des Rahmens um das Programm des Spielers. Gehört nicht zu
-//! dieser Crate: `compile.rs` hängt den Teil des Systems (`frame/`) an und
-//! übersetzt beides mit der Spielerdatei nach wasm. Jede exportierte Funktion
-//! nimmt drei `f64` und liefert eines; `bool` ist 0.0 oder 1.0.
+//! Common start of the frame around the player's program. It is not a module of
+//! this crate: `systems.rs` appends the part for one system (`frame/`) and
+//! `compile.rs` builds the result to wasm, with the player file pulled in as
+//! `mod program`.
+//!
+//! The boundary to the game: every exported task function takes three `f64`
+//! and returns one (`bool` is 0.0 or 1.0), `start` sets things up, and the
+//! only import is `bord.send_report` for text. The player module itself is
+//! compiled with `forbid(unsafe_code)`.
 
 mod bord {
     #[link(wasm_import_module = "bord")]
@@ -21,8 +26,8 @@ macro_rules! report {
 #[unsafe(no_mangle)]
 pub extern "C" fn start() {
     std::panic::set_hook(Box::new(|info| send_text(1, &info.to_string())));
-    // Arbeitsspeicher vorab holen: Wächst er erst in einem Aufruf, muss das
-    // Spiel das Programm danach neu aufbauen.
+        // Reserve working memory up front: if it only grows during a call, the game
+        // has to rebuild the program afterwards.
     drop(std::hint::black_box(Vec::<u8>::with_capacity(32 * 1024)));
 }
 

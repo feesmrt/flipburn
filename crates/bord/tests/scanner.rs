@@ -1,5 +1,5 @@
-//! Kapitel 5 mit echtem `rustc`: Listen an das Programm, feste Testlisten,
-//! Verweise auf Fremdes und die Tafel am echten Himmel.
+//! Chapter 5 with a real `rustc`: lists to the program, fixed test lists,
+//! references to something foreign and the board under the real sky.
 
 mod common;
 
@@ -13,7 +13,7 @@ fn o(name: &str, distance: f64) -> Object {
     Object { name: name.into(), distance }
 }
 
-/// Die Vorlage, die ersten `n` Aufgaben gelöst.
+/// The template with the first `n` tasks solved.
 fn solved(n: usize) -> String {
     let mut source = SCAN.chapter().template.get().to_string();
     for (i, name) in NAMES.iter().enumerate().take(n) {
@@ -22,7 +22,7 @@ fn solved(n: usize) -> String {
     source
 }
 
-/// Die Kapitel davor sind geschafft, dazu die ersten `n` Aufgaben.
+/// The chapters before are done, plus the first `n` tasks.
 fn session(n: usize) -> Session {
     let mut progress: Progress = [[true; 3]; System::COUNT];
     progress[SCAN.number()] = [n > 0, n > 1, n > 2];
@@ -82,7 +82,7 @@ fn wrong_answers_name_the_list() {
             "objects.len()",
             "Bei Erde 0.04, Mond 0.35, Mars 78.0 sollte nearby 2 liefern, dein Programm liefert 3.",
         ),
-        // Genau 1.0 ist nicht unter 1.0.
+        // Exactly 1.0 is not below 1.0.
         (
             1,
             "objects.iter().filter(|o| o.distance <= 1.0).count()",
@@ -115,7 +115,7 @@ fn returning_at_the_first_hit_is_explained() {
         let text = board(&s);
         assert!(text.contains("return beendet die Funktion sofort"), "{body}: {text}");
     }
-    // Richtig gerechnet oder ohne Schleife: kein Hinweis.
+    // Calculated correctly or without a loop: no notice.
     let mut s = session(1);
     s.load_program(load(SCAN, &with_body_of(&solved(1), "nearby", "return 0;")));
     assert!(!board(&s).contains("return beendet"));
@@ -150,7 +150,7 @@ fn lists_arrive_as_they_are_and_answers_are_never_mixed_up() {
     let one = [o("Äöü ß", 2.5)];
     assert_eq!(p.count(&one), Some(1));
     assert_eq!(p.message().as_deref(), Some("Äöü ß=2.5"));
-    // Gleich lang, anderer Inhalt: nicht aus dem Cache.
+    // Same length, other content: not from the cache.
     let a = [o("A", 5.0), o("B", 0.5)];
     let b = [o("A", 0.5), o("B", 5.0)];
     for _ in 0..3 {
@@ -159,7 +159,7 @@ fn lists_arrive_as_they_are_and_answers_are_never_mixed_up() {
         assert_eq!(p.nearest(&[]), Some(None));
         assert_eq!((p.nearby(&a), p.count(&[])), (Some(1), Some(0)));
     }
-    // Zu lange Listen und Namen werden gekürzt.
+    // Too long lists and names are shortened.
     let many: Vec<Object> = (0..1000).map(|i| o(&"ü".repeat(100), f64::from(i))).collect();
     assert_eq!(p.count(&many), Some(bord::MAX_OBJECTS));
     assert_eq!(p.message().unwrap().split('=').next(), Some("ü".repeat(16).as_str()));

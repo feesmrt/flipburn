@@ -1,5 +1,5 @@
-//! Die Kapitel 1 und 2 mit echtem `rustc`: lösbar mit dem letzten Tipp,
-//! typische Fehler werden benannt, nichts geht verloren.
+//! Chapters 1 and 2 with a real `rustc`: solvable with the last hint, typical
+//! mistakes are named, nothing gets lost.
 
 mod common;
 
@@ -73,11 +73,11 @@ fn every_task_is_solved_by_its_last_hint_one_after_another() {
 
     s.load_program(load(HAND, &solved(HAND, 1)));
     assert_eq!(s.open_task(HAND), Some(1));
-    // Die Rechnung stimmt, geschafft ist es erst im Flug.
+    // The calculation is right, it only counts as solved in flight.
     s.load_program(load(HAND, &solved(HAND, 2)));
     assert_eq!(s.open_task(HAND), Some(1));
     assert!(board(&s, HAND).contains("Jetzt im Flug: Esc, A, dann H"), "{}", board(&s, HAND));
-    // Schon gedreht, H an, zwei Sekunden Ruhe.
+    // Already turned, H on, two seconds at rest.
     s.record_rotation(0.0, 2.0, true, false);
     for i in 1..=20 {
         s.record_rotation(f64::from(i) * 0.125, 0.05, true, false);
@@ -109,16 +109,16 @@ fn braking_needs_h_a_turn_and_two_quiet_seconds() {
         s.is_solved(HAND, 1)
     };
     assert!(done(&[(3.0, true, false), (0.0, true, false)]));
-    // A gehalten, während H schon an ist.
+    // A held while H is already on.
     assert!(done(&[(3.0, true, true), (0.0, true, false)]));
-    assert!(!done(&[(3.0, false, false), (0.0, false, false)]), "ohne H");
-    assert!(!done(&[(0.5, true, false), (0.0, true, false)]), "zu wenig gedreht");
-    assert!(!done(&[(3.0, true, false), (0.2, true, false)]), "ruht nicht");
-    assert!(!done(&[(3.0, true, false), (3.0, false, false), (0.0, true, false)]), "H aus");
-    assert!(!done(&[(3.0, true, false), (0.0, true, true)]), "Taste gehalten");
+    assert!(!done(&[(3.0, false, false), (0.0, false, false)]), "without H");
+    assert!(!done(&[(0.5, true, false), (0.0, true, false)]), "turned too little");
+    assert!(!done(&[(3.0, true, false), (0.2, true, false)]), "not at rest");
+    assert!(!done(&[(3.0, true, false), (3.0, false, false), (0.0, true, false)]), "H off");
+    assert!(!done(&[(3.0, true, false), (0.0, true, true)]), "key held");
 }
 
-/// Die Tafel, wenn die Aufgaben davor gelöst sind und diese den Rumpf hat.
+/// The board when the tasks before are solved and this one has the body.
 fn with(system: System, number: usize, body: &str) -> (bool, String) {
     let source = with_body_of(&solved(system, number), FUNCTIONS[system.number()][number], body);
     let mut progress = Progress::default();
@@ -172,7 +172,7 @@ fn wrong_answers_are_named_with_their_values() {
     ];
     for (system, number, body, message) in wrong {
         let (succeeded, text) = with(system, number, body);
-        // Die Tafel bricht um, darum ohne Zeilenumbrüche verglichen.
+        // The board wraps, so compare without line breaks.
         assert!(!succeeded && text.contains(message), "{body}: {text}");
     }
 }
@@ -247,12 +247,12 @@ fn a_panic_names_the_line_of_its_own_file() {
     assert_eq!(program.brake(1.0), None);
     let f = program.problem().unwrap();
     assert_eq!(f.source.as_deref(), Some("    panic!(\"nein\")"), "{f:#?}");
-    // Zahlen ohne Wert legen nur dieses Programm lahm.
+    // Numbers without a value only cripple this program.
     let program = load(HAND, &with_body_of(HAND.chapter().template.get(), "throttle", "0.0 / 0.0"));
     assert_eq!(program.lever(0.5), None);
     let f = program.problem().unwrap();
     assert!(f.original.contains("throttle(0.5)"), "{f:#?}");
-    // Ein Programm antwortet nur für sein System.
+    // A program only answers for its system.
     assert_eq!(load(NOT, NOT.chapter().template.get()).brake(1.0), None);
 }
 
@@ -275,7 +275,7 @@ fn progress_survives_and_a_broken_file_starts_over() {
         assert_eq!(load_progress(&dir.0), Progress::default(), "{broken}");
     }
     let names: Vec<_> = fs::read_dir(&dir.0).unwrap().map(|e| e.unwrap().file_name()).collect();
-    assert_eq!(names, [PROGRESS_FILE], "keine Reste");
+    assert_eq!(names, [PROGRESS_FILE], "no leftovers");
 }
 
 #[test]
@@ -290,7 +290,7 @@ fn starting_over_moves_and_never_deletes() {
     let old = start_over(&dir.0, 7).unwrap().unwrap();
     assert_eq!(fs::read_to_string(old.join("emergency_power.rs")).unwrap(), "a");
     assert!(!dir.0.join(PROGRESS_FILE).exists() && dir.0.join("eigenes.txt").exists());
-    // Zur selben Zeit noch einmal: ein zweiter Ordner.
+    // At the same time once more: a second folder.
     fs::write(dir.0.join("emergency_power.rs"), "c").unwrap();
     let second_one = start_over(&dir.0, 7).unwrap().unwrap();
     assert_ne!(old, second_one);
@@ -337,7 +337,7 @@ fn a_backup_never_silently_beats_a_file_changed_outside() {
     assert!(t.editor.text().contains("meins"));
     assert!(t.save().is_err());
     assert_eq!(fs::read_to_string(&file).unwrap(), "außen\n");
-    // Die Frage bleibt auch beim nächsten Start.
+    // The question is still there at the next start.
     t.back_up();
     drop(t);
     let mut t = open_file();
@@ -347,7 +347,7 @@ fn a_backup_never_silently_beats_a_file_changed_outside() {
     t.back_up();
     assert!(!dir.0.join("emergency_power.rs.sicherung").exists());
 
-    // Eine kaputte Sicherung stört nicht.
+    // A broken backup does no harm.
     fs::write(dir.0.join("emergency_power.rs.sicherung"), "{").unwrap();
     let t = open_file();
     assert!(!t.is_unsaved() && !t.has_conflict());

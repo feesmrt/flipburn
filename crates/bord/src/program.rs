@@ -1,5 +1,7 @@
-//! Das übersetzte Programm in `wasmi`. Jeder Aufruf beginnt im selben
-//! Speicherzustand: Seine Antwort hängt nur von Winkel und Drehrate ab.
+//! The compiled program in `wasmi`. Every call starts from the same memory
+//! state, so its answer depends only on the function called and its arguments
+//! (for the scanner, the list of objects), never on earlier calls. This keeps a
+//! flight independent of frame rate and time warp.
 
 use crate::{Object, Problem, System, systems::Kind};
 use lang::t;
@@ -10,23 +12,27 @@ use wasmi::{
     TrapCode, TypedFunc,
 };
 
-/// Treibstoff je Aufruf, etwa so viele einfache Befehle.
+/// Fuel per call, roughly that many simple instructions. Creating the instance
+/// gets the same amount once.
 const FUEL: u64 = 2_000_000;
-/// Höchster Speicher des Programms in Bytes.
+/// Largest memory of the program in bytes.
 const MEMORY: usize = 8 << 20;
-/// Längste Ausgabe von `report!` in Bytes.
+/// Longest output of `report!` in bytes; the rest is cut off.
 const MESSAGE: usize = 400;
-/// So viele Objekte gehen höchstens in eine Liste, so lang ist ein Name in
-/// Bytes. Dieselben Zahlen stehen in `frame/scanner.rs`.
+/// At most this many objects go into a list passed to the scanner program; the
+/// rest is dropped. The frame `frame/scanner.rs` repeats the number.
 pub const MAX_OBJECTS: usize = 64;
+/// Longest object name in bytes, also repeated in `frame/scanner.rs`.
 const NAME: usize = 32;
 
-/// Die Liste, wie sie der Rahmen liest; Überzähliges und Überlanges fehlt.
+/// The list as the frame reads it: little-endian count, then per object the
+/// distance, the name length and the name padded to `NAME` bytes. Surplus
+/// objects and long names are cut off.
 fn pack(objects: &[Object]) -> Vec<u8> {
     let objects = &objects[..objects.len().min(MAX_OBJECTS)];
     let mut bytes = (objects.len() as u32).to_le_bytes().to_vec();
     for o in objects {
-        // Nie mitten in einem Umlaut.
+        // Never in the middle of a multi-byte character (such as an umlaut).
         let length = (0..=o.name.len().min(NAME)).rev().find(|&i| o.name.is_char_boundary(i));
         let name = &o.name.as_bytes()[..length.unwrap_or(0)];
         bytes.extend(o.distance.to_le_bytes());
@@ -37,12 +43,31 @@ fn pack(objects: &[Object]) -> Vec<u8> {
     bytes
 }
 
+/// A loaded player program of one [`System`], running in the sandbox.
+///
+/// The player code is untrusted in the sense that it may loop, crash or use up
+/// memory. The limits are:
+///
+/// - **Fuel:** 2,000,000 per call, so endless loops end with a [`Problem`].
+/// - **Memory:** 8 MiB of linear memory; a failed growth stops the program.
+/// - **Stack:** 64 KiB, set at link time.
+/// - **Imports:** only `bord.send_report`, used by `report!` and by the panic
+///   hook, at most 400 bytes per message. There is no access to files, network
+///   or clock.
+/// - **State:** memory is restored after each call; if it has grown, the
+///   instance is rebuilt instead.
+/// - **Results:** a NaN or infinite return value counts as a crash.
+///
+/// After a crash every call returns `None` until [`Program::restart`]. The
+/// methods take `&self` (a mutex guards the machine), and the program can be
+/// shared with the simulation as [`sim::Pilot`], [`sim::Helm`] or
+/// [`mission::burn::Program`].
 pub struct Program {
     system: System,
     run: Mutex<Run>,
 }
 
-/// So viele Antworten werden gemerkt: genug für die drei Drehachsen.
+/// This many answers are remembered: enough for the three rotation axes.
 const CACHE_SIZE: usize = 8;
 
 struct Run {
@@ -50,25 +75,25 @@ struct Run {
     engine: Engine,
     module: Module,
     source: String,
-    /// `None` nach einem Fehler oder gewachsenem Speicher.
+    /// `None` after an error or after the memory has grown.
     machine: Option<Machine>,
-    /// Letzte Fragen und Antworten: Ein Bild fragt denselben Schritt mehrfach.
+    /// Latest questions and answers: one frame asks the same step several times.
     cache: Vec<(Question, f64)>,
     problem: Option<Fault>,
     message: Option<String>,
 }
 
-/// Funktion, Werte und gepackte Liste: alles, wovon die Antwort abhängt.
+/// Function, values and packed list: everything the answer depends on.
 type Question = (usize, [u64; 3], Vec<u8>);
 
 struct Machine {
     store: Store<Host>,
     memory: Memory,
-    /// In der Reihenfolge der Funktionen des Systems.
+    /// In the order of the system's functions.
     functions: Vec<TypedFunc<(f64, f64, f64), f64>>,
-    /// Speicher vor dem ersten Aufruf.
+    /// Memory before the first call.
     image: Vec<u8>,
-    /// Wohin die Liste des Scanners gehört.
+    /// Where the scanner's list goes.
     list: Option<usize>,
 }
 
@@ -157,7 +182,7 @@ impl Run {
         match result {
             Ok(reply) if reply.is_finite() => {
                 let data = machine.memory.data_mut(&mut machine.store);
-                // Gewachsener Speicher lässt sich nicht verkleinern.
+                // Grown memory cannot be shrunk again.
                 if data.len() == machine.image.len() {
                     data.copy_from_slice(&machine.image);
                     self.machine = Some(machine);
@@ -183,7 +208,7 @@ impl Run {
     }
 }
 
-/// So, wie man den Aufruf in Rust schriebe, etwa `time_left(12.0, 3.0)`.
+/// The call as one would write it in Rust, such as `time_left(12.0, 3.0)`.
 pub(crate) fn call_text(system: System, function: usize, args: [f64; 3]) -> String {
     let f = &system.chapter().functions[function];
     let values: Vec<String> = f
@@ -202,7 +227,7 @@ pub(crate) fn call_text(system: System, function: usize, args: [f64; 3]) -> Stri
     format!("{}({})", f.name, values.join(", "))
 }
 
-/// Ein Wert in der Schreibweise von Rust, auf drei Stellen.
+/// A value in Rust notation, rounded to three decimals.
 pub(crate) fn value(kind: Kind, x: f64) -> String {
     if kind == Kind::Bool {
         return (x != 0.0).to_string();
@@ -211,18 +236,18 @@ pub(crate) fn value(kind: Kind, x: f64) -> String {
         return format!("{x:.0}");
     }
     let rounded = (x * 1e3).round() / 1e3;
-    // Aus -0.0 wird 0.0.
+    // Turns -0.0 into 0.0.
     format!("{:?}", rounded + 0.0)
 }
 
-/// Zeile aus `panicked at attitude.rs:5:9:`.
+/// The line from `panicked at attitude.rs:5:9:`.
 fn panic_line(panic_text: &str, file: &str) -> Option<u32> {
     let rest = panic_text.split_once(&format!("{file}:"))?.1;
     rest.split(':').next()?.parse().ok()
 }
 
-/// Woran ein Programm gestorben ist, in Rohform: Erklärt wird erst beim
-/// Abfragen, in der dann gewählten Sprache.
+/// What a program died of, in raw form: it is only explained when asked, in the
+/// language chosen then.
 #[derive(Clone, Debug)]
 pub(crate) struct Fault {
     kind: FaultKind,
@@ -352,12 +377,22 @@ fn trap_problem(
 }
 
 impl Program {
-    /// Eine Lageregelung aus [`crate::compile`]; `source` liefert die
-    /// Codezeilen.
+    /// An attitude control program from [`crate::compile()`]; `source` provides
+    /// the code lines quoted in problems.
+    ///
+    /// Errors are as for [`Program::load`].
     pub fn take_external(wasm: &[u8], source: &str) -> Result<Self, Problem> {
         Self::load(System::Attitude, wasm, source)
     }
 
+    /// Instantiates a module built by [`crate::compile_for`] for `system`.
+    ///
+    /// Runs the frame's `start` and looks up all functions of the system.
+    ///
+    /// # Errors
+    ///
+    /// A [`Problem`] if the module is invalid, lacks a function or traps while
+    /// starting.
     pub fn load(system: System, wasm: &[u8], source: &str) -> Result<Self, Problem> {
         Self::load_raw(system, wasm, source).map_err(|f| f.explain())
     }
@@ -383,22 +418,23 @@ impl Program {
         Ok(Self { system, run: Mutex::new(run) })
     }
 
+    /// The system this program was built for.
     pub fn system(&self) -> System {
         self.system
     }
 
-    /// Antwort der Funktion mit dieser Nummer; `None`, wenn das Programm
-    /// gestorben ist oder keine gültige Zahl liefert.
+    /// Answer of the function with this number (index into the system's
+    /// functions); `None` if the program has died or returns no valid number.
     pub(crate) fn call_fn(&self, function: usize, args: [f64; 3]) -> Option<f64> {
         self.run().call_fn(function, args, Vec::new())
     }
 
-    /// Ebenso für eine Funktion des Scanners.
+    /// The same for a function of the scanner.
     pub(crate) fn call_list(&self, function: usize, objects: &[Object]) -> Option<f64> {
         self.run().call_fn(function, [0.0; 3], pack(objects))
     }
 
-    /// Der Quelltext dieses Programms.
+    /// The source text of this program.
     pub(crate) fn source(&self) -> String {
         self.run().source.clone()
     }
@@ -408,16 +444,20 @@ impl Program {
         fits.then(|| self.call_list(function, objects))?.map(|x| x as usize)
     }
 
+    /// The scanner's `count`; `None` for other systems or without an answer.
     pub fn count(&self, objects: &[Object]) -> Option<usize> {
         self.call_count(0, objects)
     }
 
+    /// The scanner's `nearby`: how many objects the program counts as close;
+    /// `None` as for [`Program::count`].
     pub fn nearby(&self, objects: &[Object]) -> Option<usize> {
         self.call_count(1, objects)
     }
 
-    /// Die Nummer in der Liste; `None`: keine Antwort oder etwas, das nicht in
-    /// der Liste steht.
+    /// The scanner's `nearest` as an index into `objects`. `Some(None)`: the
+    /// program answered `None`. The outer `None`: no answer, or an object that
+    /// is not in the list.
     pub fn nearest(&self, objects: &[Object]) -> Option<Option<usize>> {
         let fits = self.system == System::Scanner;
         let x = fits.then(|| self.call_list(2, objects))??;
@@ -428,13 +468,13 @@ impl Program {
         }
     }
 
-    /// Ruft eine Funktion, wenn das Programm von diesem System ist.
+    /// Calls a function if the program belongs to this system.
     fn call_for(&self, system: System, function: usize, a: f64, b: f64) -> Option<f64> {
         (self.system == system).then(|| self.call_fn(function, [a, b, 0.0]))?
     }
 
-    /// Was die Tafel von den verdrehten Funktionen wissen will: s.angle aus
-    /// dem Kompass bzw. e.temperature aus den Fühlern.
+    /// What the board wants to know from the sabotaged functions: s.angle from
+    /// the compass, or e.temperature from the sensors.
     pub(crate) fn compass(&self, degrees: f64) -> Option<f64> {
         self.call_for(System::Attitude, 1, degrees, 0.0)
     }
@@ -443,14 +483,19 @@ impl Program {
         (self.system == System::Engine).then(|| self.call_fn(1, values))?
     }
 
+    /// Emergency power: whether `main_switch` answers true. `None` for other
+    /// systems or after a crash, as in the two methods below.
     pub fn main_switch(&self) -> Option<bool> {
         self.call_for(System::EmergencyPower, 0, 0.0, 0.0).map(|x| x != 0.0)
     }
 
+    /// Emergency power: the program's `time_left` in hours, from the battery
+    /// charge and the consumption per hour.
     pub fn time_left(&self, charge: f64, consumption: f64) -> Option<f64> {
         self.call_for(System::EmergencyPower, 1, charge, consumption)
     }
 
+    /// Emergency power: whether the program warns at this many hours left.
     pub fn warning(&self, hours: f64) -> Option<bool> {
         self.call_for(System::EmergencyPower, 2, hours, 0.0).map(|x| x != 0.0)
     }
@@ -459,17 +504,18 @@ impl Program {
         self.run.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Der Fehler, an dem das Programm gestorben ist.
+    /// The error the program died of, in the current language.
     pub fn problem(&self) -> Option<Problem> {
         self.run().problem.as_ref().map(Fault::explain)
     }
 
-    /// Die letzte Ausgabe von `report!`.
+    /// The latest output of `report!`.
     pub fn message(&self) -> Option<String> {
         self.run().message.clone()
     }
 
-    /// Nach einem Absturz von vorn beginnen.
+    /// Starts over after a crash: clears the error, the message, the remembered
+    /// answers and the instance.
     pub fn restart(&self) {
         let mut run = self.run();
         run.problem = None;
@@ -506,6 +552,6 @@ impl mission::burn::Program for Program {
 
 impl std::fmt::Debug for Program {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Programm").finish_non_exhaustive()
+        f.debug_struct("Program").finish_non_exhaustive()
     }
 }

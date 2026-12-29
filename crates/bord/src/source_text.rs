@@ -1,5 +1,6 @@
-//! Der Spielercode in Stücken: ohne Kommentare und Textinhalte, mit Zeile und
-//! Spalte, dazu Funktionen und Blöcke. Auch mit halbfertigem Code.
+//! The player code in pieces: tokens without comments, a string or character
+//! literal as a single token, each with line and column, plus functions and
+//! blocks. Works with half-finished code too.
 
 use crate::colors::{Shade, colors};
 
@@ -7,7 +8,7 @@ use crate::colors::{Shade, colors};
 pub(crate) enum Kind {
     Word,
     Number,
-    /// Ein ganzer Text oder ein Zeichen in Anführungszeichen.
+    /// A whole string or a character in quotes.
     Literal,
     Symbol,
 }
@@ -16,7 +17,7 @@ pub(crate) enum Kind {
 pub(crate) struct Token {
     pub text: String,
     pub kind: Kind,
-    /// Ab 1, wie bei `rustc`.
+    /// From 1, as in `rustc`.
     pub line: usize,
     pub column: usize,
 }
@@ -26,7 +27,7 @@ impl Token {
         self.kind != Kind::Literal && self.text == text
     }
 
-    /// Stößt ohne Leerzeichen an das nächste Stück.
+    /// Touches the next piece without a space.
     pub fn adjoins(&self, nearest: &Token) -> bool {
         self.line == nearest.line && self.column + self.text.chars().count() == nearest.column
     }
@@ -36,9 +37,10 @@ impl Token {
 pub(crate) struct Function {
     pub name: String,
     pub params: Vec<String>,
-    /// Stelle von `fn`.
+    /// Position of `fn`.
     pub keyword: usize,
-    /// Stellen von `{` und `}` des Rumpfs; ohne Ende: Anzahl der Stücke.
+    /// Positions of `{` and `}` of the body; without an end: the number of
+    /// tokens.
     pub open: usize,
     pub close: usize,
 }
@@ -123,7 +125,7 @@ impl SourceText {
         Some(Function { name, params, keyword, open, close: self.closing_brace(open) })
     }
 
-    /// Die `}` zur `{` an dieser Stelle.
+    /// The `}` for the `{` at this position.
     pub fn closing_brace(&self, open: usize) -> usize {
         let mut depth = 0;
         for (i, s) in self.tokens.iter().enumerate().skip(open) {
@@ -139,22 +141,22 @@ impl SourceText {
         self.tokens.len()
     }
 
-    /// Erstes Stück an oder hinter dieser Stelle.
+    /// First token at or after this place.
     pub fn index_at(&self, line: usize, column: usize) -> usize {
         self.tokens.partition_point(|s| (s.line, s.column) < (line, column))
     }
 
-    /// Die Stücke dieser Zeile.
+    /// The tokens of this line.
     pub fn line_range(&self, line: usize) -> std::ops::Range<usize> {
         self.index_at(line, 0)..self.index_at(line + 1, 0)
     }
 
-    /// Die Funktion, in der oder nach deren Kopf diese Zeile liegt.
+    /// The function in or after whose head this line lies.
     pub fn function(&self, line: usize) -> Option<&Function> {
         self.functions.iter().rev().find(|f| self.tokens[f.keyword].line <= line)
     }
 
-    /// Parameter und mit `let` angelegte Namen.
+    /// Parameters and names created with `let`.
     pub fn names(&self, f: &Function) -> Vec<String> {
         let mut names = f.params.clone();
         names.extend(self.locals(f));
@@ -172,7 +174,7 @@ impl SourceText {
             .collect()
     }
 
-    /// Beginn der Anweisung, zu der das Stück gehört: hinter `;`, `{` oder `}`.
+    /// Start of the statement the token belongs to: behind `;`, `{` or `}`.
     pub fn statement_start(&self, position: usize) -> usize {
         self.tokens[..position]
             .iter()
@@ -180,7 +182,7 @@ impl SourceText {
             .map_or(0, |i| i + 1)
     }
 
-    /// Die `{` aller Blöcke um diese Stelle, außen zuerst.
+    /// The `{` of all blocks around this position, outermost first.
     pub fn enclosing_blocks(&self, position: usize) -> Vec<usize> {
         let mut open_task = Vec::new();
         for (i, s) in self.tokens.iter().enumerate().take(position) {
@@ -193,7 +195,7 @@ impl SourceText {
         open_task
     }
 
-    /// Der Code von Stück `from_pos` bis vor `until`, wie er dasteht; nur eine Zeile.
+    /// The code from token `from` up to before `to`, as written; one line only.
     pub fn slice(&self, from: usize, to: usize) -> String {
         let span = self.tokens.get(from..to).unwrap_or(&[]);
         let (Some(first), Some(last_token)) = (span.first(), span.last()) else {

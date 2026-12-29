@@ -1,8 +1,12 @@
-//! Die Tafel „BORDCOMPUTER“ als reiner Text: was darauf steht, umbrochen und
-//! in der Schrift so klein, dass alles hineinpasst. Gezeichnet wird in `game`.
+//! The "BORDCOMPUTER" board as plain text: what is on it, wrapped and with a
+//! font small enough for everything to fit. `game` does the drawing.
 //!
-//! Die Schrift hat feste Breite ([`CHAR_WIDTH`] je Punkt), darum steht hier schon
-//! fest, wo eine Zeile endet.
+//! The font has a fixed width ([`CHAR_WIDTH`] per point), so it is already known
+//! here where a line ends. Lengths are design points of the HUD.
+//!
+//! [`Session`] also is the referee of the learning mode: it runs the fixed test
+//! values when a program is loaded, watches the flight for the tasks that need
+//! one, keeps progress and hints, and queues the messages.
 
 use crate::{
     Check, Object, Problem, Program, Progress, RunState, System,
@@ -15,96 +19,116 @@ use lang::{Lang, Text, t};
 use mission::burn::{self, Burn, End};
 use std::{collections::VecDeque, path::Path, sync::Arc};
 
-/// Zeichenbreite je Punkt Schriftgröße (Fira Mono).
+/// Character width per point of font size (Fira Mono).
 pub const CHAR_WIDTH: f64 = 0.6;
-/// Zeilenhöhe je Punkt Schriftgröße.
+/// Line height per point of font size.
 pub const LINE_HEIGHT: f64 = 1.25;
-/// Kleiner wird die Schrift nie.
+/// The font never gets smaller.
 const MIN_FONT: f64 = 9.5;
-/// So lange steht „GESCHAFFT“ auf der Tafel, in s.
+/// How long "solved" stays on the board, in s.
 const BANNER: f64 = 5.0;
+/// How long a notice stays, in s.
 const NOTICE: f64 = 6.0;
-/// Was beim Start mit den Dateien geschah, will in Ruhe gelesen werden.
+/// What happened to the files at startup wants to be read in peace, in s.
 const START_NOTICE: f64 = 45.0;
-/// Abstand zwischen Abschnitten je Punkt Schriftgröße.
+/// Space between sections per point of font size.
 const GAP: f64 = 0.45;
-/// So oft wird gekürzt, bevor abgeschnitten wird.
+/// How many levels of shortening there are before text is cut off.
 const SHORTEN_LEVELS: u8 = 4;
-/// Tempo, ab dem das Triebwerk als gezündet gilt, in m/s.
+/// Speed gain from which the engine counts as ignited, in m/s.
 const IGNITION_GAIN: f64 = 5.0;
-/// So weit darf es über das Ziel hinausgehen, in m/s.
+/// How far it may go beyond the goal, in m/s.
 const OVERSHOOT_LIMIT: f64 = 2.0;
 
-/// Wofür eine Zeile steht; danach richtet sich die Farbe.
+/// What a line is for; the color follows from it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
+    /// Ordinary text.
     Text,
+    /// Secondary text.
     Quiet,
+    /// Heading of a section.
     Title,
+    /// Success.
     Good,
+    /// Warning or notice.
     Caution,
+    /// An error.
     Problem,
+    /// Code or readings.
     Code,
+    /// The "solved" banner.
     Banner,
 }
 
+/// One wrapped line of the board.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
+    /// Its text; empty for a mere gap.
     pub text: String,
+    /// Purpose, which decides the color.
     pub tone: Tone,
-    /// Anteil der Schriftgröße der Tafel.
+    /// Fraction of the board's font size.
     pub size: f64,
-    /// Abstand nach oben je Punkt Schriftgröße.
+    /// Space above per point of font size.
     pub space_above: f64,
 }
 
 impl Line {
-    /// Höhe bei dieser Schriftgröße der Tafel.
+    /// Height at this font size of the board.
     pub fn height(&self, font_px: f64) -> f64 {
         (LINE_HEIGHT * self.size + self.space_above) * font_px
     }
 
-    /// Breite bei dieser Schriftgröße der Tafel.
+    /// Width at this font size of the board.
     pub fn width(&self, font_px: f64) -> f64 {
         CHAR_WIDTH * self.size * font_px * self.text.chars().count() as f64
     }
 }
 
-/// Was gerade gilt.
+/// What currently holds; the input of [`Session::sheet`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Readout<'a> {
-    /// Das gezeigte Kapitel.
+    /// The chapter shown.
     pub system: System,
-    /// `None`: Es gibt keinen Bordcomputer, siehe `folder_problem`.
+    /// `None`: there is no board computer, see `folder_problem`.
     pub status: Option<&'a RunState>,
+    /// Why the folder for the program cannot be used.
     pub folder_problem: Option<&'a str>,
-    /// Ein übersetztes Programm ist geladen.
+    /// A compiled program is loaded.
     pub has_program: bool,
-    /// Winkel und Drehrate, solange die Ausrichthilfe an ist.
+    /// Angle in degrees and turn rate in degrees per second, while the aiming
+    /// aid is on.
     pub values: Option<(f64, f64)>,
+    /// Latest output of `report!`.
     pub message: Option<&'a str>,
+    /// Path of the player file, shown at the bottom; empty: none.
     pub file: &'a str,
-    /// Im Terminal steht der Code daneben: Der Fehler kommt dann zuerst, ohne
-    /// Codezeile.
+    /// In the terminal the code is next to the board: the error then comes
+    /// first, without the code line.
     pub terminal: bool,
 }
 
-/// Text in der Größe `font_px`, der in die verlangte Fläche passt.
+/// Text at the size `font_px` that fits into the requested area.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sheet {
+    /// Font size chosen.
     pub font_px: f64,
+    /// The lines, top to bottom.
     pub lines: Vec<Line>,
-    /// Wie stark gekürzt wurde; 0: alles steht da.
+    /// How much was shortened; 0: everything is there. More than the number of
+    /// levels: cut off at the bottom.
     pub shortened: u8,
 }
 
 impl Sheet {
+    /// Total height at the chosen font size.
     pub fn height(&self) -> f64 {
         self.lines.iter().map(|z| z.height(self.font_px)).sum()
     }
 }
 
-/// Wort und Farbe rechts neben dem Titel.
+/// Word and color to the right of the title.
 pub fn status_word(status: Option<&RunState>) -> (&'static str, Tone) {
     match status {
         Some(RunState::Running) => (t!("LÄUFT", "RUNNING"), Tone::Good),
@@ -117,8 +141,8 @@ pub fn status_word(status: Option<&RunState>) -> (&'static str, Tone) {
     }
 }
 
-/// Programm und Argumente, die `file` im Texteditor öffnen; `system` wie
-/// [`std::env::consts::OS`]. Ohne Shell, der Pfad ist ein Argument.
+/// Program and arguments that open `file` in the text editor; `system` as
+/// [`std::env::consts::OS`]. No shell is involved, the path is one argument.
 pub fn open_command<'a>(system: &str, file: &'a Path) -> (&'static str, Vec<&'a std::ffi::OsStr>) {
     let file = file.as_os_str();
     match system {
@@ -128,42 +152,44 @@ pub fn open_command<'a>(system: &str, file: &'a Path) -> (&'static str, Vec<&'a 
     }
 }
 
-/// Fortschritt, aufgedeckte Tipps und Meldungen der Sitzung.
+/// Progress, revealed hints and messages of the session.
 #[derive(Clone, Debug, Default)]
 pub struct Session {
-    /// Die Flugprüfung der Lageregelung, mit ihrem Fortschritt.
+    /// The flight check of attitude control, with its progress.
     attitude_check: Check,
-    /// Fortschritt der übrigen Systeme.
+    /// Progress of the other systems.
     progress: Progress,
+    /// Number of hints revealed per task.
     tips: [[usize; 3]; System::COUNT],
-    /// Die zuletzt geprüften Programme.
+    /// The programs checked last.
     programs: [Option<Arc<Program>>; System::COUNT],
-    /// Was die festen Testwerte ergaben.
+    /// What the fixed test values showed.
     findings: [Option<Finding>; System::COUNT],
-    /// Die Rechnung stimmt, es fehlt nur noch der Flug.
+    /// The calculation is right, only the flight is missing.
     awaiting_flight: [bool; System::COUNT],
     brake_check: BrakeCheck,
-    /// Der laufende Lauf des Triebwerksprogramms.
+    /// The current run of the engine program.
     burn: Option<Burn>,
+    /// Engine temperature in °C.
     temperature: f64,
-    /// Der letzte beendete Lauf.
+    /// The run that ended last.
     report: Option<Burn>,
-    /// Meldungen des Bordcomputers, die noch nicht weggeklickt sind.
+    /// Messages of the board computer that have not been dismissed yet.
     messages: VecDeque<Text>,
-    /// Zuletzt geschaffte Aufgabe und Restzeit der Anzeige.
+    /// Task solved last and remaining display time in s.
     banner: Option<((System, usize), f64)>,
-    /// Je Sprache in der Reihenfolge von [`Lang::ALL`].
+    /// One per language in the order of [`Lang::ALL`], and the remaining time.
     notice: Option<([String; 2], f64)>,
-    /// Gerade geschafft, der Kniff dazu steht noch aus.
+    /// Just solved, the neat trick for it is still due.
     newly_solved: Vec<(System, usize)>,
-    /// Was der Scanner zuletzt gesehen hat.
+    /// What the scanner saw last.
     objects: Vec<Object>,
-    /// Was die Funktionen des Spielers dazu sagen, soweit geschafft: Name,
-    /// Art und Wert.
+    /// What the player's functions say about it, as far as solved: name, kind
+    /// and value.
     answers: Vec<(&'static str, Kind, f64)>,
 }
 
-/// Ein Abstand in Mio. km, gerundet, aber nie ganz ohne Stellen.
+/// A distance in millions of km, rounded, but always with a decimal point.
 fn format_distance(x: f64) -> String {
     let factor = match x.abs() {
         ..10.0 => 1e4,
@@ -173,12 +199,12 @@ fn format_distance(x: f64) -> String {
     format!("{:?}", (x * factor).round() / factor)
 }
 
-/// Name und Abstand, etwa `Erde 0.04`.
+/// Name and distance, such as `Erde 0.04`.
 fn object_label(o: &Object) -> String {
     format!("{} {}", o.name, format_distance(o.distance))
 }
 
-/// Das gemeldete Objekt: seine Nummer, -1 oder etwas Fremdes.
+/// The reported object: its index, -1 or something foreign.
 fn object_name(objects: &[Object], number: f64) -> String {
     let object = (number >= 0.0).then(|| objects.get(number as usize)).flatten();
     match object {
@@ -190,7 +216,7 @@ fn object_name(objects: &[Object], number: f64) -> String {
     }
 }
 
-/// Die Abweichung bei einer festen Liste, lesbar.
+/// The deviation for a fixed list, readable; `None` if the answer fits.
 fn list_mismatch(system: System, case: &Case, objects: &[Object], is: f64) -> Option<String> {
     let f = &system.chapter().functions[case.function];
     let (fits, expected, is) = match case.expected {
@@ -215,7 +241,7 @@ fn list_mismatch(system: System, case: &Case, objects: &[Object], is: f64) -> Op
     ))
 }
 
-/// Steht in dieser Funktion ein `return` in einer `for` Schleife?
+/// Is there a `return` inside a `for` loop in this function?
 fn returns_inside_loop(source: &str, name: &str) -> bool {
     let src = SourceText::new(source);
     let s = &src.tokens;
@@ -230,15 +256,15 @@ fn returns_inside_loop(source: &str, name: &str) -> bool {
     })
 }
 
-/// Eine Abweichung von den festen Testwerten. Der Satz dazu entsteht erst beim
-/// Anzeigen, in der dann gewählten Sprache.
+/// A deviation from the fixed test values. The sentence for it is only built
+/// when shown, in the language selected then.
 #[derive(Clone, Copy)]
 struct Finding {
     system: System,
     case: &'static Case,
     is: f64,
     returns_inside_loop: bool,
-    /// Die Aufgabe war schon geschafft.
+    /// The task had already been solved.
     warning: bool,
 }
 
@@ -285,13 +311,13 @@ impl Finding {
     }
 }
 
-/// Die Testliste mit den Namen der gewählten Sprache.
+/// The test list with the names of the selected language.
 fn objects_of(case: &Case) -> Vec<Object> {
     case.list.iter().map(|&(name, distance)| Object { name: name.get().into(), distance }).collect()
 }
 
-/// Die erste Abweichung von den festen Testwerten einer Aufgabe; `Err(None)`,
-/// wenn das Programm gestorben ist.
+/// The first deviation from the fixed test values of a task; `Err(None)` if the
+/// program has died.
 fn check_cases(system: System, number: usize, program: &Program) -> Result<(), Option<Finding>> {
     let chapter = system.chapter();
     for case in chapter.tasks[number].cases {
@@ -325,13 +351,13 @@ fn check_cases(system: System, number: usize, program: &Program) -> Result<(), O
     Ok(())
 }
 
-/// Zahl mit einer Stelle, deutsch mit Komma.
+/// Number with one decimal, in German with a comma.
 fn format_decimal(x: f64) -> String {
     let text = format!("{x:.1}");
     t!(text.replace('.', ","), text)
 }
 
-/// Wie ein Lauf ausging, mit Zahlen.
+/// How a run ended, with numbers.
 fn burn_report(run: &Burn) -> (Tone, String) {
     let time_at = format_decimal(run.seconds());
     let gained = format_decimal(run.gained);
@@ -383,12 +409,13 @@ fn burn_report(run: &Burn) -> (Tone, String) {
 }
 
 impl Session {
-    /// Die nächste Zündung bekommt das weite Ziel: ab „Nicht überhitzen“.
+    /// Whether the next ignition gets the far goal: from "Do not overheat" on.
     pub fn long_goal(&self) -> bool {
         !matches!(self.open_task(System::Engine), Some(0 | 1))
     }
 
-    /// Einmal je Bild: der laufende Lauf, falls es einen gibt.
+    /// Once per frame: the current run, if there is one, and the engine
+    /// temperature in °C.
     pub fn set_burn(&mut self, run: Option<Burn>, temperature: f64) {
         (self.burn, self.temperature) = (run, temperature);
         if let Some(run) = run {
@@ -397,18 +424,18 @@ impl Session {
         }
     }
 
-    /// Ein Lauf ist zu Ende.
+    /// A run has ended.
     pub fn burn_ended(&mut self, run: &Burn) {
         let system = System::Engine;
         self.burn = None;
         self.report = Some(*run);
-        // Vorher gefragt: Ein Lauf schafft nicht Aufgabe 1 und 3 zugleich.
+        // Asked beforehand: one run cannot solve task 1 and 3 at once.
         let was = self.open_task(system);
         self.on_burn(run);
         if run.end != Some(End::Done) || run.over() > OVERSHOOT_LIMIT {
             return;
         }
-        // Nur, wer das weite Ziel hatte.
+        // Only for a run that had the far goal.
         if was == Some(2) && run.long {
             self.solve(system, 2);
         }
@@ -421,13 +448,12 @@ impl Session {
             && run.gained >= IGNITION_GAIN
         {
             self.solve(system, 0);
-            // Die Fehlersuche danach ist vielleicht schon erledigt.
+            // The debugging task after it may already be done.
             self.evaluate(system);
         }
     }
 
-    /// Mit gespeichertem Fortschritt; der Bordcomputer meldet sich zum offenen
-    /// Kapitel.
+    /// With saved progress; the board computer speaks up about the open chapter.
     pub fn with_progress(progress: Progress) -> Self {
         let attitude_check = Check::resume(progress[System::Attitude.number()]);
         let mut session = Self { attitude_check, progress, ..Self::default() };
@@ -438,42 +464,45 @@ impl Session {
         session
     }
 
+    /// Solved tasks of all systems, for saving.
     pub fn progress(&self) -> Progress {
         let mut progress = self.progress;
         progress[System::Attitude.number()] = self.attitude_check.progress();
         progress
     }
 
+    /// Whether this task (from 0) is solved.
     pub fn is_solved(&self, system: System, number: usize) -> bool {
         self.progress()[system.number()].get(number).copied().unwrap_or(false)
     }
 
-    /// Eine Aufgabe der Lageregelung.
+    /// A task of attitude control.
     pub fn attitude_solved(&self, number: usize) -> bool {
         self.attitude_check.is_solved(number)
     }
 
-    /// Die erste offene Aufgabe des Systems.
+    /// The first open task of the system.
     pub fn open_task(&self, system: System) -> Option<usize> {
         self.progress()[system.number()].iter().position(|&g| !g)
     }
 
+    /// All tasks of the system are solved.
     pub fn is_done(&self, system: System) -> bool {
         self.open_task(system).is_none()
     }
 
-    /// Alle Kapitel davor sind geschafft.
+    /// All chapters before it are done.
     pub fn is_unlocked(&self, system: System) -> bool {
         System::ALL.into_iter().take(system.number()).all(|s| self.is_done(s))
     }
 
-    /// Das erste nicht geschaffte Kapitel, am Ende das letzte.
+    /// The first chapter not done, at the end the last one.
     pub fn current(&self) -> System {
         let final_one = System::ALL[System::COUNT - 1];
         System::ALL.into_iter().find(|&s| !self.is_done(s)).unwrap_or(final_one)
     }
 
-    /// Ein neu geladenes Programm: sofort nachrechnen.
+    /// A newly loaded program: check it right away.
     pub fn load_program(&mut self, program: Arc<Program>) {
         let system = program.system();
         self.programs[system.number()] = Some(program);
@@ -489,8 +518,8 @@ impl Session {
         }
     }
 
-    /// Der Scanner hat neu gemessen: die Liste für die Tafel und was das
-    /// Programm des Spielers daraus macht.
+    /// The scanner has measured again: the list for the board and what the
+    /// player's program makes of it.
     pub fn set_objects(&mut self, objects: Vec<Object>) {
         self.objects = objects;
         self.update_answers();
@@ -500,7 +529,7 @@ impl Session {
         let system = System::Scanner;
         self.answers.clear();
         let Some(program) = &self.programs[system.number()] else { return };
-        // Nur Geschafftes: Eine halbfertige Funktion darf nicht stören.
+        // Only what is solved: a half-finished function must not disturb.
         for (n, f) in system.chapter().functions.iter().enumerate() {
             if !self.is_solved(system, n) || self.objects.is_empty() {
                 continue;
@@ -511,15 +540,15 @@ impl Session {
         }
     }
 
-    /// Die Aufgaben der Reihe nach, bis eine nicht gelingt. Geschaffte bleiben
-    /// geschafft, auch wenn der Code nicht mehr stimmt; das steht dann da.
+    /// The tasks in order until one does not succeed. Solved ones stay solved
+    /// even if the code is no longer right; the board then says so.
     fn evaluate(&mut self, system: System) {
         let s = system.number();
         (self.findings[s], self.awaiting_flight[s]) = (None, false);
         let Some(program) = self.programs[s].clone() else { return };
         for (n, task) in system.chapter().tasks.iter().enumerate() {
-            // Ohne Testwerte zählt nur der Flug: Ist er geschafft, geht es
-            // weiter, sonst wartet alles dahinter.
+            // Without test values only the flight counts: if that is done, go
+            // on, otherwise everything behind it waits.
             if task.cases.is_empty() {
                 if self.is_solved(system, n) {
                     continue;
@@ -556,12 +585,12 @@ impl Session {
         self.celebrate(system, number);
     }
 
-    /// Banner und, am Ende eines Kapitels, die Meldungen.
+    /// Banner and, at the end of a chapter, the messages.
     fn celebrate(&mut self, system: System, number: usize) {
         self.banner = Some(((system, number), BANNER));
         self.newly_solved.push((system, number));
         if self.is_done(system) {
-            // Der Anfang ist dann überholt, auch wenn ihn niemand weggeklickt hat.
+            // The introduction is obsolete then, even if nobody dismissed it.
             self.messages.retain(|&m| m != system.chapter().intro);
             self.messages.push_back(system.chapter().outro);
             if let Some(&next) = System::ALL.get(system.number() + 1)
@@ -572,7 +601,7 @@ impl Session {
         }
     }
 
-    /// Wie [`Check::feed`].
+    /// Like [`Check::feed`], with celebration of newly solved tasks.
     pub fn record_attitude(&mut self, time_at: f64, angle: f64, turn_rate: f64, help_at: bool) {
         let before_code = self.attitude_check.progress();
         self.attitude_check.feed(time_at, angle, turn_rate, help_at);
@@ -583,14 +612,14 @@ impl Session {
                 self.celebrate(System::Attitude, i);
             }
         }
-        // Die Fehlersuche danach ist vielleicht schon erledigt.
+        // The debugging task after it may already be done.
         if newly {
             self.evaluate(System::Attitude);
         }
     }
 
-    /// Ein Messwert zur Handsteuerung: Flugzeit in s, Drehrate in °/s, ob H an
-    /// ist und ob eine Drehtaste gehalten wird.
+    /// A reading for manual control: flight time in s, turn rate in °/s, whether
+    /// H is on and whether a turn key is held.
     pub fn record_rotation(&mut self, time_at: f64, rotation: f64, hold: bool, key_down: bool) {
         let system = System::ManualControl;
         let Some(n) = self.open_task(system) else { return };
@@ -603,13 +632,14 @@ impl Session {
         }
     }
 
+    /// New program or restart: attempts under way expire, solved tasks stay.
     pub fn new_attempt(&mut self) {
         self.attitude_check.new_attempt();
         self.brake_check = BrakeCheck::default();
         (self.burn, self.report) = (None, None);
     }
 
-    /// Deckt den nächsten Tipp der offenen Aufgabe auf.
+    /// Reveals the next hint of the open task.
     pub fn reveal_tip(&mut self, system: System) {
         if let Some(open_task) = self.open_task(system) {
             let tips = &mut self.tips[system.number()][open_task];
@@ -617,46 +647,48 @@ impl Session {
         }
     }
 
-    /// Nummer des nächsten Tipps, ab 1, falls es noch einen gibt.
+    /// Number of the next hint, from 1, if there is one left.
     pub fn next_tip(&self, system: System) -> Option<usize> {
         let (open_task, shown_task) = self.tip_state(system)?;
         (shown_task < system.chapter().tasks[open_task].tips.len()).then(|| shown_task + 1)
     }
 
-    /// Seit dem letzten Aufruf Geschafftes, der Reihe nach.
+    /// Solved since the last call, in order.
     pub fn take_solved(&mut self) -> Vec<(System, usize)> {
         std::mem::take(&mut self.newly_solved)
     }
 
-    /// Offene Aufgabe und wie viele ihrer Tipps aufgedeckt sind.
+    /// Open task and how many of its hints are revealed.
     pub fn tip_state(&self, system: System) -> Option<(usize, usize)> {
         self.open_task(system).map(|n| (n, self.tips[system.number()][n]))
     }
 
-    /// Die älteste Meldung des Bordcomputers, die noch dasteht.
+    /// The oldest message of the board computer still standing.
     pub fn message(&self) -> Option<&'static str> {
         self.messages.front().map(|m| m.get())
     }
 
-    /// Weggeklickt.
+    /// Dismisses that message.
     pub fn dismiss_message(&mut self) {
         self.messages.pop_front();
     }
 
+    /// Shows a notice for a few seconds.
     pub fn notice(&mut self, text: String) {
         self.notice = Some(([text.clone(), text], NOTICE));
     }
 
-    /// Wie [`Session::notice`], folgt aber dem Umschalten der Sprache.
+    /// Like [`Session::notice`], but follows a change of language.
     pub fn notice_localized(&mut self, text: impl Fn() -> String) {
         self.notice = Some((Lang::ALL.map(|l| lang::with(l, &text)), NOTICE));
     }
 
+    /// A notice about the files at startup, shown much longer.
     pub fn start_notice(&mut self, text: String) {
         self.notice = Some(([text.clone(), text], START_NOTICE));
     }
 
-    /// Ein Bild später.
+    /// One frame later; `dt` in s.
     pub fn tick(&mut self, dt: f64) {
         for rest in self.banner.iter_mut().map(|b| &mut b.1) {
             *rest -= dt;
@@ -668,8 +700,11 @@ impl Session {
         self.notice = self.notice.take().filter(|h| h.1 > 0.0);
     }
 
-    /// Alles unter der Titelzeile für eine Fläche von `width` × `max_height` bei
-    /// der Wunschgröße `font_px`. `scale` ist die des übrigen HUD.
+    /// Everything below the title line for an area of `width` × `max_height` at
+    /// the desired font size `font_px`. `scale` is that of the rest of the HUD.
+    ///
+    /// For each level of shortening it tries the font from the desired size
+    /// downwards; only as a last resort it cuts off at the bottom.
     pub fn sheet(
         &self,
         a: &Readout,
@@ -678,7 +713,7 @@ impl Session {
         font_px: f64,
         scale: f64,
     ) -> Sheet {
-        // Lieber etwas kürzen als zu klein schreiben.
+        // Rather shorten a little than write too small.
         let readable_text = (11.0 * scale).max(MIN_FONT);
         for level in 0..=SHORTEN_LEVELS {
             let smallest = if level < 2 { readable_text } else { MIN_FONT };
@@ -698,7 +733,7 @@ impl Session {
                 size = (size - 0.25).max(smallest);
             }
         }
-        // Winzige Fenster: unten abschneiden.
+        // Tiny windows: cut off at the bottom.
         let mut lines = self.lines(a, width / (CHAR_WIDTH * MIN_FONT), SHORTEN_LEVELS);
         let mut sheet =
             Sheet { font_px: MIN_FONT, lines: Vec::new(), shortened: SHORTEN_LEVELS + 1 };
@@ -736,7 +771,8 @@ impl Session {
                 out.paragraph(text, Tone::Quiet, 1.0);
             }
         }
-        // Im Terminal ganz oben: Unten läge ein Hinweis außerhalb des Bildes.
+        // In the terminal right at the top: at the bottom a notice would be
+        // outside the picture.
         if a.terminal {
             self.show_notice(&mut out);
         }
@@ -848,8 +884,8 @@ impl Session {
         out.lines
     }
 
-    /// Messwerte bzw. Ergebnis der Testwerte, `report!` und ob überhaupt
-    /// jemand antwortet.
+    /// Readings or result of the test values, `report!` and whether anyone
+    /// answers at all.
     fn readings(&self, a: &Readout, level: u8, out: &mut Page) {
         let s = a.system.number();
         match a.system {
@@ -890,7 +926,7 @@ impl Session {
                     .collect();
                 out.joined(&answers, "   ", Tone::Code, 1.0);
             }
-            // Wird es eng, gehen die Tipps vor.
+            // When space gets tight, the hints take precedence.
             if level < 3 {
                 let text = t!("Der Scanner sieht (Mio. km):", "The scanner sees (million km):");
                 out.paragraph(text, Tone::Quiet, 1.0);
@@ -903,7 +939,7 @@ impl Session {
         }
     }
 
-    /// Die Sensoren der Lageregelung, wie das Programm sie sieht.
+    /// The sensors of attitude control as the program sees them.
     fn sensor_readout(&self, a: &Readout, out: &mut Page) {
         let silent = !a.has_program || matches!(a.status, Some(RunState::Crashed(_)));
         match a.values {
@@ -917,7 +953,7 @@ impl Session {
                     format!("s.angle = {shown_value:+.1}"),
                     format!("s.turn_rate = {turn_rate:+.2}"),
                 ];
-                // Bei der Fehlersuche auch, was hineingeht.
+                // While debugging also what goes in.
                 if self.open_task(system) == Some(1) {
                     values.push(t!(
                         format!("Kompass: {compass:.1}"),
@@ -960,7 +996,7 @@ impl Session {
 }
 
 impl Session {
-    /// Die Werte während des Brennens, danach wie es ausging.
+    /// The values while burning, afterwards how it ended.
     fn engine(&self, a: &Readout, out: &mut Page) {
         let silent = !a.has_program || matches!(a.status, Some(RunState::Crashed(_)));
         if let Some(run) = self.burn {
@@ -1043,7 +1079,7 @@ fn explain(out: &mut Page, a: &Readout, f: &Problem, level: u8) {
     }
 }
 
-/// Der letzte Tipp ist (fast) Code und steht auch so da.
+/// The last hint is (almost) code and is shown that way.
 fn tip(out: &mut Page, number: usize, text: &str) {
     out.gap();
     let tip_label = t!(format!("Tipp {}: ", number + 1), format!("Hint {}: ", number + 1));
@@ -1061,9 +1097,10 @@ fn tip(out: &mut Page, number: usize, text: &str) {
     }
 }
 
+/// The board lines being built.
 struct Page {
     lines: Vec<Line>,
-    /// Zeichen je Zeile in voller Größe.
+    /// Characters per line at full size.
     columns: usize,
 }
 
@@ -1076,7 +1113,7 @@ impl Page {
         self.lines.push(Line { text, tone, size, space_above: 0.0 });
     }
 
-    /// Die nächste Zeile beginnt mit Abstand.
+    /// The next line starts with a gap.
     fn gap(&mut self) {
         if !self.lines.is_empty() {
             self.lines.push(Line {
@@ -1094,7 +1131,7 @@ impl Page {
         }
     }
 
-    /// Höchstens `lines` Zeilen, der Rest wird zu „...“.
+    /// At most `max_lines` lines, the rest becomes "...".
     fn clamped(&mut self, text: &str, tone: Tone, size: f64, max_lines: usize) {
         let width = self.width(size);
         let mut lines = wrap_words(&text.replace(char::is_control, " "), width);
@@ -1108,7 +1145,7 @@ impl Page {
         }
     }
 
-    /// Stücke nebeneinander, solange sie in eine Zeile passen.
+    /// Pieces side by side as long as they fit in one line.
     fn joined(&mut self, parts: &[String], between: &str, tone: Tone, size: f64) {
         let width = self.width(size);
         let mut line = String::new();
@@ -1124,7 +1161,7 @@ impl Page {
         self.push_line(line, tone, size);
     }
 
-    /// Code behält seine Einrückung; etwas zu lange Zeilen werden kleiner.
+    /// Code keeps its indentation; lines a bit too long get smaller.
     fn code(&mut self, line: &str) {
         let line = line.replace('\t', "    ");
         let chars = line.chars().count().max(1);
@@ -1134,7 +1171,7 @@ impl Page {
         }
     }
 
-    /// Ein Pfad bricht an beliebiger Stelle; vom zu langen bleibt das Ende.
+    /// A path breaks anywhere; of one that is too long the end remains.
     fn path(&mut self, path: &str, max_lines: usize) {
         let size = 0.85;
         let width = self.width(size).max(4);
@@ -1149,14 +1186,14 @@ impl Page {
     }
 }
 
-/// Eine Codezeile in Stücke von höchstens `width` Zeichen, mit Einrückung.
+/// A code line in pieces of at most `width` characters, keeping indentation.
 pub(crate) fn wrap_code(line: &str, width: usize) -> Vec<String> {
     let width = width.max(1);
     let chars: Vec<char> = line.chars().collect();
     let mut rest = &chars[..];
     let mut out = Vec::new();
     loop {
-        // Möglichst an einem Leerzeichen trennen.
+        // Preferably split at a space.
         let cut = if rest.len() <= width {
             rest.len()
         } else {
@@ -1174,7 +1211,7 @@ pub(crate) fn wrap_code(line: &str, width: usize) -> Vec<String> {
     }
 }
 
-/// Umbruch an Leerzeichen; längere Wörter werden geteilt.
+/// Wrapping at spaces; longer words are split.
 pub(crate) fn wrap_words(text: &str, width: usize) -> Vec<String> {
     let width = width.max(1);
     let mut out = Vec::new();

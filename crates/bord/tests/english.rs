@@ -1,5 +1,5 @@
-//! Die englische Fassung: vollständig, ohne deutsche Reste, und das Umschalten
-//! mitten im Spiel.
+//! The English version: complete, without German leftovers, and switching in the
+//! middle of the game.
 
 mod common;
 
@@ -36,7 +36,7 @@ impl Drop for Folder {
     }
 }
 
-/// Jeder feste Text der Tabellen.
+/// Every fixed text of the tables.
 fn all_texts() -> Vec<Text> {
     let mut texts = vec![TEMPLATE];
     for system in System::ALL {
@@ -56,7 +56,7 @@ fn all_texts() -> Vec<Text> {
     texts
 }
 
-/// Was in beiden Sprachen gleich sein darf: Fachwörter und reiner Code.
+/// What may be the same in both languages: technical terms and pure code.
 const SAME: &[&str] = &[
     "Scanner",
     "Variable (let)",
@@ -72,7 +72,7 @@ const SAME: &[&str] = &[
 #[test]
 fn every_text_is_translated() {
     for text in all_texts() {
-        // Beispiele ohne Kommentar und Zeichenkette sind reiner Code.
+        // Examples without comment and string are pure code.
         let code_only = text.de.starts_with("fn ") || text.de.starts_with("struct ");
         if text.de == text.en {
             assert!(SAME.contains(&text.de) || code_only, "nicht übersetzt: {}", text.de);
@@ -93,7 +93,7 @@ fn without_comments(source: &str) -> Vec<String> {
     source.lines().map(|l| l.split("//").next().unwrap_or("").trim_end().to_string()).collect()
 }
 
-/// Gleicher Code, gleiche Zeilenzahl: Der Cursor bleibt beim Tausch, wo er ist.
+/// Same code, same number of lines: the cursor stays where it is when swapped.
 #[test]
 fn templates_differ_only_in_their_comments() {
     for system in System::ALL {
@@ -117,7 +117,7 @@ fn examples_and_tips_share_their_code() {
     }
 }
 
-/// Alles, was die Sitzung auf die Tafel schreibt, in beiden Ansichten.
+/// Everything the session writes on the board, in both views.
 fn board(s: &Session, system: System, status: Option<&RunState>, out: &mut Vec<String>) {
     for terminal in [false, true] {
         for has_program in [false, true] {
@@ -171,8 +171,8 @@ fn check_lines(lines: &[String]) {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// Die Rümpfe, mit denen eine Aufgabe nach der anderen gelingt, samt je einem
-/// falschen davor.
+/// The bodies with which one task after the other succeeds, each with a wrong
+/// one before.
 fn steps(system: System) -> Vec<(&'static str, &'static str)> {
     let names = match system {
         System::EmergencyPower => ["main_switch", "time_left", "warning"],
@@ -189,7 +189,7 @@ fn steps(system: System) -> Vec<(&'static str, &'static str)> {
     (0..3).map(|n| (names[n], right(n))).collect()
 }
 
-/// Ein ganzer Durchgang: Jede Zeile, die Sitzung und Gespräch liefern.
+/// A complete run: every line that session and conversation deliver.
 #[test]
 fn a_whole_playthrough_in_english_has_no_german() {
     lang::with(EN, || {
@@ -203,13 +203,13 @@ fn a_whole_playthrough_in_english_has_no_german() {
                 board(&s, system, Some(&RunState::Compiled), &mut lines);
                 talk(&mut g, &mut s, &k);
                 board(&s, system, Some(&RunState::Running), &mut lines);
-                // Erst die unveränderte Vorlage, dann die Lösung.
+                // First the unchanged template, then the solution.
                 s.load_program(load(system, &source));
                 board(&s, system, Some(&RunState::Running), &mut lines);
                 source = with_body_of(&source, name, body);
                 s.load_program(load(system, &source));
                 board(&s, system, Some(&RunState::Running), &mut lines);
-                // Was nur im Flug gelingt.
+                // What only succeeds in flight.
                 match (system, n) {
                     (System::Attitude, 0) => s.record_attitude(1.0, 30.0, 2.0, true),
                     (System::Attitude, 2) => {
@@ -267,7 +267,7 @@ fn a_whole_playthrough_in_english_has_no_german() {
     });
 }
 
-/// Ein Lauf mit zu viel Schub und, mit dem Programm aus `source`, ein guter.
+/// A run with too much thrust and, with the program from `source`, a good one.
 fn engine_flight(s: &mut Session, source: &str, lines: &mut Vec<String>) {
     use mission::{Flight, FlightConfig, Systems, Voyage, burn};
     let everything = Systems {
@@ -306,7 +306,7 @@ fn engine_flight(s: &mut Session, source: &str, lines: &mut Vec<String>) {
     }
 }
 
-/// Eine Tabelle englischer Fragen, wie Anfänger sie tippen.
+/// A table of English questions as beginners type them.
 #[test]
 fn english_questions_find_their_topic() {
     use Topic::*;
@@ -399,7 +399,7 @@ fn english_questions_find_their_topic() {
     });
 }
 
-/// Fragen, die nicht ins Lexikon führen.
+/// Questions that do not lead into the lexicon.
 #[test]
 fn english_questions_about_everything_else() {
     lang::with(EN, || {
@@ -449,7 +449,7 @@ fn source_with(body: &str) -> String {
     with_body_of(System::EmergencyPower.chapter().template.get(), "warning", body)
 }
 
-/// Meldung, Tafel und Findling folgen dem Umschalten.
+/// Message, board and finding follow the switch.
 #[test]
 fn switching_translates_what_the_session_holds() {
     let system = System::EmergencyPower;
@@ -507,11 +507,11 @@ fn switching_explains_the_error_again_and_keeps_the_running_program() {
         let RunState::Problem(english) = computer.status() else { panic!() };
         assert_eq!(english.title, "Comma instead of point");
         assert_eq!((english.line, &english.original), (german.line, &german.original));
-        // Die Änderung wird genau einmal gemeldet.
+        // The change is reported exactly once.
         assert!(computer.poll());
         assert!(!computer.poll());
     });
-    // Ohne den Aufruf holt `poll` es nach und meldet die Änderung.
+    // Without the call, `poll` catches up and reports the change.
     assert!(computer.poll());
     let RunState::Problem(again) = computer.status() else { panic!() };
     assert_eq!(again, german);
@@ -545,18 +545,18 @@ fn switching_swaps_only_an_untouched_template() {
     });
     assert_eq!(document.follow_language(), Ok(true));
     assert_eq!(read(), template.de);
-    // Ein geändertes Zeichen: unangetastet.
+    // One changed character: untouched.
     let own = template.de.replace("false", "true");
     fs::write(&file, &own).unwrap();
     lang::with(EN, || assert_eq!(document.follow_language(), Ok(false)));
     assert_eq!(read(), own);
-    // Ungespeichertes: unangetastet.
+    // Unsaved text: untouched.
     fs::write(&file, template.de).unwrap();
     document.sync();
     document.editor.type_text("x");
     lang::with(EN, || assert_eq!(document.follow_language(), Ok(false)));
     assert_eq!(read(), template.de);
-    // Konflikt: unangetastet.
+    // Conflict: untouched.
     fs::write(&file, &own).unwrap();
     lang::with(EN, || assert_eq!(document.follow_language(), Ok(false)));
     assert!(document.has_conflict());

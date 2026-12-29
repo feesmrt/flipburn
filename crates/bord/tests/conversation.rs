@@ -1,4 +1,4 @@
-//! Lexikon, Fragen, Verlauf und Eingabezeile des Bordcomputers.
+//! Lexicon, questions, history and input line of the board computer.
 
 mod common;
 
@@ -37,8 +37,8 @@ fn every_task() -> impl Iterator<Item = (System, usize)> {
     System::ALL.into_iter().flat_map(|s| (0..3).map(move |n| (s, n)))
 }
 
-/// Jedes Beispiel für sich übersetzt mit echtem `rustc`, ohne Warnung außer
-/// „nie benutzt“.
+/// Every example compiles on its own with a real `rustc`, without any warning
+/// except "never used".
 #[test]
 fn every_example_compiles() {
     for lang in lang::Lang::ALL {
@@ -84,13 +84,13 @@ fn entries_in_one_language() {
         for text in [e.title.get(), e.text.get(), e.example.get()] {
             assert!(readable_text(text), "{text}");
         }
-        // Sätze enden mit Punkt und Leerzeichen oder am Ende; „!“ nur in report!.
+        // Sentences end with a period and space or at the end; "!" only in report!.
         let sentences = e.text.get().matches(". ").count() + 1;
         assert!(sentences <= 3, "{}", e.text);
     }
 }
 
-/// Der letzte Tipp ohne Einleitung, ohne Leerraum.
+/// The last hint without the lead-in, without whitespace.
 fn solutions() -> Vec<String> {
     every_task()
         .map(|(s, n)| common::solution(s, n))
@@ -116,14 +116,14 @@ fn hints_in_one_language() {
     for text in all_texts {
         let dense: String = text.chars().filter(|c| !c.is_whitespace()).collect();
         for l in &solutions {
-            // Ein bloßer Wert wie true oder 1.0 ist ein Baustein, keine Lösung.
+            // A bare value such as true or 1.0 is a building block, not a solution.
             let value = l == "true" || l.parse::<f64>().is_ok();
             assert!(value || !dense.contains(l.as_str()), "{l} in {text}");
         }
     }
 }
 
-/// Die Bausteine, die in diesem Code vorkommen.
+/// The building blocks that occur in this code.
 fn blocks_in(code: &str) -> Vec<Topic> {
     use Topic::*;
     let has = |s: &str| code.contains(s);
@@ -350,7 +350,7 @@ fn history_is_per_system_wrapped_and_bounded() {
         assert!(lines.iter().all(|z| z.text.chars().count() <= column_count.max(10)), "{lines:#?}");
         assert!(lines.iter().any(|z| z.role == Role::BoardComputer));
     }
-    // Code behält seine Einrückung.
+    // Code keeps its indentation.
     let code: Vec<String> = g
         .lines(k.system, 40)
         .into_iter()
@@ -409,7 +409,7 @@ fn a_solved_task_shows_its_trick_once_and_the_button_goes_back() {
     let mut progress = Progress::default();
     progress[0] = [true; 3];
     let mut session = Session::with_progress(progress);
-    // Schon früher Geschafftes meldet sich nicht von selbst.
+    // What was solved earlier does not announce itself.
     assert!(session.take_solved().is_empty());
     session.load_program(common::load(system, &common::solved(system, 1)));
     assert_eq!(session.take_solved(), [(system, 0)]);
@@ -465,7 +465,7 @@ fn tricks_in_one_language() {
     }
 }
 
-/// Beide Fassungen bestehen die festen Testwerte.
+/// Both versions pass the fixed test values.
 #[test]
 fn tricks_solve_the_first_two_chapters() {
     for lang in lang::Lang::ALL {

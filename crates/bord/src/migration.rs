@@ -1,7 +1,13 @@
-//! Dateien aus der Zeit der deutschen Namen: Beim Start entsteht einmalig die
-//! Datei mit den englischen, samt den Funktionen, die es damals noch nicht
-//! gab. Umbenannt werden nur die Namen des Schiffs, alles Eigene bleibt, und
-//! der alte Stand bleibt als `<alter Name>.vorher` Byte für Byte erhalten.
+//! Files from the time of the German names: at startup the file with the English
+//! name is created once, including the functions that did not exist back then.
+//! Only the names belonging to the ship are renamed, everything of the player's
+//! own stays, and the old version is kept byte for byte as
+//! `<old name>.vorher`.
+//!
+//! The renaming works on tokens, not on text replacement: fields, functions and
+//! types in code, in comments only what is clearly code. If the player already
+//! uses one of the new names, the file keeps the old names and a notice says
+//! which one is in the way.
 
 use crate::{
     PROGRESS_FILE, Progress, System,
@@ -15,7 +21,7 @@ use lang::t;
 use serde_json::Value;
 use std::{collections::BTreeMap, fs, io, io::Write, path::Path};
 
-/// So hieß die Datei des Systems früher.
+/// What the system's file used to be called.
 pub(crate) fn old_file(system: System) -> Option<&'static str> {
     match system {
         System::EmergencyPower => Some("notstrom.rs"),
@@ -26,7 +32,7 @@ pub(crate) fn old_file(system: System) -> Option<&'static str> {
     }
 }
 
-/// Diese verdrehte Funktion gehört zur Fehlersuche des Systems.
+/// This sabotaged function belongs to the system's debugging task.
 fn added_function(system: System) -> Option<&'static str> {
     match system {
         System::Attitude => Some("shortest_way"),
@@ -35,7 +41,7 @@ fn added_function(system: System) -> Option<&'static str> {
     }
 }
 
-/// Die Funktion samt dem Kommentar darüber aus der Vorlage.
+/// The function including the comment above it, taken from the template.
 fn missing_block(system: System, text: &str) -> Option<String> {
     let name = added_function(system)?;
     if text.trim().is_empty() || defines_fn(text, name) {
@@ -49,13 +55,13 @@ fn missing_block(system: System, text: &str) -> Option<String> {
     Some(lines[from..=close].join("\n") + "\n")
 }
 
-/// Ein auskommentiertes `fn` zählt nicht.
+/// A commented-out `fn` does not count.
 fn defines_fn(source: &str, name: &str) -> bool {
     let src = SourceText::new(source);
     src.tokens.windows(2).any(|p| p[0].is("fn") && p[1].is(name))
 }
 
-/// `text` mit dem Block darunter, in seinen Zeilenenden.
+/// `text` with the block below it, using its line endings.
 fn append_missing(system: System, text: &str) -> String {
     let Some(missing_block) = missing_block(system, text) else { return text.into() };
     let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
@@ -71,7 +77,7 @@ fn lookup(pairs: crate::names::Pairs, old: &str) -> Option<&'static str> {
     pairs.iter().find(|p| p.0 == old).map(|p| p.1)
 }
 
-/// Ein eigener Name des Spielers, der einem neuen im Weg steht.
+/// A name of the player's own that is in the way of a new one.
 fn conflicting_name(system: System, src: &SourceText) -> Option<String> {
     let new_names: Vec<&str> = [functions(system), types(system)]
         .iter()
@@ -85,8 +91,8 @@ fn conflicting_name(system: System, src: &SourceText) -> Option<String> {
         if kind.iter().any(|a| prev.is(a)) && new_names.contains(&s[i].text.as_str()) {
             return Some(s[i].text.clone());
         }
-        // Ein eigenes `struct` mit einem Feld, das auch das Schiff hat: Hinter
-        // einem Punkt wäre nicht mehr zu sehen, wem es gehört.
+        // An own `struct` with a field that the ship has too: behind a dot one
+        // could no longer see whose it is.
         if s[i - 1].is("struct") {
             let open = (i..s.len()).find(|&k| s[k].is("{") || s[k].is(";"));
             if let Some(open) = open.filter(|&k| s[k].is("{")) {
@@ -103,10 +109,11 @@ fn conflicting_name(system: System, src: &SourceText) -> Option<String> {
     None
 }
 
-/// Stellen (in Zeichen) und ihr neuer Text.
+/// Positions (in characters) and their replacement: old length and new text.
 type Edits = BTreeMap<usize, (usize, String)>;
 
-/// Der Parameter `t: &Engine` heißt jetzt `e`, wenn `e` noch frei ist.
+/// The parameter `t: &Engine` is now called `e`, if `e` is still free. Returns
+/// the token positions to rename.
 fn params(src: &SourceText) -> Vec<usize> {
     let s = &src.tokens;
     let e_unused = s.iter().all(|p| !p.is("e"));
@@ -162,7 +169,7 @@ fn rename_code(
             edit(i, "e".into());
         }
     }
-    // Felder beim Bauen und Auspacken: `Sensoren { winkel, .. }`.
+    // Fields when building and destructuring: `Sensoren { winkel, .. }`.
     for i in 0..s.len().saturating_sub(1) {
         let type_of = types(system).iter().any(|p| s[i].is(p.0));
         if !type_of || !s[i + 1].is("{") || i > 0 && (s[i - 1].is("->") || s[i - 1].is("struct")) {
@@ -186,7 +193,7 @@ fn rename_code(
     edits
 }
 
-/// In Kommentaren nur, was eindeutig Code ist: `s.winkel`, `ausrichten(`,
+/// In comments only what is clearly code: `s.winkel`, `ausrichten(`,
 /// `fn thrust`, `&Sensoren`, `melde!`.
 fn rename_comments(system: System, chars: &[char], t_to_e: bool, edits: &mut Edits) {
     let shades = colors(chars);
@@ -201,7 +208,7 @@ fn rename_comments(system: System, chars: &[char], t_to_e: bool, edits: &mut Edi
         let name: String = chars[i..end].iter().collect();
         let prev: String = chars[i.saturating_sub(3)..i].iter().collect();
         let next_is = chars.get(end).copied();
-        // Hinter `s.` oder `t.`, nicht mitten in einem Satz.
+        // After `s.` or `t.`, not in the middle of a sentence.
         let at_value = |v: char| {
             i >= 2 && chars[i - 1] == '.' && chars[i - 2] == v && (i == 2 || !word(chars[i - 3]))
         };
@@ -227,7 +234,7 @@ fn rename_comments(system: System, chars: &[char], t_to_e: bool, edits: &mut Edi
     }
 }
 
-/// Der Text mit den englischen Namen. `Err`: ein Name, der im Weg steht.
+/// The text with the English names. `Err`: a name that is in the way.
 pub(crate) fn translate(system: System, text: &str) -> Result<String, String> {
     let src = SourceText::new(text);
     if let Some(name) = conflicting_name(system, &src) {
@@ -252,12 +259,12 @@ pub(crate) fn translate(system: System, text: &str) -> Result<String, String> {
     Ok(out)
 }
 
-/// Übersetzt, wenn es geht, und hängt an, was fehlt.
+/// Translates if possible and appends what is missing.
 fn convert(system: System, text: &str) -> String {
     append_missing(system, &translate(system, text).unwrap_or_else(|_| text.into()))
 }
 
-/// Die aufgehobenen Stände eines Namens, wie [`set_aside`] sie benennt.
+/// The kept versions of a name, as [`set_aside`] names them.
 pub(crate) fn kept_files(folder: &Path, file: &str) -> Vec<String> {
     let starts = [format!("{file}.vorher"), format!("{file}.sicherung.vorher")];
     fs::read_dir(folder)
@@ -273,7 +280,7 @@ pub(crate) fn kept_files(folder: &Path, file: &str) -> Vec<String> {
         .collect()
 }
 
-/// Hebt `bytes` neben der Datei auf, ohne je einen älteren Stand zu ersetzen.
+/// Keeps `bytes` next to the file without ever replacing an older version.
 fn set_aside(file: &Path, bytes: &[u8]) -> io::Result<()> {
     for number in 1.. {
         let mut name = file.as_os_str().to_owned();
@@ -300,8 +307,8 @@ fn with_suffix(file: &Path, suffix: &str) -> std::path::PathBuf {
     name.into()
 }
 
-/// Auch der ungespeicherte Text zieht um. Beruhte er auf der alten Datei, gilt
-/// er als auf der neuen beruhend, sonst bliebe nur ein Konflikt.
+/// The unsaved text moves too. If it was based on the old file, it counts as
+/// based on the new one, otherwise only a conflict would remain.
 fn migrate_backup(system: System, old: &Path, edits: &Path, file: Option<&str>) -> io::Result<()> {
     let (source, target_of) = (with_suffix(old, ".sicherung"), with_suffix(edits, ".sicherung"));
     let Ok(bytes) = fs::read(&source) else { return Ok(()) };
@@ -310,7 +317,7 @@ fn migrate_backup(system: System, old: &Path, edits: &Path, file: Option<&str>) 
         return Ok(());
     };
     if !target_of.exists() {
-        // Die Sicherung steht in den Zeichen des Editors.
+        // The backup is written in the editor's characters.
         let same = file.is_some_and(|d| crate::sanitize(d) == crate::sanitize(base));
         let base = match file {
             Some(d) if same => convert(system, d),
@@ -322,7 +329,7 @@ fn migrate_backup(system: System, old: &Path, edits: &Path, file: Option<&str>) 
     Ok(())
 }
 
-/// Was mit einer Datei geschah, für den Hinweis.
+/// What happened to a file, for the notice.
 #[derive(Default)]
 struct Report {
     migrated: bool,
@@ -350,11 +357,11 @@ fn migrate_system(
     let text = bytes.as_deref().map(String::from_utf8_lossy);
     let text = text.as_deref().filter(|t| !t.trim().is_empty());
     let Some(text) = text else {
-        // Ohne Datei bleibt vielleicht noch Ungespeichertes.
+        // Without a file there may still be unsaved text.
         return migrate_backup(system, &old, &edits, None);
     };
-    // Erst der Fortschritt: Bricht es danach ab, holt der nächste Start den
-    // Rest nach, und nie steuert das Schiff still mit der verdrehten Funktion.
+    // Progress first: if it breaks off after that, the next start catches up on
+    // the rest, and the ship never silently steers with the sabotaged function.
     let added = missing_block(system, &translate(system, text).unwrap_or_else(|_| text.into()));
     if added.is_some() && progress[system.number()][1] {
         let mut reopened = *progress;
@@ -376,13 +383,13 @@ fn migrate_system(
             )
         ));
     }
-    // Ab hier gilt die neue Datei.
+    // From here on the new file counts.
     write_atomic(&edits, &convert(system, text))?;
     report.migrated = true;
     if added.is_some() {
         report.edits.extend(added_function(system).map(|f| format!("{f} in {name}")));
     }
-    // Eine geschützte Datei bleibt, wo sie ist.
+    // A write-protected file stays where it is.
     if !read_only {
         fs::remove_file(&old)?;
         let is_unsaved = with_suffix(&old, ".sicherung");
@@ -394,9 +401,9 @@ fn migrate_system(
     Ok(())
 }
 
-/// Beim Start, vor dem Lesen der Dateien. `progress` ist der gespeicherte
-/// Fortschritt: Kommt eine verdrehte Funktion dazu, ist die Fehlersuche wieder
-/// offen. Liefert die Hinweise an den Spieler.
+/// At startup, before the files are read. `progress` is the saved progress: if a
+/// sabotaged function is added, the debugging task is open again. Returns the
+/// notices for the player.
 pub fn migrate(folder: &Path, progress: &mut Progress) -> Vec<String> {
     let mut report = Report::default();
     for system in System::ALL {

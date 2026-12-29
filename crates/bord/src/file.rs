@@ -1,5 +1,10 @@
-//! Die Datei hinter dem Terminal: abgleichen mit dem, was außerhalb passiert,
-//! und speichern, ohne dass dabei ein Stand verloren geht.
+//! The file behind the terminal: keeping it in step with what happens outside
+//! the game, and saving without ever losing a version.
+//!
+//! [`Document`] holds the editor, the last known content on disk and, if both
+//! sides changed, the external version until the player decides. Unsaved text
+//! is backed up next to the file (`<name>.sicherung`, JSON with the keys
+//! `basis` and `text`); writes go through a temporary file and a rename.
 
 use crate::{Editor, System, TEMPLATE, editor::sanitize};
 use lang::{Lang, Text, t};
@@ -10,67 +15,71 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// So oft wird nachgesehen, ob sich die Datei geändert hat.
+/// How often it checks whether the file has changed.
 const TICK: Duration = Duration::from_millis(250);
-/// Höchstens so oft wird Ungespeichertes gesichert.
+/// Unsaved text is backed up at most this often.
 const BACKUP_EVERY: Duration = Duration::from_millis(500);
 
+/// One player file as open in the terminal.
 pub struct Document {
+    /// The text being edited, with cursor and undo history.
     pub editor: Editor,
     path: PathBuf,
     template: Text,
-    /// Stand des Texts in der Sicherungsdatei, falls es eine gibt.
+    /// The text stored in the backup file, if there is one.
     backed_up: Option<Vec<char>>,
     last_backup: Option<Instant>,
-    /// Der zuletzt bekannte Stand auf der Platte.
+    /// The last known content on disk.
     on_disk: Vec<char>,
-    /// Außen geändert, während hier Ungespeichertes liegt.
+    /// Changed outside while unsaved text exists here.
     external: Option<Vec<char>>,
     last_read: Option<Instant>,
 }
 
 fn read_text(path: &Path) -> Option<Vec<char>> {
     let text = sanitize(&String::from_utf8_lossy(&fs::read(path).ok()?));
-    // Beim Überschreiben ist die Datei kurz leer.
+    // While being overwritten the file is briefly empty.
     text.iter().any(|c| !c.is_whitespace()).then_some(text)
 }
 
-/// Ungespeichertes landet daneben, mit dem Stand der Datei, auf dem es beruht.
+/// Unsaved text goes next to the file, together with the version of the file it
+/// is based on.
 pub(crate) fn backup_path(path: &Path) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(".sicherung");
     name.into()
 }
 
-/// Inhalt der Sicherungsdatei.
+/// Content of the backup file.
 pub(crate) fn backup_json(base: &str, text: &str) -> String {
     serde_json::json!({ "basis": base, "text": text }).to_string()
 }
 
-/// Basis und Text aus der Sicherungsdatei neben `path`, falls sie taugt.
+/// Base and text from the backup file next to `path`, if it is usable.
 pub(crate) fn read_backup(path: &Path) -> Option<(String, String)> {
     let bytes = fs::read(backup_path(path)).ok()?;
     let json: Value = serde_json::from_slice(&bytes).ok()?;
     Some((json["basis"].as_str()?.into(), json["text"].as_str()?.into()))
 }
 
-/// Über eine Temp-Datei daneben und Umbenennen.
+/// Via a temporary file next to the target and a rename.
 pub(crate) fn write_atomic(target: &Path, text: &str) -> io::Result<()> {
     let mut temp = target.as_os_str().to_owned();
     temp.push(format!(".{}.tmp", std::process::id()));
     let temp = PathBuf::from(temp);
     let result = fs::write(&temp, text).and_then(|()| fs::rename(&temp, target));
     if result.is_err() {
-        // Ist sie nie entstanden, gibt es nichts aufzuräumen.
+        // If it never came into being there is nothing to clean up.
         let _ = fs::remove_file(&temp);
     }
     result
 }
 
-/// Über eine Temp-Datei daneben und Umbenennen: Die Datei ist nie halb.
+/// Via a temporary file and a rename, so the file is never half written. Follows
+/// a symbolic link; a file that is not valid UTF-8 is first copied to `.rs.alt`.
 pub(crate) fn save_text(path: &Path, text: &str) -> io::Result<()> {
     let target = fs::canonicalize(path).unwrap_or_else(|_| path.into());
-    // Was kein UTF-8 ist, ließe sich hier nicht getreu zurückschreiben.
+    // What is not UTF-8 could not be written back faithfully from here.
     if fs::read(&target).is_ok_and(|b| std::str::from_utf8(&b).is_err()) {
         fs::copy(&target, target.with_extension("rs.alt"))?;
     }
@@ -78,11 +87,13 @@ pub(crate) fn save_text(path: &Path, text: &str) -> io::Result<()> {
 }
 
 impl Document {
-    /// Für die Lageregelung.
+    /// Opens the attitude control file.
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self::with_template(path, TEMPLATE)
     }
 
+    /// Opens a file; `template` supplies the content while the file is missing
+    /// or empty, without creating it. Restores a backup of unsaved text.
     pub fn with_template(path: impl Into<PathBuf>, template: Text) -> Self {
         let path = path.into();
         let on_disk = read_text(&path).unwrap_or_else(|| sanitize(template.get()));
@@ -99,17 +110,20 @@ impl Document {
             last_read: None,
         };
         terminal.restore_backup();
-        // Scheitert das Schreiben, bleibt die alte Vorlage stehen; sie ist
-        // genauso gültig.
+        // If writing fails, the old template stays; it is just as valid.
         let _ = terminal.follow_language();
         terminal
     }
 
-    /// Nach dem Umschalten der Sprache: Eine unveränderte Vorlage der anderen
-    /// Sprache wird durch die der aktuellen ersetzt und gespeichert. Eigener
-    /// Code, auch nur ein geändertes Zeichen, Ungespeichertes und Konflikte
-    /// bleiben, wie sie sind. `true`, wenn getauscht wurde. Bei einem
-    /// Schreibfehler bleiben Terminal und Datei unverändert.
+    /// After switching the language: an unchanged template of the other language
+    /// is replaced by that of the current one and saved. Own code, even a single
+    /// changed character, unsaved text and conflicts stay as they are. `true`
+    /// if it was replaced.
+    ///
+    /// # Errors
+    ///
+    /// A message for the player if writing fails; terminal and file then stay
+    /// unchanged.
     pub fn follow_language(&mut self) -> Result<bool, String> {
         self.sync();
         if self.is_unsaved() || self.has_conflict() {
@@ -123,7 +137,7 @@ impl Document {
         if !other_template {
             return Ok(false);
         }
-        // Eine fehlende Datei entsteht hier nicht.
+        // A missing file is not created here.
         if self.path.exists() {
             save_text(&self.path, wanted).map_err(|e| save_error(&e))?;
         }
@@ -133,8 +147,8 @@ impl Document {
         Ok(true)
     }
 
-    /// Holt Ungespeichertes vom letzten Mal. Wurde die Datei inzwischen
-    /// geändert, muss der Spieler entscheiden.
+    /// Brings back unsaved text from last time. If the file has changed in the
+    /// meantime, the player has to decide.
     fn restore_backup(&mut self) {
         let Some((base, text)) = read_backup(&self.path) else { return };
         let (base, text) = (sanitize(&base), sanitize(&text));
@@ -143,21 +157,21 @@ impl Document {
             self.back_up();
             return;
         }
-        // Rückgängig führt zum Stand der Datei zurück.
+        // Undo leads back to the content of the file.
         self.editor.replace_all(&text.iter().collect::<String>());
         if base != self.on_disk {
             self.external = Some(std::mem::replace(&mut self.on_disk, base));
         }
     }
 
-    /// Schreibt Ungespeichertes in die Sicherungsdatei oder entfernt sie, wenn
-    /// es nichts mehr zu sichern gibt.
+    /// Writes unsaved text to the backup file, or removes the backup once there
+    /// is nothing left to secure.
     pub fn back_up(&mut self) {
         self.last_backup = Some(Instant::now());
         let backup = backup_path(&self.path);
         if !self.is_unsaved() {
             if self.backed_up.is_some() {
-                // Ist sie schon weg, ist nichts zu tun.
+                // If it is already gone there is nothing to do.
                 let _ = fs::remove_file(backup);
                 self.backed_up = None;
             }
@@ -169,30 +183,31 @@ impl Document {
         let text = self.editor.text();
         let base: String = self.on_disk.iter().collect();
         let json = backup_json(&base, &text);
-        // Scheitert es, bleibt der Text im Terminal; der nächste Takt versucht
-        // es wieder.
+        // If it fails, the text stays in the terminal; the next tick tries again.
         if write_atomic(&backup, &json).is_ok() {
             self.backed_up = Some(self.editor.chars().to_vec());
         }
     }
 
+    /// The editor text differs from the file on disk.
     pub fn is_unsaved(&self) -> bool {
         self.editor.chars() != self.on_disk
     }
 
-    /// Für Spielstände: Basis und Text, solange etwas offen ist. Ein Konflikt
-    /// zählt auch dann, wenn der Text gerade der Basis gleicht.
+    /// For save games: base and text while something is open. A conflict counts
+    /// even when the text happens to equal the base.
     pub(crate) fn open_edit(&self) -> Option<(String, String)> {
         let open = self.is_unsaved() || self.has_conflict();
         open.then(|| (self.on_disk.iter().collect(), self.editor.text()))
     }
 
-    /// Der Spieler muss entscheiden, welcher Stand gilt.
+    /// The player has to decide which version counts.
     pub fn has_conflict(&self) -> bool {
         self.external.is_some()
     }
 
-    /// Einmal je Bild.
+    /// Once per frame: looks at the file and backs up unsaved text, each at its
+    /// own interval.
     pub fn poll(&mut self) {
         if self.last_read.is_none_or(|t| t.elapsed() >= TICK) {
             self.sync();
@@ -202,6 +217,8 @@ impl Document {
         }
     }
 
+    /// Reads the file now. An outside change is taken over if nothing is unsaved
+    /// here, otherwise it becomes a conflict.
     pub fn sync(&mut self) {
         self.last_read = Some(Instant::now());
         let Some(disk) = read_text(&self.path) else { return };
@@ -217,14 +234,14 @@ impl Document {
         }
     }
 
-    /// Konflikt: Der Text im Terminal gilt; gespeichert wird er erst noch.
+    /// Conflict: the text in the terminal counts; it still has to be saved.
     pub fn keep_mine(&mut self) {
         if let Some(external) = self.external.take() {
             self.on_disk = external;
         }
     }
 
-    /// Konflikt: Der Stand von außen gilt; Rückgängig holt den eigenen wieder.
+    /// Conflict: the version from outside counts; undo brings back your own.
     pub fn take_external(&mut self) {
         if let Some(external) = self.external.take() {
             self.editor.replace_all(&external.iter().collect::<String>());
@@ -232,7 +249,12 @@ impl Document {
         }
     }
 
-    /// Liefert den gespeicherten Text oder eine Meldung für den Spieler.
+    /// Saves and returns the saved text.
+    ///
+    /// # Errors
+    ///
+    /// A message for the player if there is an undecided conflict or writing
+    /// fails.
     pub fn save(&mut self) -> Result<String, String> {
         self.sync();
         if self.has_conflict() {
@@ -251,7 +273,7 @@ impl Document {
         Ok(text)
     }
 
-    /// Die Vorlage als ein rückgängig machbarer Schritt.
+    /// Replaces the text with the template, as one undoable step. Does not save.
     pub fn reset_to_template(&mut self) {
         self.editor.replace_all(self.template.get());
     }
@@ -270,21 +292,21 @@ fn save_error(e: &io::Error) -> String {
     )
 }
 
-/// Holt die Funktion der offenen Aufgabe ins Bild: beim Öffnen des Terminals,
-/// beim Wechsel des Reiters und wenn eine Aufgabe neu dran ist.
+/// Brings the function of the open task into view: when the terminal opens, when
+/// the tab changes and when a new task comes up.
 #[derive(Default)]
 pub struct Jump {
     shown: Option<(System, Option<usize>)>,
 }
 
 impl Jump {
-    /// Nach dem Öffnen oder einem Wechsel gilt nichts als gezeigt.
+    /// After opening or switching nothing counts as shown.
     pub fn reset(&mut self) {
         self.shown = None;
     }
 
-    /// Einmal je Bild. Eine neue Aufgabe nimmt niemandem den Cursor weg, der
-    /// gerade schreibt oder etwas ausgewählt hat.
+    /// Once per frame. A new task does not take the cursor away from someone who
+    /// is typing or has selected something.
     pub fn follow(&mut self, system: System, task: Option<usize>, path: &mut Document) {
         let current = Some((system, task));
         if self.shown == current {

@@ -1,5 +1,5 @@
-//! Die beiden Fehlersuchen: feste Werte zwischen zwei Flügen, die Werte auf
-//! der Tafel und das Ergänzen älterer Spielerdateien.
+//! The two debugging tasks: fixed values between two flights, the values on the
+//! board and the addition to older player files.
 
 mod common;
 
@@ -11,7 +11,7 @@ use sim::Pilot;
 const ATTITUDE: System = System::Attitude;
 const WORKS: System = System::Engine;
 
-/// Die Kapitel davor sind geschafft, dazu diese Aufgaben.
+/// The chapters before are done, plus these tasks.
 fn session(system: System, solved_flags: [bool; 3]) -> Session {
     let mut progress = Progress::default();
     progress.iter_mut().take(system.number()).for_each(|s| *s = [true; 3]);
@@ -35,14 +35,14 @@ fn board(s: &Session, system: System, values: Option<(f64, f64)>) -> String {
     sheet.lines.iter().map(|z| z.text.as_str()).collect::<Vec<_>>().join(" ")
 }
 
-/// Die Vorlage mit berichtigtem Kompass bzw. Fühler.
+/// The template with compass or sensor corrected.
 fn corrected(system: System) -> String {
     let (name, body) =
         if system == ATTITUDE { ("shortest_way", COMPASS_FIX) } else { ("mean", SENSOR_FIX) };
     with_body_of(system.chapter().template.get(), name, body)
 }
 
-/// Schub bis zum Ziel, dann Ruhe.
+/// Thrust up to the goal, then rest.
 #[derive(Debug)]
 struct Gentle;
 
@@ -52,7 +52,7 @@ impl Program for Gentle {
     }
 }
 
-/// Ein fertiger Lauf.
+/// A finished run.
 fn done(long: bool) -> Burn {
     let mut engine = Engine::default();
     engine.start(if long { 147.0 } else { 44.0 }, long);
@@ -65,7 +65,7 @@ fn done(long: bool) -> Burn {
     run
 }
 
-/// Ein laufender Lauf mit etwas gewonnenem Tempo.
+/// A running run with some speed gained.
 fn running() -> Burn {
     let mut engine = Engine::default();
     engine.start(44.0, false);
@@ -123,7 +123,7 @@ fn each_single_error_is_not_enough() {
 
 #[test]
 fn task_two_counts_after_one_and_then_at_once() {
-    // Schon berichtigt, aber Aufgabe 1 ist noch offen.
+    // Already corrected, but task 1 is still open.
     let mut s = session(ATTITUDE, [false; 3]);
     s.load_program(load(ATTITUDE, &corrected(ATTITUDE)));
     assert_eq!(s.open_task(ATTITUDE), Some(0));
@@ -136,7 +136,7 @@ fn task_two_counts_after_one_and_then_at_once() {
     let mut s = session(WORKS, [false; 3]);
     s.load_program(load(WORKS, &corrected(WORKS)));
     assert_eq!(s.open_task(WORKS), Some(0));
-    // Auch ein fertiger langer Lauf zählt noch nicht für Aufgabe 3.
+    // A finished long run does not count for task 3 yet either.
     s.burn_ended(&done(true));
     assert_eq!(s.open_task(WORKS), Some(2), "1 durch Zünden, 2 gleich danach");
     assert_eq!(s.take_solved(), [(WORKS, 0), (WORKS, 1)]);
@@ -179,7 +179,7 @@ fn the_board_shows_what_the_program_sees() {
     let mut s = session(ATTITUDE, [true, false, false]);
     s.load_program(load(ATTITUDE, ATTITUDE.chapter().template.get()));
     let text = board(&s, ATTITUDE, Some((-100.0, 0.0)));
-    // 260 Grad auf dem Kompass, mit beiden Fehlern 620.
+    // 260 degrees on the compass, 620 with both errors.
     assert!(text.contains("s.angle = +620.0") && text.contains("Kompass: 260.0"), "{text}");
     s.load_program(load(ATTITUDE, &corrected(ATTITUDE)));
     let text = board(&s, ATTITUDE, Some((-100.0, 0.0)));

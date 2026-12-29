@@ -1,4 +1,4 @@
-//! Speichern und der Abgleich mit Änderungen von außen.
+//! Saving and keeping in step with changes from outside.
 
 use bord::{Document, FILE, TEMPLATE};
 use std::{fs, path::PathBuf};
@@ -48,7 +48,7 @@ fn a_failed_save_keeps_the_text() {
     let dir = Folder::new("fehlschlag");
     let mut t = Document::new(dir.file());
     t.editor.type_text("neu ");
-    // Ein Ordner an der Stelle der Datei lässt das Umbenennen scheitern.
+    // A folder in the place of the file makes the renaming fail.
     fs::remove_file(dir.file()).unwrap();
     fs::create_dir(dir.file()).unwrap();
     let message = t.save().unwrap_err();
@@ -69,7 +69,7 @@ fn outside_changes_are_taken_over_when_nothing_is_unsaved() {
     assert!(!t.is_unsaved() && !t.has_conflict());
     t.editor.undo();
     assert_eq!(t.editor.text(), "alt\n");
-    // Leer ist die Datei nur, während jemand sie überschreibt.
+    // The file is only empty while someone is overwriting it.
     fs::write(dir.file(), "").unwrap();
     t.sync();
     assert_eq!(t.editor.text(), "alt\n");
@@ -81,11 +81,11 @@ fn a_conflict_waits_for_the_player() {
     let mut t = Document::new(dir.file());
     t.editor.type_text("mein ");
     fs::write(dir.file(), "fremd\n").unwrap();
-    // Auch Speichern vor dem nächsten Abgleich überschreibt nichts.
+    // Saving before the next sync overwrites nothing either.
     assert!(t.save().unwrap_err().contains("außerhalb geändert"));
     assert!(t.has_conflict());
     assert_eq!((dir.content().as_str(), t.editor.text().as_str()), ("fremd\n", "mein alt\n"));
-    // Rückgängig bis zum alten Stand entscheidet nicht für den Spieler.
+    // Undo down to the old version does not decide for the player.
     t.editor.undo();
     fs::write(dir.file(), "fremder\n").unwrap();
     t.sync();

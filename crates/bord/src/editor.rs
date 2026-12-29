@@ -1,44 +1,60 @@
-//! Der Text im Bordterminal: Cursor, Auswahl, Rückgängig, Umbruch und Rollen.
-//! Ohne Engine; gezeichnet wird in `game`.
+//! The text in the board terminal: cursor, selection, undo, wrapping and
+//! scrolling. No engine; `game` does the drawing.
 //!
-//! Gerechnet wird in Zeichen (`char`), nicht in Bytes, so wird kein Umlaut
-//! zerschnitten. Lange Zeilen werden umbrochen statt waagrecht gerollt: Die
-//! Kommentare der Vorlage bleiben so auch im schmalen Fenster ganz lesbar.
+//! Positions are counted in characters (`char`), not bytes, so no umlaut is
+//! ever cut in half. Long lines are wrapped instead of scrolled sideways: the
+//! comments of the template stay fully readable even in a narrow window. Rows
+//! are screen lines after wrapping, lines are lines of the text.
 
 use crate::colors::{Shade, colors};
 use crate::source_text::SourceText;
 
-/// Mehr Zeichen nimmt Tippen und Einfügen nicht an.
+/// Typing and pasting accept no more characters than this.
 pub const MAX_CHARS: usize = 100_000;
 const INDENT: usize = 4;
 const UNDO_LIMIT: usize = 500;
 
+/// A cursor movement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Motion {
+    /// One character back.
     Left,
+    /// One character forward.
     Right,
+    /// To the start of the word before.
     WordLeft,
+    /// To the end of the next word.
     WordRight,
+    /// One row up.
     Up,
+    /// One row down.
     Down,
+    /// One view height up.
     PageUp,
+    /// One view height down.
     PageDown,
-    /// Erst zur Einrückung, dann ganz an den Anfang.
+    /// First to the indentation, then all the way to the start.
     Home,
+    /// To the end of the line.
     LineEnd,
+    /// To the start of the text.
     TextStart,
+    /// To the end of the text.
     TextEnd,
 }
 
-/// Wie viel das Löschen mitnimmt.
+/// How much a deletion takes with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Extent {
+    /// One character, or one indentation level within the indentation.
     Char,
+    /// Up to the word boundary.
     Word,
+    /// Up to the end of the line in that direction.
     Line,
 }
 
-/// Womit sich ein Schritt zum Rückgängigmachen verlängern lässt.
+/// What a step of the undo history can be extended with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Typing,
@@ -52,35 +68,40 @@ struct Step {
     at: usize,
     removed: Vec<char>,
     inserted: Vec<char>,
-    /// Cursor und Anker davor und danach.
+    /// Cursor and anchor before and after.
     before: (usize, usize),
     after: (usize, usize),
     kind: Kind,
 }
 
-/// Eine Bildschirmzeile: das Stück `start..end` des Texts, um `indent` Spalten
-/// eingerückt.
+/// A screen line: the piece `start..end` of the text, indented by `indent`
+/// columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Row {
-    /// Zeilennummer ab 0.
+    /// Line number from 0.
     pub line: usize,
+    /// First character of the piece, as a position in the whole text.
     pub start: usize,
+    /// Position after the last character of the piece.
     pub end: usize,
+    /// Columns in front of it, for the continuation rows of a wrapped line.
     pub indent: usize,
-    /// Erste bzw. letzte Reihe ihrer Zeile.
+    /// Whether this is the first row of its line.
     pub is_first: bool,
+    /// Whether this is the last row of its line.
     pub is_last: bool,
 }
 
 #[derive(Clone, Debug)]
 struct Mark {
-    /// Stand, zu dem die Fehlerzeile gehört.
+    /// The version of the text the error line belongs to.
     source: Vec<char>,
     line: usize,
-    /// Beginn der Zeile im jetzigen Text; `None`: dort wurde geändert.
+    /// Start of the line in the current text; `None`: it was changed there.
     offset: Option<usize>,
 }
 
+/// The text editor of the terminal.
 #[derive(Clone, Debug)]
 pub struct Editor {
     text: Vec<char>,
@@ -88,9 +109,9 @@ pub struct Editor {
     anchor: usize,
     undo_stack: Vec<Step>,
     redo_stack: Vec<Step>,
-    /// Der letzte Schritt darf noch wachsen.
+    /// The last step may still grow.
     group_open: bool,
-    /// Wunschspalte beim Hoch- und Runtergehen.
+    /// The column to aim for when moving up and down.
     column: Option<usize>,
     width: usize,
     height: usize,
@@ -99,12 +120,12 @@ pub struct Editor {
     colors: Vec<Shade>,
     error_mark: Option<Mark>,
     version: u64,
-    /// Beim nächsten Festlegen der Größe steht der Cursor im unteren Drittel.
+    /// At the next setting of the view size the cursor goes to the lower third.
     centered: bool,
 }
 
-/// Macht Eingefügtes harmlos: nur `\n` als Zeilenende, keine Tabs und
-/// Steuerzeichen.
+/// Makes pasted text harmless: only `\n` as line ending, no tabs (four spaces
+/// instead) and no control characters.
 pub fn sanitize(text: &str) -> Vec<char> {
     let mut out = Vec::with_capacity(text.len());
     let mut chars = text.chars().peekable();
@@ -117,7 +138,7 @@ pub fn sanitize(text: &str) -> Vec<char> {
             }
             '\n' => out.push('\n'),
             '\t' => out.extend([' '; INDENT]),
-            // Geschütztes Leerzeichen: sieht gleich aus, Rust mag es nicht.
+            // Non-breaking space: looks the same, Rust does not accept it.
             '\u{a0}' => out.push(' '),
             '\u{feff}' | '\u{f700}'..='\u{f8ff}' => {}
             c if c.is_control() => {}
@@ -131,7 +152,7 @@ fn word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// Teilt eine Zeile in Reihen von höchstens `width` Spalten.
+/// Splits a line into rows of at most `width` columns, as (start, end, indent).
 fn wrap_line(line: &[char], width: usize) -> Vec<(usize, usize, usize)> {
     let width = width.max(8);
     let hang = line.iter().take_while(|&&c| c == ' ').count().min(width / 2);
@@ -144,7 +165,7 @@ fn wrap_line(line: &[char], width: usize) -> Vec<(usize, usize, usize)> {
             out.push((start, line.len(), indent));
             return out;
         }
-        // Möglichst hinter einem Leerzeichen trennen.
+        // Preferably break after a space.
         let end = (start + space / 2 + 1..=start + space)
             .rev()
             .find(|&k| line[k - 1] == ' ')
@@ -155,6 +176,7 @@ fn wrap_line(line: &[char], width: usize) -> Vec<(usize, usize, usize)> {
 }
 
 impl Editor {
+    /// An editor with this text, [`sanitize`]d, cursor at the start.
     pub fn new(text: &str) -> Self {
         let mut editor = Self {
             text: sanitize(text),
@@ -177,63 +199,68 @@ impl Editor {
         editor
     }
 
+    /// The whole text.
     pub fn text(&self) -> String {
         self.text.iter().collect()
     }
 
+    /// The whole text as characters.
     pub fn chars(&self) -> &[char] {
         &self.text
     }
 
-    /// Eine Farbe je Zeichen.
+    /// One color per character.
     pub fn colors(&self) -> &[Shade] {
         &self.colors
     }
 
-    /// Zählt jede Änderung des Texts und des Umbruchs.
+    /// Counts every change of the text and of the wrapping.
     pub fn version(&self) -> u64 {
         self.version
     }
 
+    /// Cursor position in characters.
     pub fn cursor(&self) -> usize {
         self.cursor
     }
 
-    /// Markierter Bereich.
+    /// The selected range.
     pub fn selection(&self) -> Option<(usize, usize)> {
         (self.cursor != self.anchor)
             .then(|| (self.cursor.min(self.anchor), self.cursor.max(self.anchor)))
     }
 
+    /// The wrapped rows of the whole text.
     pub fn rows(&self) -> &[Row] {
         &self.rows
     }
 
-    /// Oberste sichtbare Reihe.
+    /// Topmost visible row.
     pub fn top_row(&self) -> usize {
         self.top_row
     }
 
+    /// Number of lines of the text.
     pub fn line_count(&self) -> usize {
         self.rows.last().map_or(1, |r| r.line + 1)
     }
 
-    /// Reihe und Spalte einer Textstelle.
+    /// Row and column of a text position.
     pub fn row_column(&self, position: usize) -> (usize, usize) {
         let i = self.rows.partition_point(|r| r.start <= position).saturating_sub(1);
         let r = self.rows[i];
         (i, r.indent + position.saturating_sub(r.start).min(r.end - r.start))
     }
 
-    /// Textstelle zu Reihe und Spalte, auch außerhalb.
+    /// Text position for row and column, also outside the text.
     pub fn position_at(&self, row: usize, column: usize) -> usize {
         let Some(r) = self.rows.get(row) else { return self.text.len() };
-        // Das Ende einer umbrochenen Reihe gehört schon zur nächsten.
+        // The end of a wrapped row already belongs to the next one.
         let limit = if r.is_last { r.end } else { r.end.saturating_sub(1).max(r.start) };
         (r.start + column.saturating_sub(r.indent)).min(limit)
     }
 
-    /// Größe des sichtbaren Felds in Spalten und Reihen.
+    /// Size of the visible area in columns and rows.
     pub fn set_view_size(&mut self, width: usize, height: usize) {
         if (width, height.max(1)) != (self.width, self.height) || self.centered {
             self.width = width;
@@ -247,7 +274,7 @@ impl Editor {
         }
     }
 
-    /// Rollt, falls nötig, so dass die Reihe mit etwas Nachlauf zu sehen ist.
+    /// Scrolls if necessary so that the row is visible with some lead.
     fn scroll_to_row(&mut self, row: usize) {
         if !(self.top_row..self.top_row + self.height).contains(&row) {
             self.top_row = row.saturating_sub(self.height * 2 / 3);
@@ -255,20 +282,20 @@ impl Editor {
         }
     }
 
-    /// Holt eine Zeile (ab 0) ins Bild, ohne den Cursor zu bewegen.
+    /// Brings a line (from 0) into view without moving the cursor.
     pub fn scroll_to_line(&mut self, line: usize) {
         let row = self.rows.partition_point(|r| r.line < line);
         self.scroll_to_row(row.min(self.rows.len() - 1));
     }
 
-    /// Beim ersten Lesen einer Datei: in die Funktion, die man schreiben soll.
+    /// On the first reading of a file: into the function to be written.
     pub fn go_to_task_function(&mut self) {
         self.go_to_function("align");
         self.go_to_function("thrust");
     }
 
-    /// Holt die Funktion `name` ins Bild und setzt den Cursor an das Ende der
-    /// letzten Zeile ihres Rumpfs. Steht er schon darin, bleibt er.
+    /// Brings the function `name` into view and puts the cursor at the end of
+    /// the last line of its body. If it is already inside, it stays.
     pub fn go_to_function(&mut self, name: &str) {
         let src = SourceText::new(&self.text());
         let s = &src.tokens;
@@ -279,7 +306,7 @@ impl Editor {
         let (head, close) = (s[open].line - 1, s.get(src.closing_brace(open)).map(|k| k.line - 1));
         let lengths: Vec<usize> = self.text.split(|&c| c == '\n').map(<[char]>::len).collect();
         let start = |z: usize| lengths[..z].iter().map(|l| l + 1).sum::<usize>();
-        // Ohne schließende Klammer gleich hinter die öffnende.
+        // Without a closing brace, right after the opening one.
         let close = close.unwrap_or(head + 1).min(lengths.len());
         let last_line = close.saturating_sub(1).max(head);
         let body = start(head + 1)..start(last_line) + lengths[last_line] + 1;
@@ -289,7 +316,7 @@ impl Editor {
         self.centered = true;
     }
 
-    /// Mit dem Mausrad: der Cursor bleibt, wo er ist.
+    /// With the mouse wheel: the cursor stays where it is.
     pub fn scroll_by(&mut self, rows: isize) {
         let max_top = self.rows.len().saturating_sub(self.height);
         self.top_row = self.top_row.saturating_add_signed(rows).min(max_top);
@@ -334,7 +361,7 @@ impl Editor {
             .map_or(self.text.len(), |i| position + i)
     }
 
-    /// Leerzeichen am Anfang der Zeile, die bei `start` beginnt.
+    /// Spaces at the start of the line that begins at `start`.
     fn indent_at(&self, start: usize) -> usize {
         self.text[start..].iter().take_while(|&&c| c == ' ').count()
     }
@@ -368,6 +395,7 @@ impl Editor {
         self.group_open = false;
     }
 
+    /// Moves the cursor; with `select` the selection is extended.
     pub fn move_cursor(&mut self, motion: Motion, select: bool) {
         use Motion::*;
         let vertical = matches!(motion, Up | Down | PageUp | PageDown);
@@ -414,7 +442,7 @@ impl Editor {
         self.scroll_to_cursor();
     }
 
-    /// Mausklick auf Reihe (ab 0 im ganzen Text) und Spalte.
+    /// Mouse click on a row (from 0 in the whole text) and column.
     pub fn click(&mut self, row: usize, column: usize, select: bool) {
         let target = self.position_at(row, column);
         self.column = None;
@@ -422,7 +450,7 @@ impl Editor {
         self.scroll_to_cursor();
     }
 
-    /// Doppelklick: das Wort bzw. das einzelne Zeichen unter der Maus.
+    /// Double click: the word or the single character under the mouse.
     pub fn select_word(&mut self, row: usize, column: usize) {
         let i = self.position_at(row, column);
         let fits = |k: usize| self.text.get(k).is_some_and(|&c| word_char(c));
@@ -440,14 +468,15 @@ impl Editor {
         (self.anchor, self.cursor, self.group_open) = (start, end, false);
     }
 
+    /// Selects the whole text.
     pub fn select_all(&mut self) {
         (self.anchor, self.cursor, self.group_open) = (0, self.text.len(), false);
     }
 
-    /// Jede Änderung läuft hier durch.
+    /// Every change goes through here.
     fn splice(&mut self, at: usize, count: usize, inserted: &[char]) -> Vec<char> {
         let offset = self.error_mark.as_ref().and_then(|m| m.offset);
-        // Wo die markierte Zeile danach beginnt, falls sie unberührt bleibt.
+        // Where the marked line starts afterwards, if it remains untouched.
         let after = offset.and_then(|offset| {
             let marked_end = self.line_end(offset);
             if at > marked_end || at == marked_end && count == 0 && inserted.first() == Some(&'\n')
@@ -459,13 +488,13 @@ impl Editor {
         });
         let removed = self.text.splice(at..at + count, inserted.iter().copied()).collect();
         if let Some(m) = &mut self.error_mark {
-            // Die Zeile muss noch für sich allein beginnen.
+            // The line must still start on its own.
             m.offset = after.filter(|&b| b == 0 || self.text.get(b - 1) == Some(&'\n'));
         }
         removed
     }
 
-    /// Ersetzt `start..end` und setzt danach Cursor und Anker.
+    /// Replaces `start..end`, then sets cursor and anchor.
     fn edit(
         &mut self,
         start: usize,
@@ -488,7 +517,7 @@ impl Editor {
                     return false;
                 }
                 match kind {
-                    // Ein neues Wort ist ein neuer Schritt.
+                    // A new word is a new step.
                     Kind::Typing
                         if removed.is_empty()
                             && s.at + s.inserted.len() == start
@@ -524,7 +553,7 @@ impl Editor {
         self.scroll_to_cursor();
     }
 
-    /// Ersetzt die Auswahl (oder nichts) und steht danach dahinter.
+    /// Replaces the selection (or nothing) and stands behind it afterwards.
     fn insert(&mut self, inserted: &[char], kind: Kind) {
         let (start, end) = self.selection().unwrap_or((self.cursor, self.cursor));
         let room = MAX_CHARS.saturating_sub(self.text.len() - (end - start));
@@ -533,7 +562,7 @@ impl Editor {
         self.edit(start, end, inserted, (target, target), kind);
     }
 
-    /// Getippte Zeichen.
+    /// Typed characters.
     pub fn type_text(&mut self, text: &str) {
         let inserted = sanitize(text);
         if inserted.is_empty() {
@@ -550,7 +579,7 @@ impl Editor {
         self.insert(&inserted, kind);
     }
 
-    /// Eine `}` am Zeilenanfang rückt auf die Höhe ihrer `{`.
+    /// A `}` at the start of a line moves to the level of its `{`.
     fn outdent_before_brace(&mut self) -> bool {
         let start = self.line_start(self.cursor);
         if self.text[start..self.cursor].iter().any(|&c| c != ' ') {
@@ -579,14 +608,14 @@ impl Editor {
         true
     }
 
-    /// Neue Zeile, so weit eingerückt wie die vorige, nach `{` eine Stufe mehr.
+    /// New line, indented as far as the previous one, one level more after `{`.
     pub fn newline(&mut self) {
         let (start, end) = self.selection().unwrap_or((self.cursor, self.cursor));
         let line_start = self.line_start(start);
         let before = &self.text[line_start..start];
         let base = before.iter().take_while(|&&c| c == ' ').count();
         let opens = before.iter().rev().find(|&&c| c != ' ') == Some(&'{');
-        // Leerzeichen hinter dem Cursor gehen in der Einrückung auf.
+        // Spaces behind the cursor are absorbed into the indentation.
         let rest = end + self.text[end..].iter().take_while(|&&c| c == ' ').count();
         let closes = self.text.get(rest) == Some(&'}');
         let depth = if opens {
@@ -608,6 +637,7 @@ impl Editor {
         }
     }
 
+    /// Backspace: removes the selection or `extent_of` before the cursor.
     pub fn delete_backward(&mut self, extent_of: Extent) {
         if let Some((start, end)) = self.selection() {
             return self.edit(start, end, &[], (start, start), Kind::Single);
@@ -617,7 +647,7 @@ impl Editor {
         let start = match extent_of {
             Extent::Char => {
                 let column = c - line_start;
-                // In der Einrückung eine ganze Stufe.
+                // Within the indentation, a whole level.
                 if column > 0 && self.text[line_start..c].iter().all(|&z| z == ' ') {
                     line_start + (column - 1) / INDENT * INDENT
                 } else {
@@ -632,6 +662,7 @@ impl Editor {
         self.edit(start, c, &[], (start, start), kind);
     }
 
+    /// Delete key: removes the selection or `extent_of` after the cursor.
     pub fn delete_forward(&mut self, extent_of: Extent) {
         if let Some((start, end)) = self.selection() {
             return self.edit(start, end, &[], (start, start), Kind::Single);
@@ -646,18 +677,18 @@ impl Editor {
         self.edit(c, end, &[], (c, c), kind);
     }
 
-    /// Anfang und Ende der Zeilen, die die Auswahl berührt.
+    /// Start and end of the lines the selection touches.
     fn block(&self) -> (usize, usize) {
         let (start, mut end) = self.selection().unwrap_or((self.cursor, self.cursor));
-        // Wer bis an den Zeilenanfang zieht, meint die Zeile nicht mehr.
+        // Dragging up to the start of a line no longer means that line.
         if end > start && self.text[end - 1] == '\n' {
             end -= 1;
         }
         (self.line_start(start), self.line_end(end))
     }
 
-    /// Ändert jede Zeile der Auswahl; `change` liefert für eine Zeile die
-    /// Stelle, wie viel dort wegfällt und was hinzukommt.
+    /// Changes every line of the selection; `change` returns for a line the
+    /// position, how much is removed there and what is added.
     fn map_lines(&mut self, change: impl Fn(&[char]) -> (usize, usize, &'static str)) {
         let (start, end) = self.block();
         let mut inserted: Vec<char> = Vec::new();
@@ -674,7 +705,7 @@ impl Editor {
             inserted.extend_from_slice(&line[..at]);
             inserted.extend(added.chars());
             inserted.extend_from_slice(&line[at + removed..]);
-            // Cursor und Anker wandern mit ihrem Text.
+            // Cursor and anchor move with their text.
             for (position, previous) in [(&mut cursor, self.cursor), (&mut anchor, self.anchor)] {
                 if (old..=old + line.len()).contains(&previous) {
                     let column = previous - old;
@@ -689,7 +720,7 @@ impl Editor {
             old += line.len();
             new_pos += line.len() - removed + added_len;
         }
-        // Stellen hinter dem Block verschieben sich um die Längenänderung.
+        // Positions behind the block shift by the change in length.
         for (position, previous) in [(&mut cursor, self.cursor), (&mut anchor, self.anchor)] {
             if previous > end {
                 *position = previous - (end - start) + inserted.len();
@@ -702,7 +733,7 @@ impl Editor {
         }
     }
 
-    /// Tab: vier Leerzeichen, mit Auswahl rücken deren Zeilen ein.
+    /// Tab: four spaces; with a selection its lines are indented.
     pub fn indent(&mut self) {
         if self.selection().is_none() {
             self.insert(&[' '; INDENT], Kind::Single);
@@ -711,11 +742,12 @@ impl Editor {
         }
     }
 
+    /// Removes one indentation level from the lines of the selection.
     pub fn outdent(&mut self) {
         self.map_lines(|z| (0, z.iter().take(INDENT).take_while(|&&c| c == ' ').count(), ""));
     }
 
-    /// Macht aus den Zeilen Kommentare oder nimmt die `//` wieder weg.
+    /// Turns the lines into comments or removes the `//` again.
     pub fn toggle_comment(&mut self) {
         let (start, end) = self.block();
         let lengths = || self.text[start..end].split(|&c| c == '\n');
@@ -737,7 +769,7 @@ impl Editor {
         }
     }
 
-    /// Der markierte Text, ohne Auswahl die ganze Zeile.
+    /// The selected text, without a selection the whole line.
     pub fn copy(&self) -> String {
         let (start, end) = self.selection().unwrap_or_else(|| {
             let end = self.line_end(self.cursor);
@@ -746,6 +778,7 @@ impl Editor {
         self.text[start..end].iter().collect()
     }
 
+    /// Like [`Editor::copy`], and removes what was copied.
     pub fn cut(&mut self) -> String {
         let text = self.copy();
         if self.selection().is_none() {
@@ -758,7 +791,8 @@ impl Editor {
         text
     }
 
-    /// `false`: Der Text war zu lang und wurde gekürzt.
+    /// Inserts from the clipboard. `false`: the text was too long and was
+    /// shortened.
     pub fn paste(&mut self, text: &str) -> bool {
         let inserted = sanitize(text);
         let (start, end) = self.selection().unwrap_or((self.cursor, self.cursor));
@@ -769,8 +803,8 @@ impl Editor {
         fits
     }
 
-    /// Setzt den ganzen Text neu als einen Schritt; der Cursor bleibt möglichst
-    /// in seiner Zeile und Spalte.
+    /// Sets the whole text anew as one step; the cursor stays in its line and
+    /// column as far as possible.
     pub fn replace_all(&mut self, text: &str) {
         let inserted = sanitize(text);
         let prefix = self.text.iter().zip(&inserted).take_while(|(a, b)| a == b).count();
@@ -791,6 +825,7 @@ impl Editor {
         self.edit(prefix, old_end, &inserted[prefix..new_end], (target, target), Kind::Single);
     }
 
+    /// Takes back the last step.
     pub fn undo(&mut self) {
         let Some(s) = self.undo_stack.pop() else { return };
         self.splice(s.at, s.inserted.len(), &s.removed);
@@ -799,6 +834,7 @@ impl Editor {
         self.after_step();
     }
 
+    /// Repeats the last step taken back.
     pub fn redo(&mut self) {
         let Some(s) = self.redo_stack.pop() else { return };
         self.splice(s.at, s.removed.len(), &s.inserted);
@@ -814,7 +850,8 @@ impl Editor {
         self.scroll_to_cursor();
     }
 
-    /// Merkt die Fehlerzeile (ab 0) des Stands `source`; `None` löscht sie.
+    /// Remembers the error line (from 0) of the version `source`; `None` clears
+    /// it.
     pub fn set_error_line(&mut self, problem: Option<(&str, usize)>) {
         let Some((source, line)) = problem else {
             self.error_mark = None;
@@ -823,7 +860,7 @@ impl Editor {
         let source = sanitize(source);
         let same = source == self.text;
         let known = self.error_mark.as_ref().is_some_and(|m| m.line == line && m.source == source);
-        // Weicht der Text schon ab, steht die Zeile vielleicht woanders.
+        // If the text already differs, the line may be somewhere else.
         if known && !same {
             return;
         }
@@ -833,7 +870,7 @@ impl Editor {
         self.error_mark = Some(Mark { source, line, offset });
     }
 
-    /// Zeile (ab 0), in der der Fehler jetzt steht, falls das sicher ist.
+    /// Line (from 0) where the error is now, if that is certain.
     pub fn error_line(&self) -> Option<usize> {
         let m = self.error_mark.as_ref()?;
         if m.source == self.text {

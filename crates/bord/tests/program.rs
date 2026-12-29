@@ -1,4 +1,4 @@
-//! Das Programm in `wasmi`: Laufzeitfehler, Zustand und Kosten.
+//! The program in `wasmi`: runtime errors, state and cost.
 
 mod common;
 
@@ -25,7 +25,7 @@ fn messages_and_crlf_and_bom() {
     assert_eq!(p.message().as_deref(), Some("Winkel -1.0"));
 }
 
-/// Nichts überlebt einen Aufruf: weder Statics noch der Heap.
+/// Nothing survives a call: neither statics nor the heap.
 #[test]
 fn every_call_starts_alike() {
     let source = "use crate::*;
@@ -52,7 +52,7 @@ pub fn shortest_way(degrees: f64) -> f64 {
 ";
     let p = program(source);
     for i in 0..300 {
-        // Abwechselnd mit wachsendem Speicher.
+        // Alternating with growing memory.
         assert_eq!(p.steer(f64::from(i), f64::from(i % 2)), Some(0.001), "{i}");
     }
     assert_eq!(p.problem(), None);
@@ -111,7 +111,7 @@ fn cost_per_call() {
             p.steer(f64::from(i) * 0.001, 0.0).unwrap();
         }
         let each = start.elapsed().as_secs_f64() / f64::from(calls);
-        println!("{name}: {:.2} µs je Aufruf", each * 1e6);
+        println!("{name}: {:.2} µs per call", each * 1e6);
         assert!(each < 200e-6);
     }
 }

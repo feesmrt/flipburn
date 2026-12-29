@@ -1,5 +1,8 @@
-//! Der Bordcomputer: beobachtet die Datei des Spielers und übersetzt sie im
-//! Hintergrund. Solange ein neuer Stand nicht läuft, gilt der alte weiter.
+//! The board computer: watches the player's file and compiles it in the
+//! background. As long as a new version does not run, the old one stays active.
+//!
+//! [`BoardComputer::poll`] is meant to be called once per frame and never
+//! blocks: the file is read every 250 ms and `rustc` runs in its own thread.
 
 use crate::{
     Abort, Missing, Problem, Program, System,
@@ -18,23 +21,27 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// So oft wird die Datei gelesen.
+/// How often the file is read.
 const TICK: Duration = Duration::from_millis(250);
-/// So oft wird nachgesehen, ob das Fehlende inzwischen da ist.
+/// How often it checks whether the missing tool is there by now.
 const RETRY_AFTER: Duration = Duration::from_secs(3);
 
+/// State of the board computer for the file's latest version.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RunState {
-    /// Mit dem Befehl, der hilft.
+    /// A tool is missing; carries the shell command that installs it.
     MissingTool(Missing, String),
+    /// Not finished yet: the latest version is still being read or compiled.
     Compiled,
-    /// Der neue Stand lässt sich nicht übersetzen; der alte läuft weiter.
+    /// The new version does not compile; the old one keeps running.
     Problem(Problem),
+    /// The latest version is compiled, loaded and has not crashed.
     Running,
+    /// The loaded program died while running.
     Crashed(Problem),
 }
 
-/// Ein Fehlschlag in Rohform und erklärt; `None`: Es hat geklappt.
+/// A failure in raw form and explained; `None`: it worked.
 type Outcome = Option<(Failure, Abort)>;
 
 struct CompileJob {
@@ -42,17 +49,18 @@ struct CompileJob {
     receiver: Receiver<Result<Program, Failure>>,
 }
 
+/// Watches one player file and keeps the last program that compiled.
 pub struct BoardComputer {
     system: System,
     file: PathBuf,
     rustc: PathBuf,
-    /// Letzter gelesener Stand der Datei.
+    /// The version of the file read last.
     current_source: Option<String>,
     last_read: Option<Instant>,
     job: Option<CompileJob>,
-    /// Zuletzt fertig übersetzter Stand und was dabei schiefging.
+    /// The version compiled last, what went wrong, and when it finished.
     last_result: Option<(String, Outcome, Instant)>,
-    /// Die Sprache der Erklärung in `last_result`.
+    /// The language of the explanation in `last_result`.
     explained_in: Lang,
     program: Option<Arc<Program>>,
     generation: u64,
@@ -60,17 +68,23 @@ pub struct BoardComputer {
 }
 
 impl BoardComputer {
-    /// Legt im Ordner (z. B. `programme`) eine `attitude.rs` an, falls sie
-    /// fehlt. Eine vorhandene Datei bleibt, wie sie ist.
+    /// Creates an `attitude.rs` from the template in the folder (such as
+    /// `programme`) if it is missing. An existing file is left as it is.
+    ///
+    /// # Errors
+    ///
+    /// If the folder or the file cannot be created.
     pub fn new(folder: impl AsRef<Path>) -> io::Result<Self> {
         Self::with_compiler(folder, find_rustc())
     }
 
-    /// Ebenso für die Datei eines anderen Systems.
+    /// The same for the file of another system.
     pub fn for_system(system: System, folder: impl AsRef<Path>) -> io::Result<Self> {
         Self::create(system, folder.as_ref(), find_rustc())
     }
 
+    /// Like [`BoardComputer::new`] with a given `rustc` instead of the one
+    /// found on this machine.
     pub fn with_compiler(folder: impl AsRef<Path>, rustc: impl Into<PathBuf>) -> io::Result<Self> {
         Self::create(System::Attitude, folder.as_ref(), rustc.into())
     }
@@ -98,20 +112,20 @@ impl BoardComputer {
         })
     }
 
-    /// Die Datei, die der Spieler bearbeitet.
+    /// The file the player edits.
     pub fn file(&self) -> &Path {
         &self.file
     }
 
-    /// Gerade im Spiel gespeichert: sofort übersetzen, nicht erst im nächsten
-    /// Takt.
+    /// Just saved in the game: compile right away, not only at the next tick.
     pub fn source_saved(&mut self, text: &str) {
         self.current_source = Some(normalize(text));
         self.last_read = Some(Instant::now());
         self.start_compile();
     }
 
-    /// Der Quelltext, zu dem [`Self::status`] gerade einen Fehler meldet.
+    /// The source text for which [`Self::status`] currently reports a result;
+    /// `None` while a newer version is pending.
     pub fn source(&self) -> Option<&str> {
         self.last_result
             .as_ref()
@@ -119,8 +133,8 @@ impl BoardComputer {
             .filter(|&q| self.current_source.as_deref() == Some(q))
     }
 
-    /// Einmal je Bild; blockiert nicht. `true`, wenn sich Zustand oder
-    /// Programm geändert haben.
+    /// Once per frame; does not block. `true` if the state or the program has
+    /// changed.
     pub fn poll(&mut self) -> bool {
         let before = self.generation;
         if self.explained_in != lang::current() {
@@ -129,8 +143,8 @@ impl BoardComputer {
         self.collect_result();
         if self.last_read.is_none_or(|t| t.elapsed() >= TICK) {
             self.last_read = Some(Instant::now());
-            // Beim Speichern über Umbenennen fehlt die Datei kurz, beim
-            // Überschreiben ist sie kurz leer.
+            // When saving by renaming the file is missing briefly, when
+            // overwriting it is briefly empty.
             if let Ok(bytes) = fs::read(&self.file) {
                 let text = normalize(&String::from_utf8_lossy(&bytes));
                 if !text.trim().is_empty() {
@@ -145,9 +159,9 @@ impl BoardComputer {
         changed
     }
 
-    /// Nach dem Umschalten der Sprache: erklärt einen Fehler neu. Ein laufendes
-    /// Programm bleibt, nichts wird neu übersetzt. [`Self::poll`] holt das auch
-    /// von selbst nach.
+    /// After switching the language: explains an error again. A running program
+    /// stays and nothing is recompiled. [`Self::poll`] also does this on its
+    /// own.
     pub fn language_changed(&mut self) {
         self.explained_in = lang::current();
         if let Some((_, Some((failure, abort)), _)) = &mut self.last_result {
@@ -166,7 +180,7 @@ impl BoardComputer {
             }
         };
         let source = self.job.take().map(|a| a.source).unwrap_or_default();
-        // Inzwischen neu gespeichert: Nur der neueste Stand zählt.
+        // Saved again in the meantime: only the latest version counts.
         if self.current_source.as_ref() != Some(&source) {
             return;
         }
@@ -204,12 +218,13 @@ impl BoardComputer {
             let result = compile_with(&rustc, TARGET, system, &copy).and_then(|wasm| {
                 Program::load_raw(system, &wasm, &copy).map_err(|f| Failure::Load(Box::new(f)))
             });
-            // Ohne Empfänger ist das Spiel schon zu.
+            // Without a receiver the game has already closed.
             let _ = sender.send(result);
         });
         self.job = Some(CompileJob { source, receiver });
     }
 
+    /// What applies to the latest version of the file.
     pub fn status(&self) -> RunState {
         match &self.last_result {
             Some((_, Some((_, Abort::MissingTool(what, shell_command))), _)) => {
@@ -227,29 +242,30 @@ impl BoardComputer {
         }
     }
 
-    /// Die Datei ist noch nicht gelesen oder `rustc` arbeitet. Fehlt das
-    /// Werkzeug, zählen die wiederholten Versuche nicht.
+    /// The file has not been read yet or `rustc` is working. If a tool is
+    /// missing, the repeated attempts do not count.
     pub fn translating(&self) -> bool {
         (self.last_read.is_none() || self.job.is_some())
             && !matches!(self.status(), RunState::MissingTool(..))
     }
 
-    /// Das zuletzt erfolgreich übersetzte Programm.
+    /// The last program that compiled successfully.
     pub fn program(&self) -> Option<Arc<Program>> {
         self.program.clone()
     }
 
-    /// Zählt jedes neu geladene Programm; dann gehört es ins Schiff.
+    /// Counts every newly loaded program; a changed value means it belongs into
+    /// the ship.
     pub fn generation(&self) -> u64 {
         self.generation
     }
 
-    /// Die letzte Ausgabe von `report!`.
+    /// The latest output of `report!`.
     pub fn message(&self) -> Option<String> {
         self.program.as_ref().and_then(|p| p.message())
     }
 
-    /// Ein abgestürztes Programm von vorn beginnen lassen.
+    /// Lets a crashed program start over.
     pub fn restart(&mut self) {
         if let Some(program) = &self.program {
             program.restart();

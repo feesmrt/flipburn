@@ -1,24 +1,24 @@
 
-/// Was die Sensoren melden.
+/// What the sensors report.
 pub struct Sensors {
-    /// Winkel zum Ziel in Grad, das Vorzeichen nennt die Drehrichtung.
+        /// Angle to the target in degrees; the sign gives the direction to turn.
     pub angle: f64,
-    /// Drehrate in Grad je Sekunde.
+        /// Turn rate in degrees per second.
     pub turn_rate: f64,
 }
 
-/// Drehbeschleunigung bei Rückgabe 1.0, in Grad je Sekunde².
+/// Angular acceleration at a return value of 1.0, in degrees per second².
 pub const FULL_FORCE: f64 = 2.0;
-/// Schneller dreht sich das Schiff nicht, in Grad je Sekunde.
+/// The ship does not turn faster than this, in degrees per second.
 pub const MAX_TURN_RATE: f64 = 10.0;
 
 #[path = "attitude.rs"]
 #[forbid(unsafe_code)]
 mod program;
 
-/// Der Kompass misst 0 bis 360 Grad. Genau -180 bleibt knapp auf seiner Seite,
-/// sonst drehte sich das Schiff dort anders herum als zuvor. Ebenso in
-/// `board.rs`.
+/// The compass reads 0 to 360 degrees. Exactly -180 stays just barely on its own
+/// side, otherwise the ship would turn the other way there than before. The same
+/// is done in `board.rs`.
 fn compass(angle: f64) -> f64 {
     let degrees = angle.rem_euclid(360.0);
     if angle < 0.0 { degrees.max(180f64.next_up()) } else { degrees }

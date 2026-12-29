@@ -1,5 +1,5 @@
-//! Kapitel 4 mit echtem `rustc` am echten Schiff: lösbar mit dem letzten Tipp,
-//! typische Fehler werden mit Zahlen erklärt.
+//! Chapter 4 with a real `rustc` on the real ship: solvable with the last hint,
+//! typical mistakes are explained with numbers.
 
 mod common;
 
@@ -25,7 +25,7 @@ const EVERYTHING: Systems = Systems {
     engine: true,
 };
 
-/// Mit berichtigtem Fühler.
+/// With the sensor corrected.
 fn code(body: &str) -> String {
     let source = with_body_of(WORKS.chapter().template.get(), "mean", SENSOR_FIX);
     with_body_of(&source, "thrust", body)
@@ -39,12 +39,12 @@ fn voyage() -> Voyage {
     v
 }
 
-/// Mit dem verdrehten Fühler der Vorlage: Aufgabe 2 bleibt offen.
+/// With the sabotaged sensor of the template: task 2 stays open.
 fn raw_body(body: &str) -> String {
     with_body_of(WORKS.chapter().template.get(), "thrust", body)
 }
 
-/// Die ersten `n` Aufgaben sind geschafft.
+/// The first `n` tasks are done.
 fn session(n: usize) -> Session {
     let mut progress: Progress = [[true; 3]; System::COUNT];
     progress[WORKS.number()] = [n > 0, n > 1, n > 2];
@@ -62,7 +62,7 @@ fn board(s: &Session) -> String {
     sheet.lines.iter().map(|z| z.text.as_str()).collect::<Vec<_>>().join(" ")
 }
 
-/// Zündet und lässt wie im Spiel höchstens `seconds` Flugzeit laufen.
+/// Ignites and, as in the game, lets at most `seconds` of flight time pass.
 fn burn_run(s: &mut Session, v: &mut Voyage, source: &str, seconds: f64) -> Option<Burn> {
     let program = load(WORKS, source);
     s.load_program(program.clone());
@@ -82,7 +82,7 @@ fn burn_run(s: &mut Session, v: &mut Voyage, source: &str, seconds: f64) -> Opti
     last
 }
 
-/// Kühlt, bis wieder gezündet werden darf.
+/// Cools until it may be ignited again.
 fn wait_for(v: &mut Voyage) {
     while v.engine().temperature() > 30.0 {
         v.advance(0.25);
@@ -105,7 +105,8 @@ fn the_template_compiles_runs_cold_and_solves_nothing() {
 #[test]
 fn every_task_is_solved_by_its_last_hint_one_after_another() {
     let (mut s, mut v) = (session(0), voyage());
-    // Aufgabe 1: schon im Flug ab 5 m/s; ohne Abschalten schützt der Schutz.
+    // Task 1: already in flight from 5 m/s; without cutting off, the safety
+    // shutdown protects.
     let run = burn_run(&mut s, &mut v, &raw_body(solution(WORKS, 0)), 60.0).unwrap();
     assert_eq!(s.open_task(WORKS), Some(1));
     assert_eq!(run.end, Some(End::Overheat));
@@ -114,7 +115,7 @@ fn every_task_is_solved_by_its_last_hint_one_after_another() {
     assert!(text.contains("Schutzabschaltung bei 1000 °C nach 24,9 s."), "{text}");
     assert!(text.contains("29,2 m/s über dem Ziel"), "{text}");
 
-    // Aufgabe 2: die Fehlersuche, geschafft schon beim Speichern.
+    // Task 2: the debugging task, solved already on saving.
     let sensor_mean = with_body_of(WORKS.chapter().template.get(), "mean", solution(WORKS, 1));
     s.load_program(load(WORKS, &sensor_mean));
     assert_eq!(s.open_task(WORKS), Some(2), "{}", board(&s));
@@ -126,12 +127,12 @@ fn every_task_is_solved_by_its_last_hint_one_after_another() {
     assert!(run.seconds() <= 90.0 && run.peak < 910.0, "{run:?}");
     assert!(s.is_done(WORKS));
     assert!(board(&s).contains("Ziel erreicht"), "{}", board(&s));
-    println!("Aufgabe 3: {run:?}, {} s", run.seconds());
+    println!("Task 3: {run:?}, {} s", run.seconds());
 }
 
 #[test]
 fn typical_mistakes_fail_with_numbers() {
-    // Immer Vollschub und bloßes Abschalten überhitzen bei Aufgabe 3.
+    // Full thrust all the time and merely cutting off overheat in task 3.
     for body in ["1.0", "if e.speed < e.goal { 1.0 } else { 0.0 }"] {
         let (mut s, mut v) = (session(2), voyage());
         let run = burn_run(&mut s, &mut v, &code(body), 120.0).unwrap();
@@ -139,24 +140,24 @@ fn typical_mistakes_fail_with_numbers() {
         assert_eq!(s.open_task(WORKS), Some(2));
         let text = board(&s);
         assert!(text.contains("nach 24,9 s. Erreicht waren 73,2 von 147 m/s"), "{text}");
-        // Erst unter 600 °C zündet es wieder.
+        // It only ignites again below 600 °C.
         v.ignite();
         assert_eq!(v.hint(), Some(mission::voyage::HOT_HINT));
         assert!(v.engine().burning().is_none());
     }
-    // Zu spät abgeschaltet zählt nicht.
+    // Cut off too late does not count.
     let (mut s, mut v) = (session(2), voyage());
     let body = "if e.speed < e.goal + 14.0 && e.temperature < 900.0 { 1.0 } \
                  else if e.speed < e.goal + 14.0 { 0.6 } else { 0.0 }";
     let run = burn_run(&mut s, &mut v, &code(body), 120.0).unwrap();
     assert_eq!((run.end, s.open_task(WORKS)), (Some(End::Done), Some(2)), "{run:?}");
     assert!(board(&s).contains("m/s über dem Ziel abgeschaltet"), "{}", board(&s));
-    // Ein Rest Schub: Es endet nie von selbst.
+    // A remainder of thrust: it never ends by itself.
     let (mut s, mut v) = (session(1), voyage());
     let body = "if e.speed < e.goal { 1.0 } else { 0.1 }";
     assert!(burn_run(&mut s, &mut v, &raw_body(body), 40.0).is_none());
     assert!(board(&s).contains("m/s über dem Ziel. Komma bricht ab."), "{}", board(&s));
-    // NaN ist kein Schub und legt nur dieses Programm lahm.
+    // NaN is not thrust and only cripples this program.
     let (mut s, mut v) = (session(0), voyage());
     assert!(burn_run(&mut s, &mut v, &code("0.0 / 0.0"), 5.0).is_none());
     assert_eq!(v.engine().burning().unwrap().gained, 0.0);
@@ -184,7 +185,7 @@ fn other_right_answers_count_too() {
         let run = burn_run(&mut s, &mut v, &code(body), 120.0).unwrap();
         assert!(s.is_done(WORKS) && run.seconds() <= 90.0, "{body}: {run:?}");
     }
-    // Eine eigene Funktion darf auch außerhalb stehen.
+    // A function of one's own may also stand outside.
     let source = format!(
         "{}\nfn cool(e: &Engine) -> bool {{\n    e.temperature < 900.0\n}}\n",
         code("if e.speed < e.goal && cool(e) { 1.0 } else { 0.0 }")
@@ -240,7 +241,7 @@ fn the_texts_fit_and_old_progress_is_still_read() {
 
 #[test]
 fn both_versions_of_each_trick_solve_the_task() {
-    // Die Fehlersuche (Aufgabe 2) braucht keinen Flug.
+    // The debugging task (task 2) needs no flight.
     for n in [0, 2] {
         let k = bord::trick(WORKS, n).unwrap();
         for body in [k.before_code, k.after_code] {

@@ -1,42 +1,61 @@
-//! Die Bordsysteme, eines je Kapitel: Datei, Rahmen, Vorlage, Funktionen und
-//! Aufgaben. Übersetzen, Ausführen, Editor und Tafel sind für alle gleich.
+//! The board systems, one per chapter: file, frame, template, functions and
+//! tasks. Compiling, running, editor and board are the same for all.
 //!
-//! Ein weiteres System braucht eine Variante in [`System`], sein [`Chapter`],
-//! eine Vorlage in `template/` und einen Rahmen in `frame/`.
+//! A further system needs:
+//!
+//! - a variant in [`System`] (at its place in the chapter order) and the new
+//!   [`System::COUNT`] and [`System::ALL`],
+//! - its [`Chapter`] in `CHAPTERS`, in the same order, with three tasks in
+//!   `tasks.rs`,
+//! - templates in `template/` (German) and `template/en/` (English) with
+//!   identical code,
+//! - a frame in `frame/` that exports each function with its name and three
+//!   `f64` parameters; `frame.rs` is put in front of it,
+//! - the file name in the list of player files in `problem.rs`,
+//! - a neat trick per task in `tricks.rs`, and whatever the board in `board.rs`
+//!   should show and how the program is called from [`crate::Program`].
 
 use lang::Text;
 
 use crate::tasks::{ATTITUDE, EMERGENCY_POWER, ENGINE, MANUAL_CONTROL, SCANNER, Task};
 
-/// In der Reihenfolge der Kapitel: Eines wird frei, wenn das vorige geschafft
-/// ist.
+/// In the order of the chapters: one becomes available when the previous one is
+/// done.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum System {
+    /// Chapter 1: main switch, time left, warning.
     EmergencyPower,
+    /// Chapter 2: turning, stopping, thrust lever.
     ManualControl,
+    /// Chapter 3: aligning the ship.
     #[default]
     Attitude,
+    /// Chapter 4: controlling the main engine.
     Engine,
+    /// Chapter 5: reading the scanner's list.
     Scanner,
 }
 
-/// Art eines Werts in einer Funktion des Spielers.
+/// Kind of a value in one of the player's functions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
+    /// An `f64`.
     Number,
+    /// A `bool`, passed as 0.0 or 1.0.
     Bool,
-    /// Nur über den Rahmen zu füllen, nicht in Meldungen zu schreiben.
+    /// Only filled through the frame, not written into messages.
     Sensors,
-    /// Ebenso: die drei Werte des Triebwerks.
+    /// Likewise: the three values of the engine.
     Engine,
-    /// Die Liste des Scanners, nur über den Puffer des Rahmens zu füllen.
+    /// The scanner's list, only filled through the frame's buffer.
     List,
-    /// Eine ganze Zahl ab 0.
+    /// A whole number from 0.
     Count,
-    /// `Option<&Object>`: die Nummer in der Liste oder -1 für `None`.
+    /// `Option<&Object>`: the index in the list or -1 for `None`.
     Optional,
 }
 
+/// A function the ship calls.
 pub(crate) struct Function {
     pub name: &'static str,
     pub signature: &'static str,
@@ -44,23 +63,27 @@ pub(crate) struct Function {
     pub returns: Kind,
 }
 
+/// Everything that makes up one system.
 pub struct Chapter {
-    /// Überschrift, auch der Reiter im Terminal.
+    /// Heading, also the tab in the terminal.
     pub name: Text,
-    /// Name der Datei, die der Spieler bearbeitet.
+    /// Name of the file the player edits.
     pub file: &'static str,
+    /// Content of a new file, per language.
     pub template: Text,
     pub(crate) frame: &'static str,
     pub(crate) functions: &'static [Function],
+    /// The three tasks, in order.
     pub tasks: &'static [Task; 3],
-    /// Meldungen des Bordcomputers, je höchstens zwei Sätze.
+    /// Messages of the board computer, at most two sentences each.
     pub intro: Text,
+    /// When it is done.
     pub outro: Text,
-    /// Auf der Tafel, wenn alles geschafft ist.
+    /// On the board once everything is solved.
     pub done_text: Text,
 }
 
-/// Die Vorlage in beiden Sprachen: derselbe Code, eigene Kommentare.
+/// The template in both languages: the same code, its own comments.
 macro_rules! template {
     ($file:literal) => {
         Text::new(
@@ -71,6 +94,7 @@ macro_rules! template {
 }
 pub(crate) use template;
 
+/// Common frame and the system's part, as one source file for `rustc`.
 macro_rules! frame {
     ($file:literal) => {
         concat!(include_str!("frame.rs"), include_str!(concat!("frame/", $file)))
@@ -280,15 +304,18 @@ static CHAPTERS: [Chapter; System::COUNT] = [
 ];
 
 impl System {
+    /// Number of systems.
     pub const COUNT: usize = 5;
+    /// All systems in chapter order.
     pub const ALL: [Self; Self::COUNT] =
         [Self::EmergencyPower, Self::ManualControl, Self::Attitude, Self::Engine, Self::Scanner];
 
-    /// Platz in [`System::ALL`]; die Kapitelnummer ist eins mehr.
+    /// Position in [`System::ALL`]; the chapter number is one more.
     pub fn number(self) -> usize {
         self as usize
     }
 
+    /// The data of this system.
     pub fn chapter(self) -> &'static Chapter {
         &CHAPTERS[self.number()]
     }

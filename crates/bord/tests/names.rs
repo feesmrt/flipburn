@@ -1,5 +1,5 @@
-//! Wer aus Gewohnheit deutsch tippt, bekommt den heutigen Namen genannt, und
-//! der Bordcomputer versteht beide.
+//! Whoever types German out of habit is told today's name, and the board
+//! computer understands both.
 
 mod common;
 

@@ -1,5 +1,9 @@
-//! Typische Einsteigerfehler, an Fehlercode und Quelltext erkannt, wo die
-//! Meldung von `rustc` in die Irre führt oder nichts erklärt.
+//! Typical beginner mistakes, recognised from error code and source text where
+//! `rustc`'s message is misleading or explains nothing.
+//!
+//! Each rule is a function looking at the tokens around the reported spot and
+//! returns a title, an explanation and the lexicon [`Topic`]. The first match
+//! wins; [`rule_for`] fixes the order.
 
 use crate::{
     System, Topic,
@@ -7,22 +11,23 @@ use crate::{
 };
 use lang::t;
 
-/// Was `rustc` gemeldet hat.
+/// What `rustc` reported.
 pub(crate) struct Found<'a> {
     pub code: &'a str,
     pub label: &'a str,
     pub message: &'a str,
-    /// Der markierte Text.
+    /// The highlighted text.
     pub name: &'a str,
-    /// Stück an der markierten Stelle.
+    /// Token at the highlighted spot (index into [`SourceText::tokens`]).
     pub position: usize,
 }
 
+/// What a rule has to say about a mistake.
 pub(crate) struct Rule {
     pub title: String,
     pub explanation: String,
     pub topic: Topic,
-    /// Falls eine andere Zeile gemeint ist als die von `rustc`.
+    /// Set if another line is meant than the one `rustc` names.
     pub line: Option<u32>,
 }
 
@@ -32,7 +37,7 @@ fn rule(title: impl Into<String>, topic: Topic, explanation: impl Into<String>) 
 
 const NON_VALUE_KEYWORDS: [&str; 6] = ["if", "else", "let", "mut", "return", "while"];
 
-/// Kann am Ende eines Werts stehen.
+/// Can stand at the end of a value.
 fn ends_value(s: &Token) -> bool {
     match s.kind {
         Kind::Number | Kind::Literal => true,
@@ -41,16 +46,17 @@ fn ends_value(s: &Token) -> bool {
     }
 }
 
-/// Kann einen neuen Wert beginnen.
+/// Can begin a new value.
 fn starts_value(s: &Token) -> bool {
     s.kind != Kind::Symbol
 }
 
+/// What every rule gets to look at.
 struct RuleContext<'a> {
     src: &'a SourceText,
     found: &'a Found<'a>,
     function: &'a Function,
-    /// Zeile der Meldung.
+    /// Line of the message.
     line: usize,
 }
 
@@ -75,7 +81,7 @@ impl<'a> RuleContext<'a> {
         self.function.open + 1..self.function.close
     }
 
-    /// `rustc` hat den Code nicht einmal lesen können.
+    /// `rustc` could not even parse the code.
     fn is_syntax_error(&self) -> bool {
         self.found.code.is_empty()
     }
@@ -85,7 +91,7 @@ impl<'a> RuleContext<'a> {
     }
 }
 
-/// Die erste passende Regel.
+/// The first matching rule. `None` also if the spot is outside any function.
 pub(crate) fn rule_for(src: &SourceText, found: &Found, system: System) -> Option<Rule> {
     let line = src.tokens.get(found.position).or(src.tokens.last())?.line;
     let function = src.function(line)?;
@@ -114,7 +120,7 @@ pub(crate) fn rule_for(src: &SourceText, found: &Found, system: System) -> Optio
     rules.iter().find_map(|r| r(l)).or_else(|| empty_body(l, system)).or_else(|| missing_tail(l))
 }
 
-/// `counter++` aus anderen Sprachen.
+/// `counter++` from other languages.
 fn increment(l: &RuleContext) -> Option<Rule> {
     let i = l.current_line().find(|&i| l.is(i, "+") && l.is(i + 1, "+"))?;
     let name = l.prev(i).filter(|s| s.kind == Kind::Word)?;
@@ -130,13 +136,13 @@ fn increment(l: &RuleContext) -> Option<Rule> {
     })
 }
 
-/// Anfängerfehler mit Liste, Schleife und Option. Ganze Zahlen sind hier
-/// richtig: Nie raten die Regeln zu „0.0“, wo gezählt wird.
+/// Beginner mistakes with list, loop and option. Whole numbers are right here:
+/// the rules never advise "0.0" where something is counted.
 fn scanner(l: &RuleContext) -> Option<Rule> {
     let Found { code, label, message, name, .. } = *l.found;
     let text = format!("{message} {label}");
     let has = |s: &str| text.contains(s);
-    // Der Name hinter `for`, sonst der übliche.
+    // The name behind `for`, otherwise the usual one.
     let item = l
         .body()
         .find(|&i| l.is(i, "for"))
@@ -304,7 +310,7 @@ fn scanner(l: &RuleContext) -> Option<Rule> {
         ));
     }
     let whole = t!("Anzahlen sind ganze Zahlen", "Counts are whole numbers");
-    // `{float} += {integer}`: Der Zähler begann mit Komma.
+    // `{float} += {integer}`: the counter started with a decimal.
     if code == "E0277" && (has("to `{float}`") || has("{float} += {integer}")) {
         let counter = l.current_line().find(|&i| l.is(i, "+=")).and_then(|i| l.prev(i));
         let counter = counter.map_or("counter", |s| s.text.as_str());
@@ -333,7 +339,7 @@ fn scanner(l: &RuleContext) -> Option<Rule> {
                 )
             }
             None => {
-                // Markiert sein kann auch ein ganzer Ausdruck.
+                // A whole expression can be highlighted as well.
                 let word =
                     !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_');
                 let name = if word { name } else { "counter" };
@@ -379,7 +385,7 @@ fn scanner(l: &RuleContext) -> Option<Rule> {
             ),
         ));
     }
-    // Die Schleife steht am Ende, danach kommt nichts mehr.
+    // The loop is at the end, nothing comes after it.
     let close = l.function.close.checked_sub(1)?;
     let loop_at_end = l.is(close, "}")
         && l.body().any(|i| {
@@ -404,7 +410,7 @@ fn scanner(l: &RuleContext) -> Option<Rule> {
     None
 }
 
-/// `2,0` statt `2.0`, aber nicht die Kommas eines Aufrufs.
+/// `2,0` instead of `2.0`, but not the commas of a call.
 fn decimal_comma(l: &RuleContext) -> Option<Rule> {
     if !l.is_syntax_error() {
         return None;
@@ -429,7 +435,7 @@ fn decimal_comma(l: &RuleContext) -> Option<Rule> {
             && brackets_of.last() != Some(&true)
         {
             let (a, b) = (&a.text, &b.text);
-            // Im Englischen trennt das Komma auch Tausender.
+            // In English the comma also groups thousands.
             let group = b.split('.').next().map_or(0, str::len);
             let thousands = group == 3 && lang::current() == lang::Lang::English;
             let title = match thousands {
@@ -480,7 +486,7 @@ fn unicode_operators(l: &RuleContext) -> Option<Rule> {
     })
 }
 
-/// `question ? a : b` aus anderen Sprachen.
+/// `question ? a : b` from other languages.
 fn question_mark(l: &RuleContext) -> Option<Rule> {
     let both_texts =
         l.current_line().any(|i| l.is(i, "?")) && l.current_line().any(|i| l.is(i, ":"));
@@ -494,7 +500,7 @@ fn question_mark(l: &RuleContext) -> Option<Rule> {
     })
 }
 
-/// `a : b` im Rumpf. `rustc` markiert dabei den ganzen Block.
+/// `a : b` in the body. `rustc` highlights the whole block for it.
 fn colon(l: &RuleContext) -> Option<Rule> {
     if !l.is_syntax_error() {
         return None;
@@ -510,13 +516,13 @@ fn colon(l: &RuleContext) -> Option<Rule> {
             && !(l.src.statement_start(i)..i).any(|k| l.is(k, "let"))
             && !struct_literal
     })?;
-    // Hinter if oder else soll der Doppelpunkt einen Block beginnen.
+    // After if or else the colon is meant to start a block.
     let block = (l.src.statement_start(i)..i).any(|k| l.is(k, "if") || l.is(k, "else"));
     let r = if block { braces_required() } else { use_slash() };
     Some(Rule { line: Some(l.s(i)?.line as u32), ..r })
 }
 
-/// Wörter aus anderen Sprachen oder aus dem Deutschen.
+/// Words from other programming languages or from German.
 fn foreign_words(l: &RuleContext) -> Option<Rule> {
     if !l.is_syntax_error() {
         return None;
@@ -580,7 +586,7 @@ fn reversed_operator(l: &RuleContext) -> Option<Rule> {
     ))
 }
 
-/// `&` statt `&&`, `|` statt `||`.
+/// `&` instead of `&&`, `|` instead of `||`.
 fn single_operator(l: &RuleContext) -> Option<Rule> {
     if !l.has_code(&["", "E0277", "E0369"]) {
         return None;
@@ -720,7 +726,7 @@ fn bad_call(l: &RuleContext) -> Option<Rule> {
     }
 }
 
-/// Ein einzelnes `=`, das nicht zu `let` gehört.
+/// A single `=` that does not belong to a `let`.
 fn assignment(l: &RuleContext) -> Option<Rule> {
     if !l.has_code(&["", "E0067", "E0070", "E0308", "E0384", "E0423", "E0425"]) {
         return None;
@@ -800,7 +806,7 @@ fn assignment(l: &RuleContext) -> Option<Rule> {
 }
 
 fn value_from_loop(l: &RuleContext) -> Option<Rule> {
-    // Im Scanner gehören Schleifen dazu.
+    // In the scanner loops belong.
     let takes_list = l.function.params.iter().any(|p| p == "objects");
     if takes_list || !l.has_code(&["E0308", "E0317"]) {
         return None;
@@ -822,7 +828,7 @@ fn value_from_loop(l: &RuleContext) -> Option<Rule> {
     })
 }
 
-/// Ein Wert in einem `if`, hinter dem noch etwas kommt.
+/// A value in an `if` with something following it.
 fn if_with_value(l: &RuleContext) -> Option<Rule> {
     if l.found.code != "E0308" || !l.found.label.starts_with("expected `()`") {
         return None;
@@ -832,7 +838,7 @@ fn if_with_value(l: &RuleContext) -> Option<Rule> {
     if !l.is(keyword, "if") && !l.is(keyword, "else") {
         return None;
     }
-    // Hinter die ganze Kette aus if und else.
+    // Behind the whole chain of if and else.
     let mut next = l.src.closing_brace(open) + 1;
     while l.is(next, "else") {
         let block = (next..l.function.close).find(|&k| l.is(k, "{"))?;
@@ -881,7 +887,7 @@ fn arithmetic_with_bool(l: &RuleContext) -> Option<Rule> {
     })
 }
 
-/// Der harmloseste Wert, den diese Funktion antworten kann.
+/// The most harmless value this function can answer.
 pub(crate) fn placeholder_value(system: System, name: &str) -> &'static str {
     let functions = system.chapter().functions;
     match functions.iter().find(|f| f.name == name).map(|f| f.returns) {
@@ -909,7 +915,7 @@ fn empty_body(l: &RuleContext, system: System) -> Option<Rule> {
     ))
 }
 
-/// Die Funktion endet mit `let …;` und antwortet deshalb nicht.
+/// The function ends with `let …;` and therefore gives no answer.
 fn missing_tail(l: &RuleContext) -> Option<Rule> {
     let keyword = l.s(l.function.keyword)?.line;
     if l.found.code != "E0308" || !l.found.label.ends_with("found `()`") || l.line != keyword {
@@ -936,7 +942,7 @@ fn missing_tail(l: &RuleContext) -> Option<Rule> {
     ))
 }
 
-/// Ein fehlendes „;“, wo in Wahrheit zwei Antworten untereinander stehen.
+/// A missing ";" where in truth two answers stand one below the other.
 pub(crate) fn two_answers(src: &SourceText, line: usize) -> Option<Rule> {
     let current_line = src.line_range(line);
     let last = current_line.end.checked_sub(1).filter(|i| current_line.contains(i))?;

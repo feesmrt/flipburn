@@ -1,15 +1,24 @@
-//! Kleiner Zerleger nur für die Farben im Terminal. Er arbeitet auch mit
-//! halbfertigem Code: Was offen bleibt, gilt bis zum Ende.
+//! A small tokenizer only for the colors in the terminal. It works with
+//! half-finished code too: whatever is left open counts to the end.
 
+/// Color class of a character.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shade {
+    /// Everything else.
     Normal,
+    /// Rust keyword.
     Keyword,
+    /// Number literal.
     Number,
+    /// String or character literal.
     StringLit,
+    /// Line or block comment.
     Comment,
+    /// Macro name with its `!`.
     Macro,
+    /// Type name: capitalised or a built-in type.
     Type,
+    /// Lifetime.
     Lifetime,
 }
 
@@ -32,7 +41,7 @@ fn is_ident_continue(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// Eine Farbe je Zeichen.
+/// One color per character.
 pub fn colors(text: &[char]) -> Vec<Shade> {
     let mut out = vec![Shade::Normal; text.len()];
     let mut i = 0;
@@ -45,7 +54,7 @@ pub fn colors(text: &[char]) -> Vec<Shade> {
     out
 }
 
-/// Ende und Farbe des Stücks, das bei `i` beginnt.
+/// End and color of the piece that starts at `i`.
 fn next_span(t: &[char], i: usize) -> (usize, Shade) {
     let at = |k: usize| t.get(k).copied().unwrap_or('\0');
     let c = at(i);
@@ -58,7 +67,7 @@ fn next_span(t: &[char], i: usize) -> (usize, Shade) {
         '"' => (string_end(t, i + 1), Shade::StringLit),
         '\'' => {
             if at(i + 1) == '\\' {
-                // Zeichen mit Fluchtfolge, höchstens in derselben Zeile.
+                // Character with an escape, at most in the same line.
                 let mut k = i + 3;
                 while k < t.len() && t[k] != '\'' && t[k] != '\n' {
                     k += 1;
@@ -75,7 +84,7 @@ fn next_span(t: &[char], i: usize) -> (usize, Shade) {
         }
         _ if c.is_ascii_digit() => (number_end(t, i), Shade::Number),
         _ if is_ident_start(c) => {
-            // Vorsilben von Zeichenketten: b"", r"", br#""#, c"".
+            // Prefixes of strings: b"", r"", br#""#, c"".
             let mut k = i + usize::from(matches!(c, 'b' | 'c'));
             let raw = at(k) == 'r';
             k += usize::from(raw);
@@ -114,7 +123,7 @@ fn word_end(t: &[char], mut k: usize) -> usize {
     k
 }
 
-/// Kommentare dürfen in Rust geschachtelt sein.
+/// Comments may be nested in Rust.
 fn comment_end(t: &[char], i: usize) -> usize {
     let (mut k, mut depth) = (i + 2, 1);
     while k + 1 < t.len() {
@@ -160,7 +169,7 @@ fn raw_end(t: &[char], mut k: usize, hashes: usize) -> usize {
 fn number_end(t: &[char], i: usize) -> usize {
     let at = |k: usize| t.get(k).copied().unwrap_or('\0');
     let mut k = word_end(t, i);
-    // Nur `1.5` und `1.`, nicht `1..2` und `1.max(2)`.
+    // Only `1.5` and `1.`, not `1..2` and `1.max(2)`.
     if at(k) == '.' && at(k + 1) != '.' && !is_ident_start(at(k + 1)) {
         k = word_end(t, k + 1);
     }
@@ -175,7 +184,7 @@ fn number_end(t: &[char], i: usize) -> usize {
 mod tests {
     use super::*;
 
-    /// Die eingefärbten Stücke ohne das Gewöhnliche.
+    /// The colored pieces without the ordinary ones.
     fn parts_of(text: &str) -> Vec<(String, Shade)> {
         let chars: Vec<char> = text.chars().collect();
         let mut out: Vec<(String, Shade)> = Vec::new();

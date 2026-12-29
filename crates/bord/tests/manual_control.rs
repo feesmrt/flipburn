@@ -1,5 +1,5 @@
-//! Die Handsteuerung mit echtem Programm am echten Schiff: unabhängig von
-//! Bildrate und Zeitraffer.
+//! Manual control with a real program on the real ship: independent of frame
+//! rate and time warp.
 
 mod common;
 
@@ -28,7 +28,7 @@ fn voyage(source: &str) -> Voyage {
     v
 }
 
-/// `seconds` Flugzeit mit gehaltenen Tasten, in Bildern der Länge `frame`.
+/// `seconds` of flight time with keys held, in frames of length `frame`.
 fn hold(v: &mut Voyage, keys: Controls, seconds: f64, warp: u32, frame: f64) {
     while v.clock().warp() < warp {
         v.faster();
@@ -41,7 +41,7 @@ fn hold(v: &mut Voyage, keys: Controls, seconds: f64, warp: u32, frame: f64) {
     assert_eq!(v.clock().elapsed(), end);
 }
 
-/// A, loslassen, H: Drehraten und Lage als Bits, dazu die Drehrate in °/s.
+/// A, release, H: turn rates and attitude as bits, plus the turn rate in °/s.
 fn flight(source: &str, warp: u32, frame: f64) -> (Vec<u64>, f64) {
     let mut v = voyage(source);
     let left = Controls { left: true, rotate: Vec3::Z, ..Controls::default() };

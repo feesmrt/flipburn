@@ -1,4 +1,4 @@
-//! Die Tafel: Alles passt hinein, und das Richtige steht darauf.
+//! The board: everything fits, and the right things are on it.
 
 mod common;
 
@@ -9,7 +9,7 @@ use bord::{
 use mission::layout::Layout;
 use std::path::Path;
 
-/// Wie in `game`: Innenrand, Titelzeile und Knöpfe gehen von der Tafel ab.
+/// As in `game`: inner margin, title line and buttons are taken off the board.
 fn area_of(window: [f64; 2]) -> (f64, f64, f64, f64) {
     let l = Layout::new(window);
     let [w, h] = l.board().size;
@@ -26,7 +26,7 @@ fn text(sheet: &Sheet) -> String {
     sheet.lines.iter().map(|z| z.text.as_str()).collect::<Vec<_>>().join("\n")
 }
 
-/// Aufgaben 1 und 2 geschafft.
+/// Tasks 1 and 2 solved.
 fn third() -> Session {
     let mut progress = bord::Progress::default();
     progress[System::Attitude.number()] = [true, true, false];
@@ -106,7 +106,7 @@ fn everything_stays_inside_in_one_language() {
                 for z in &s.lines {
                     assert!(z.width(s.font_px) <= w + 1e-6, "{window:?} {z:?}");
                 }
-                // Abgeschnitten wird nur im winzigen Fenster.
+                // Cut off only in the tiny window.
                 assert!(s.shortened <= 4 || window[1] < 640.0, "{window:?} {status:?}");
             }
         }
@@ -153,12 +153,12 @@ fn tips_count_per_task_and_success_is_shown() {
     s.record_attitude(0.0, 40.0, 2.0, true);
     let all = text(&sheet(&s, &a, window));
     assert!(all.contains("GESCHAFFT: Lebenszeichen!"), "{all}");
-    // Die nächste Aufgabe beginnt ohne Tipps.
+    // The next task starts without hints.
     assert!(!all.contains("Tipp 1:") && s.next_tip(System::Attitude) == Some(1), "{all}");
     s.tick(10.0);
     assert!(!text(&sheet(&s, &a, window)).contains("GESCHAFFT"));
 
-    // Aufgabe 2 gilt, sobald die Fehlersuche berichtigt ist.
+    // Task 2 counts as soon as the debugging task is corrected.
     let system = System::Attitude;
     let compass = "if degrees > 180.0 { degrees - 360.0 } else { degrees }";
     let source = common::with_body_of(system.chapter().template.get(), "shortest_way", compass);
@@ -251,7 +251,7 @@ fn every_chapter_fits_with_all_hints() {
 fn every_chapter_fits_with_all_hints_in_one_language() {
     let finding = "report!-Ausgabe ".repeat(30);
     for system in System::ALL {
-        // Die Kapitel davor sind geschafft, dann je eine Aufgabe mehr.
+        // The chapters before are done, then one more task each time.
         for done in 0..=3 {
             let mut progress = bord::Progress::default();
             progress.iter_mut().take(system.number()).for_each(|s| *s = [true; 3]);
@@ -277,7 +277,7 @@ fn every_chapter_fits_with_all_hints_in_one_language() {
                 let title =
                     lang::t!(format!("Aufgabe {number} von 3"), format!("Task {number} of 3"));
                 assert_eq!(text(&s).contains(&title), done < 3, "{}", text(&s));
-                // Ab der Startgröße steht ohne eigene Ausgaben alles da.
+                // From the initial size on, everything is there without own output.
                 if window[0] >= 1280.0 {
                     let s = sheet(&session, &Readout { message: None, ..a }, window);
                     assert_eq!(s.shortened, 0, "{system:?} {done} {}", text(&s));

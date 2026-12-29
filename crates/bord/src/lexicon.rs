@@ -1,59 +1,93 @@
-//! Die Bausteine, die der Bordcomputer erklärt, mit Beispielen aus dem Alltag.
-//! Kein Beispiel löst eine Aufgabe.
+//! The building blocks the board computer explains, with examples from everyday
+//! life. No example solves a task.
+//!
+//! Each [`Topic`] has one [`LexiconEntry`] in both languages, including the
+//! phrases by which [`crate::answer`] finds it in a question.
 
 use lang::Text;
 
+/// A building block of the language (or of working with it) that can be asked
+/// about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Topic {
+    /// Functions and their parts.
     Function,
+    /// The value a function answers with.
     ReturnValue,
+    /// The `;` and what it does to the last line.
     Semicolon,
+    /// Decimal numbers (`f64`).
     Float,
+    /// `true` and `false`.
     Bool,
+    /// Calculating.
     Arithmetic,
+    /// The sign of a number.
     Sign,
+    /// `let`.
     Variable,
+    /// `let mut`.
     Mut,
+    /// Comparisons.
     Comparison,
+    /// `if` and `else`.
     IfElse,
+    /// `else if`.
     ElseIf,
+    /// `&&` and `||`.
     AndOr,
+    /// Fields reached with a dot.
     Fields,
+    /// Writing a function of one's own.
     OwnFunction,
+    /// Brackets.
     Brackets,
+    /// `report!`.
     Report,
+    /// Comments.
     Comment,
+    /// Lists (slices).
     List,
+    /// `for` loops.
     Loops,
+    /// `Option`: `Some` and `None`.
     Optional,
+    /// Finding mistakes.
     Debugging,
 }
 
-/// Suchwörter und Wendungen je Sprache.
+/// Search words and phrases per language.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Phrases {
+    /// German.
     pub de: &'static [&'static str],
+    /// English.
     pub en: &'static [&'static str],
 }
 
 impl Phrases {
+    /// The list of the selected language.
     pub fn get(self) -> &'static [&'static str] {
         lang::t!(self.de, self.en)
     }
 }
 
+/// What the board computer says about a topic.
 pub struct LexiconEntry {
+    /// Name of the building block, also on its button.
     pub title: Text,
+    /// Phrases that point to it in a question.
     pub words: Phrases,
-    /// Höchstens drei kurze Sätze.
+    /// At most three short sentences.
     pub text: Text,
-    /// Vollständiger, lauffähiger Code.
+    /// Complete, runnable code.
     pub example: Text,
 }
 
 impl Topic {
+    /// Number of topics.
     pub const COUNT: usize = 22;
-    /// In der Reihenfolge von [`ENTRIES`].
+    /// In the order of `ENTRIES`, which is the order of the variants.
     pub const ALL: [Self; Self::COUNT] = [
         Self::Function,
         Self::ReturnValue,
@@ -79,6 +113,7 @@ impl Topic {
         Self::Debugging,
     ];
 
+    /// The entry of this topic.
     pub fn entry(self) -> &'static LexiconEntry {
         &ENTRIES[self as usize]
     }

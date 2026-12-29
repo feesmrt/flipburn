@@ -1,10 +1,10 @@
-//! Typische Einsteigerfehler, jeweils mit echtem `rustc`-Lauf.
+//! Typical beginner mistakes, each with a real `rustc` run.
 
 mod common;
 
 use common::{attitude_file, problem};
 
-/// Rumpf, Titel, Zeile in der Datei.
+/// Body, title, line in the file.
 fn check(source: &str, title: &str, line: u32) {
     let e = problem(source);
     assert_eq!((e.title.as_str(), e.line), (title, Some(line)), "{source}\n{e:#?}");
@@ -17,7 +17,7 @@ fn check(source: &str, title: &str, line: u32) {
     assert!(!e.explanation.contains("rahmen") && !e.original.contains("rahmen"), "{e:#?}");
 }
 
-/// Nur Zeichen, die die Schrift im Spiel sicher kennt.
+/// Only characters that the font in the game certainly knows.
 fn readable(text: &str) -> bool {
     text.chars().all(|c| c.is_ascii() || "äöüÄÖÜß°×·„“".contains(c))
 }
@@ -109,7 +109,7 @@ fn brackets() {
 fn missing_or_wrong_function() {
     let e = problem("use crate::*;\n");
     assert_eq!((e.title.as_str(), e.line), ("Die Funktion align fehlt", None));
-    // Der Kompass steht darunter, sonst fehlte er zuerst.
+    // The compass is below it, otherwise it would be missed first.
     let check = |source: &str, title: &str, line: u32| {
         let compass = "pub fn shortest_way(degrees: f64) -> f64 {\n    degrees\n}\n";
         check(&format!("{source}{compass}"), title, line);

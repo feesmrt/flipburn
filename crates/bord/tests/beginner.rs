@@ -1,12 +1,12 @@
-//! Eingaben, wie sie Einsteiger tippen: Jede bekommt eine zutreffende
-//! Erklärung, und der genannte Rat übersetzt. Jeweils mit echtem `rustc`.
+//! Input as beginners type it: each gets a fitting explanation, and the advice
+//! given compiles. Each with a real `rustc`.
 
 mod common;
 
 use bord::{Abort, Problem, System, Topic, compile_for};
 use common::with_body_of;
 
-/// Was der Compiler zu diesem Rumpf sagt; `None`: Er übersetzt.
+/// What the compiler says about this body; `None`: it compiles.
 fn try_it(system: System, name: &str, body: &str) -> Option<Problem> {
     let source = with_body_of(system.chapter().template.get(), name, body);
     match compile_for(system, &source) {
@@ -22,9 +22,9 @@ struct Case {
     body: &'static str,
     title: &'static str,
     topic: Topic,
-    /// Muss so in der Erklärung stehen.
+    /// Must appear like this in the explanation.
     names_it: &'static str,
-    /// Der Rumpf, nach dem Rat verbessert.
+    /// The body, corrected following the advice.
     fixed: &'static str,
 }
 
@@ -388,7 +388,7 @@ const CASES: &[Case] = &[
         "900.0",
         "if e.temperature < 900.0 { 1.0 } else { 0.5 }",
     ),
-    // Weitere Schreibweisen derselben Fehler.
+    // Other spellings of the same mistakes.
     f(
         N,
         "warning",
@@ -455,7 +455,7 @@ const CASES: &[Case] = &[
     f(L, "align", "report!(\"and 2,0 ÷ then =< elif\");\n    1", WHOLE, Th::Float, "1.0", "1.0"),
 ];
 
-/// Ein Rumpf mit Zähler und Schleife.
+/// A body with counter and loop.
 macro_rules! counts {
     ($start:literal, $step_of:literal) => {
         concat!($start, "\n for object in objects {\n ", $step_of, "\n }\n counter")
@@ -469,7 +469,7 @@ const WHOLE_NUMBERS: &str = "Anzahlen sind ganze Zahlen";
 const LENGTH: &str = "Die Länge heißt len()";
 const SOME: &str = "Da fehlt Some";
 
-/// Die typischen Fehler im Scanner: Listen, Schleifen, Option.
+/// The typical mistakes in the scanner: lists, loops, Option.
 const SCANNER: &[Case] = &[
     f(
         S,
@@ -646,7 +646,7 @@ fn mistakes_with_lists_are_explained() {
     load_program(SCANNER);
 }
 
-/// Übersetzen, obwohl sie anders aussehen als gelehrt.
+/// Compile although they look different from what is taught.
 const CORRECT: &[(System, &str, &str)] = &[
     (N, "main_switch", "return true"),
     (N, "time_left", "12.0 / 3.0"),
@@ -664,7 +664,7 @@ const CORRECT: &[(System, &str, &str)] = &[
     (H, "throttle", "f64::max(lever, 0.0)"),
 ];
 
-/// Nur Zeichen, die die Schrift im Spiel sicher kennt.
+/// Only characters that the font in the game certainly knows.
 fn readable_text(text: &str) -> bool {
     text.chars().all(|c| c.is_ascii() || "äöüÄÖÜß°×·„“".contains(c))
 }
@@ -687,7 +687,7 @@ fn load_program(cases: &[Case]) {
         } else if !e.explanation.contains(case.names_it) {
             wrong.push(format!("{context}: ohne {}: {}", case.names_it, e.explanation));
         }
-        // Das ÷ aus der Eingabe darf im Titel und Rat nicht vorkommen.
+        // The ÷ from the input must not appear in title and advice.
         if !readable_text(&e.title) || !readable_text(&e.explanation) {
             wrong.push(format!("{context}: Zeichen in {} {}", e.title, e.explanation));
         }
@@ -709,10 +709,10 @@ fn unusual_but_right_code_compiles() {
 #[test]
 fn rules_do_not_take_over_other_errors() {
     for (name, body, title) in [
-        // Kommas eines Aufrufs sind keine Dezimalkommas.
+        // Commas of a call are not decimal commas.
         ("time_left", "let a = f64::max(1,5)\n    a", "Ein Semikolon fehlt"),
         ("time_left", "f64::max(1.0, 2)", WHOLE),
-        // Ein Wert mit let wird nicht zur Antwort erklärt.
+        // A value with let is not declared to be the answer.
         ("time_left", "let a = 1.0\n    let b = a;\n    b", "Ein Semikolon fehlt"),
         ("time_left", "charge.wurzel()", "Fehler im Programm"),
     ] {
@@ -721,8 +721,8 @@ fn rules_do_not_take_over_other_errors() {
     }
 }
 
-/// Alle Fälle noch einmal auf Englisch: derselbe Baustein, ein anderer Titel
-/// und keine deutschen Reste. Der Rat im Code ist in beiden Sprachen gleich.
+/// All cases once more in English: the same building block, a different title
+/// and no German left over. The advice in code is the same in both languages.
 #[test]
 fn beginner_mistakes_are_explained_in_english() {
     lang::with(lang::Lang::English, || {
@@ -733,10 +733,10 @@ fn beginner_mistakes_are_explained_in_english() {
             if e.topic != Some(case.topic) || e.title == case.title {
                 wrong.push(format!("{context}: {} {:?}", e.title, e.topic));
             }
-            // Was in Anführungszeichen steht, stammt vom Spieler.
+            // What is in quotation marks comes from the player.
             let unquoted: String =
                 e.explanation.split('"').step_by(2).collect::<Vec<_>>().join(" ");
-            // Auch die Wörter aus seinem Code dürfen genannt werden.
+            // The words from their code may be named too.
             let own: Vec<&str> = case.body.split_whitespace().collect();
             for text in [&e.title, &unquoted] {
                 let rest: Vec<&str> = text

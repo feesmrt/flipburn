@@ -1,7 +1,13 @@
-//! Die Aufgaben an den Spieler und ihre Prüfung.
+//! The tasks for the player and how they are checked.
 //!
-//! Gefüttert wird mit einem Messwert je Regelschritt, nicht je Bild; so hängt
-//! das Ergebnis nicht von Bildrate oder Zeitraffer ab.
+//! A task is data ([`Task`]): text, hints, the building blocks it needs and
+//! either fixed test values (function, arguments, expected answer), a flight to
+//! be flown, or both. Test values are run by `board.rs`; the flight checks of
+//! attitude control ([`Check`]) and manual control are here.
+//!
+//! The checks are fed one reading per control step, not per frame, so the result
+//! does not depend on frame rate or time warp. Times are seconds of flight,
+//! angles degrees.
 
 use lang::Text;
 
@@ -10,44 +16,49 @@ use crate::Topic::{
     List, Loops, Mut, Optional, OwnFunction, ReturnValue, Semicolon, Sign, Variable,
 };
 
-/// Steht im letzten Tipp vor dem Code.
+/// Stands in the last hint in front of the code.
 pub(crate) const CODE_LEAD: Text = Text::new("durch: ", "with: ");
 
+/// One task of a chapter.
 pub struct Task {
-    /// Die Funktion, an der man dafür schreibt.
+    /// The function one writes on for it.
     pub function: &'static str,
+    /// Short heading.
     pub title: Text,
+    /// What the player is asked to do.
     pub instruction: Text,
-    /// Werden einzeln aufgedeckt, der letzte zeigt fast die Lösung.
+    /// Revealed one at a time, the last one shows almost the solution.
     pub tips: [Text; 3],
-    /// Feste Testwerte, geprüft gleich nach dem Laden.
+    /// Fixed test values, checked right after loading.
     pub(crate) cases: &'static [Case],
-    /// Geschafft erst, wenn es auch im Flug gelingt.
+    /// Solved only once it also works in flight.
     pub needs_flight: bool,
-    /// Die Bausteine, die man dafür braucht.
+    /// The building blocks needed for it.
     pub needs: &'static [Topic],
-    /// Stößt zum Denken an, ohne Code.
+    /// A nudge to think, without code.
     pub approach_hint: Text,
 }
 
-/// Was eine Funktion bei bestimmten Werten antworten soll.
+/// What a function should answer for certain values.
 pub(crate) enum Expect {
-    /// Gleich dieser Zahl, `bool` als 0.0 oder 1.0, mit Rundung.
+    /// Equal to this number within 0.01, `bool` as 0.0 or 1.0.
     Equals(f64),
+    /// Below 0.
     Negative,
+    /// Above 0.
     Positive,
-    /// Das Objekt mit dieser Nummer in der Liste, `None`: keines.
+    /// The object with this index in the list, `None`: none.
     Object(Option<usize>),
 }
 
-/// Eine feste Testliste: Name und Abstand.
+/// A fixed test list: name and distance in millions of km.
 pub(crate) type TestList = &'static [(Text, f64)];
 
-/// Ein Aufruf: Nummer der Funktion im System und ihre Werte.
+/// One call: index of the function in the system and its values.
 pub(crate) struct Case {
     pub function: usize,
     pub args: [f64; 3],
-    /// Die Liste des Scanners, sonst leer.
+    /// The list for the scanner, otherwise empty.
     pub list: TestList,
     pub expected: Expect,
 }
@@ -66,6 +77,7 @@ const fn list_case(function: usize, list: TestList, expected: Expect) -> Case {
 
 use Expect::{Equals, Negative, Object, Positive};
 
+/// Tasks of chapter 1.
 pub(crate) const EMERGENCY_POWER: [Task; 3] = [
     Task {
         function: "main_switch",
@@ -169,6 +181,7 @@ pub(crate) const EMERGENCY_POWER: [Task; 3] = [
     },
 ];
 
+/// Tasks of chapter 2.
 pub(crate) const MANUAL_CONTROL: [Task; 3] = [
     Task {
         function: "turn",
@@ -291,6 +304,7 @@ pub(crate) const MANUAL_CONTROL: [Task; 3] = [
     },
 ];
 
+/// Tasks of chapter 3, attitude control.
 pub const ATTITUDE: [Task; 3] = [
     Task {
         function: "align",
@@ -413,6 +427,7 @@ pub const ATTITUDE: [Task; 3] = [
     },
 ];
 
+/// Tasks of chapter 4.
 pub(crate) const ENGINE: [Task; 3] = [
     Task {
         function: "thrust",
@@ -545,6 +560,7 @@ const SINGLE: TestList = &[(MOON, 0.35)];
 const ON_THE_LIMIT: TestList = &[(PROBE, 1.0)];
 const FIVE: TestList = &[(EARTH, 0.5), (A, 0.1), (B, 3.0), (MOON, 0.9), (C, 9.0)];
 
+/// Tasks of chapter 5.
 pub(crate) const SCANNER: [Task; 3] = [
     Task {
         function: "count",
@@ -673,58 +689,63 @@ pub(crate) const SCANNER: [Task; 3] = [
     },
 ];
 
-/// Drehrate zum Ziel, ab der sich die Nase erkennbar bewegt, in °/s.
+/// Turn rate toward the target from which the nose noticeably moves, in °/s.
 const SIGN_OF_LIFE: f64 = 1.0;
+/// "Holding still": at most this far off the target, in degrees.
 const HOLD_ANGLE: f64 = 2.0;
+/// "Holding still": at most this turn rate, in °/s.
 const HOLD_RATE: f64 = 0.5;
+/// "Holding still": for this long, in s.
 const HOLD_TIME: f64 = 5.0;
-/// Vor der ruhigen Serie muss das Ziel so weit weg gewesen sein oder das
-/// Schiff sich so schnell gedreht haben, sonst gab es nichts anzuhalten.
+/// Before the calm series the target must have been this far off (degrees) or
+/// the ship must have turned this fast (°/s), otherwise there was nothing to
+/// stop.
 const APPROACH: f64 = 5.0;
 const APPROACH_RATE: f64 = 1.0;
-/// Größere Lücken zwischen Messwerten unterbrechen die Serie, in s.
+/// Larger gaps between readings interrupt the series, in s.
 const MAX_SAMPLE_GAP: f64 = 1.5;
 
-/// Fortschritt der Sitzung.
+/// Progress of the three attitude tasks and the state of their flight checks.
 #[derive(Clone, Debug, Default)]
 pub struct Check {
     solved: [bool; 3],
     approached: bool,
-    /// Beginn und letzter Messwert der ruhigen Serie.
+    /// Start and latest reading of the calm series.
     calm_since: Option<(f64, f64)>,
 }
 
 impl Check {
-    /// Mit dem gespeicherten Fortschritt weitermachen.
+    /// Continue with the saved progress.
     pub fn resume(solved: [bool; 3]) -> Self {
         Self { solved, ..Self::default() }
     }
 
+    /// Which of the three tasks are solved.
     pub fn progress(&self) -> [bool; 3] {
         self.solved
     }
 
-    /// Für die Aufgabe mit festen Testwerten.
+    /// For the task with fixed test values.
     pub(crate) fn solve(&mut self, number: usize) {
         self.solved[number] = true;
     }
 
-    /// Ein Messwert: Flugzeit in s, Winkel in °, Drehrate in °/s, und ob die
-    /// Ausrichthilfe an ist.
+    /// One reading: flight time in s, angle in °, turn rate in °/s, and whether
+    /// the aiming aid is on. Without the aid any attempt under way is dropped.
     pub fn feed(&mut self, time_at: f64, angle: f64, turn_rate: f64, assist_on: bool) {
         if !assist_on {
             self.approached = false;
             self.calm_since = None;
             return;
         }
-        // Positiv: Die Nase dreht sich auf das Ziel zu.
+        // Positive: the nose is turning toward the target.
         let closing_rate = turn_rate * angle.signum();
-        // Nahe 180° sind beide Richtungen gleich gut.
+        // Close to 180° both directions are equally good.
         let sideways = (1.0..175.0).contains(&angle.abs());
         if sideways && closing_rate >= SIGN_OF_LIFE {
             self.solved[0] = true;
         }
-        // Angehalten wird erst nach der Fehlersuche (Aufgabe 2).
+        // Holding still comes only after the debugging task (task 2).
         if !self.solved[1] {
             self.approached = false;
             self.calm_since = None;
@@ -746,39 +767,41 @@ impl Check {
         }
     }
 
-    /// Bei neuem Programm oder Neustart: angefangene Versuche verfallen,
-    /// Geschafftes bleibt.
+    /// On a new program or restart: attempts under way expire, solved tasks
+    /// stay.
     pub fn new_attempt(&mut self) {
         *self = Self { solved: self.solved, ..Self::default() };
     }
 
+    /// Whether task `number` (from 0) is solved.
     pub fn is_solved(&self, number: usize) -> bool {
         self.solved.get(number).copied().unwrap_or(false)
     }
 
-    /// Die erste offene Aufgabe.
+    /// The first open task.
     pub fn next_task(&self) -> Option<usize> {
         self.solved.iter().position(|&g| !g)
     }
 }
 
-/// Drehrate, mit der es etwas anzuhalten gibt, und ab der es ruht, in °/s.
+/// Turn rate from which there is something to stop, and below which it is at
+/// rest, in °/s.
 const BRAKE_FROM: f64 = 1.0;
 const BRAKE_CALM: f64 = 0.1;
-/// So lange muss es ruhen, in s Flugzeit.
+/// How long it has to stay at rest, in s of flight time.
 const BRAKE_TIME: f64 = 2.0;
 
-/// Der Flug zur Aufgabe „Anhalten mit H“: Eine Drehung kommt mit H zur Ruhe.
+/// The flight for the task "Stop with H": a rotation comes to rest with H.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct BrakeCheck {
     turned: bool,
-    /// Beginn und letzter Messwert der Ruhe.
+    /// Start and latest reading of the calm phase.
     calm_since: Option<(f64, f64)>,
 }
 
 impl BrakeCheck {
-    /// Flugzeit in s, Drehrate um alle Achsen in °/s, ob H an ist und ob eine
-    /// Drehtaste gehalten wird. `true`, sobald die Probe gelungen ist.
+    /// Flight time in s, turn rate about all axes in °/s, whether H is on and
+    /// whether a turn key is held. `true` once the trial has succeeded.
     pub fn feed(&mut self, time_at: f64, rotation: f64, hold: bool, key_down: bool) -> bool {
         if !hold {
             *self = Self::default();

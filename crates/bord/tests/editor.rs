@@ -1,5 +1,5 @@
-//! Das Bordterminal ohne Engine. `|` steht für den Cursor, `^` für den Anker
-//! einer Auswahl.
+//! The board terminal without engine. `|` stands for the cursor, `^` for the
+//! anchor of a selection.
 
 use bord::{Editor, Extent, MAX_CHARS, Motion};
 
@@ -155,7 +155,7 @@ fn moving_and_selecting() {
     assert_eq!(show_text(&e), "^    let force|\nx");
     e.move_cursor(Left, false);
     assert_eq!(show_text(&e), "|    let force\nx");
-    // Über eine kurze Zeile hinweg bleibt die Spalte.
+    // Across a short line the column is kept.
     let mut e = editor("abcdef|\nx\nabcdefgh");
     e.move_cursor(Down, false);
     e.move_cursor(Down, false);
@@ -190,14 +190,14 @@ fn undo_groups_words_and_deletions() {
     e.delete_backward(Extent::Char);
     e.undo();
     assert_eq!(show_text(&e), "let ab|");
-    // Wer den Cursor bewegt, beginnt einen neuen Schritt.
+    // Moving the cursor starts a new step.
     e.type_text("c");
     e.move_cursor(Motion::Left, false);
     e.move_cursor(Motion::Right, false);
     e.type_text("d");
     e.undo();
     assert_eq!(e.text(), "let abc");
-    // Nach einer Änderung gibt es nichts zu wiederholen.
+    // After a change there is nothing to redo.
     e.type_text("x");
     e.redo();
     assert_eq!(e.text(), "let abcx");
@@ -233,7 +233,7 @@ fn long_lines_wrap_and_the_view_follows_the_cursor() {
     let rows = e.rows().to_vec();
     assert!(rows.len() > 3 && rows.iter().all(|r| r.indent + r.end - r.start <= 20));
     assert!(rows[1].indent == 2 && !rows[1].is_first);
-    // Lückenlos.
+    // Without gaps.
     for w in rows.windows(2).filter(|w| w[0].line == w[1].line) {
         assert_eq!(w[0].end, w[1].start);
     }
@@ -247,7 +247,7 @@ fn long_lines_wrap_and_the_view_follows_the_cursor() {
         e.move_cursor(Motion::Up, false);
     }
     assert_eq!((e.cursor(), e.top_row()), (0, 0));
-    // Jede Stelle findet sich über Reihe und Spalte wieder.
+    // Every position is found again via row and column.
     for i in 0..=e.chars().len() {
         let (r, s) = e.row_column(i);
         assert_eq!(e.position_at(r, s), i);
@@ -270,13 +270,13 @@ fn error_line_follows_edits_above_and_vanishes_when_touched() {
     assert_eq!(e.error_line(), Some(3));
     e.delete_backward(Extent::Char);
     assert_eq!(e.error_line(), Some(2));
-    // Unterhalb und am Ende der Zeile vorbei ändert nichts.
+    // Below and past the end of the line changes nothing.
     click_at(&mut e, 3, 1);
     e.type_text("x");
     click_at(&mut e, 2, 6);
     e.newline();
     assert_eq!(e.error_line(), Some(2));
-    // In der Zeile: weg, erst der alte Stand bringt sie wieder.
+    // Within the line: gone, only the old version brings it back.
     click_at(&mut e, 2, 0);
     e.type_text("y");
     assert_eq!(e.error_line(), None);
@@ -285,17 +285,17 @@ fn error_line_follows_edits_above_and_vanishes_when_touched() {
     }
     e.set_error_line(Some((source, 2)));
     assert_eq!((e.text().as_str(), e.error_line()), (source, Some(2)));
-    // Mit der Zeile davor verbunden: weg.
+    // Joined with the line before: gone.
     let mut e = marked();
     click_at(&mut e, 2, 0);
     e.delete_backward(Extent::Char);
     assert_eq!(e.error_line(), None);
-    // Die Zeile selbst gelöscht: weg.
+    // The line itself deleted: gone.
     let mut e = marked();
     click_at(&mut e, 2, 1);
     e.cut();
     assert_eq!(e.error_line(), None);
-    // Ein Fehler zu einem anderen Stand wird nicht gezeigt.
+    // An error belonging to another version is not shown.
     let mut e = Editor::new("anders");
     e.set_error_line(Some((source, 2)));
     assert_eq!(e.error_line(), None);

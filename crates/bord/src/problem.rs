@@ -1,7 +1,10 @@
-//! Compiler- und Laufzeitfehler, für Einsteiger erklärt.
+//! Compiler and runtime errors, explained for beginners.
 //!
-//! Die Zuordnung stützt sich auf Fehlercodes und Fundstellen; der Wortlaut der
-//! Meldungen ändert sich mit den Versionen von `rustc`.
+//! The assignment relies on error codes and locations; the wording of the
+//! messages changes between versions of `rustc`. From the JSON diagnostics only
+//! the first error in the player file is explained: first by the rules in
+//! `rules.rs`, otherwise by error code. Errors in the frame can only come from
+//! the signatures of the player's functions and are reported as such.
 
 use crate::{
     Abort, Missing, System, Topic, compile::TARGET, rules, source_text::SourceText,
@@ -10,18 +13,20 @@ use crate::{
 use lang::{Text, t};
 use serde_json::Value;
 
+/// An error to show the player.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Problem {
+    /// Short heading.
     pub title: String,
-    /// Zeile in der Spielerdatei, ab 1.
+    /// Line in the player file, from 1.
     pub line: Option<u32>,
-    /// Diese Codezeile.
+    /// That line of code.
     pub source: Option<String>,
-    /// Erklärung in der Sprache, die beim Erzeugen galt.
+    /// Explanation in the language that applied when it was created.
     pub explanation: String,
-    /// Meldung des Compilers bzw. des Programms.
+    /// Message of the compiler or of the program.
     pub original: String,
-    /// Der Baustein, um den es geht.
+    /// The building block it is about.
     pub topic: Option<Topic>,
 }
 
@@ -60,8 +65,9 @@ fn list<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     value[key].as_array().map_or(&[], Vec::as_slice)
 }
 
-/// Die Stelle in der Spielerdatei, bei Makros auch über die Aufrufstelle. Die
-/// Spielerdatei ist jede außer dem Rahmen und der Standardbibliothek.
+/// The location in the player file, for macros also via the call site. The
+/// player file is one of the files of all systems, as opposed to the frame and
+/// the standard library.
 fn player_span(span: &Value) -> Option<&Value> {
     let name = text(span, "file_name");
     if PLAYER_FILES.iter().any(|d| name.ends_with(d)) {
@@ -71,7 +77,7 @@ fn player_span(span: &Value) -> Option<&Value> {
     if outer.is_object() { player_span(outer) } else { None }
 }
 
-/// Die Dateien aller Systeme; je Lauf liegt nur eine davon im Ordner.
+/// The files of all systems; each run has only one of them in the folder.
 const PLAYER_FILES: [&str; System::COUNT] =
     ["emergency_power.rs", "manual_control.rs", "attitude.rs", "engine.rs", "scanner.rs"];
 
@@ -83,7 +89,7 @@ fn span_line(span: &Value) -> Option<u32> {
     span["line_start"].as_u64().map(|l| l as u32)
 }
 
-/// Markierter Text einer Stelle (erste Zeile).
+/// Highlighted text of a location (first line).
 fn highlighted(span: &Value) -> String {
     let Some(line) = list(span, "text").first() else { return String::new() };
     let at = |key: &str| (line[key].as_u64().unwrap_or(1) as usize).saturating_sub(1);
@@ -91,7 +97,8 @@ fn highlighted(span: &Value) -> String {
     text(line, "text").chars().skip(from).take(to.saturating_sub(from)).collect()
 }
 
-/// Vorschlag des Compilers in der Spielerdatei, der `old` durch `replacement` ersetzt.
+/// The compiler's suggestion in the player file that replaces `old` with
+/// `replacement`.
 fn suggestion<'a>(diagnose: &'a Value, old: &str, replacement: &str) -> Option<&'a Value> {
     list(diagnose, "children")
         .iter()
@@ -100,8 +107,8 @@ fn suggestion<'a>(diagnose: &'a Value, old: &str, replacement: &str) -> Option<&
         .find(|s| s["suggested_replacement"].as_str() == Some(replacement) && highlighted(s) == old)
 }
 
-/// Wertet die JSON-Ausgabe von `rustc` aus. Gezeigt wird der erste Fehler in
-/// der Spielerdatei.
+/// Evaluates the JSON output of `rustc`. The first error in the player file is
+/// shown. A missing standard library for wasm is reported as a missing tool.
 pub(crate) fn from_rustc(stderr: &str, source: &str, system: System) -> Abort {
     let problem: Vec<Value> = stderr
         .lines()
@@ -139,8 +146,7 @@ pub(crate) fn from_rustc(stderr: &str, source: &str, system: System) -> Abort {
     Abort::Problem(Box::new(explained))
 }
 
-/// Die Funktion, an der der Rahmen scheitert: Er nennt sie als
-/// `program::name`.
+/// The function at which the frame fails: it names it as `program::name`.
 fn exported_function(diagnose: &Value, system: System) -> &'static Function {
     let functions = system.chapter().functions;
     list(diagnose, "spans")
@@ -154,12 +160,12 @@ fn exported_function(diagnose: &Value, system: System) -> &'static Function {
         .unwrap_or(&functions[0])
 }
 
-/// Der Rahmen kann nur an den Funktionen des Spielers scheitern; seine Zeilen
-/// sagen ihm nichts.
+/// The frame can only fail at the player's functions; its own lines mean nothing
+/// to the player.
 fn frame_problem(diagnose: &Value, source: &str, system: System) -> Problem {
     let Function { name, signature, .. } = exported_function(diagnose, system);
     let line = function_line(source, name).map(|i| i as u32 + 1);
-    // Steht sie noch unter ihrem deutschen Namen da?
+    // Is it still there under its German name?
     let old = crate::names::functions(system)
         .iter()
         .find(|p| p.1 == *name)
@@ -227,7 +233,7 @@ fn frame_problem(diagnose: &Value, source: &str, system: System) -> Problem {
     Problem::new(&title, line, source, explanation, original).with_topic(Topic::Function)
 }
 
-/// Die Zeile (ab 0), in der `fn name(` steht.
+/// The line (from 0) with `fn name(`.
 fn function_line(source: &str, name: &str) -> Option<usize> {
     let keyword = format!("fn {name}(");
     source.lines().position(|l| l.contains(&keyword))
@@ -248,7 +254,7 @@ fn explain(diagnose: &Value, span: &Value, source: &str, system: System) -> Prob
     let column = span["column_start"].as_u64().unwrap_or(1) as usize;
     let position = src.index_at(line.unwrap_or(1) as usize, column);
     let bracket = code.is_empty() && message.contains("delimiter");
-    // Der Vorschlag, ein „;“ zu löschen, trifft immer.
+    // The suggestion to delete a ";" is always right.
     let extra_semicolon =
         matches!(code, "E0308" | "E0317") && suggestion(diagnose, ";", "").is_some();
     if !bracket && !extra_semicolon {
@@ -507,7 +513,7 @@ fn is_integer(text: &str) -> bool {
     text.starts_with(|c: char| c.is_ascii_digit()) && text.chars().all(|c| c.is_ascii_digit())
 }
 
-/// Jede ganze Zahl im Ausdruck mit `.0`.
+/// Every whole number in the expression with `.0`.
 fn add_decimal_points(expression: &str) -> String {
     let mut out = String::new();
     let mut word = String::new();
@@ -528,7 +534,7 @@ fn add_decimal_points(expression: &str) -> String {
     if out == expression { format!("{expression}.0") } else { out }
 }
 
-/// `s.winkel` und seinesgleichen.
+/// `s.winkel` and the like.
 fn german_field(name: &str, system: System) -> Option<String> {
     let small = name.to_lowercase();
     if system == System::Scanner && small == "abstand" {
@@ -539,7 +545,7 @@ fn german_field(name: &str, system: System) -> Option<String> {
     fields.iter().find(|p| p.0 == small).map(|p| format!("{prefix}.{}", p.1))
 }
 
-/// Ein Feld, bei dem nur Groß und klein nicht stimmt, mit seinem Vorsatz.
+/// A field where only upper and lower case are wrong, with its prefix.
 fn miscased_field(name: &str, system: System) -> Option<String> {
     let (prefix, fields): (&str, &[&str]) = match system {
         System::Attitude => ("s", &["angle", "turn_rate"]),

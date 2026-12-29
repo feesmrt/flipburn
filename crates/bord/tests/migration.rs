@@ -1,5 +1,5 @@
-//! Spielerdateien aus der Zeit der deutschen Namen. Die Texte in `legacy/` sind
-//! eigene Testtexte.
+//! Player files from the time of the German names. The texts in `legacy/` are
+//! test texts of our own.
 
 mod common;
 
@@ -78,7 +78,7 @@ fn start_up(folder: &Path) -> (Progress, Vec<String>) {
     (progress, notices)
 }
 
-/// Was der alte Regler aus `legacy/lageregelung.rs` antwortete.
+/// What the old controller from `legacy/lageregelung.rs` answered.
 fn old_controller(angle_of: f64, turn_rate_of: f64) -> f64 {
     if angle_of > 2.0 {
         if turn_rate_of < 1.0 { 1.0 } else { 0.0 }
@@ -115,7 +115,7 @@ fn old_files_move_to_the_english_names_and_keep_working() {
         }
     }
     assert_eq!(dir.read_all("lageregelung.rs.vorher"), CONTROLLER);
-    // Eigenes bleibt: Namen, Zeichenketten, Variablen.
+    // One's own stays: names, strings, variables.
     let controller = dir.read_all("attitude.rs");
     for stays in [
         "// Mein Regler. s.angle ist der Winkel, s.turn_rate die Drehrate.",
@@ -142,7 +142,7 @@ fn old_files_move_to_the_english_names_and_keep_working() {
     );
     assert!(power.contains("fn time_left(ladung: f64, verbrauch: f64)"), "{power}");
 
-    // Berichtigt fliegt der eigene Regler wie vorher.
+    // Corrected, one's own controller flies as before.
     let fixed_text = with_body_of(&controller, "shortest_way", COMPASS_FIX);
     let p = load(ATTITUDE, &fixed_text);
     for angle_of in [-180.0, -135.0, -90.0, -2.5, -2.0, -0.5, 0.0, 1.5, 2.5, 45.0, 179.0, 180.0] {
@@ -156,7 +156,7 @@ fn old_files_move_to_the_english_names_and_keep_working() {
     }
     load(WORKS, &with_body_of(&works, "mean", SENSOR_FIX));
 
-    // Beim nächsten Start ist nichts mehr zu tun.
+    // At the next start there is nothing left to do.
     let before_code: Vec<String> = NAMES.iter().map(|n| dir.read_all(n.1)).collect();
     let (still, notices) = start_up(&dir.0);
     assert_eq!((still, notices.len()), (expected, 0));
@@ -242,7 +242,7 @@ fn a_conflict_stays_a_conflict() {
 
 #[test]
 fn an_interrupted_move_goes_on_at_the_next_start() {
-    // Abgebrochen nach Fortschritt, Aufheben und Sicherung, vor der neuen Datei.
+    // Interrupted after progress, keeping aside and backup, before the new file.
     let dir = Folder::new("abbruch");
     all_old(&dir);
     let mut progress = load_progress(&dir.0);
@@ -292,7 +292,7 @@ fn a_protected_file_stays_and_fresh_folders_get_nothing() {
     fs::set_permissions(&file, permissions_of).unwrap();
 }
 
-/// Kopien echter Dateien aus der Zeit vor diesem Stand, soweit vorhanden.
+/// Copies of real older files, if available.
 #[test]
 fn real_older_files_still_work() {
     let Some(real) = std::env::var_os("FLIPBURN_ALTE_PROGRAMME").map(PathBuf::from) else {

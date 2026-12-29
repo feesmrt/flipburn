@@ -1,19 +1,22 @@
-//! Zu jeder gelösten Aufgabe ein Kniff: dieselbe Aufgabe kürzer oder klarer.
-//! Verrät Lösungen, darum nur für Geschafftes.
+//! For every solved task a neat trick: the same task shorter or clearer. It
+//! gives away solutions, so only for what is solved.
 
 use crate::System;
 use lang::Text;
 
+/// One trick: a short text and the code before and after.
 pub struct Trick {
+    /// Heading.
     pub title: Text,
-    /// Höchstens drei kurze Sätze.
+    /// At most three short sentences.
     pub text: Text,
-    /// Funktionsrümpfe, beide lösen die Aufgabe.
+    /// Function bodies, both solve the task.
     pub before_code: &'static str,
+    /// The shorter or clearer body.
     pub after_code: &'static str,
 }
 
-/// Der Kniff zu einer Aufgabe, ab 0.
+/// The trick for a task, from 0.
 pub fn trick(system: System, number: usize) -> Option<&'static Trick> {
     TRICKS[system.number()].get(number)
 }

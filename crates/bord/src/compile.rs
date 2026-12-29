@@ -1,5 +1,12 @@
-//! Die Spielerdatei mit `rustc` nach wasm übersetzen, in einem eigenen
-//! Temp-Ordner und ohne Cargo.
+//! Building the player file to wasm with `rustc`, in a temporary folder of its
+//! own and without Cargo.
+//!
+//! The folder gets the frame of the system as `frame.rs` (the crate root) and
+//! the player file under its own name, which the frame includes as a module.
+//! `rustc` writes a `cdylib` for `wasm32-unknown-unknown` with JSON
+//! diagnostics. No crates besides the standard library are available to the
+//! player. The sandbox limits apply to running the program ([`crate::Program`]),
+//! not to compiling it; compiling is only bounded by a time limit of 30 s.
 
 use crate::{Problem, System, problem, program::Fault};
 use lang::t;
@@ -13,44 +20,48 @@ use std::{
 };
 
 pub(crate) const TARGET: &str = "wasm32-unknown-unknown";
-/// Länger darf `rustc` nicht brauchen.
+/// `rustc` may not take longer than this.
 const TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Was zum Übersetzen fehlt.
+/// What is missing for compiling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Missing {
+    /// The Rust compiler itself.
     Rustc,
-    /// Die Standardbibliothek für wasm.
+    /// The standard library for wasm.
     Target,
 }
 
+/// Why compiling gave no module.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Abort {
-    /// Mit dem Befehl, der hilft.
+    /// A tool is missing; carries the shell command that installs it.
     MissingTool(Missing, String),
+    /// The source could not be compiled, explained for the player.
     Problem(Box<Problem>),
 }
 
-/// Ein Fehlschlag in Rohform. Erklärt wird er erst in [`Failure::explain`], so
-/// lässt sich die Erklärung nach einem Sprachwechsel neu erzeugen.
+/// A failure in raw form. It is only explained in [`Failure::explain`], so the
+/// explanation can be generated again after a change of language.
 #[derive(Clone, Debug)]
 pub(crate) enum Failure {
     MissingTool(Missing, String),
-    /// Die JSON-Ausgabe von `rustc`.
+    /// The JSON output of `rustc`.
     Diagnostics {
         stderr: String,
         source: String,
         system: System,
     },
-    /// Übersetzt, aber nicht ladbar.
+    /// Compiled, but the module cannot be loaded.
     Load(Box<Fault>),
-    /// Nicht der Fehler des Spielers: der Grund.
+    /// Not the player's fault: the reason.
     Internal(String),
+    /// `rustc` exceeded the time limit and was killed.
     TooSlow,
 }
 
 impl Failure {
-    /// In der Sprache des Aufrufers.
+    /// Explains in the language of the calling thread.
     pub(crate) fn explain(&self) -> Abort {
         match self {
             Self::MissingTool(what, command) => Abort::MissingTool(*what, command.clone()),
@@ -66,7 +77,7 @@ impl Failure {
     }
 }
 
-/// `rustc` aus `RUSTC`, dem Suchpfad oder dem Ordner von rustup.
+/// `rustc` from `RUSTC`, from the search path or from the folder of rustup.
 pub(crate) fn find_rustc() -> PathBuf {
     if let Some(path) = std::env::var_os("RUSTC") {
         return path.into();
@@ -86,12 +97,14 @@ pub(crate) fn find_rustc() -> PathBuf {
     name.into()
 }
 
-/// Übersetzt den Quelltext einer `attitude.rs` zu wasm.
+/// Compiles the source of an `attitude.rs` to wasm.
+///
+/// Blocks until `rustc` has finished.
 pub fn compile(source: &str) -> Result<Vec<u8>, Abort> {
     compile_for(System::Attitude, source)
 }
 
-/// Übersetzt den Quelltext der Datei eines Systems zu wasm.
+/// Compiles the source of a system's file to wasm; see [`compile`].
 pub fn compile_for(system: System, source: &str) -> Result<Vec<u8>, Abort> {
     compile_with(&find_rustc(), TARGET, system, source).map_err(|f| f.explain())
 }
@@ -106,7 +119,7 @@ pub(crate) fn compile_with(
     build(rustc, target, system, &normalize(source), &folder.0)
 }
 
-/// Ohne BOM und mit Unix-Zeilenenden.
+/// Without BOM and with Unix line endings.
 pub(crate) fn normalize(source: &str) -> String {
     source.trim_start_matches('\u{feff}').replace("\r\n", "\n")
 }
@@ -131,7 +144,7 @@ fn build(
         .args(["--edition", "2024", "--crate-type", "cdylib", "--crate-name", "board_program"])
         .args(["--target", target, "--error-format=json", "-A", "warnings"])
         .args(["-C", "opt-level=3", "-C", "panic=abort", "-C", "strip=symbols"])
-        // Kleiner Stapel: Der Speicher wird nach jedem Aufruf zurückgesetzt.
+        // Small stack (64 KiB): the memory is restored after every call.
         .args(["-C", "link-arg=-zstack-size=65536"])
         .args(["frame.rs", "-o", "program.wasm"])
         .stdin(Stdio::null())
@@ -197,7 +210,7 @@ fn internal_error(reason: &str) -> Abort {
     }))
 }
 
-/// Temp-Ordner, der sich selbst wieder löscht.
+/// Temporary folder that deletes itself.
 struct Folder(PathBuf);
 
 impl Folder {
@@ -228,12 +241,12 @@ mod tests {
         let none =
             compile_with(Path::new("gibt-es-nicht-rustc"), TARGET, system, crate::TEMPLATE.get());
         assert!(matches!(none, Err(Failure::MissingTool(Missing::Rustc, _))), "{none:?}");
-        // Ein bekanntes, hier nicht installiertes Ziel.
+        // A target that is known but not installed here.
         let target = "wasm32-wasip1-threads";
         let none = compile_with(&find_rustc(), target, system, crate::TEMPLATE.get());
         let Err(Abort::MissingTool(Missing::Target, command)) = none.map_err(|f| f.explain())
         else {
-            panic!("kein MissingTool")
+            panic!("not a MissingTool")
         };
         assert_eq!(command, "rustup target add wasm32-unknown-unknown");
     }

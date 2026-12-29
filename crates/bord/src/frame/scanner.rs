@@ -1,19 +1,19 @@
-/// Ein Treffer des Scanners.
+/// One hit of the scanner.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Object {
     pub name: String,
-    /// Abstand zur Oberfläche in Millionen Kilometern.
+        /// Distance to the surface in millions of kilometers.
     pub distance: f64,
 }
 
-/// Wie in `program.rs`: höchstens so viele Objekte, je Abstand, Länge und
-/// Name, davor die Anzahl.
+/// As in `program.rs`: at most this many objects, each as distance, name length
+/// and name, preceded by the count.
 const MAX_ITEMS: usize = 64;
 const NAME: usize = 32;
 const RECORD: usize = 8 + 1 + NAME;
 const BUFFER: usize = 4 + MAX_ITEMS * RECORD;
 
-/// Hier hinein schreibt das Spiel die Liste vor jedem Aufruf.
+/// The game writes the list into this buffer before every call.
 static mut LIST: [u8; BUFFER] = [0; BUFFER];
 
 #[unsafe(no_mangle)]
@@ -22,7 +22,7 @@ pub extern "C" fn list() -> *mut u8 {
 }
 
 fn read_all() -> Vec<Object> {
-    // Flüchtig: Von außen beschrieben, der Compiler sieht das nicht.
+        // Volatile: written from outside, the compiler cannot see that.
     let bytes: [u8; BUFFER] = unsafe { std::ptr::read_volatile(&raw const LIST) };
     let count = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
     (0..count.min(MAX_ITEMS))
@@ -53,7 +53,7 @@ pub extern "C" fn e_nearby(_: f64, _: f64, _: f64) -> f64 {
     f(&read_all()) as f64
 }
 
-/// Die Nummer in der Liste, -1 für `None`, -2 für etwas von anderswo.
+/// The index in the list, -1 for `None`, -2 for an object from elsewhere.
 #[unsafe(export_name = "nearest")]
 pub extern "C" fn e_nearest(_: f64, _: f64, _: f64) -> f64 {
     let f: fn(&[Object]) -> Option<&Object> = program::nearest;

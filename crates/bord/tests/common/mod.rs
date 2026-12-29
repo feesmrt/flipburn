@@ -3,11 +3,11 @@
 use bord::{Abort, Problem, Program, System, compile, compile_for};
 use std::sync::Arc;
 
-/// Die berichtigten Funktionen der beiden Fehlersuchen.
+/// The corrected functions of the two debugging tasks.
 pub const COMPASS_FIX: &str = "if degrees > 180.0 { degrees - 360.0 } else { degrees }";
 pub const SENSOR_FIX: &str = "(a + b + c) / 3.0";
 
-/// Eine Spielerdatei mit diesem Funktionsrumpf und berichtigtem Kompass.
+/// A player file with this function body and a corrected compass.
 pub fn attitude_file(body: &str) -> String {
     format!(
         "use crate::*;\n\npub fn align(s: &Sensors) -> f64 {{\n{body}\n}}\n\n\
@@ -34,14 +34,14 @@ pub fn problem_in(system: System, source: &str) -> Problem {
     }
 }
 
-/// Der letzte Tipp einer Aufgabe, ohne die Einleitung.
+/// The last hint of a task, without the lead-in.
 pub fn solution(system: System, number: usize) -> &'static str {
     let tip = system.chapter().tasks[number].tips[2].get();
     let lead = lang::t!("durch: ", "with: ");
     tip.split_once(lead).map_or(tip, |(_, code)| code)
 }
 
-/// `source` mit diesem Rumpf für die Funktion `name`.
+/// `source` with this body for the function `name`.
 pub fn with_body_of(source: &str, name: &str, body: &str) -> String {
     let start = source.find(&format!("pub fn {name}(")).unwrap_or_else(|| panic!("{name}"));
     let open = start + source[start..].find("{\n").unwrap() + 2;
@@ -52,8 +52,8 @@ pub fn with_body_of(source: &str, name: &str, body: &str) -> String {
 pub const FUNCTIONS: [[&str; 3]; 2] =
     [["main_switch", "time_left", "warning"], ["turn", "hold", "throttle"]];
 
-/// Die Vorlage eines der ersten beiden Kapitel, die ersten `n` Aufgaben nach
-/// dem letzten Tipp gelöst.
+/// The template of one of the first two chapters, with the first `n` tasks
+/// solved according to the last hint.
 pub fn solved(system: System, n: usize) -> String {
     let mut source = system.chapter().template.get().to_string();
     for (i, name) in FUNCTIONS[system.number()].iter().enumerate().take(n) {
@@ -67,8 +67,8 @@ pub fn load(system: System, source: &str) -> Arc<Program> {
     Arc::new(Program::load(system, &wasm, source).unwrap())
 }
 
-/// Deutsche Wörter, die in keinem englischen Text stehen dürfen. „die“, „war“,
-/// „man“, „so“ und „in“ fehlen: Die gibt es auch englisch.
+/// German words that must not appear in any English text. "die", "war", "man",
+/// "so" and "in" are missing: they exist in English too.
 const GERMAN: &[&str] = &[
     "der",
     "das",
@@ -150,8 +150,8 @@ const GERMAN: &[&str] = &[
     "speichern",
 ];
 
-/// Das erste deutsche Wort oder Sonderzeichen, falls der Text eines enthält.
-/// „was“ und „wo“ zählen nur groß am Satzanfang nicht: „was“ ist englisch.
+/// The first German word or special character, if the text contains one. "was"
+/// is left out: it is also English.
 pub fn german_leftover(text: &str) -> Option<String> {
     if let Some(c) = text.chars().find(|&c| "äöüÄÖÜß„“".contains(c)) {
         return Some(c.to_string());

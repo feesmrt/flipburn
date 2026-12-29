@@ -1,4 +1,4 @@
-//! Die Aufgaben mit echten Programmen am echten Schiff.
+//! The tasks with real programs on the real ship.
 
 mod common;
 
@@ -15,19 +15,19 @@ use sim::{
 
 const DEG: f64 = std::f64::consts::PI / 180.0;
 
-/// Der letzte Tipp der dritten Aufgabe.
+/// The last hint of the third task.
 fn solution() -> String {
     attitude_file(&format!("    {}", ATTITUDE[2].tips[2].get()))
 }
 
-/// Die Fehlersuche (Aufgabe 2) ist schon gelöst.
+/// The debugging task (task 2) is already solved.
 fn third() -> Check {
     Check::resume([true, true, false])
 }
 
-/// Flugrichtung im Erdorbit, um `yaw` Grad daneben: Winkel beim Einschalten,
-/// Einschwingzeit bis dauerhaft unter 2° und 0,5°/s, Zeitpunkt der Prüfung und
-/// größtes Überschwingen.
+/// Prograde in Earth orbit, off by `yaw` degrees: angle when switching on,
+/// settling time until permanently below 2° and 0.5°/s, time of the check and
+/// largest overshoot.
 fn settle(source: &str, yaw: f64) -> (f64, f64, Option<f64>, f64) {
     let date = from_date(2035, 9, 10);
     let start = Target::circular_orbit(Body::Earth, 6_778e3, NOSE, Vec3::Z).state(date);
@@ -69,8 +69,8 @@ fn last_hint_stops_cleanly() {
     for yaw in [180.0, 90.0, 10.0, -90.0] {
         let (first, settled, done, beyond) = settle(&source, yaw);
         println!(
-            "Start {first:.1}°: ruhig nach {settled:.1} s, geschafft nach {done:?}, \
-             Überschwingen {beyond:.2}°"
+            "Start {first:.1}°: calm after {settled:.1} s, solved after {done:?}, \
+             overshoot {beyond:.2}°"
         );
         assert!((first.abs() - yaw.abs()).abs() < 0.5);
         assert!(settled < 45.0 && beyond < 2.0 && done.is_some());
@@ -91,7 +91,7 @@ fn voyage() -> Voyage {
     v
 }
 
-/// Fliegt `seconds` Flugzeit in Bildern der Länge `frame` und prüft mit.
+/// Flies `seconds` of flight time in frames of length `frame` and checks along.
 fn fly(v: &mut Voyage, check: &mut Check, seconds: f64, warp: u32, frame: f64) {
     while v.clock().warp() < warp {
         v.faster();
@@ -108,7 +108,7 @@ fn fly(v: &mut Voyage, check: &mut Check, seconds: f64, warp: u32, frame: f64) {
     }
 }
 
-/// So spielt ein Einsteiger: ein Tipp nach dem anderen.
+/// How a beginner plays: one hint after the other.
 fn play(warp: u32, frame: f64) -> [bool; 3] {
     let mut v = voyage();
     let mut check = Check::default();
@@ -122,7 +122,7 @@ fn play(warp: u32, frame: f64) -> [bool; 3] {
     fly(&mut v, &mut check, 8.0, warp, frame);
     assert!(check.is_solved(0) && !check.is_solved(1) && !check.is_solved(2), "{check:?}");
 
-    // Aufgabe 2 prüft die Sitzung an festen Werten, siehe `sabotage.rs`.
+    // Task 2 is checked by the session against fixed values, see `sabotage.rs`.
     load(&mut v, &mut check, "    if s.angle > 0.0 { 0.3 } else { -0.3 }");
     v.aim(Aim::RadialOut);
     fly(&mut v, &mut check, 40.0, warp, frame);
@@ -186,7 +186,7 @@ fn check_needs_an_approach_and_no_gaps() {
     for i in 0..30 {
         check.feed(21.0 + f64::from(i) * 0.125, 1.0, 0.0, true);
     }
-    // Neustart: Die Zeit springt zurück, die Serie beginnt neu.
+    // Restart: time jumps back, the series starts anew.
     for i in 0..30 {
         check.feed(f64::from(i) * 0.125, 1.0, 0.0, true);
     }
@@ -200,7 +200,8 @@ fn check_needs_an_approach_and_no_gaps() {
 
 #[test]
 fn both_versions_of_each_trick_solve_the_task() {
-    // Der Kniff zur Fehlersuche (Aufgabe 2) wird an festen Werten geprüft.
+    // The neat trick for the debugging task (task 2) is checked against fixed
+    // values.
     for n in [0, 2] {
         let k = bord::trick(bord::System::Attitude, n).unwrap();
         for body in [k.before_code, k.after_code] {

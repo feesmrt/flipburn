@@ -1,7 +1,10 @@
-//! Spielstände: eine JSON-Datei je Platz und Modus. Dazu die Programme des
-//! Lernmodus mitsichern und zurückholen, und der endgültige Neustart.
+//! Save games: one JSON file per slot and mode. Also saving and restoring the
+//! programs of the learning mode, and the final restart from scratch.
 //!
-//! Der Flug und die Ansicht sind hier nur undurchsichtige JSON-Werte.
+//! A save game holds `version`, `mode`, `saved_at`, `flight`, `view` and
+//! `learning`. Flight and view are only opaque JSON values here; their content
+//! is defined by the caller. A file is checked completely before it counts as
+//! usable, and everything is written through a temporary file and a rename.
 
 use crate::{
     Document, PROGRESS_FILE, Progress, System,
@@ -14,15 +17,17 @@ use lang::{Lang, t};
 use serde_json::{Map, Value, json};
 use std::{fs, io, path::Path};
 
-/// Ändert sich mit dem Aufbau der Datei.
+/// Changes with the structure of the file.
 const VERSION: u64 = 1;
-/// So viele nummerierte Plätze gibt es.
+/// How many numbered slots there are.
 pub const SLOTS: u8 = 5;
 
+/// Which of the two ways of playing a save belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
-    /// Lernmodus „Systemausfall“.
+    /// Learning mode "system failure".
     Outage,
+    /// Free flight.
     Free,
 }
 
@@ -35,55 +40,69 @@ impl Mode {
     }
 }
 
+/// A place for a save.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slot {
+    /// The automatic save.
     Auto,
-    /// 1 bis [`SLOTS`].
+    /// 1 to [`SLOTS`].
     Number(u8),
 }
 
-/// Ungespeicherter Text im Terminal und der Stand der Datei, auf dem er beruht.
+/// Unsaved text in the terminal and the version of the file it is based on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unsaved {
+    /// Content of the file the edit started from.
     pub base: String,
+    /// The edited text.
     pub text: String,
 }
 
+/// One system's program as stored in a save.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProgramText {
+    /// Whose program it is.
     pub system: System,
-    /// Inhalt der Datei; `None`: Es gibt keine.
+    /// Content of the file; `None`: there is none.
     pub file: Option<String>,
+    /// Open changes in the terminal.
     pub unsaved: Option<Unsaved>,
 }
 
-/// Was nur der Lernmodus hat.
+/// What only the learning mode has.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Learning {
+    /// Solved tasks.
     pub progress: Progress,
-    /// Batterie in kWh.
+    /// Battery in kWh.
     pub charge: f64,
-    /// Der Reiter im Terminal.
+    /// The tab in the terminal.
     pub active: System,
-    /// Jedes System genau einmal.
+    /// Every system exactly once.
     pub programs: Vec<ProgramText>,
 }
 
+/// The content of one slot.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SaveGame {
-    /// Sekunden seit 1970.
+    /// Seconds since 1970.
     pub saved_at: u64,
-    /// `None` nach einem Absturz.
+    /// `None` after a crash.
     pub flight: Option<Value>,
+    /// Camera and view settings.
     pub view: Value,
+    /// Set exactly for [`Mode::Outage`].
     pub learning: Option<Learning>,
 }
 
+/// What [`read_slot`] found.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SlotState {
+    /// No file.
     Empty,
-    /// Mit dem Grund.
+    /// With the reason.
     Unreadable(String),
+    /// A valid save.
     Used(Box<SaveGame>),
 }
 
@@ -105,8 +124,8 @@ fn file_name(mode: Mode, slot: Slot) -> io::Result<String> {
     Ok(format!("{}-{slot}.json", mode.name()))
 }
 
-/// Jedes System genau einmal: Sonst bliebe beim Laden etwas stehen oder würde
-/// zweimal geschrieben.
+/// Every system exactly once: otherwise something would be left over on loading
+/// or be written twice.
 fn check(learning: &Learning) -> Result<(), &'static str> {
     let complete = learning.programs.len() == System::COUNT
         && System::ALL.iter().all(|&s| learning.programs.iter().any(|p| p.system == s));
@@ -140,7 +159,7 @@ fn learning_json(learning: &Learning) -> Value {
     })
 }
 
-/// Ein Feld, das da sein muss, auch wenn es `null` sein darf.
+/// A field that must be there, even though it may be `null`.
 fn field<'a>(value: &'a Value, name: &str) -> Result<&'a Value, String> {
     value.get(name).ok_or_else(|| t!(format!("„{name}“ fehlt"), format!("\"{name}\" is missing")))
 }
@@ -170,7 +189,7 @@ fn parse_learning(value: &Value) -> Result<Learning, String> {
         return Err(t!("die Programme sind unvollständig", "the programs are incomplete").into());
     }
     for system in System::ALL {
-        // Fehlt ein System ganz, ist der Stand älter als sein Kapitel.
+        // If a system is missing altogether, the save is older than its chapter.
         if let Some(tasks) = solved.get(key(system)) {
             progress[system.number()] = serde_json::from_value(tasks.clone())
                 .map_err(|_| t!("der Fortschritt stimmt nicht", "the progress is not right"))?;
@@ -227,7 +246,7 @@ fn parse(mode: Mode, bytes: &[u8]) -> Result<SaveGame, String> {
     })
 }
 
-/// Nur eine fehlende Datei ist leer.
+/// Only a missing file counts as empty.
 pub fn read_slot(folder: &Path, mode: Mode, slot: Slot) -> SlotState {
     let name = match file_name(mode, slot) {
         Ok(name) => name,
@@ -246,7 +265,12 @@ pub fn read_slot(folder: &Path, mode: Mode, slot: Slot) -> SlotState {
     }
 }
 
-/// Schreibt nur, was [`read_slot`] auch wieder liest.
+/// Writes only what [`read_slot`] will read again.
+///
+/// # Errors
+///
+/// For a slot number out of range, a save that does not fit the mode or is
+/// incomplete, and for I/O failures.
 pub fn write_slot(folder: &Path, mode: Mode, slot: Slot, game: &SaveGame) -> io::Result<()> {
     let name = file_name(mode, slot)?;
     if game.learning.is_some() != (mode == Mode::Outage) {
@@ -270,7 +294,7 @@ pub fn write_slot(folder: &Path, mode: Mode, slot: Slot, game: &SaveGame) -> io:
     write_atomic(&folder.join(name), &json.to_string())
 }
 
-/// Ein leerer Platz ist kein Fehler.
+/// An empty slot is not an error.
 pub fn delete_slot(folder: &Path, mode: Mode, slot: Slot) -> io::Result<()> {
     match fs::remove_file(folder.join(file_name(mode, slot)?)) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
@@ -289,9 +313,9 @@ fn read_optional(path: &Path) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
-/// Die Programme aller Systeme, auch die der gesperrten Kapitel. Ohne Dokument
-/// zählt die Sicherungsdatei. Eine Datei, die sich nicht lesen lässt, ist ein
-/// Fehler: Als „keine Datei“ gesichert, würde Laden sie löschen.
+/// The programs of all systems, also those of the locked chapters. Without a
+/// document the backup file counts. A file that cannot be read is an error:
+/// saved as "no file", loading would delete it.
 pub fn collect_programs<'a>(
     folder: &Path,
     documents: impl IntoIterator<Item = (System, &'a Document)>,
@@ -312,7 +336,7 @@ pub fn collect_programs<'a>(
         .collect()
 }
 
-/// Was kein UTF-8 ist, steht im Spielstand nicht getreu: vorher aufheben.
+/// What is not UTF-8 is not stored faithfully in the save game: keep it first.
 fn keep_foreign_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if std::str::from_utf8(bytes).is_err() {
         fs::copy(path, path.with_extension("rs.alt"))?;
@@ -320,13 +344,17 @@ fn keep_foreign_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-/// Stellt Dateien, Sicherungen und Fortschritt her. Vorhandene
-/// [`Document`]s sind danach veraltet: neu anlegen, nicht mehr abfragen, sonst
-/// überschreiben sie die Sicherungen.
+/// Restores files, backups and progress. Existing [`Document`]s are stale
+/// afterwards: create them anew and do not poll them any more, otherwise they
+/// overwrite the backups.
+///
+/// # Errors
+///
+/// For an incomplete `learning` and for I/O failures.
 pub fn restore_programs(folder: &Path, learning: &Learning) -> io::Result<()> {
     check(learning).map_err(invalid)?;
     fs::create_dir_all(folder)?;
-    // Erst alles ansehen: Scheitert das, ist noch nichts verändert.
+    // Look at everything first: if that fails, nothing has been changed yet.
     let mut current = Vec::new();
     for program in &learning.programs {
         let path = folder.join(program.system.chapter().file);
@@ -334,10 +362,10 @@ pub fn restore_programs(folder: &Path, learning: &Learning) -> io::Result<()> {
         let backup = read_optional(&backup_path(&path))?;
         current.push((program, path, file, backup));
     }
-    // Erst schreiben, dann entfernen: Bricht das Schreiben ab, ist nichts weg.
+    // Write first, then remove: if writing breaks off, nothing is gone.
     for (program, path, file, backup) in &current {
         if let Some(text) = &program.file {
-            // Unveränderte Dateien behalten ihre Bytes.
+            // Unchanged files keep their bytes.
             if file.as_deref().is_none_or(|b| String::from_utf8_lossy(b) != text.as_str()) {
                 save_text(path, text)?;
             }
@@ -362,7 +390,7 @@ pub fn restore_programs(folder: &Path, learning: &Learning) -> io::Result<()> {
     Ok(())
 }
 
-/// Weder etwas geschafft noch etwas Eigenes geschrieben.
+/// Nothing solved and nothing of one's own written.
 pub fn is_untouched(learning: &Learning) -> bool {
     learning.progress == Progress::default()
         && learning.programs.iter().all(|p| {
@@ -376,7 +404,7 @@ pub fn is_untouched(learning: &Learning) -> bool {
         })
 }
 
-/// Wie lange der Stand her ist; beide Zeiten in Sekunden seit 1970.
+/// How long ago the save was made; both times in seconds since 1970.
 pub fn age(saved_at: u64, now: u64) -> String {
     match now.saturating_sub(saved_at) {
         0..60 => t!("gerade eben", "just now").into(),
@@ -389,9 +417,9 @@ pub fn age(saved_at: u64, now: u64) -> String {
     }
 }
 
-/// Entfernt, was da ist. Ein Fehler wird gemerkt, der erste gewinnt.
+/// Removes what is there. An error is noted, the first one wins.
 fn remove(path: &Path, failed: &mut io::Result<()>) {
-    // Eine Verknüpfung wird selbst entfernt, nie ihr Ziel.
+    // A symbolic link is removed itself, never its target.
     if let Err(e) = fs::remove_file(path)
         && e.kind() != io::ErrorKind::NotFound
         && failed.is_ok()
@@ -404,7 +432,7 @@ fn erase_programs(folder: &Path, failed: &mut io::Result<()>) {
     for name in program_names(folder) {
         remove(&folder.join(name), failed);
     }
-    // Reste eines Absturzes mitten im Schreiben: `<Name>.<Zahl>.tmp`.
+    // Left over from a crash in the middle of writing: `<name>.<number>.tmp`.
     for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
         if entry.file_name().to_str().is_some_and(is_leftover) {
             remove(&entry.path(), failed);
@@ -421,13 +449,17 @@ fn is_leftover(name: &str) -> bool {
         && (name == PROGRESS_FILE || System::ALL.iter().any(|s| s.chapter().file == program))
 }
 
-/// Löscht Programme, Sicherungen und Fortschritt endgültig, auch in den
-/// `alt-…`-Ordnern. Nur bekannte Namen.
+/// Deletes programs, backups and progress for good, also in the `alt-…`
+/// folders. Known names only.
 ///
-/// Reihenfolge für den Abbruch: erst die alten Ordner und die alten deutschen
-/// Namen (sonst stellte der nächste Start sie auf die neuen um), der
-/// Fortschritt zuletzt. So bleibt höchstens Fortschritt ohne Code, und der
-/// nächste Versuch räumt auf; andersherum stünde Kapitel 1 mit altem Code da.
+/// The order matters if it breaks off: first the old folders and the old German
+/// names (otherwise the next start would convert them to the new ones), the
+/// progress last. So at most progress without code remains, and the next attempt
+/// cleans up; the other way round, chapter 1 would be left with old code.
+///
+/// # Errors
+///
+/// The first failure; the remaining files are still tried.
 pub fn erase(folder: &Path) -> io::Result<()> {
     let entries = match fs::read_dir(folder) {
         Ok(entries) => entries,
@@ -436,13 +468,13 @@ pub fn erase(folder: &Path) -> io::Result<()> {
     };
     let mut failed = Ok(());
     for entry in entries.flatten() {
-        // `file_type` folgt keiner Verknüpfung.
+        // `file_type` does not follow a link.
         let is_folder = entry.file_type().is_ok_and(|t| t.is_dir());
         if is_folder && entry.file_name().to_str().is_some_and(is_old_folder) {
             let old = entry.path();
             erase_programs(&old, &mut failed);
             remove(&old.join(PROGRESS_FILE), &mut failed);
-            // Gelingt nur, wenn nichts Eigenes mehr darin liegt.
+            // Succeeds only if nothing of the player's own is left in it.
             let _ = fs::remove_dir(old);
         }
     }

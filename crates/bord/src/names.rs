@@ -1,11 +1,11 @@
-//! Die deutschen Namen, die der Spielercode früher hatte, und ihre heutigen.
-//! Die Umstellung alter Dateien und die Fehlerhilfe kennen dieselbe Liste.
+//! The German names the player code used to have, and today's. The conversion of
+//! old files and the error help share this list.
 
 use crate::System;
 
 pub(crate) type Pairs = &'static [(&'static str, &'static str)];
 
-/// Die Funktionen, die das Schiff ruft.
+/// The functions the ship calls.
 pub(crate) fn functions(system: System) -> Pairs {
     match system {
         System::EmergencyPower => {
@@ -20,7 +20,7 @@ pub(crate) fn functions(system: System) -> Pairs {
     }
 }
 
-/// Werte, die hinter einem Punkt stehen.
+/// Values that stand behind a dot.
 pub(crate) fn fields(system: System) -> Pairs {
     match system {
         System::Attitude => &[("winkel", "angle"), ("drehrate", "turn_rate")],
@@ -29,7 +29,7 @@ pub(crate) fn fields(system: System) -> Pairs {
     }
 }
 
-/// Typen und Konstanten des Schiffs.
+/// Types and constants of the ship.
 pub(crate) fn types(system: System) -> Pairs {
     match system {
         System::Attitude => &[
@@ -42,8 +42,8 @@ pub(crate) fn types(system: System) -> Pairs {
     }
 }
 
-/// Namen, die nur in der Vorlage standen: Wer sie aus Gewohnheit tippt,
-/// bekommt den heutigen genannt.
+/// Names that only appeared in the template: whoever types them out of habit is
+/// told today's name.
 const OTHER_NAMES: Pairs = &[
     ("ladung", "charge"),
     ("verbrauch", "consumption"),
@@ -65,7 +65,7 @@ const OTHER_NAMES: Pairs = &[
     ("Objekt", "Object"),
 ];
 
-/// Der heutige Name zu einem deutschen. Groß und klein zählt bei Typen.
+/// Today's name for a German one. Upper and lower case matter for types.
 pub(crate) fn english(system: System, name: &str) -> Option<&'static str> {
     let own = [functions(system), fields(system), types(system), OTHER_NAMES];
     let exact = own.iter().flat_map(|p| p.iter()).find(|p| p.0 == name);

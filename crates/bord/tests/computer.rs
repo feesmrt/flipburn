@@ -1,4 +1,4 @@
-//! Der Bordcomputer und die Datei des Spielers.
+//! The board computer and the player's file.
 
 mod common;
 
@@ -56,12 +56,12 @@ fn watches_saves_and_keeps_the_last_working_program() {
     wait(&mut computer, |c| c.status() == RunState::Running);
     assert_eq!((answer(&computer), computer.generation()), (Some(0.0), 1));
 
-    // Fehler: Das alte Programm fliegt weiter.
+    // Error: the old program keeps flying.
     fs::write(&file, attitude_file("    1")).unwrap();
     wait(&mut computer, |c| matches!(c.status(), RunState::Problem(_)));
     assert_eq!((answer(&computer), computer.generation()), (Some(0.0), 1));
 
-    // Speichern über Umbenennen, mit Windows-Zeilenenden und BOM.
+    // Saving by renaming, with Windows line endings and BOM.
     let text = format!("\u{feff}{}", attitude_file("    0.5").replace('\n', "\r\n"));
     let other = dir.0.join("neu.tmp");
     fs::write(&other, text).unwrap();
@@ -69,7 +69,7 @@ fn watches_saves_and_keeps_the_last_working_program() {
     wait(&mut computer, |c| c.generation() == 2);
     assert_eq!((computer.status(), answer(&computer)), (RunState::Running, Some(0.5)));
 
-    // Schnell mehrfach gespeichert: Es gilt der neueste Stand.
+    // Saved several times quickly: the latest version counts.
     for value in ["0.1", "0.2", "0.3", "0.25"] {
         fs::write(&file, attitude_file(&format!("    {value}"))).unwrap();
         for _ in 0..6 {

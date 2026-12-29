@@ -1,4 +1,4 @@
-//! Spielstände, Programme mitsichern und zurückholen, endgültiges Löschen.
+//! Save games, saving and restoring programs, final deletion.
 
 use bord::saves::{
     Learning, Mode, ProgramText, SaveGame, Slot, SlotState, Unsaved, age, collect_programs,
@@ -33,7 +33,7 @@ impl Folder {
         self.0.join(name).symlink_metadata().is_ok()
     }
 
-    /// Alle Dateien samt Inhalt, für „nichts verändert“.
+    /// All files with their content, for "nothing changed".
     fn snapshot(&self) -> Vec<(String, Vec<u8>)> {
         let mut all: Vec<_> = fs::read_dir(&self.0)
             .unwrap()
@@ -154,7 +154,7 @@ fn broken_and_foreign_files_are_never_empty() {
     }
     dir.write(name, b"\xff\xfe");
     unreadable(&dir.0, Mode::Outage, slot);
-    // Ein Ordner an der Stelle der Datei ist ein Lesefehler, keine Lücke.
+    // A folder in the place of the file is a read error, not a gap.
     fs::remove_file(dir.0.join(name)).unwrap();
     fs::create_dir(dir.0.join(name)).unwrap();
     unreadable(&dir.0, Mode::Outage, slot);
@@ -177,7 +177,7 @@ fn nothing_unreadable_is_ever_written() {
     assert_eq!(dir.snapshot(), []);
 }
 
-/// Was der Spieler im Terminal sieht.
+/// What the player sees in the terminal.
 fn shown(d: &Document) -> (String, bool, bool) {
     (d.editor.text(), d.is_unsaved(), d.has_conflict())
 }
@@ -215,7 +215,7 @@ fn files_and_unsaved_text_come_back_exactly() {
     }
     assert_eq!(dir.read(file_of(POWER)), crlf);
     assert_eq!(dir.read(file_of(System::ManualControl)), "");
-    // Ohne Datei beim Speichern: auch danach keine.
+    // Without a file when saving: none afterwards either.
     assert!(!dir.has(file_of(System::Scanner)));
     assert!(!dir.has("scanner.rs.sicherung"));
     assert!(!dir.has("engine.rs.sicherung"));
@@ -268,7 +268,7 @@ fn a_file_that_is_not_utf8_keeps_its_bytes() {
     restore_programs(&dir.0, &other).unwrap();
     assert_eq!(dir.read(file_of(POWER)), "neu\n");
     assert_eq!(fs::read(dir.0.join("emergency_power.rs.alt")).unwrap(), latin1);
-    // Ebenso, wenn die Datei verschwinden soll.
+    // Likewise when the file is to disappear.
     dir.write(file_of(System::Engine), latin1);
     restore_programs(&dir.0, &learning(empty_programs())).unwrap();
     assert!(!dir.has(file_of(System::Engine)));
@@ -300,7 +300,7 @@ fn restoring_checks_everything_before_writing() {
     assert!(restore_programs(&dir.0, &learning(twice)).is_err());
     assert!(restore_programs(&dir.0, &learning(Vec::new())).is_err());
     assert_eq!(dir.snapshot(), before);
-    // Ein Ordner beim letzten System: Die ersten bleiben unberührt.
+    // A folder at the last system: the first ones stay untouched.
     fs::create_dir(dir.0.join(file_of(System::Scanner))).unwrap();
     let mut programs = empty_programs();
     programs[0].file = Some("neu\n".into());
@@ -340,7 +340,7 @@ fn a_linked_program_file_is_written_through() {
     restore_programs(&dir.0, &learning(programs)).unwrap();
     assert_eq!(outside.read("mein.rs"), "neu\n");
     assert!(dir.0.join(file_of(POWER)).is_symlink());
-    // Gab es keine Datei, geht die Verknüpfung, nicht ihr Ziel.
+    // If there was no file, the link goes, not its target.
     restore_programs(&dir.0, &learning(empty_programs())).unwrap();
     assert!(!dir.has(file_of(POWER)));
     assert_eq!(outside.read("mein.rs"), "neu\n");
