@@ -3,6 +3,11 @@
 //! Gefüttert wird mit einem Messwert je Regelschritt, nicht je Bild; so hängt
 //! das Ergebnis nicht von Bildrate oder Zeitraffer ab.
 
+use crate::Thema::{
+    self, Antwort, EigeneFunktion, ElseIf, Felder, IfElse, Kommazahl, Rechnen, Semikolon, UndOder,
+    Variable, Vergleich, Vorzeichen, WahrFalsch,
+};
+
 pub struct Aufgabe {
     pub titel: &'static str,
     pub auftrag: &'static str,
@@ -12,6 +17,10 @@ pub struct Aufgabe {
     pub(crate) faelle: &'static [Fall],
     /// Geschafft erst, wenn es auch im Flug gelingt.
     pub flug: bool,
+    /// Die Bausteine, die man dafür braucht.
+    pub braucht: &'static [Thema],
+    /// Stößt zum Denken an, ohne Code.
+    pub ansatz: &'static str,
 }
 
 /// Was eine Funktion bei bestimmten Werten antworten soll.
@@ -48,6 +57,8 @@ pub(crate) const NOTSTROM: [Aufgabe; 3] = [
         ],
         faelle: &[fall(0, 0.0, 0.0, Gleich(1.0))],
         flug: false,
+        braucht: &[Antwort, WahrFalsch],
+        ansatz: "Was soll der Schalter antworten, damit Strom fließt: ja oder nein?",
     },
     Aufgabe {
         titel: "Restzeit",
@@ -64,6 +75,9 @@ pub(crate) const NOTSTROM: [Aufgabe; 3] = [
             fall(1, 3.0, 2.0, Gleich(1.5)),
         ],
         flug: false,
+        braucht: &[Antwort, Rechnen],
+        ansatz: "Wie würdest du es im Kopf rechnen, wenn 12 da sind und je Stunde 3 weggehen? \
+                 Genau diese Rechnung schreibst du mit den beiden Namen.",
     },
     Aufgabe {
         titel: "Warnung",
@@ -82,6 +96,9 @@ pub(crate) const NOTSTROM: [Aufgabe; 3] = [
             fall(2, 8.0, 0.0, Gleich(0.0)),
         ],
         flug: false,
+        braucht: &[Vergleich, Kommazahl, WahrFalsch],
+        ansatz: "Die Warnung ist eine Ja-Nein-Frage über stunden. Wie würdest du sie in \
+                 Worten stellen?",
     },
 ];
 
@@ -103,6 +120,9 @@ pub(crate) const HANDSTEUERUNG: [Aufgabe; 3] = [
             fall(0, 1.0, 1.0, Gleich(0.0)),
         ],
         flug: false,
+        braucht: &[IfElse, ElseIf, Vergleich, UndOder, Kommazahl],
+        ansatz: "Schreib dir die vier Möglichkeiten auf: nichts, nur links, nur rechts, \
+                 beide. Welche davon bekommen dieselbe Antwort?",
     },
     Aufgabe {
         titel: "Anhalten mit H",
@@ -123,6 +143,8 @@ pub(crate) const HANDSTEUERUNG: [Aufgabe; 3] = [
             fall(1, 0.0, 0.0, Gleich(0.0)),
         ],
         flug: true,
+        braucht: &[Vorzeichen, IfElse, Vergleich],
+        ansatz: "Das Schiff dreht sich in eine Richtung. In welche müssen die Düsen dann drücken?",
     },
     Aufgabe {
         titel: "Schubhebel",
@@ -144,6 +166,8 @@ pub(crate) const HANDSTEUERUNG: [Aufgabe; 3] = [
             fall(2, 1.5, 0.0, Gleich(1.0)),
         ],
         flug: false,
+        braucht: &[IfElse, ElseIf, Vergleich, Kommazahl],
+        ansatz: "Es gibt drei Lagen für den Hebel. Was soll in jeder davon herauskommen?",
     },
 ];
 
@@ -161,6 +185,9 @@ pub const AUFGABEN: [Aufgabe; 3] = [
         ],
         faelle: &[],
         flug: true,
+        braucht: &[Antwort, Kommazahl],
+        ansatz: "Welche Zahl steht gerade in der letzten Zeile, und was tun die Düsen bei \
+                 dieser Zahl?",
     },
     Aufgabe {
         titel: "Richtung",
@@ -175,6 +202,9 @@ pub const AUFGABEN: [Aufgabe; 3] = [
         ],
         faelle: &[],
         flug: true,
+        braucht: &[Felder, IfElse, Vergleich, Kommazahl],
+        ansatz: "Woran erkennst du, auf welcher Seite das Ziel liegt? Überlege, was in jedem \
+                 der beiden Fälle passieren soll.",
     },
     Aufgabe {
         titel: "Anhalten",
@@ -190,6 +220,9 @@ pub const AUFGABEN: [Aufgabe; 3] = [
         ],
         faelle: &[],
         flug: true,
+        braucht: &[Felder, Rechnen, Variable, Semikolon, Kommazahl],
+        ansatz: "Beim Einparken lenkst du zum Ziel und bremst vorher ab. Welcher Messwert \
+                 sagt, wohin, und welcher, wie schnell?",
     },
 ];
 
@@ -206,6 +239,8 @@ pub(crate) const TRIEBWERK: [Aufgabe; 3] = [
         ],
         faelle: &[],
         flug: true,
+        braucht: &[Antwort, Kommazahl],
+        ansatz: "Die Antwort ist der Schub. Wie viel soll es sein?",
     },
     Aufgabe {
         titel: "Abschalten",
@@ -218,6 +253,9 @@ pub(crate) const TRIEBWERK: [Aufgabe; 3] = [
         ],
         faelle: &[],
         flug: true,
+        braucht: &[Felder, IfElse, Vergleich, Kommazahl],
+        ansatz: "Wann soll das Triebwerk brennen und wann nicht? Sag den Satz erst auf \
+                 Deutsch, mit „wenn“ und „sonst“.",
     },
     Aufgabe {
         titel: "Nicht überhitzen",
@@ -234,6 +272,9 @@ pub(crate) const TRIEBWERK: [Aufgabe; 3] = [
         ],
         faelle: &[],
         flug: true,
+        braucht: &[Felder, IfElse, ElseIf, UndOder, EigeneFunktion, Vergleich, Kommazahl],
+        ansatz: "Voller Schub heizt stark, weniger Schub heizt weniger. Bei welcher \
+                 Temperatur willst du zurücknehmen?",
     },
 ];
 

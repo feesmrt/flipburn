@@ -3,7 +3,10 @@
 //! Die Zuordnung stützt sich auf Fehlercodes und Fundstellen; der Wortlaut der
 //! Meldungen ändert sich mit den Versionen von `rustc`.
 
-use crate::{Abbruch, Fehlend, System, systeme::Funktion, uebersetzen::ZIEL};
+use crate::{
+    Abbruch, Fehlend, System, Thema, quelltext::Quelltext, regeln, systeme::Funktion,
+    uebersetzen::ZIEL,
+};
 use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -17,6 +20,8 @@ pub struct Fehler {
     pub explanation: String,
     /// Meldung des Compilers bzw. des Programms.
     pub original: String,
+    /// Der Baustein, um den es geht.
+    pub thema: Option<Thema>,
 }
 
 impl Fehler {
@@ -36,7 +41,13 @@ impl Fehler {
             source,
             explanation: explanation.into(),
             original: original.into(),
+            thema: None,
         }
+    }
+
+    pub(crate) fn mit_thema(mut self, thema: impl Into<Option<Thema>>) -> Self {
+        self.thema = thema.into();
+        self
     }
 }
 
@@ -168,7 +179,7 @@ fn im_rahmen(diagnose: &Value, quelle: &str, system: System) -> Fehler {
         ),
     };
     let original = format!("{signatur}: {}", text(diagnose, "message"));
-    Fehler::new(&title, line, quelle, explanation, original)
+    Fehler::new(&title, line, quelle, explanation, original).mit_thema(Thema::Funktion)
 }
 
 /// Die Zeile (ab 0), in der `fn name(` steht.
@@ -188,12 +199,28 @@ fn erklaere(diagnose: &Value, span: &Value, quelle: &str, system: System) -> Feh
     } else {
         format!("{code} {message}: {label}")
     };
+    let code_quelle = Quelltext::neu(quelle);
+    let spalte = span["column_start"].as_u64().unwrap_or(1) as usize;
+    let stelle = code_quelle.stelle(line.unwrap_or(1) as usize, spalte);
+    let klammer = code.is_empty() && message.contains("delimiter");
+    // Der Vorschlag, ein „;“ zu löschen, trifft immer.
+    let semikolon_zu_viel =
+        matches!(code, "E0308" | "E0317") && vorschlag(diagnose, ";", "").is_some();
+    if !klammer && !semikolon_zu_viel {
+        let fund = regeln::Fund { code, label, message, name: &name, stelle };
+        if let Some(r) = regeln::regel_fuer(&code_quelle, &fund, system) {
+            line = r.zeile.or(line);
+            return Fehler::new(&r.titel, line, quelle, r.erklaerung, original).mit_thema(r.thema);
+        }
+    }
+
     let ganzzahl = label.contains("found integer")
         || label.contains("found `i")
         || label.contains("found `u")
         || message.contains("{integer}")
         || message.contains("`i32`");
 
+    let mut thema = None;
     let (title, explanation): (&str, String) = match code {
         "E0308" | "E0317" if vorschlag(diagnose, ";", "").is_some() => {
             line = vorschlag(diagnose, ";", "").and_then(zeile);
@@ -235,15 +262,22 @@ fn erklaere(diagnose: &Value, span: &Value, quelle: &str, system: System) -> Feh
         "E0308" if ganzzahl && (label.contains("f64") || label.contains("floating")) => (
             "Ganze Zahl statt Kommazahl",
             format!(
-                "Rust unterscheidet ganze Zahlen ({name}) und Kommazahlen ({name}.0). Hier wird \
-                 eine Kommazahl gebraucht: Schreibe {name}.0 (mit Punkt, nicht mit Komma)."
+                "Rust unterscheidet ganze Zahlen und Kommazahlen. Hier wird eine Kommazahl \
+                 gebraucht: Schreibe {} statt {name} (mit Punkt, nicht mit Komma).",
+                mit_punkt(&name)
             ),
         ),
         "E0308" if label.contains("expected `bool`") => (
             "Hier wird true oder false gebraucht",
-            "An dieser Stelle erwartet Rust wahr oder falsch: true, false oder einen Vergleich wie \
-             stunden < 2.0."
-                .into(),
+            if name.starts_with('"') {
+                "Ohne Anführungszeichen: true oder false. Mit Anführungszeichen ist es nur ein \
+                 Text."
+                    .into()
+            } else {
+                "An dieser Stelle erwartet Rust wahr oder falsch: true, false oder einen Vergleich \
+                 wie grad > 30.0."
+                    .into()
+            },
         ),
         "E0308" => (
             "Die Typen passen nicht zusammen",
@@ -251,28 +285,54 @@ fn erklaere(diagnose: &Value, span: &Value, quelle: &str, system: System) -> Feh
              wahr/falsch statt einer Kommazahl (f64)."
                 .into(),
         ),
-        "E0277" if ganzzahl => (
-            "Kommazahl und ganze Zahl gemischt",
-            "Rust rechnet und vergleicht Kommazahlen nur mit Kommazahlen. Schreibe zum Beispiel \
-             2.0 statt 2 und 0.0 statt 0."
-                .into(),
-        ),
+        "E0277" if ganzzahl => ("Kommazahl und ganze Zahl gemischt", {
+            let zahl = code_quelle
+                .in_zeile(line.unwrap_or(1) as usize)
+                .map(|i| &code_quelle.stuecke[i])
+                .find(|s| ganze_zahl(&s.text))
+                .map_or("2", |s| s.text.as_str());
+            format!(
+                "Rust rechnet und vergleicht Kommazahlen nur mit Kommazahlen. Schreibe \
+                     {zahl}.0 statt {zahl}."
+            )
+        }),
         "E0425" | "E0423" | "E0433" | "E0412" => {
             let sensoren = system == System::Lageregelung;
             let triebwerk = system == System::Triebwerk;
+            let klein = name.to_lowercase();
+            let bekannt = code_quelle
+                .funktion(line.unwrap_or(1) as usize)
+                .map(|f| code_quelle.namen(f))
+                .and_then(|namen| namen.into_iter().find(|n| n.to_lowercase() == klein));
             let hint = if sensoren && (name == "winkel" || name == "drehrate") {
+                thema = Some(Thema::Felder);
                 format!("Die Sensorwerte erreichst du über s: s.{name}")
             } else if triebwerk && ["tempo", "ziel", "temperatur"].contains(&name.as_str()) {
+                thema = Some(Thema::Felder);
                 format!("Die Werte des Triebwerks erreichst du über t: t.{name}")
             } else if name == "True" || name == "False" {
+                thema = Some(Thema::WahrFalsch);
                 "true und false schreibt man klein.".into()
+            } else if ["an", "aus", "ja", "nein", "wahr", "falsch"].contains(&klein.as_str()) {
+                thema = Some(Thema::WahrFalsch);
+                "Für an und aus, ja und nein kennt Rust nur die Wörter true und false.".into()
+            } else if let Some(richtig) = bekannt {
+                format!("Groß und klein zählt: Schreibe {richtig}")
             } else {
                 "Ist er richtig geschrieben (Groß und klein zählt)? Eigene Namen musst du vorher \
                  mit let anlegen."
                     .into()
             };
+            thema = thema.or(Some(Thema::Variable));
             ("Unbekannter Name", format!("Rust kennt „{name}“ nicht. {hint}"))
         }
+        "E0609" | "E0610" if falsch_geschrieben(&name, system).is_some() => (
+            "Unbekanntes Feld",
+            format!(
+                "Groß und klein zählt: Schreibe {}",
+                falsch_geschrieben(&name, system).unwrap_or_default()
+            ),
+        ),
         "E0609" | "E0610" if system == System::Triebwerk => (
             "Unbekanntes Feld",
             "Das Triebwerk hat genau drei Werte: t.tempo, t.ziel und t.temperatur. Zahlen selbst \
@@ -314,6 +374,10 @@ fn erklaere(diagnose: &Value, span: &Value, quelle: &str, system: System) -> Feh
                 .find(|s| s["suggested_replacement"] == ";")
                 .and_then(zeile)
                 .or(line);
+            if let Some(r) = line.and_then(|l| regeln::zwei_antworten(&code_quelle, l as usize)) {
+                return Fehler::new(&r.titel, line, quelle, r.erklaerung, original)
+                    .mit_thema(r.thema);
+            }
             ("Ein Semikolon fehlt", "Am Ende dieser Anweisung fehlt ein „;“.".into())
         }
         _ => (
@@ -323,5 +387,60 @@ fn erklaere(diagnose: &Value, span: &Value, quelle: &str, system: System) -> Feh
                 .into(),
         ),
     };
-    Fehler::new(title, line, quelle, explanation, original)
+    let thema = thema.or_else(|| match title {
+        "Ein Semikolon zu viel" | "Ein Semikolon fehlt" => Some(Thema::Semikolon),
+        "Beim if fehlt das else" => {
+            let kette = line
+                .and_then(|l| quelle.lines().nth((l as usize).checked_sub(1)?))
+                .is_some_and(|l| l.contains("else if"));
+            Some(if kette { Thema::ElseIf } else { Thema::IfElse })
+        }
+        "Der Rückgabetyp fehlt" => Some(Thema::Funktion),
+        "Hier wird kein Wert erwartet" => Some(Thema::IfElse),
+        "Ganze Zahl statt Kommazahl" | "Kommazahl und ganze Zahl gemischt" => {
+            Some(Thema::Kommazahl)
+        }
+        "Hier wird true oder false gebraucht" => Some(Thema::WahrFalsch),
+        "Unbekanntes Feld" => Some(Thema::Felder),
+        "Da fehlt ein mut" => Some(Thema::Mut),
+        "Eine Klammer passt nicht" => Some(Thema::Klammern),
+        _ => None,
+    });
+    Fehler::new(title, line, quelle, explanation, original).mit_thema(thema)
+}
+
+fn ganze_zahl(text: &str) -> bool {
+    text.starts_with(|c: char| c.is_ascii_digit()) && text.chars().all(|c| c.is_ascii_digit())
+}
+
+/// Jede ganze Zahl im Ausdruck mit `.0`.
+fn mit_punkt(ausdruck: &str) -> String {
+    let mut out = String::new();
+    let mut wort = String::new();
+    for c in ausdruck.chars().chain(['\0']) {
+        if c.is_alphanumeric() || c == '_' || c == '.' {
+            wort.push(c);
+            continue;
+        }
+        out.push_str(&wort);
+        if ganze_zahl(&wort) {
+            out.push_str(".0");
+        }
+        wort.clear();
+        if c != '\0' {
+            out.push(c);
+        }
+    }
+    if out == ausdruck { format!("{ausdruck}.0") } else { out }
+}
+
+/// Ein Feld, bei dem nur Groß und klein nicht stimmt, mit seinem Vorsatz.
+fn falsch_geschrieben(name: &str, system: System) -> Option<String> {
+    let (vorsatz, felder): (&str, &[&str]) = match system {
+        System::Lageregelung => ("s", &["winkel", "drehrate"]),
+        System::Triebwerk => ("t", &["tempo", "ziel", "temperatur"]),
+        _ => return None,
+    };
+    let klein = name.to_lowercase();
+    felder.iter().find(|&&f| f == klein && f != name).map(|f| format!("{vorsatz}.{f}"))
 }

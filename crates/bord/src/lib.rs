@@ -7,8 +7,13 @@ mod editor;
 mod farben;
 mod fehler;
 mod fortschritt;
+mod gespraech;
+mod kniffe;
+mod lexikon;
 mod programm;
+mod quelltext;
 mod rechner;
+mod regeln;
 mod systeme;
 mod tafel;
 mod uebersetzen;
@@ -19,6 +24,11 @@ pub use editor::{Bewegung, Editor, HOECHSTENS, Reihe, Umfang, saeubern};
 pub use farben::{Farbe, farben};
 pub use fehler::Fehler;
 pub use fortschritt::{FORTSCHRITT, Stand, lade_stand, neu_beginnen, speichere_stand};
+pub use gespraech::{
+    Absatz, Antwort, EINGABE, Gespraech, Gespraechszeile, Kontext, Rolle, VERLAUF, antworte,
+};
+pub use kniffe::{Kniff, kniff};
+pub use lexikon::{Eintrag, Thema};
 pub use programm::Programm;
 pub use rechner::{Bordcomputer, Zustand};
 pub use systeme::{Kapitel, System};

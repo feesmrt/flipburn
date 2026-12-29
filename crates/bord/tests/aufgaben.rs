@@ -191,3 +191,20 @@ fn check_needs_an_approach_and_no_gaps() {
     assert!(check.geschafft(2));
     assert_eq!(check.offen(), Some(0));
 }
+
+#[test]
+fn both_versions_of_each_trick_solve_the_task() {
+    for n in 0..3 {
+        let k = bord::kniff(bord::System::Lageregelung, n).unwrap();
+        for rumpf in [k.vorher, k.nachher] {
+            let mut v = voyage();
+            v.set_pilot(Some(programm(&datei(rumpf))));
+            let mut check = Pruefung::default();
+            for aim in [Aim::RadialOut, Aim::RadialIn, Aim::Prograde] {
+                v.aim(aim);
+                fly(&mut v, &mut check, 60.0, 1, 1.0 / 60.0);
+            }
+            assert!(check.geschafft(n), "{rumpf}");
+        }
+    }
+}

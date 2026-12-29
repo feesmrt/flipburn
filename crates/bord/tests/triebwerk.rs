@@ -223,3 +223,15 @@ fn the_texts_fit_and_old_progress_is_still_read() {
     let s = Sitzung::mit_stand(stand);
     assert_eq!((s.aktuell(), s.meldung()), (WERK, Some(kapitel.beginn)));
 }
+
+#[test]
+fn both_versions_of_each_trick_solve_the_task() {
+    for n in 0..3 {
+        let k = bord::kniff(WERK, n).unwrap();
+        for rumpf in [k.vorher, k.nachher] {
+            let (mut s, mut v) = (sitzung(n), voyage());
+            brenne(&mut s, &mut v, &code(rumpf), 120.0);
+            assert!(s.geschafft_in(WERK, n), "{rumpf}: {}", tafel(&s));
+        }
+    }
+}

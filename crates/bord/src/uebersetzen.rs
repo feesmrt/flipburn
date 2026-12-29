@@ -150,6 +150,7 @@ fn intern(grund: &dyn std::fmt::Display) -> Abbruch {
                       ausführen."
             .into(),
         original: grund.to_string(),
+        thema: None,
     }))
 }
 

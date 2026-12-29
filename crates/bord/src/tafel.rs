@@ -149,6 +149,8 @@ pub struct Sitzung {
     /// Zuletzt geschaffte Aufgabe und Restzeit der Anzeige.
     banner: Option<((System, usize), f64)>,
     hinweis: Option<(String, f64)>,
+    /// Gerade geschafft, der Kniff dazu steht noch aus.
+    neu_geschafft: Vec<(System, usize)>,
 }
 
 /// Die erste Abweichung von den festen Testwerten einer Aufgabe; `Err("")`,
@@ -356,6 +358,7 @@ impl Sitzung {
     /// Banner und, am Ende eines Kapitels, die Meldungen.
     fn gefeiert(&mut self, system: System, nummer: usize) {
         self.banner = Some(((system, nummer), BANNER));
+        self.neu_geschafft.push((system, nummer));
         if self.fertig(system) {
             // Der Anfang ist dann überholt, auch wenn ihn niemand weggeklickt hat.
             self.meldungen.retain(|&m| m != system.kapitel().beginn);
@@ -411,6 +414,11 @@ impl Sitzung {
     pub fn naechster_tipp(&self, system: System) -> Option<usize> {
         let (offen, gezeigt) = self.aufgedeckt(system)?;
         (gezeigt < system.kapitel().aufgaben[offen].tipps.len()).then(|| gezeigt + 1)
+    }
+
+    /// Seit dem letzten Aufruf Geschafftes, der Reihe nach.
+    pub fn nimm_geschafft(&mut self) -> Vec<(System, usize)> {
+        std::mem::take(&mut self.neu_geschafft)
     }
 
     /// Offene Aufgabe und wie viele ihrer Tipps aufgedeckt sind.
@@ -487,6 +495,9 @@ impl Sitzung {
         if let Some(((s, nummer), _)) = self.banner {
             let titel = s.kapitel().aufgaben[nummer].titel;
             out.absatz(&format!("GESCHAFFT: {titel}!"), Ton::Banner, 1.25);
+            if !a.terminal && stufe < 2 {
+                out.absatz("Dazu gibt es einen Kniff: Punkt (.) zeigt ihn.", Ton::Leise, 1.0);
+            }
         }
         let fehler = match a.zustand {
             Some(Zustand::Fehler(f) | Zustand::Abgestuerzt(f)) => Some(f),
@@ -768,25 +779,8 @@ impl Blatt {
         let line = line.replace('\t', "    ");
         let zeichen = line.chars().count().max(1);
         let groesse = (self.spalten as f64 / zeichen as f64).clamp(0.85, 1.0);
-        let breite = self.breite(groesse);
-        let chars: Vec<char> = line.chars().collect();
-        let mut rest = &chars[..];
-        loop {
-            // Möglichst an einem Leerzeichen trennen.
-            let schnitt = if rest.len() <= breite {
-                rest.len()
-            } else {
-                rest[..=breite]
-                    .iter()
-                    .rposition(|&c| c == ' ')
-                    .filter(|&p| p > breite / 2)
-                    .unwrap_or(breite)
-            };
-            self.zeile(rest[..schnitt].iter().collect(), Ton::Code, groesse);
-            rest = &rest[schnitt..];
-            if rest.is_empty() {
-                break;
-            }
+        for stueck in code_umbruch(&line, self.breite(groesse)) {
+            self.zeile(stueck, Ton::Code, groesse);
         }
     }
 
@@ -805,8 +799,33 @@ impl Blatt {
     }
 }
 
+/// Eine Codezeile in Stücke von höchstens `breite` Zeichen, mit Einrückung.
+pub(crate) fn code_umbruch(line: &str, breite: usize) -> Vec<String> {
+    let breite = breite.max(1);
+    let chars: Vec<char> = line.chars().collect();
+    let mut rest = &chars[..];
+    let mut out = Vec::new();
+    loop {
+        // Möglichst an einem Leerzeichen trennen.
+        let schnitt = if rest.len() <= breite {
+            rest.len()
+        } else {
+            rest[..=breite]
+                .iter()
+                .rposition(|&c| c == ' ')
+                .filter(|&p| p > breite / 2)
+                .unwrap_or(breite)
+        };
+        out.push(rest[..schnitt].iter().collect());
+        rest = &rest[schnitt..];
+        if rest.is_empty() {
+            return out;
+        }
+    }
+}
+
 /// Umbruch an Leerzeichen; längere Wörter werden geteilt.
-fn umbruch(text: &str, breite: usize) -> Vec<String> {
+pub(crate) fn umbruch(text: &str, breite: usize) -> Vec<String> {
     let breite = breite.max(1);
     let mut out = Vec::new();
     for absatz in text.lines() {

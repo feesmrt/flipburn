@@ -49,6 +49,7 @@ fn fehler() -> Fehler {
                       Kommazahl gebraucht: Schreibe 1.0 (mit Punkt, nicht mit Komma)."
             .into(),
         original: "E0308 mismatched types: expected `f64`, found integer ".repeat(5),
+        thema: None,
     }
 }
 
@@ -208,6 +209,7 @@ fn in_the_terminal_the_error_comes_first_without_code_and_path() {
         source: Some("let a = 1.0".into()),
         explanation: "Am Ende fehlt ein „;“.".into(),
         original: "expected `;`".into(),
+        thema: None,
     };
     let zustand = Zustand::Fehler(f);
     let a = Anzeige {
