@@ -110,10 +110,10 @@ pub(super) fn command(
 pub fn scene(terminal: &mut Terminal, state: &mut State, wanted: &str) {
     terminal.focus(true);
     match wanted {
-        "brauche" => click(Knob::Need, terminal, state),
-        "fehler" => click(Knob::Explain, terminal, state),
-        "kniff" => click(Knob::Trick, terminal, state),
-        _ => match wanted.strip_prefix("tippen:") {
+        "need" => click(Knob::Need, terminal, state),
+        "error" => click(Knob::Explain, terminal, state),
+        "trick" => click(Knob::Trick, terminal, state),
+        _ => match wanted.strip_prefix("type:") {
             Some(text) => terminal.talk.type_text(text),
             None => question(terminal, state, |talk, context, _| talk.ask(wanted, context)),
         },

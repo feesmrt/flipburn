@@ -1,12 +1,10 @@
 //! Scripted run: plays input into the running game and takes pictures of it, with window, clock and
 //! all systems as in real play. [`PlayPlugin`] adds one system, `play`, in `PreUpdate` before
 //! Bevy's input systems, so injected events look like real ones. It does nothing unless
-//! `FLIPBURN_SPIEL` is set, and owns the `Script` resource.
+//! `FLIPBURN_PLAY` is set, and owns the `Script` resource.
 //!
-//! `FLIPBURN_SPIEL="Escape;bild:menu;ArrowDown;Enter;warte:2;ende"`: steps separated by semicolons,
-//! surrounding blanks are trimmed. After each step the run pauses 0.12 s. Commands (the words are
-//! German: warte = wait, bild = picture, klick = click, ziehen = drag, rad = wheel, zu = close,
-//! ende = end):
+//! `FLIPBURN_PLAY="Escape;picture:menu;ArrowDown;Enter;wait:2;quit"`: steps separated by
+//! semicolons, surrounding blanks are trimmed. After each step the run pauses 0.12 s. Commands:
 //!
 //! - A key name: `Escape`, `Enter`, `Space`, `Tab`, `Delete`, `Backspace`, `ArrowUp`, `ArrowDown`,
 //!   `ArrowLeft`, `ArrowRight`, `Super` (Cmd), `Shift`, `Period`, `Comma`, `F1`, `F3`, `Digit0` to
@@ -14,14 +12,14 @@
 //!   `KeyV`, `KeyX`, `KeyZ`. The key is pressed for 0.06 s; `KeyA:1.5` holds it for that many
 //!   seconds; `Super+KeyS` presses several together. Unknown names are reported and skipped.
 //! - `text:…` types characters (`\n` is Enter, `\s` a semicolon).
-//! - `klick:x,y` moves the cursor to logical pixel coordinates and left-clicks.
-//! - `ziehen:x0,y0,x1,y1` drags with the left button held.
-//! - `rad:n` turns the mouse wheel by `n` lines (default 1).
-//! - `warte:s` waits `s` seconds (default 1).
-//! - `bild:name` saves `name.png` into `FLIPBURN_SPIEL_BILDER` (default: the current folder).
-//! - `zu` requests closing the window; `ende` quits immediately.
+//! - `click:x,y` moves the cursor to logical pixel coordinates and left-clicks.
+//! - `drag:x0,y0,x1,y1` drags with the left button held.
+//! - `wheel:n` turns the mouse wheel by `n` lines (default 1).
+//! - `wait:s` waits `s` seconds (default 1).
+//! - `picture:name` saves `name.png` into `FLIPBURN_PLAY_PICTURES` (default: the current folder).
+//! - `close` requests closing the window; `quit` quits immediately.
 //!
-//! The steps `foto`, `fenster`, `druck`, `halten`, `hin` and `los` are queued internally by the
+//! The steps `shoot`, `window`, `press`, `hold`, `move` and `release` are queued internally by the
 //! commands above (take the readback, restore the window target, press, hold, move, release).
 
 use crate::{
@@ -159,10 +157,10 @@ fn play(
     let (what, value) = step.split_once(':').unwrap_or((&step, ""));
     let seconds = value.parse::<f64>().ok();
     match what {
-        "warte" => script.until = now + seconds.unwrap_or(1.0),
+        "wait" => script.until = now + seconds.unwrap_or(1.0),
         // With the screen asleep the window stays black: the cameras briefly draw into an image of
         // their own for the picture.
-        "bild" => {
+        "picture" => {
             // Rows are multiples of 256 bytes, as in `screenshot`.
             let size = window.physical_size() & UVec2::new(!63, !0);
             let mut image = Image::new_target_texture(size.x, size.y, FORMAT, None);
@@ -176,9 +174,9 @@ fn play(
             script.target = Some((target, size));
             // The pipelines for the new target are only built now.
             script.until = now + 1.0;
-            script.steps.push_front(format!("foto:{value}"));
+            script.steps.push_front(format!("shoot:{value}"));
         }
-        "foto" => {
+        "shoot" => {
             let path = script.folder.join(format!("{value}.png")).display().to_string();
             if let Some((target, size)) = script.target.clone() {
                 let save = move |read: On<ReadbackComplete>, mut commands: Commands| {
@@ -189,9 +187,9 @@ fn play(
                 };
                 commands.spawn(Readback::texture(target)).observe(save);
             }
-            script.steps.push_front("fenster".into());
+            script.steps.push_front("window".into());
         }
-        "fenster" => {
+        "window" => {
             for camera in &cameras {
                 commands.entity(camera).insert(RenderTarget::default());
             }
@@ -208,16 +206,16 @@ fn play(
                 }
             }
         }
-        "klick" => {
+        "click" => {
             let at = value
                 .split_once(',')
                 .and_then(|(x, y)| Some(Vec2::new(x.trim().parse().ok()?, y.trim().parse().ok()?)));
             // Move first, press in the next step: Bevy needs a frame to see what lies under the
             // pointer.
             window.set_cursor_position(at);
-            script.steps.push_front("druck".into());
+            script.steps.push_front("press".into());
         }
-        "rad" => {
+        "wheel" => {
             wheel.write(MouseWheel {
                 unit: MouseScrollUnit::Line,
                 x: 0.0,
@@ -227,43 +225,43 @@ fn play(
             });
         }
         // Drag from one point to another: move there, press, move in eight steps, release.
-        "ziehen" => {
+        "drag" => {
             let v: Vec<f32> = value.split(',').filter_map(|x| x.trim().parse().ok()).collect();
             if let [x0, y0, x1, y1] = v[..] {
                 window.set_cursor_position(Some(Vec2::new(x0, y0)));
                 let mut steps: Vec<String> = (1..=8)
                     .map(|i| {
                         let k = i as f32 / 8.0;
-                        format!("hin:{},{}", x0 + (x1 - x0) * k, y0 + (y1 - y0) * k)
+                        format!("move:{},{}", x0 + (x1 - x0) * k, y0 + (y1 - y0) * k)
                     })
                     .collect();
-                steps.insert(0, "halten".into());
-                steps.push("los".into());
+                steps.insert(0, "hold".into());
+                steps.push("release".into());
                 for step in steps.into_iter().rev() {
                     script.steps.push_front(step);
                 }
             }
         }
-        "halten" => {
+        "hold" => {
             mouse.write(click(ButtonState::Pressed));
         }
-        "los" => {
+        "release" => {
             mouse.write(click(ButtonState::Released));
         }
-        "hin" => {
+        "move" => {
             let at = value
                 .split_once(',')
                 .and_then(|(x, y)| Some(Vec2::new(x.parse().ok()?, y.parse().ok()?)));
             window.set_cursor_position(at);
         }
-        "druck" => {
+        "press" => {
             mouse.write(click(ButtonState::Pressed));
             (script.button, script.until) = (true, now + TAP);
         }
-        "zu" => {
+        "close" => {
             close.write(WindowCloseRequested { window: entity });
         }
-        "ende" => {
+        "quit" => {
             exit.write(AppExit::Success);
         }
         keys => {
@@ -280,13 +278,13 @@ fn play(
     }
 }
 
-/// Installs the scripted run if `FLIPBURN_SPIEL` is set.
+/// Installs the scripted run if `FLIPBURN_PLAY` is set.
 pub struct PlayPlugin;
 
 impl Plugin for PlayPlugin {
     fn build(&self, app: &mut App) {
-        let Ok(steps) = std::env::var("FLIPBURN_SPIEL") else { return };
-        let folder = std::env::var_os("FLIPBURN_SPIEL_BILDER").map_or(".".into(), PathBuf::from);
+        let Ok(steps) = std::env::var("FLIPBURN_PLAY") else { return };
+        let folder = std::env::var_os("FLIPBURN_PLAY_PICTURES").map_or(".".into(), PathBuf::from);
         app.insert_resource(Script {
             steps: steps.split(';').map(|s| s.trim().to_string()).collect(),
             folder,

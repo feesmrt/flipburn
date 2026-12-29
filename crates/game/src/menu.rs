@@ -12,11 +12,11 @@
 //! exit systems. Its `setup`s run in `PostStartup`. It owns [`Menu`], [`Store`], [`Options`] and
 //! [`LastState`].
 //!
-//! - `FLIPBURN_SPIELSTAENDE=<folder>`: saves there instead of `spielstaende`.
-//! - `FLIPBURN_EINSTELLUNGEN=<file>`: instead of `einstellungen.json`.
+//! - `FLIPBURN_SAVES=<folder>`: saves there instead of `spielstaende`.
+//! - `FLIPBURN_SETTINGS=<file>`: instead of `einstellungen.json`.
 //!
 //! Only for pictures (`FLIPBURN_SCREENSHOT`):
-//! `FLIPBURN_MENUE=haupt|speichern|laden|einstellungen|neustart`, `FLIPBURN_HILFE=<tab number>`.
+//! `FLIPBURN_MENU=main|save|load|settings|restart`, `FLIPBURN_HELP=<tab number>`.
 
 mod draw;
 mod help;
@@ -55,7 +55,7 @@ const SNAPSHOT: Duration = Duration::from_secs(1);
 
 /// Pictures and measurements write nothing on their own.
 pub(crate) fn picture() -> bool {
-    ["FLIPBURN_SCREENSHOT", "FLIPBURN_MESSEN"].iter().any(|v| std::env::var_os(v).is_some())
+    ["FLIPBURN_SCREENSHOT", "FLIPBURN_MEASURE"].iter().any(|v| std::env::var_os(v).is_some())
 }
 
 /// A button of the menu by row and column.
@@ -590,9 +590,9 @@ pub fn add(app: &mut App, store: Store, options: Options) {
         .add_systems(Last, keep.after(ExitSystems));
 }
 
-/// For the picture helper: `FLIPBURN_HILFE=1..6` opens the tab with that number.
+/// For the picture helper: `FLIPBURN_HELP=1..6` opens the tab with that number.
 fn help_for_picture(mut menu: ResMut<Menu>, outage: Option<Res<Outage>>) {
-    let number = std::env::var("FLIPBURN_HILFE").ok().and_then(|v| v.parse::<usize>().ok());
+    let number = std::env::var("FLIPBURN_HELP").ok().and_then(|v| v.parse::<usize>().ok());
     let tabs = mission::help::tabs(outage.is_some());
     let tab = number.and_then(|n| tabs.get(n.checked_sub(1)?));
     if let Some(&tab) = tab.filter(|_| std::env::var_os("FLIPBURN_SCREENSHOT").is_some()) {
@@ -600,18 +600,18 @@ fn help_for_picture(mut menu: ResMut<Menu>, outage: Option<Res<Outage>>) {
     }
 }
 
-/// For the picture helper: opens the menu on the page of `FLIPBURN_MENUE`.
+/// For the picture helper: opens the menu on the page of `FLIPBURN_MENU`.
 fn open_for_picture(mut menu: ResMut<Menu>) {
-    let Ok(wanted) = std::env::var("FLIPBURN_MENUE") else { return };
+    let Ok(wanted) = std::env::var("FLIPBURN_MENU") else { return };
     if std::env::var_os("FLIPBURN_SCREENSHOT").is_none() {
         return;
     }
     menu.show(false);
     menu.wanted = match wanted.as_str() {
-        "speichern" => Some(Page::Save),
-        "laden" => Some(Page::Load),
-        "einstellungen" => Some(Page::Settings),
-        "neustart" => Some(Page::Restart),
+        "save" => Some(Page::Save),
+        "load" => Some(Page::Load),
+        "settings" => Some(Page::Settings),
+        "restart" => Some(Page::Restart),
         _ => None,
     };
 }
@@ -621,7 +621,7 @@ pub struct MenuPlugin;
 
 impl Plugin for MenuPlugin {
     fn build(&self, app: &mut App) {
-        let folder = std::env::var_os("FLIPBURN_SPIELSTAENDE").map_or(FOLDER.into(), PathBuf::from);
+        let folder = std::env::var_os("FLIPBURN_SAVES").map_or(FOLDER.into(), PathBuf::from);
         add(app, Store { folder, auto: !picture() }, Options::from_env());
         // Only after `Startup`: another system there would change the order in which HUD and marks
         // lie on top of each other.

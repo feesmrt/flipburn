@@ -2,19 +2,19 @@
 //! only `bord` and the voyage are connected and the board panel, battery, engine gauge and messages
 //! are drawn; content and line wrapping are in `bord`, the layout in `mission::layout`.
 //!
-//! - Switched on with `FLIPBURN_SYSTEMAUSFALL=1` or the argument `systemausfall`. With the argument
-//!   `neu` in addition, programs and progress move to `programme/alt-<time>` and it starts from
-//!   scratch.
-//! - `FLIPBURN_PROGRAMME=<folder>`: folder of the program files instead of `programme`.
-//! - `FLIPBURN_KAPITEL=<n>`: with chapter n unlocked, without touching the saved progress.
+//! - Switched on with `FLIPBURN_OUTAGE=1` or the argument `outage` (the old `systemausfall` still
+//!   works). With the argument `new` (or `neu`) in addition, programs and progress move to
+//!   `programme/alt-<time>` and it starts from scratch.
+//! - `FLIPBURN_PROGRAMS=<folder>`: folder of the program files instead of `programme`.
+//! - `FLIPBURN_CHAPTER=<n>`: with chapter n unlocked, without touching the saved progress.
 //! - Code is written in the board terminal (`terminal`), the period key opens it.
 //!
 //! Only for pictures (`FLIPBURN_SCREENSHOT`), after compiling:
 //!
-//! - `FLIPBURN_ABLAUF=A:2,H:6,5:6,-9:40`: key and that many seconds of flight time, one after the
+//! - `FLIPBURN_SEQUENCE=A:2,H:6,5:6,-9:40`: key and that many seconds of flight time, one after the
 //!   other. `5` to `9` (with a minus: Shift), `A D W S V C` held, `H M B X` pressed once, `Z`
 //!   ignites or aborts (comma key), `ok` dismisses a message.
-//! - `FLIPBURN_TIPPS=<n>`: then reveal this many hints.
+//! - `FLIPBURN_HINTS=<n>`: then reveal this many hints.
 //!
 //! [`OutagePlugin`] registers its setups and the terminal's at `Startup`. In `Update`, chained
 //! after the flight keys and before the clock: `keys` (only while the menu is closed),
@@ -76,8 +76,18 @@ const SCAN: f64 = 1.0;
 
 /// Whether the learning mode was asked for on the command line or environment.
 pub fn requested() -> bool {
-    std::env::var("FLIPBURN_SYSTEMAUSFALL").is_ok_and(|v| v == "1")
-        || std::env::args().skip(1).any(|a| a == "systemausfall")
+    std::env::var("FLIPBURN_OUTAGE").is_ok_and(|v| v == "1")
+        || std::env::args().skip(1).any(|a| is_outage_argument(&a))
+}
+
+/// `outage`, or its earlier name.
+fn is_outage_argument(argument: &str) -> bool {
+    matches!(argument, "outage" | "systemausfall")
+}
+
+/// `new`, or its earlier name.
+fn is_new_argument(argument: &str) -> bool {
+    matches!(argument, "new" | "neu")
 }
 
 /// What keys the solved tasks unlock. An open task already releases its key for trying out.
@@ -156,10 +166,10 @@ impl Outage {
         self.0.lock().unwrap_or_else(PoisonError::into_inner).settled
     }
 
-    /// Reads folder, the `neu` argument and `FLIPBURN_KAPITEL`.
+    /// Reads folder, the `new` argument and `FLIPBURN_CHAPTER`.
     fn new() -> Self {
-        let folder = std::env::var_os("FLIPBURN_PROGRAMME").map_or(FOLDER.into(), PathBuf::from);
-        if std::env::args().skip(1).any(|a| a == "neu") {
+        let folder = std::env::var_os("FLIPBURN_PROGRAMS").map_or(FOLDER.into(), PathBuf::from);
+        if std::env::args().skip(1).any(|a| is_new_argument(&a)) {
             let now = UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs());
             match bord::start_over(&folder, now) {
                 Ok(Some(old)) => println!("Old programs are in {}", old.display()),
@@ -170,7 +180,7 @@ impl Outage {
                 }
             }
         }
-        let chapter = std::env::var("FLIPBURN_KAPITEL").ok().and_then(|k| k.parse().ok());
+        let chapter = std::env::var("FLIPBURN_CHAPTER").ok().and_then(|k| k.parse().ok());
         Self::with_chapter(folder, chapter)
     }
 
@@ -523,7 +533,7 @@ impl State {
         if std::env::var_os("FLIPBURN_SCREENSHOT").is_none() {
             return;
         }
-        let steps = std::env::var("FLIPBURN_ABLAUF").unwrap_or_default();
+        let steps = std::env::var("FLIPBURN_SEQUENCE").unwrap_or_default();
         for (key, seconds) in steps.split(',').filter_map(|s| s.split_once(':')) {
             let Ok(seconds) = seconds.parse::<f64>() else { continue };
             self.press(voyage, key, seconds);
@@ -980,8 +990,8 @@ pub fn connect(
             for _ in 0..tips_wanted() {
                 state.session.reveal_tip(state.active);
             }
-            if std::env::var_os("FLIPBURN_PROGRAMME").is_some()
-                && let Ok(question) = std::env::var("FLIPBURN_FRAGE")
+            if std::env::var_os("FLIPBURN_PROGRAMS").is_some()
+                && let Ok(question) = std::env::var("FLIPBURN_QUESTION")
             {
                 terminal::chat::scene(&mut terminal, state, &question);
             }
@@ -989,9 +999,9 @@ pub fn connect(
     }
 }
 
-/// `FLIPBURN_TIPPS`, default 0.
+/// `FLIPBURN_HINTS`, default 0.
 fn tips_wanted() -> usize {
-    std::env::var("FLIPBURN_TIPPS").ok().and_then(|t| t.parse().ok()).unwrap_or(0)
+    std::env::var("FLIPBURN_HINTS").ok().and_then(|t| t.parse().ok()).unwrap_or(0)
 }
 
 /// Every frame after the clock: advances session time (not with the menu open), takes flight data,

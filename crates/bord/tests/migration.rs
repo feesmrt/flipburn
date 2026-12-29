@@ -295,7 +295,7 @@ fn a_protected_file_stays_and_fresh_folders_get_nothing() {
 /// Copies of real older files, if available.
 #[test]
 fn real_older_files_still_work() {
-    let Some(real) = std::env::var_os("FLIPBURN_ALTE_PROGRAMME").map(PathBuf::from) else {
+    let Some(real) = std::env::var_os("FLIPBURN_OLD_PROGRAMS").map(PathBuf::from) else {
         return;
     };
     let dir = Folder::new("echt");

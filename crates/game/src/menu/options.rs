@@ -1,5 +1,5 @@
 //! The settings: one source for menu, keys and drawing, applied immediately and saved after every
-//! change. [`apply`] runs in `Update` whenever [`Options`] changed. `FLIPBURN_SPRACHE=<code>`
+//! change. [`apply`] runs in `Update` whenever [`Options`] changed. `FLIPBURN_LANGUAGE=<code>`
 //! overrides the language.
 
 use crate::{
@@ -32,19 +32,19 @@ pub struct Options {
     pub settings: Settings,
     /// `None`: defaults, and nothing is written (pictures and measurements).
     path: Option<PathBuf>,
-    /// The language of the file while `FLIPBURN_SPRACHE` overrides it.
+    /// The language of the file while `FLIPBURN_LANGUAGE` overrides it.
     file_language: Option<Lang>,
 }
 
 impl Options {
-    /// From `FLIPBURN_EINSTELLUNGEN` or `einstellungen.json`; for pictures and measurements without
-    /// that variable the defaults. `FLIPBURN_SPRACHE` takes precedence. Also sets the language
+    /// From `FLIPBURN_SETTINGS` or `einstellungen.json`; for pictures and measurements without
+    /// that variable the defaults. `FLIPBURN_LANGUAGE` takes precedence. Also sets the language
     /// right away.
     pub fn from_env() -> Self {
-        let chosen = std::env::var_os("FLIPBURN_EINSTELLUNGEN").map(PathBuf::from);
+        let chosen = std::env::var_os("FLIPBURN_SETTINGS").map(PathBuf::from);
         let mut options =
             Self::in_file(chosen.or_else(|| (!super::picture()).then(|| FILE.into())));
-        let wanted = std::env::var("FLIPBURN_SPRACHE").ok().and_then(|c| Lang::from_code(&c));
+        let wanted = std::env::var("FLIPBURN_LANGUAGE").ok().and_then(|c| Lang::from_code(&c));
         if let Some(language) = wanted {
             options.force(language);
         }
@@ -134,7 +134,7 @@ pub fn apply(
             };
         }
         // While measuring the game runs without vsync.
-        let measuring = std::env::var_os("FLIPBURN_MESSEN").is_some();
+        let measuring = std::env::var_os("FLIPBURN_MEASURE").is_some();
         if !measuring && (window.present_mode != PresentMode::AutoNoVsync) != settings.vsync {
             window.present_mode =
                 if settings.vsync { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync };

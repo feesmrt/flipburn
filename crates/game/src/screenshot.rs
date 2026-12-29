@@ -9,57 +9,57 @@
 //!
 //! - `FLIPBURN_SCREENSHOT=<file.png>`: switches the helper on. Everything below needs it, except
 //!   where noted.
-//! - `FLIPBURN_MESSEN=<frames>`: additionally measure that many frame times without vsync, log them
-//!   and quit (the picture is still written).
-//! - `FLIPBURN_FENSTER=WxH`, `FLIPBURN_AUSRICHTEN=5..9`, `FLIPBURN_ORBIT=1`, `FLIPBURN_VOR=<s>`,
-//!   `FLIPBURN_AUS=<s>`: flight state and window size, see [`scenario`](crate::scenario).
-//! - `FLIPBURN_SPRACHE=<code>`: language of the game, overriding the settings (see `menu`).
+//! - `FLIPBURN_MEASURE=<frames>`: additionally measure that many frame times without vsync, log
+//!   them and quit (the picture is still written).
+//! - `FLIPBURN_WINDOW=WxH`, `FLIPBURN_AIM=5..9`, `FLIPBURN_ORBIT=1`, `FLIPBURN_ADVANCE=<s>`,
+//!   `FLIPBURN_CUTOFF=<s>`: flight state and window size, see [`scenario`](crate::scenario).
+//! - `FLIPBURN_LANGUAGE=<code>`: language of the game, overriding the settings (see `menu`).
 //!
 //! Camera and place (angles in degrees):
 //!
-//! - `FLIPBURN_AZIMUT`, `FLIPBURN_HOEHE`: view of the ship (defaults 30 and 20); azimuth 0 from
-//!   starboard, 90 from ahead, -90 from astern.
-//! - `FLIPBURN_BLICK=sonne|schatten`: instead look from the sunlit or shadow side; `standard`: the
+//! - `FLIPBURN_AZIMUTH`, `FLIPBURN_ELEVATION`: view of the ship (defaults 30 and 20); azimuth 0
+//!   from starboard, 90 from ahead, -90 from astern.
+//! - `FLIPBURN_LIGHTING=sun|shadow`: instead look from the sunlit or shadow side; `default`: the
 //!   camera as at game start.
-//! - `FLIPBURN_ABSTAND`: camera distance in m.
-//! - `FLIPBURN_SCHUB`: throttle 0 to 1 by hand; without it the autopilot flies.
-//! - `FLIPBURN_DATUM=YYYY-MM-DD`, `FLIPBURN_STUNDE=<h>`: instant of the picture.
-//! - `FLIPBURN_ORT=<body>` (German name, e.g. `erde`): stand near a body and look at it, with
-//!   `FLIPBURN_RADIEN` (distance from its centre in body radii, default 4), `FLIPBURN_PHASE` (angle
-//!   Sun-body-viewer, 30), `FLIPBURN_BREITE` (elevation above the ecliptic, 0), `FLIPBURN_SEITE`
-//!   and `FLIPBURN_NEIGEN` (look that many degrees aside).
-//! - `FLIPBURN_HAFEN=x,y,z`: stand near Harbor 1, in m in the station's body frame (x ring axis, z
-//!   towards the Sun); the camera looks past the ship at it, `FLIPBURN_SEITE` and `FLIPBURN_NEIGEN`
-//!   aside.
-//! - `FLIPBURN_HIMMEL=zentrum|gegen|nebel1` to `nebel4`: look at the sky towards the galactic
-//!   centre, the anticentre or a nebula, `FLIPBURN_SEITE` and `FLIPBURN_NEIGEN` aside.
-//! - `FLIPBURN_ANSICHT=karte`: the map instead of the ship view, with
-//!   `FLIPBURN_KARTE_FOKUS=<body|schiff|hafen>`, `FLIPBURN_KARTE_WAHL=<…>` (clicked object),
-//!   `FLIPBURN_KARTE_ABSTAND` (m), `FLIPBURN_KARTE_NEIGUNG` and `FLIPBURN_KARTE_DREHUNG` (degrees).
-//!   Body names are the German ones.
+//! - `FLIPBURN_DISTANCE`: camera distance in m.
+//! - `FLIPBURN_THROTTLE`: throttle 0 to 1 by hand; without it the autopilot flies.
+//! - `FLIPBURN_DATE=YYYY-MM-DD`, `FLIPBURN_HOUR=<h>`: instant of the picture.
+//! - `FLIPBURN_PLACE=<body>` (English name, e.g. `earth`): stand near a body and look at it, with
+//!   `FLIPBURN_RADII` (distance from its centre in body radii, default 4), `FLIPBURN_PHASE` (angle
+//!   Sun-body-viewer, 30), `FLIPBURN_LATITUDE` (elevation above the ecliptic, 0),
+//!   `FLIPBURN_LOOK_SIDE` and `FLIPBURN_LOOK_UP` (look that many degrees aside).
+//! - `FLIPBURN_HARBOR=x,y,z`: stand near Harbor 1, in m in the station's body frame (x ring axis, z
+//!   towards the Sun); the camera looks past the ship at it, `FLIPBURN_LOOK_SIDE` and
+//!   `FLIPBURN_LOOK_UP` aside.
+//! - `FLIPBURN_SKY=center|anticenter|nebula1` to `nebula4`: look at the sky towards the galactic
+//!   centre, the anticentre or a nebula, `FLIPBURN_LOOK_SIDE` and `FLIPBURN_LOOK_UP` aside.
+//! - `FLIPBURN_VIEW=map`: the map instead of the ship view, with
+//!   `FLIPBURN_MAP_FOCUS=<body|ship|harbor>`, `FLIPBURN_MAP_SELECT=<…>` (clicked object),
+//!   `FLIPBURN_MAP_DISTANCE` (m), `FLIPBURN_MAP_PITCH` and `FLIPBURN_MAP_YAW` (degrees).
+//!   Body names are the English ones.
 //!
 //! Overlays and modes:
 //!
-//! - `FLIPBURN_HILFE=<n>`: with help tab number `n` open, from 1 (see `menu`).
-//! - `FLIPBURN_SYSTEMAUSFALL=1`: the learning mode, see `outage`, with
-//!   `FLIPBURN_PROGRAMME=<folder>`, `FLIPBURN_KAPITEL=<n>`, `FLIPBURN_ABLAUF` (scripted flight, use
-//!   it there instead of `FLIPBURN_AUSRICHTEN` and `FLIPBURN_VOR`) and `FLIPBURN_TIPPS=<n>`.
-//!   `FLIPBURN_TERMINAL=1|auswahl|konflikt|vorlage` opens the board terminal (selection, file
-//!   conflict, template question), with `FLIPBURN_FRAGE`, see `terminal`.
-//! - `FLIPBURN_LEISTUNG=1`: with the performance display (F3).
-//! - `FLIPBURN_MENUE=haupt|speichern|laden|einstellungen|neustart`: with that page of the pause
-//!   menu open. Saves and settings come from `FLIPBURN_SPIELSTAENDE` and `FLIPBURN_EINSTELLUNGEN`,
+//! - `FLIPBURN_HELP=<n>`: with help tab number `n` open, from 1 (see `menu`).
+//! - `FLIPBURN_OUTAGE=1`: the learning mode, see `outage`, with `FLIPBURN_PROGRAMS=<folder>`,
+//!   `FLIPBURN_CHAPTER=<n>`, `FLIPBURN_SEQUENCE` (scripted flight, use it there instead of
+//!   `FLIPBURN_AIM` and `FLIPBURN_ADVANCE`) and `FLIPBURN_HINTS=<n>`.
+//!   `FLIPBURN_TERMINAL=1|selection|conflict|template` opens the board terminal (selection, file
+//!   conflict, template question), with `FLIPBURN_QUESTION`, see `terminal`.
+//! - `FLIPBURN_PERF=1`: with the performance display (F3).
+//! - `FLIPBURN_MENU=main|save|load|settings|restart`: with that page of the pause
+//!   menu open. Saves and settings come from `FLIPBURN_SAVES` and `FLIPBURN_SETTINGS`,
 //!   see `menu`.
-//! - `FLIPBURN_DUESEN=x,y,z,rx,ry,rz`: thruster command for push and turn in the body frame, each
-//!   -1 to 1.
-//! - `FLIPBURN_OHNE=schiff,text`: hide the ship or the writing.
+//! - `FLIPBURN_THRUSTERS=x,y,z,rx,ry,rz`: thruster command for push and turn in the body frame,
+//!   each -1 to 1.
+//! - `FLIPBURN_WITHOUT=ship,text`: hide the ship or the writing.
 //! - `FLIPBURN_EXPLOSION=<s>`: the explosion this many seconds after contact, frozen; while
-//!   measuring, time runs on from there. With `FLIPBURN_ORT` that body's surface is used
-//!   (`FLIPBURN_RADIEN=1`), and then `FLIPBURN_HOEHE` is the camera's elevation above the horizon
-//!   and `FLIPBURN_AZIMUT` the direction, 0 with the Sun behind. Negative: contact comes only after
-//!   that many measured seconds.
+//!   measuring, time runs on from there. With `FLIPBURN_PLACE` that body's surface is used
+//!   (`FLIPBURN_RADII=1`), and then `FLIPBURN_ELEVATION` is the camera's elevation above the
+//!   horizon and `FLIPBURN_AZIMUTH` the direction, 0 with the Sun behind. Negative: contact comes
+//!   only after that many measured seconds.
 //! - `FLIPBURN_ZOOM=<m>`: afterwards zoom in as with the mouse, also during the explosion
-//!   (`FLIPBURN_ABSTAND=640` also switches off its pull-back).
+//!   (`FLIPBURN_DISTANCE=640` also switches off its pull-back).
 
 use crate::{
     Game, ScreenState, ShipView, View,
@@ -106,14 +106,14 @@ pub const FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
 /// How many frames the GPU may lag behind while measuring.
 const IN_FLIGHT: usize = 2;
 
-/// While measuring (`FLIPBURN_MESSEN`), slows the CPU down as presenting to a window would. Without
-/// it thousands of command buffers pile up: about 4 GB more memory, and the measured frame time is
-/// only that of the CPU.
+/// While measuring (`FLIPBURN_MEASURE`), slows the CPU down as presenting to a window would.
+/// Without it thousands of command buffers pile up: about 4 GB more memory, and the measured frame
+/// time is only that of the CPU.
 pub struct PacePlugin;
 
 impl Plugin for PacePlugin {
     fn build(&self, app: &mut App) {
-        if number("FLIPBURN_MESSEN").is_none() {
+        if number("FLIPBURN_MEASURE").is_none() {
             return;
         }
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
@@ -164,16 +164,16 @@ fn number(name: &str) -> Option<f64> {
     std::env::var(name).ok()?.parse().ok()
 }
 
-/// Time and place requested by `FLIPBURN_DATUM` / `FLIPBURN_ORT`, and the body stood at (the Sun
+/// Time and place requested by `FLIPBURN_DATE` / `FLIPBURN_PLACE`, and the body stood at (the Sun
 /// without one). `None`: the ship stays where it is.
 fn place(game: &mut Game) -> Option<(State, Body)> {
-    let date = std::env::var("FLIPBURN_DATUM").ok().and_then(|d| parse_date(&d));
-    let spot = std::env::var("FLIPBURN_ORT").ok();
+    let date = std::env::var("FLIPBURN_DATE").ok().and_then(|d| parse_date(&d));
+    let spot = std::env::var("FLIPBURN_PLACE").ok();
     if date.is_none() && spot.is_none() {
         return None;
     }
     let (ship, _) = game.voyage().render_state();
-    let t = date.unwrap_or(ship.t) + 3600.0 * number("FLIPBURN_STUNDE").unwrap_or(0.0);
+    let t = date.unwrap_or(ship.t) + 3600.0 * number("FLIPBURN_HOUR").unwrap_or(0.0);
     if spot.is_none() {
         return Some((State { t, ..ship }, Body::Sun));
     }
@@ -182,24 +182,24 @@ fn place(game: &mut Game) -> Option<(State, Body)> {
     let pos = globe::viewpoint(
         body,
         t,
-        number("FLIPBURN_RADIEN").unwrap_or(4.0),
+        number("FLIPBURN_RADII").unwrap_or(4.0),
         angle("FLIPBURN_PHASE", 30.0),
-        angle("FLIPBURN_BREITE", 0.0),
+        angle("FLIPBURN_LATITUDE", 0.0),
     );
     Some((State { t, pos, vel: body.state(t).vel + DVec3::Z }, body))
 }
 
-/// Place near the station from `FLIPBURN_HAFEN` and the direction from the station to it in scene
+/// Place near the station from `FLIPBURN_HARBOR` and the direction from the station to it in scene
 /// axes.
 fn harbor_spot(game: &mut Game) -> Option<(State, DVec3)> {
-    let text = std::env::var("FLIPBURN_HAFEN").ok()?;
+    let text = std::env::var("FLIPBURN_HARBOR").ok()?;
     let v: Vec<f64> = text.split(',').filter_map(|x| x.trim().parse().ok()).collect();
     let [x, y, z] = v[..] else {
-        error!("FLIPBURN_HAFEN needs x,y,z");
+        error!("FLIPBURN_HARBOR needs x,y,z");
         return None;
     };
     let voyage = game.voyage();
-    let t = voyage.render_state().0.t + 3600.0 * number("FLIPBURN_STUNDE").unwrap_or(0.0);
+    let t = voyage.render_state().0.t + 3600.0 * number("FLIPBURN_HOUR").unwrap_or(0.0);
     let harbor = voyage.station();
     let there = harbor.state(t);
     let offset = harbor.attitude(t).rotate(DVec3::new(x, y, z));
@@ -207,10 +207,17 @@ fn harbor_spot(game: &mut Game) -> Option<(State, DVec3)> {
     Some((state, to_scene(offset).normalize()))
 }
 
-/// The body named in `FLIPBURN_ORT` (German or current display name, any case).
+/// The body with this English name, in any case and whatever the language of the game.
+fn body_named(name: &str) -> Option<Body> {
+    Body::ALL
+        .into_iter()
+        .find(|&b| lang::with(lang::Lang::English, || body_name(b)).eq_ignore_ascii_case(name))
+}
+
+/// The body named in `FLIPBURN_PLACE`.
 fn body_at_spot() -> Option<Body> {
-    let name = std::env::var("FLIPBURN_ORT").ok()?;
-    let body = Body::ALL.into_iter().find(|&b| body_name(b).eq_ignore_ascii_case(&name));
+    let name = std::env::var("FLIPBURN_PLACE").ok()?;
+    let body = body_named(&name);
     if body.is_none() {
         error!("Unknown body: {name}");
     }
@@ -244,7 +251,7 @@ pub fn explosion(
     if shot.is_some_and(|s| s.measure > 0 && s.frame > SETTLE) {
         test.0.since += time.delta_secs_f64();
     }
-    // A real impact (`FLIPBURN_VOR`) provides place and speed.
+    // A real impact (`FLIPBURN_ADVANCE`) provides place and speed.
     if let Some(real) = real {
         test.0 = Blast { since: test.0.since, ..*real };
     }
@@ -254,45 +261,41 @@ pub fn explosion(
     }
 }
 
-/// Direction on the sky in scene axes for a `FLIPBURN_HIMMEL` name.
+/// Direction on the sky in scene axes for a `FLIPBURN_SKY` name.
 fn sky_direction(name: &str) -> Option<DVec3> {
     let sky = Sky::new(SEED);
     match name {
-        "zentrum" => Some(sky.frame.center),
-        "gegen" => Some(-sky.frame.center),
+        "center" => Some(sky.frame.center),
+        "anticenter" => Some(-sky.frame.center),
         _ => {
-            let number: usize = name.strip_prefix("nebel")?.parse().ok()?;
+            let number: usize = name.strip_prefix("nebula")?.parse().ok()?;
             sky.nebulae.get(number.checked_sub(1)?).map(|n| n.direction)
         }
     }
 }
 
-/// Turns a viewing direction by `FLIPBURN_SEITE` (around scene up) and `FLIPBURN_NEIGEN`.
+/// Turns a viewing direction by `FLIPBURN_LOOK_SIDE` (around scene up) and `FLIPBURN_LOOK_UP`.
 fn aside(toward: DVec3) -> DVec3 {
     let angle = |name| number(name).unwrap_or(0.0).to_radians();
     let up = DVec3::new(0.0, 1.0, 0.0);
-    let toward = DQuat::from_axis_angle(up, angle("FLIPBURN_SEITE")).rotate(toward);
+    let toward = DQuat::from_axis_angle(up, angle("FLIPBURN_LOOK_SIDE")).rotate(toward);
     let side = up.cross(toward).normalize();
-    DQuat::from_axis_angle(side, angle("FLIPBURN_NEIGEN")).rotate(toward)
+    DQuat::from_axis_angle(side, angle("FLIPBURN_LOOK_UP")).rotate(toward)
 }
 
-/// Sets the map camera and selection from the `FLIPBURN_KARTE_*` variables.
+/// Sets the map camera and selection from the `FLIPBURN_MAP_*` variables.
 fn chart_view(view: &mut View, game: &mut Game) {
     let focus = |name: &str| {
-        let ship = name.eq_ignore_ascii_case("schiff").then_some(Focus::Ship);
-        let ship = ship.or(name.eq_ignore_ascii_case("hafen").then_some(Focus::Station));
-        // The German names apply in both languages.
-        let body = Body::ALL
-            .into_iter()
-            .find(|&b| lang::with(lang::Lang::German, || body_name(b)).eq_ignore_ascii_case(name));
-        ship.or(body.map(Focus::Body))
+        let ship = name.eq_ignore_ascii_case("ship").then_some(Focus::Ship);
+        let ship = ship.or(name.eq_ignore_ascii_case("harbor").then_some(Focus::Station));
+        ship.or_else(|| body_named(name).map(Focus::Body))
     };
     let mut pose = view.cam.pose;
-    pose.distance = number("FLIPBURN_KARTE_ABSTAND").unwrap_or(pose.distance);
-    pose.pitch = number("FLIPBURN_KARTE_NEIGUNG").map_or(pose.pitch, f64::to_radians);
-    pose.yaw = number("FLIPBURN_KARTE_DREHUNG").map_or(pose.yaw, f64::to_radians);
-    let wanted = std::env::var("FLIPBURN_KARTE_FOKUS").ok().and_then(|n| focus(&n));
-    view.selected = std::env::var("FLIPBURN_KARTE_WAHL").ok().and_then(|n| focus(&n));
+    pose.distance = number("FLIPBURN_MAP_DISTANCE").unwrap_or(pose.distance);
+    pose.pitch = number("FLIPBURN_MAP_PITCH").map_or(pose.pitch, f64::to_radians);
+    pose.yaw = number("FLIPBURN_MAP_YAW").map_or(pose.yaw, f64::to_radians);
+    let wanted = std::env::var("FLIPBURN_MAP_FOCUS").ok().and_then(|n| focus(&n));
+    view.selected = std::env::var("FLIPBURN_MAP_SELECT").ok().and_then(|n| focus(&n));
     let focus_now = wanted.or(view.selected).or(view.cam.focus);
     view.cam = MapCam::new(pose, focus_now);
     view.cam.settle(map::focus_position(game.voyage(), focus_now));
@@ -316,17 +319,17 @@ pub fn setup(
 ) {
     let Ok(path) = std::env::var("FLIPBURN_SCREENSHOT") else { return };
     let voyage = game.voyage();
-    if let Some(throttle) = number("FLIPBURN_SCHUB") {
+    if let Some(throttle) = number("FLIPBURN_THROTTLE") {
         if voyage.mode() != Mode::Manual {
             voyage.toggle_manual();
         }
         // The run in `scenario` may already have cut it.
-        if std::env::var_os("FLIPBURN_AUS").is_none() {
+        if std::env::var_os("FLIPBURN_CUTOFF").is_none() {
             voyage.set_throttle(throttle);
         }
     }
     // Forced thruster levels, shown regardless of the flight.
-    if let Ok(text) = std::env::var("FLIPBURN_DUESEN") {
+    if let Ok(text) = std::env::var("FLIPBURN_THRUSTERS") {
         let v: Vec<f64> = text.split(',').filter_map(|x| x.trim().parse().ok()).collect();
         if let [x, y, z, rx, ry, rz] = v[..] {
             let limits = voyage.vessel().limits();
@@ -340,7 +343,7 @@ pub fn setup(
     if let Some((state, body)) = place(&mut game) {
         commands.insert_resource(Place(state));
         ship = state;
-        if std::env::var_os("FLIPBURN_ORT").is_some() {
+        if std::env::var_os("FLIPBURN_PLACE").is_some() {
             let toward = -to_scene(body.position(state.t) - state.pos).normalize();
             look = Some(aside(toward));
             view.orbit.distance = scene::MAX_DISTANCE;
@@ -352,19 +355,19 @@ pub fn setup(
         look = Some(aside(away_from_it));
     }
     // Camera direction relative to the ship, then the named presets and the sky override it.
-    let azimuth = number("FLIPBURN_AZIMUT").unwrap_or(30.0).to_radians();
-    let height = number("FLIPBURN_HOEHE").unwrap_or(20.0).to_radians();
+    let azimuth = number("FLIPBURN_AZIMUTH").unwrap_or(30.0).to_radians();
+    let height = number("FLIPBURN_ELEVATION").unwrap_or(20.0).to_radians();
     let model =
         DVec3::new(height.cos() * azimuth.sin(), height.sin(), height.cos() * azimuth.cos());
     let mut toward = quat_to_scene(attitude).rotate(model);
     let away = to_scene(ship.pos).normalize();
-    match std::env::var("FLIPBURN_BLICK").as_deref() {
-        Ok("sonne") => toward = (toward * 0.6 - away).normalize(),
-        Ok("schatten") => toward = (toward * 0.6 + away).normalize(),
-        Ok("standard") => toward = view.orbit.eye().normalize(),
+    match std::env::var("FLIPBURN_LIGHTING").as_deref() {
+        Ok("sun") => toward = (toward * 0.6 - away).normalize(),
+        Ok("shadow") => toward = (toward * 0.6 + away).normalize(),
+        Ok("default") => toward = view.orbit.eye().normalize(),
         _ => {}
     }
-    if let Some(direction) = std::env::var("FLIPBURN_HIMMEL").ok().and_then(|n| sky_direction(&n)) {
+    if let Some(direction) = std::env::var("FLIPBURN_SKY").ok().and_then(|n| sky_direction(&n)) {
         // The camera stands opposite and looks past the ship towards it.
         look = Some(-aside(direction));
     }
@@ -372,29 +375,29 @@ pub fn setup(
     // On a surface the angles are measured from the local horizon and the Sun.
     if let Some(since) = number("FLIPBURN_EXPLOSION") {
         let mut normal = DVec3::ZERO;
-        if std::env::var_os("FLIPBURN_ORT").is_some()
+        if std::env::var_os("FLIPBURN_PLACE").is_some()
             && let Some(body) = body_at_spot()
         {
             normal = (ship.pos - body.position(ship.t)).normalize();
             let up = to_scene(normal);
             let sun = to_scene(-ship.pos).normalize();
             let back = (sun - up * sun.dot(up)).normalize();
-            let angle = number("FLIPBURN_AZIMUT").unwrap_or(30.0).to_radians();
+            let angle = number("FLIPBURN_AZIMUTH").unwrap_or(30.0).to_radians();
             let flat = DQuat::from_axis_angle(up, angle).rotate(back);
-            let rise = number("FLIPBURN_HOEHE").unwrap_or(20.0).to_radians();
+            let rise = number("FLIPBURN_ELEVATION").unwrap_or(20.0).to_radians();
             toward = flat * rise.cos() + up * rise.sin();
             view.orbit.distance = scene::OrbitCamera::default().distance;
         }
         commands.insert_resource(Exploding(Blast { since, normal, velocity: DVec3::ZERO }));
     }
-    if number("FLIPBURN_LEISTUNG").is_some_and(|x| x > 0.0) {
+    if number("FLIPBURN_PERF").is_some_and(|x| x > 0.0) {
         options.settings.performance = true;
     }
-    if std::env::var("FLIPBURN_ANSICHT").as_deref() == Ok("karte") {
+    if std::env::var("FLIPBURN_VIEW").as_deref() == Ok("map") {
         screen.0.view = ViewKind::Map;
     }
     view.orbit.look_from(toward);
-    if let Some(distance) = number("FLIPBURN_ABSTAND") {
+    if let Some(distance) = number("FLIPBURN_DISTANCE") {
         view.orbit.distance = distance.clamp(scene::MIN_DISTANCE, scene::MAX_DISTANCE);
     }
     // Row length a multiple of 256 bytes, then the readback needs no padding.
@@ -408,7 +411,7 @@ pub fn setup(
         commands.entity(map_camera).insert(RenderTarget::Image(render.clone()));
     }
     chart_view(&mut chart, &mut game);
-    let measure = number("FLIPBURN_MESSEN").unwrap_or(0.0) as usize;
+    let measure = number("FLIPBURN_MEASURE").unwrap_or(0.0) as usize;
     if measure > 0 {
         window.present_mode = PresentMode::AutoNoVsync;
         commands.insert_resource(WinitSettings {
@@ -419,15 +422,15 @@ pub fn setup(
     commands.insert_resource(Shot { path, target, size, frame: 0, measure, times: Vec::new() });
 }
 
-/// Hides ship and/or UI for the picture (`FLIPBURN_OHNE`).
+/// Hides ship and/or UI for the picture (`FLIPBURN_WITHOUT`).
 #[allow(clippy::type_complexity)]
 pub fn hide(
     shot: Option<Res<Shot>>,
     mut ship: Query<&mut Visibility, Or<(With<Model>, With<Plume>, With<Puff>)>>,
     mut text: Query<&mut Node, With<UiRoot>>,
 ) {
-    let (Some(_), Ok(without)) = (shot, std::env::var("FLIPBURN_OHNE")) else { return };
-    if without.contains("schiff") {
+    let (Some(_), Ok(without)) = (shot, std::env::var("FLIPBURN_WITHOUT")) else { return };
+    if without.contains("ship") {
         ship.iter_mut().for_each(|mut v| *v = Visibility::Hidden);
     }
     if without.contains("text") {

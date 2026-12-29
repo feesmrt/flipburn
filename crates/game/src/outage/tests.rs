@@ -441,3 +441,17 @@ fn quitting_keeps_what_was_typed_a_moment_ago() {
     s.app.update();
     assert!(fs::read_to_string(backup).unwrap().contains("// eben"));
 }
+
+#[test]
+fn the_learning_mode_is_asked_for_by_outage_and_by_its_old_name() {
+    assert!(is_outage_argument("outage"));
+    assert!(is_outage_argument("systemausfall"));
+    assert!(!is_outage_argument("new"));
+}
+
+#[test]
+fn a_fresh_start_is_asked_for_by_new_and_by_its_old_name() {
+    assert!(is_new_argument("new"));
+    assert!(is_new_argument("neu"));
+    assert!(!is_new_argument("outage"));
+}

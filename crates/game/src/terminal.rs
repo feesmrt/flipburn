@@ -10,10 +10,10 @@
 //! Beside the terminal lies the conversation with the board computer ([`chat`]). Typing goes into
 //! only one of the two; Cmd+E or Ctrl+E switches.
 //!
-//! Only for pictures (`FLIPBURN_SCREENSHOT` with its own `FLIPBURN_PROGRAMME`):
-//! `FLIPBURN_TERMINAL=1`, `auswahl` (selection), `konflikt` (file conflict) or `vorlage` (template
-//! question). With `FLIPBURN_FRAGE="text"` this question is asked; `brauche` and `fehler` press the
-//! buttons, `kniff` likewise, `tippen:text` leaves the text in the line.
+//! Only for pictures (`FLIPBURN_SCREENSHOT` with its own `FLIPBURN_PROGRAMS`):
+//! `FLIPBURN_TERMINAL=1`, `selection`, `conflict` (file conflict) or `template` (template
+//! question). With `FLIPBURN_QUESTION="text"` this question is asked; `need`, `error` and `trick`
+//! press the buttons of those names, `type:text` leaves the text in the line.
 
 pub mod chat;
 
@@ -1404,25 +1404,25 @@ pub fn scene(terminal: &mut Terminal, state: &mut State, wanted: &str) {
     let document = &mut state.tab_mut().document;
     terminal.show();
     match wanted {
-        "auswahl" => {
+        "selection" => {
             let text = document.editor.text();
             let line = text.lines().position(|l| l.contains("pub fn ")).unwrap_or(0);
             let row = document.editor.rows().iter().position(|r| r.line == line).unwrap_or(0);
             document.editor.click(row, 4, false);
             document.editor.click(row + 2, 12, true);
         }
-        "konflikt" => {
+        "conflict" => {
             document.editor.newline();
             document.editor.type_text("// mein Versuch");
             let other = format!("// von außen\n{template}");
-            if std::env::var_os("FLIPBURN_PROGRAMME").is_some()
+            if std::env::var_os("FLIPBURN_PROGRAMS").is_some()
                 && let Err(e) = std::fs::write(&file, other)
             {
                 eprintln!("File not written: {e}");
             }
             document.sync();
         }
-        "vorlage" => terminal.question = true,
+        "template" => terminal.question = true,
         _ => {}
     }
 }
