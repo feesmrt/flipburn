@@ -11,7 +11,7 @@ use crate::{
     clock::TICKS_PER_SECOND,
     ephemeris::{gravity, gravity_from, positions},
     impact::{self, Impact},
-    integrator::{Tolerance, dopri5, leapfrog},
+    integrator::{Tolerance, dopri5_bounded, leapfrog},
     ship::Ship,
 };
 use std::{f64::consts::PI, fmt::Debug, sync::Arc};
@@ -121,13 +121,36 @@ struct Route {
 }
 
 /// Ziel von [`Mode::Orbit`].
-#[derive(Clone, Copy, Debug)]
-struct Insertion {
-    body: Body,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Insertion {
+    pub body: Body,
     /// Normale der Bahnebene, in Flugrichtung.
-    normal: Vec3,
+    pub normal: Vec3,
     /// Radius der erreichten Kreisbahn.
-    radius: Option<f64>,
+    pub radius: Option<f64>,
+}
+
+/// Was sich von einem [`Vessel`] nicht neu berechnen lässt, zum Speichern.
+/// Programme ([`Pilot`], [`Helm`]) und ein Aufschlag gehören nicht dazu.
+#[derive(Clone, Copy, Debug)]
+pub struct VesselSnapshot {
+    /// Zeit des Takts 0.
+    pub epoch: f64,
+    pub max_accel: f64,
+    pub ticks: u64,
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub attitude: Quat,
+    pub rates: Vec3,
+    pub ship: Ship,
+    pub hold: Option<State>,
+    pub orbit: Option<Insertion>,
+    pub axis: Option<Vec3>,
+    pub mode: Mode,
+    pub input: ManualInput,
+    pub assist: Option<Assist>,
+    pub route: Option<(Plan, Target)>,
+    pub failed: bool,
 }
 
 /// Lage zum Körper beim Einschwenken.
@@ -232,6 +255,97 @@ impl Vessel {
             helm: None,
             failed: false,
         }
+    }
+
+    pub fn snapshot(&self) -> VesselSnapshot {
+        let Self {
+            core,
+            epoch,
+            max_accel,
+            limits: _, // immer die Vorgabe
+            mode,
+            input,
+            assist,
+            route,
+            pilot: _,
+            helm: _,
+            failed,
+        } = self;
+        let Core {
+            ticks,
+            state,      // `t` folgt aus den Takten
+            gravity: _, // folgt aus Ort und Zeit, wie `bodies`
+            attitude,
+            rates,
+            ship,
+            hold,
+            bodies: _,
+            orbit,
+            impact: _,
+            axis,
+        } = *core;
+        VesselSnapshot {
+            epoch: *epoch,
+            max_accel: *max_accel,
+            ticks,
+            pos: state.pos,
+            vel: state.vel,
+            attitude,
+            rates,
+            ship,
+            hold,
+            orbit,
+            axis,
+            mode: *mode,
+            input: *input,
+            assist: *assist,
+            route: route.as_ref().map(|r| {
+                let Route { plan, target, track: _, end: _ } = r;
+                (*plan, *target)
+            }),
+            failed: *failed,
+        }
+    }
+
+    /// Das Schiff zum Schnappschuss, ohne Programme. Die Bahn wird aus dem
+    /// Plan neu gerechnet; `None`, wenn sie dabei mehr als `attempts`
+    /// Schrittversuche je Phase braucht.
+    pub fn restore(s: VesselSnapshot, attempts: u64) -> Option<Self> {
+        let route = match s.route {
+            Some((plan, target)) => {
+                let track = Track::from_plan_bounded(&plan, attempts)?;
+                Some(Route { plan, target, track, end: plan.phases()[2].0 })
+            }
+            None => None,
+        };
+        let t = s.epoch + s.ticks as f64 / f64::from(TICKS_PER_SECOND);
+        let bodies = positions(t);
+        let core = Core {
+            ticks: s.ticks,
+            state: State { t, pos: s.pos, vel: s.vel },
+            gravity: gravity_from(&bodies, s.pos),
+            attitude: s.attitude,
+            rates: s.rates,
+            ship: s.ship,
+            hold: s.hold,
+            bodies,
+            orbit: s.orbit,
+            impact: None,
+            axis: s.axis,
+        };
+        Some(Self {
+            core,
+            epoch: s.epoch,
+            max_accel: s.max_accel,
+            limits: Limits::default(),
+            mode: s.mode,
+            input: s.input,
+            assist: s.assist,
+            route,
+            pilot: None,
+            helm: None,
+            failed: s.failed,
+        })
     }
 
     /// Zustand am letzten vollen Regelschritt.
@@ -451,11 +565,8 @@ impl Vessel {
     /// Antriebslose Bahn ab dem letzten Regelschritt, `duration` in s.
     pub fn predict_coast(&self, duration: f64) -> Vec<State> {
         let start = self.core.state;
-        let mut states = vec![start];
-        dopri5(start, start.t + duration, Tolerance::default(), impact::coast_gravity, |s| {
-            states.push(*s)
-        });
-        states
+        // So viele Versuche braucht keine Vorschau.
+        coast_path(start, start.t + duration, u64::MAX).unwrap_or_default()
     }
 
     /// Regelschritt der Länge `control`, davon werden `part` Takte geflogen.
@@ -831,6 +942,15 @@ impl Vessel {
         pos.length() > (spare * left * left / 16.0).clamp(5e3, 1e6)
             || vel.length() > (spare * left / 4.0).clamp(5.0, 200.0)
     }
+}
+
+/// Antriebslose Bahn ab `start` bis `t_end`, wie [`Vessel::predict_coast`].
+/// `None` nach `attempts` Schrittversuchen.
+pub fn coast_path(start: State, t_end: f64, attempts: u64) -> Option<Vec<State>> {
+    let mut states = vec![start];
+    let tol = Tolerance::default();
+    dopri5_bounded(start, t_end, tol, attempts, impact::coast_gravity, |s| states.push(*s))?;
+    Some(states)
 }
 
 /// Drehachse, Winkel in Grad und Rate in °/s zur Zielrichtung `d` im

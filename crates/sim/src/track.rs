@@ -23,6 +23,13 @@ impl Track {
         Self { states }
     }
 
+    /// Wie [`Track::from_plan`] für Pläne aus Dateien: `None`, wenn eine Phase
+    /// mehr als `attempts` Schrittversuche braucht.
+    pub fn from_plan_bounded(plan: &Plan, attempts: u64) -> Option<Self> {
+        let mut states = vec![plan.start];
+        plan.fly_bounded(attempts, |s| states.push(*s)).then_some(Self { states })
+    }
+
     /// Zustand zur Zeit `t`, außerhalb der Bahn der erste bzw. letzte.
     pub fn sample(&self, t: f64) -> State {
         if t.is_nan() || t <= self.start().t {

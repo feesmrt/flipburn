@@ -69,15 +69,30 @@ const E: [f64; 7] = [
 /// angenommenen Schritt aufgerufen. Die Beschleunigung muss im Intervall
 /// stetig sein: Schubwechsel deshalb immer an Intervallgrenzen legen.
 pub fn dopri5(
-    mut s: State,
+    s: State,
     t_end: f64,
     tol: Tolerance,
     acc: impl Fn(f64, Vec3) -> Vec3,
-    mut on_step: impl FnMut(&State),
+    on_step: impl FnMut(&State),
 ) -> State {
+    // So viele Versuche braucht keine Rechnung.
+    dopri5_bounded(s, t_end, tol, u64::MAX, acc, on_step).unwrap_or(s)
+}
+
+/// Wie [`dopri5`], gibt aber nach `attempts` Schrittversuchen auf. Für
+/// Eingaben aus Dateien, die sonst endlos rechnen könnten.
+pub fn dopri5_bounded(
+    mut s: State,
+    t_end: f64,
+    tol: Tolerance,
+    mut attempts: u64,
+    acc: impl Fn(f64, Vec3) -> Vec3,
+    mut on_step: impl FnMut(&State),
+) -> Option<State> {
     const MIN_STEP: f64 = 1e-3;
     let mut h: f64 = 10.0;
     while s.t < t_end {
+        attempts = attempts.checked_sub(1)?;
         let last = s.t + h >= t_end;
         let step = if last { t_end - s.t } else { representable_step(s.t, h) };
 
@@ -112,5 +127,5 @@ pub fn dopri5(
         }
         h = (step * (0.9 * err.max(1e-10).powf(-0.2)).clamp(0.2, 5.0)).max(MIN_STEP);
     }
-    s
+    Some(s)
 }

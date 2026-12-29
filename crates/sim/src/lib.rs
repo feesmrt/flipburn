@@ -20,13 +20,13 @@ pub mod vessel;
 
 pub use aim::{Aim, Assist};
 pub use attitude::Quat;
-pub use clock::SimClock;
+pub use clock::{ClockSnapshot, SimClock};
 pub use ephemeris::Body;
 pub use impact::Impact;
 pub use integrator::State;
 pub use track::Track;
 pub use vec3::Vec3;
-pub use vessel::{Helm, ManualInput, Mode, Pilot, Vessel};
+pub use vessel::{Helm, Insertion, ManualInput, Mode, Pilot, Vessel, VesselSnapshot};
 
 /// Astronomische Einheit in m.
 pub const AU: f64 = 1.495_978_707e11;

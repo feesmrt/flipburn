@@ -10,7 +10,7 @@ use crate::{
     Body, State, Vec3,
     attitude::{NOSE, angle_between, turn_time},
     ephemeris::gravity,
-    integrator::{Tolerance, dopri5},
+    integrator::{Tolerance, dopri5, dopri5_bounded},
     vessel::Vessel,
 };
 
@@ -104,6 +104,20 @@ impl Plan {
             s = dopri5(s, end, Tolerance::default(), |t, p| gravity(t, p) + thrust, &mut on_step);
         }
         s
+    }
+
+    /// Wie [`Plan::fly`] mit höchstens `attempts` Schrittversuchen je Phase.
+    pub(crate) fn fly_bounded(&self, attempts: u64, mut on_step: impl FnMut(&State)) -> bool {
+        let mut s = self.start;
+        for (end, thrust) in self.phases() {
+            let acc = |t, p| gravity(t, p) + thrust;
+            let tol = Tolerance::default();
+            let Some(next) = dopri5_bounded(s, end, tol, attempts, acc, &mut on_step) else {
+                return false;
+            };
+            s = next;
+        }
+        true
     }
 
     fn miss(&self, target: &Target) -> [f64; 6] {

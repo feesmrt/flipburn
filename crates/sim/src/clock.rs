@@ -17,7 +17,31 @@ pub struct SimClock {
     limit: Option<u64>,
 }
 
+/// Alle Werte einer [`SimClock`], zum Speichern.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClockSnapshot {
+    pub epoch: f64,
+    pub ticks: u64,
+    pub remainder: f64,
+    /// Stelle in [`WARP_LEVELS`].
+    pub level: usize,
+    pub paused: bool,
+    pub limit: Option<u64>,
+}
+
 impl SimClock {
+    pub fn snapshot(&self) -> ClockSnapshot {
+        let Self { epoch, ticks, remainder, level, paused, limit } = *self;
+        ClockSnapshot { epoch, ticks, remainder, level, paused, limit }
+    }
+
+    /// `None`, wenn die Werte keine Uhr ergeben.
+    pub fn restore(s: ClockSnapshot) -> Option<Self> {
+        let ClockSnapshot { epoch, ticks, remainder, level, paused, limit } = s;
+        let ok = epoch.is_finite() && (0.0..1.0).contains(&remainder) && level < WARP_LEVELS.len();
+        ok.then_some(Self { epoch, ticks, remainder, level, paused, limit })
+    }
+
     /// `epoch` in Sekunden seit J2000. Die Uhr läuft sofort mit 1x.
     pub fn new(epoch: f64) -> Self {
         Self { epoch, ticks: 0, remainder: 0.0, level: 0, paused: false, limit: None }
