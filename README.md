@@ -134,6 +134,7 @@ misst.
 | M | Handsteuerung an / aus (aus: antriebslos) |
 | P | Autopilot; passt der Plan nicht mehr, wird neu geplant |
 | N | antriebslos |
+| Komma | nur `systemausfall`: Triebwerksprogramm zünden / abbrechen |
 | 4 | in den Orbit einschwenken und ihn halten |
 | 5 / 6 | Nase nach prograd / retrograd ausrichten und halten |
 | 7 / Shift+7 | zum Ziel / vom Ziel weg |
@@ -174,6 +175,19 @@ geschrieben, je drei Aufgaben mit drei Tipps:
 | 1 Notstrom | `notstrom.rs` | `hauptschalter`, `restzeit`, `warnung` | Licht, Anzeigen, Batterie |
 | 2 Handsteuerung | `handsteuerung.rs` | `drehen`, `halten`, `schubhebel` | A D (dein Code), dann W S Q E, I J K L U O und H, dann V C B |
 | 3 Lageregelung | `lageregelung.rs` | `ausrichten` | Ausrichthilfen 5 bis 9 |
+| 4 Triebwerk | `triebwerk.rs` | `schub` | Komma: Triebwerksprogramm |
+
+In Kapitel 4 zündet **Komma** (oder der Knopf „Zünden“ rechts neben der
+Ausrichtleiste) das Programm; nochmal Komma oder X bricht ab, V, C und B
+übernehmen von Hand. Das Schiff fragt `schub` achtmal je Sekunde Flugzeit, die
+Nase bleibt, wo sie ist (die Ausrichthilfen dürfen weiterlaufen). Das Programm
+endet, wenn das Ziel erreicht ist und es 3 s lang 0.0 liefert. `t.tempo` ist
+das seit der Zündung aus dem Schub gewonnene Tempo. Das Triebwerk heizt sich
+dabei auf (`mission::burn`): Vollschub aus dem Kalten reicht knapp 25 s, dann
+schaltet der Schutz bei 1000 °C ab, neu gezündet wird erst unter 600 °C. Die
+Temperatur gibt es nur für das Programm; Schub von Hand heizt nicht, und im
+normalen Spiel tut Komma nichts. Sensoren und Orbit (Kapitel 5 und 6) fehlen
+noch.
 
 Gesperrte Tasten melden, welches System fehlt. X (Schub aus) geht immer,
 Autopilot (P) und Orbit (4) bleiben aus. Eine offene Aufgabe gibt ihre Taste

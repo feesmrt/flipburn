@@ -49,14 +49,23 @@ Die Tasten sind da, aber niemand sagt den Düsen, was sie bedeuten.
    wirken V, C und B wieder.
 
 ### 4 Triebwerk
-`pub fn schub(t: &Triebwerk) -> f64` mit `t.tempo` (schon gewonnen, m/s),
-`t.ziel` (m/s) und `t.temperatur` (°C). Rückgabe 0.0 bis 1.0.
-1. **Zündung:** Schub geben.
-2. **Abschalten:** Bei erreichtem Ziel aus, höchstens 2 m/s darüber.
-3. **Nicht überhitzen:** Die Kühlung ist beschädigt. Zu lange Vollschub löst eine
-   Schutzabschaltung aus. Ziel erreichen, ohne dass sie auslöst.
-Die Temperatur ist ein einfaches Modell nur für diesen Modus, die Flugphysik in
-`sim` bleibt unberührt.
+`pub fn schub(t: &Triebwerk) -> f64` mit `t.tempo` (seit der Zündung aus dem
+Schub gewonnen, m/s), `t.ziel` (m/s) und `t.temperatur` (°C). Rückgabe 0.0 bis
+1.0, keine gültige Zahl ist Schub 0. Komma oder der Knopf „Zünden“ startet und
+bricht ab (T ist schon der Ansichtswechsel, die Buchstaben sind alle belegt), X
+bricht immer ab, V/C/B übernehmen von Hand. Das Programm endet, wenn das Ziel
+erreicht ist und es 3 s lang 0.0 liefert.
+1. **Zündung:** Schub geben, ab 5 m/s geschafft.
+2. **Abschalten:** höchstens 2 m/s über dem Ziel, Programm endet von selbst.
+3. **Nicht überhitzen:** Das Ziel ist jetzt weit, Vollschub schaltet vorher ab.
+
+Das Ziel wird bei der Zündung in Sekunden voller Beschleunigung gesetzt: 15 s
+für Aufgabe 1 und 2 (bei 0,3 g 44 m/s, höchstens 750 °C), 50 s ab Aufgabe 3
+(147 m/s). Temperatur: dT/dt = (20 + 1380 · Schub - T) / 20 s, je Schritt exakt.
+Ab 1000 °C Schutzabschaltung (bei Vollschub nach 24,8 s), erneut zünden erst
+unter 600 °C. Etwa 0,71 Schub ginge dauerhaft. Die Musterlösung braucht rund
+70 s und bleibt unter 910 °C. Das Modell liegt in `mission::burn`, die
+Flugphysik in `sim` bleibt unberührt.
 
 ## Handsteuerung erst nach Kapitel 2
 Vorgabe des Nutzers (29.12.2026): Im Überlebensmodus darf man nicht einfach

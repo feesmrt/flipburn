@@ -159,6 +159,9 @@ pub(crate) fn aufruf(system: System, funktion: usize, args: [f64; 3]) -> String 
         .zip(args)
         .map(|(&art, x)| match art {
             Art::Sensoren => format!("winkel {}, drehrate {}", args[0], args[1]),
+            Art::Triebwerk => {
+                format!("tempo {}, ziel {}, temperatur {}", args[0], args[1], args[2])
+            }
             art => wert(art, x),
         })
         .collect();
@@ -315,6 +318,12 @@ impl Helm for Programm {
     }
     fn lever(&self, lever: f64) -> Option<f64> {
         self.als(System::Handsteuerung, 2, lever, 0.0)
+    }
+}
+
+impl mission::burn::Program for Programm {
+    fn thrust(&self, gained: f64, goal: f64, temperature: f64) -> Option<f64> {
+        (self.system == System::Triebwerk).then(|| self.rufe(0, [gained, goal, temperature]))?
     }
 }
 

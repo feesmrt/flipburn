@@ -1,6 +1,6 @@
 //! Modus „Systemausfall“: Der Spieler schreibt die Bordsysteme selbst. Hier
-//! werden nur `bord` und die Reise verbunden und Tafel, Batterie und die
-//! Meldungen gezeichnet; Inhalt und Umbruch liegen in `bord`, die Aufteilung in
+//! werden nur `bord` und die Reise verbunden und Tafel, Batterie, Triebwerk und
+//! die Meldungen gezeichnet; Inhalt und Umbruch liegen in `bord`, die Aufteilung in
 //! `mission::layout`.
 //!
 //! - Einschalten mit `FLIPBURN_SYSTEMAUSFALL=1` oder dem Argument
@@ -15,7 +15,8 @@
 //! Nur fürs Bild (`FLIPBURN_SCREENSHOT`), nachdem übersetzt ist:
 //! - `FLIPBURN_ABLAUF=A:2,H:6,5:6,-9:40`: Taste und so viele Sekunden
 //!   Flugzeit, nacheinander. `5` bis `9` (mit Minus: Umschalt), `A D W S V C`
-//!   gehalten, `H M B X` einmal gedrückt, `ok` klickt eine Meldung weg.
+//!   gehalten, `H M B X` einmal gedrückt, `Z` zündet bzw. bricht ab (Taste
+//!   Komma), `ok` klickt eine Meldung weg.
 //! - `FLIPBURN_TIPPS=<n>`: danach so viele Tipps aufdecken.
 
 use crate::{
@@ -30,6 +31,7 @@ use bevy::{prelude::*, text::FontSize};
 use bord::{Anzeige, Bordcomputer, Satz, Sitzung, Stand, System, Ton, ZEILE, Zustand};
 use mission::{
     Controls, Systems, Voyage,
+    burn::{self, End},
     layout::Layout,
     light,
     screen::{Rect, ViewKind},
@@ -76,6 +78,7 @@ pub fn systems(session: &Sitzung) -> Systems {
         throttle: nach(1),
         boost: nach(2),
         aim: session.frei(System::Lageregelung),
+        engine: session.frei(System::Triebwerk),
     }
 }
 
@@ -254,6 +257,8 @@ impl State {
             |system| self.session.frei(system).then(|| self.station(system).program()).flatten();
         voyage.set_helm(program(System::Handsteuerung).map(|p| p as Arc<dyn Helm>));
         voyage.set_pilot(program(System::Lageregelung).map(|p| p as Arc<dyn Pilot>));
+        let engine = program(System::Triebwerk).map(|p| p as Arc<dyn burn::Program>);
+        voyage.set_engine_program(engine, self.session.weites_ziel());
     }
 
     fn check(&mut self, voyage: &mut Voyage) {
@@ -261,6 +266,11 @@ impl State {
             self.session.messwert(r.time, r.angle, r.rate, r.aid);
             self.session.flug(r.time, r.spin, r.hold, r.stick);
         }
+        for lauf in voyage.take_burns() {
+            self.session.brennschluss(&lauf);
+        }
+        let engine = voyage.engine();
+        self.session.brennt(engine.burning(), engine.temperature());
     }
 
     /// Geschafftes überlebt das Spiel.
@@ -301,7 +311,9 @@ impl State {
         let program = self.station(System::Notstrom).program();
         let counted = self.session.geschafft_in(System::Notstrom, 1);
         let hours = program.as_ref().filter(|_| counted);
-        let hours = hours.and_then(|p| p.restzeit(charge, VERBRAUCH));
+        // 0 Stunden bei geladener Batterie kann nicht stimmen (frische Vorlage
+        // bei geschaffter Aufgabe).
+        let hours = hours.and_then(|p| p.restzeit(charge, VERBRAUCH)).filter(|&h| h != 0.0);
         let warning = hours.zip(program).and_then(|(h, p)| p.warnung(h)) == Some(true);
         let supply = if self.session.fertig(System::Notstrom) {
             ("Reaktor läuft".into(), Ton::Gut)
@@ -394,6 +406,7 @@ impl State {
             "M" => voyage.toggle_manual(),
             "B" => voyage.set_throttle(1.0),
             "X" => voyage.set_throttle(0.0),
+            "Z" => voyage.ignite(),
             "ok" => self.session.verstanden(),
             _ => {
                 let Ok(number) = key.parse::<i32>() else { return };
@@ -439,6 +452,17 @@ struct KnobText(Knob);
 struct Battery;
 #[derive(Component)]
 struct BatteryLine(usize);
+/// Anzeige des Triebwerks: vier Zeilen und ein Balken für die Temperatur.
+#[derive(Component)]
+struct Gauge;
+#[derive(Component)]
+struct GaugeLine(usize);
+#[derive(Component)]
+struct GaugeBar;
+#[derive(Component)]
+struct Ignition;
+#[derive(Component)]
+struct IgnitionText;
 /// Die Meldung des Bordcomputers, weggeklickt wird sie als Ganzes.
 #[derive(Component)]
 struct Story;
@@ -451,7 +475,7 @@ impl Plugin for OutagePlugin {
     fn build(&self, app: &mut App) {
         terminal::add_input(app);
         app.insert_resource(Outage::new())
-            .add_systems(Startup, (setup, setup_overlay, terminal::setup))
+            .add_systems(Startup, (setup, setup_overlay, setup_engine, terminal::setup))
             .add_systems(Last, flush);
         app.add_systems(
             Update,
@@ -463,7 +487,7 @@ impl Plugin for OutagePlugin {
                 check.after(input::advance).before(instruments::update),
                 ship_model::lights.after(check),
                 terminal::draw.after(check).before(instruments::update),
-                (draw, overlay)
+                (draw, overlay, engine)
                     .after(check)
                     .after(instruments::update)
                     .after(ui::cameras)
@@ -533,10 +557,152 @@ fn setup_overlay(mut commands: Commands) {
     commands.spawn((text, StoryLine(false), ChildOf(story)));
 }
 
+fn setup_engine(mut commands: Commands) {
+    let node = Node {
+        position_type: PositionType::Absolute,
+        flex_direction: FlexDirection::Column,
+        display: Display::None,
+        overflow: Overflow::clip(),
+        ..default()
+    };
+    let gauge = commands.spawn((node, BackgroundColor(GROUND), Gauge, UiRoot)).id();
+    for i in 0..4 {
+        commands.spawn((line(""), GaugeLine(i), ChildOf(gauge)));
+        // Der Balken gehört unter die Temperatur.
+        if i == 2 {
+            let track = Node { width: Val::Percent(100.0), ..default() };
+            let track =
+                commands.spawn((track, BackgroundColor(ICE.with_alpha(0.12)), ChildOf(gauge))).id();
+            commands.spawn((Node::default(), BackgroundColor(TEAL), GaugeBar, ChildOf(track)));
+        }
+    }
+    let node = Node {
+        position_type: PositionType::Absolute,
+        border: UiRect::all(Val::Px(1.0)),
+        justify_content: JustifyContent::Center,
+        align_items: AlignItems::Center,
+        display: Display::None,
+        ..default()
+    };
+    let button = commands
+        .spawn((Button, node, BackgroundColor(GROUND), BorderColor::all(Color::NONE)))
+        .insert((Ignition, UiRoot))
+        .id();
+    commands.spawn((line(""), IgnitionText, ChildOf(button)));
+}
+
+/// Knopf und Anzeige des Triebwerks.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn engine(
+    screen: Res<ScreenState>,
+    mut game: ResMut<Game>,
+    (power, mut occupied): (Res<Power>, ResMut<Occupied>),
+    camera: Single<&Camera, With<ShipCamera>>,
+    mut boxes: Query<
+        (&mut Node, &mut BackgroundColor, Option<&mut BorderColor>, Option<&Interaction>),
+        Or<(With<Gauge>, With<Ignition>)>,
+    >,
+    mut texts: Query<
+        (&mut Text, &mut TextFont, &mut TextColor, Option<&GaugeLine>),
+        Or<(With<GaugeLine>, With<IgnitionText>)>,
+    >,
+    mut bar: Single<
+        (&mut Node, &mut BackgroundColor),
+        (With<GaugeBar>, Without<Gauge>, Without<Ignition>),
+    >,
+) {
+    let Some(window) = camera.logical_viewport_size() else { return };
+    let voyage = game.voyage();
+    let l = Layout::new([f64::from(window.x), f64::from(window.y)]);
+    let s = l.scale;
+    let px = |v: f64| Val::Px(v as f32);
+    let ship =
+        screen.0.view == ViewKind::Ship && !screen.0.help && power.on && voyage.crash().is_none();
+    let engine = voyage.engine();
+    let run = engine.shown();
+    let burning = engine.burning().is_some();
+    let free = voyage.systems().is_some_and(|x| x.engine) && (burning || !engine.locked());
+    let temperature = engine.temperature();
+    let heat = if temperature >= burn::LIMIT - 0.5 || engine.locked() {
+        RED
+    } else if temperature >= burn::WARM {
+        AMBER
+    } else {
+        ICE
+    };
+    // Unter allem, was die Leistungsanzeige oben rechts belegt.
+    let below = occupied.0.iter().filter(|r| r.min[1] <= 10.0 && r.min[0] > window_right(&l));
+    let below = below.map(|r| r.min[1] + r.size[1]).fold(0.0, f64::max);
+
+    for (mut node, mut bg, border, interaction) in &mut boxes {
+        let button = interaction.is_some();
+        let shown = ship && (button || run.is_some());
+        let r = if button { l.ignition() } else { l.engine(below) };
+        let mut new = node.clone();
+        new.display = if shown { Display::Flex } else { Display::None };
+        (new.left, new.top) = (px(r.min[0]), px(r.min[1]));
+        (new.width, new.height) = (px(r.size[0]), px(r.size[1]));
+        new.padding = if button { UiRect::ZERO } else { UiRect::axes(px(9.0 * s), px(6.0 * s)) };
+        new.border_radius = BorderRadius::all(px(5.0 * s));
+        node.set_if_neq(new);
+        if let Some(mut border) = border {
+            let edge = match (burning, free) {
+                (true, _) => AMBER,
+                (false, true) => TEAL.with_alpha(0.6),
+                (false, false) => ICE.with_alpha(0.03),
+            };
+            border.set_if_neq(BorderColor::all(edge));
+            let hover = free && interaction.is_some_and(|&i| i != Interaction::None);
+            let fill = if hover {
+                ICE.with_alpha(0.14)
+            } else {
+                GROUND.with_alpha(if free { 0.86 } else { 0.45 })
+            };
+            bg.set_if_neq(BackgroundColor(fill));
+        }
+        if shown {
+            occupied.0.push(Rect { min: r.min, size: r.size });
+        }
+    }
+    let comma = |x: f64| format!("{x:.1}").replace('.', ",");
+    for (mut text, mut font, mut tint, row) in &mut texts {
+        let Some(&GaugeLine(i)) = row else {
+            let wanted = if burning { "ABBRUCH  ," } else { "ZÜNDEN  ," };
+            let tone = if free { ICE } else { DIM.with_alpha(0.3) };
+            set(&mut text, &mut font, &mut tint, wanted, l.font(10.5), tone);
+            continue;
+        };
+        let Some(run) = run else { continue };
+        let (wanted, size, tone) = match i {
+            0 => {
+                let (state, tone) = match run.end {
+                    None => ("brennt", AMBER),
+                    Some(End::Done) => ("fertig", TEAL),
+                    Some(End::Abort) => ("abgebrochen", DIM),
+                    Some(End::Overheat) => ("ABGESCHALTET", RED),
+                };
+                (format!("TRIEBWERK · {state}"), 11.0, tone)
+            }
+            1 => (format!("Tempo {} / {:.0} m/s", comma(run.gained), run.goal), 13.0, ICE),
+            2 => (format!("Temperatur {temperature:.0} °C"), 13.0, heat),
+            _ => (format!("Schub {:.0} %", run.thrust * 100.0), 13.0, ICE),
+        };
+        set(&mut text, &mut font, &mut tint, &wanted, l.font(size), tone);
+    }
+    let (node, bg) = &mut *bar;
+    let mut new = node.clone();
+    new.width = Val::Percent((100.0 * temperature / burn::LIMIT).clamp(0.0, 100.0) as f32);
+    new.height = px(4.0 * s);
+    node.set_if_neq(new);
+    bg.set_if_neq(BackgroundColor(if heat == ICE { TEAL } else { heat }));
+}
+
 fn keys(
     keys: Res<ButtonInput<KeyCode>>,
     knobs: Query<(&Interaction, &Knob), Changed<Interaction>>,
     story: Query<&Interaction, (With<Story>, Changed<Interaction>)>,
+    ignition: Query<&Interaction, (With<Ignition>, Changed<Interaction>)>,
+    mut game: ResMut<Game>,
     mut outage: ResMut<Outage>,
     mut terminal: ResMut<Terminal>,
 ) {
@@ -544,6 +710,9 @@ fn keys(
     // Auch bei offenem Terminal: Ein Klick blockiert nie.
     if story.iter().any(|&i| i == Interaction::Pressed) {
         state.session.verstanden();
+    }
+    if ignition.iter().any(|&i| i == Interaction::Pressed) {
+        game.voyage().ignite();
     }
     if terminal.open {
         return;

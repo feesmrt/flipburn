@@ -36,6 +36,7 @@ pub fn help(outage: bool) -> String {
         .replace("4: Orbit", "4: Orbit (gesperrt)");
     format!(
         "Systemausfall: 3: nächster Tipp    Punkt: programmieren (Esc: zurück)    Tasten kommen Kapitel für Kapitel wieder\n\
+         Komma: Triebwerksprogramm zünden / abbrechen (X bricht auch ab, V/C/B übernehmen)\n\
          {keys}"
     )
 }
@@ -146,6 +147,7 @@ fn mode_name(voyage: &Voyage) -> &'static str {
         Mode::Orbit if voyage.vessel().orbit_radius().is_some() => "im Orbit",
         Mode::Orbit => "Orbit einschwenken",
         Mode::Coast => "antriebslos",
+        Mode::Manual if voyage.engine().burning().is_some() => "Triebwerksprogramm",
         Mode::Manual => "Handsteuerung",
         Mode::Autopilot => "Autopilot",
     }

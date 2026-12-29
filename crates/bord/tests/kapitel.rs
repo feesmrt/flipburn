@@ -91,7 +91,7 @@ fn every_task_is_solved_by_its_last_hint_one_after_another() {
 #[test]
 fn braking_needs_h_a_turn_and_two_quiet_seconds() {
     let fertig = |folge: &[(f64, bool, bool)]| {
-        let mut s = Sitzung::mit_stand([[true; 3], [true, false, false], [false; 3]]);
+        let mut s = Sitzung::mit_stand([[true; 3], [true, false, false], [false; 3], [false; 3]]);
         s.pruefe(lade(HAND, &geloest(HAND, 2)));
         let mut zeit = 0.0;
         for &(drehung, halten, taste) in folge {
@@ -250,7 +250,8 @@ fn a_panic_names_the_line_of_its_own_file() {
 fn progress_survives_and_a_broken_file_starts_over() {
     let dir = Ordner::neu("stand");
     assert_eq!(lade_stand(&dir.0), Stand::default());
-    let stand = [[true, true, true], [true, false, false], [false, true, false]];
+    let stand =
+        [[true, true, true], [true, false, false], [false, true, false], [true, false, false]];
     speichere_stand(&dir.0, &stand).unwrap();
     assert_eq!(lade_stand(&dir.0), stand);
     assert_eq!(Sitzung::mit_stand(stand).stand(), stand);

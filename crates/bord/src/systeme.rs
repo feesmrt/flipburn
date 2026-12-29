@@ -4,7 +4,7 @@
 //! Ein weiteres System braucht eine Variante in [`System`], sein [`Kapitel`],
 //! eine Vorlage in `vorlage/` und einen Rahmen in `rahmen/`.
 
-use crate::aufgaben::{AUFGABEN, Aufgabe, HANDSTEUERUNG, NOTSTROM};
+use crate::aufgaben::{AUFGABEN, Aufgabe, HANDSTEUERUNG, NOTSTROM, TRIEBWERK};
 
 /// In der Reihenfolge der Kapitel: Eines wird frei, wenn das vorige geschafft
 /// ist.
@@ -14,6 +14,7 @@ pub enum System {
     Handsteuerung,
     #[default]
     Lageregelung,
+    Triebwerk,
 }
 
 /// Art eines Werts in einer Funktion des Spielers.
@@ -23,6 +24,8 @@ pub(crate) enum Art {
     Wahr,
     /// Nur über den Rahmen zu füllen, nicht in Meldungen zu schreiben.
     Sensoren,
+    /// Ebenso: die drei Werte des Triebwerks.
+    Triebwerk,
 }
 
 pub(crate) struct Funktion {
@@ -132,15 +135,34 @@ static KAPITEL: [Kapitel; System::ANZAHL] = [
         aufgaben: &AUFGABEN,
         beginn: "Die Nase findet ihr Ziel nicht mehr allein. Bring ihr bei, wie das geht.",
         ende: "Das Schiff dreht wieder, wohin du willst. Gut gemacht.",
-        geschafft: "Glückwunsch! Alle drei Aufgaben sind geschafft. Jetzt steuert dein eigener \
-                    Code das Schiff: Die Tasten 5 bis 9 richten mit deinem Programm aus.",
+        geschafft: "Glückwunsch! Alle drei Aufgaben sind geschafft. Die Tasten 5 bis 9 richten \
+                    mit deinem Programm aus. Weiter mit dem Triebwerk (Reiter im Terminal).",
+    },
+    Kapitel {
+        name: "Triebwerk",
+        datei: "triebwerk.rs",
+        vorlage: include_str!("vorlage/triebwerk.rs"),
+        rahmen: rahmen!("triebwerk.rs"),
+        funktionen: &[Funktion {
+            name: "schub",
+            signatur: "pub fn schub(t: &Triebwerk) -> f64",
+            werte: &[Art::Triebwerk],
+            antwort: Art::Zahl,
+        }],
+        aufgaben: &TRIEBWERK,
+        beginn: "Das Haupttriebwerk ist heil, nur sein Regler ist weg. Die Kühlung hat auch schon \
+                 bessere Tage gesehen.",
+        ende: "Gebrannt und nichts geschmolzen: Das Schiff fliegt wieder. Sensoren und Orbit \
+               kommen erst noch.",
+        geschafft: "Alle drei Aufgaben geschafft: Das Schiff fliegt wieder, Komma zündet dein \
+                    Programm. Sensoren und Orbit kommen in einem späteren Stand.",
     },
 ];
 
 impl System {
-    pub const ANZAHL: usize = 3;
+    pub const ANZAHL: usize = 4;
     pub const ALLE: [Self; Self::ANZAHL] =
-        [Self::Notstrom, Self::Handsteuerung, Self::Lageregelung];
+        [Self::Notstrom, Self::Handsteuerung, Self::Lageregelung, Self::Triebwerk];
 
     /// Platz in [`System::ALLE`]; die Kapitelnummer ist eins mehr.
     pub fn nummer(self) -> usize {

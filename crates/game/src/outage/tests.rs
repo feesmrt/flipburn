@@ -84,8 +84,30 @@ fn hint(system: System, task: usize) -> &'static str {
     tip.split_once("durch: ").map_or(tip, |(_, code)| code)
 }
 
-fn open_tasks(state: &State) -> [Option<usize>; 3] {
+fn open_tasks(state: &State) -> [Option<usize>; 4] {
     System::ALLE.map(|s| state.session.offen(s))
+}
+
+/// Kapitel 4 mit den letzten Tipps, gezündet wie mit der Taste Komma.
+fn chapter_four(state: &mut State, v: &mut Voyage) {
+    let werk = System::Triebwerk;
+    let mut source = werk.kapitel().vorlage.to_string();
+    state.press(v, "Z", 2.0);
+    assert_eq!(
+        (open_tasks(state)[3], v.throttle()),
+        (Some(0), 0.0),
+        "die Vorlage gibt keinen Schub"
+    );
+    state.press(v, "Z", 0.0);
+    for (task, seconds) in [(0, 30.0), (1, 30.0), (2, 100.0)] {
+        source = with_body(&source, "schub", hint(werk, task));
+        save(state, v, werk, &source);
+        state.press(v, "Z", seconds);
+        assert_eq!(open_tasks(state)[3], (task < 2).then_some(task + 1), "{:?}", v.engine());
+        // Aufgabe 1 schaltet nicht selbst ab: warten, bis es wieder kalt ist.
+        state.press(v, "X", 60.0);
+    }
+    assert_eq!(v.throttle(), 0.0);
 }
 
 #[test]
@@ -105,10 +127,17 @@ fn releases_follow_the_tasks() {
     assert_eq!(at(3, 1), [j, j, j, n, n, n]);
     assert_eq!(at(3, 2), [j, j, j, j, n, n]);
     assert_eq!(at(3, 3), [j; 6]);
+    let mut stand = Stand::default();
+    stand[0] = [true; 3];
+    stand[1] = [true; 3];
+    stand[2] = [true, true, false];
+    assert!(!systems(&Sitzung::mit_stand(stand)).engine);
+    stand[2] = [true; 3];
+    assert!(systems(&Sitzung::mit_stand(stand)).engine);
 }
 
 #[test]
-fn a_beginner_gets_through_all_three_chapters_from_fresh_templates() {
+fn a_beginner_gets_through_all_four_chapters_from_fresh_templates() {
     let dir = Ordner::neu("weg");
     let mut outage = Outage::in_folder(dir.0.clone());
     let state = outage.state();
@@ -118,7 +147,7 @@ fn a_beginner_gets_through_all_three_chapters_from_fresh_templates() {
         let kapitel = system.kapitel();
         assert_eq!(fs::read_to_string(dir.0.join(kapitel.datei)).unwrap(), kapitel.vorlage);
     }
-    assert_eq!(open_tasks(state), [Some(0); 3]);
+    assert_eq!(open_tasks(state), [Some(0); 4]);
     assert!(!state.electricity(1.0).on);
 
     let not = System::Notstrom;
@@ -183,12 +212,14 @@ fn a_beginner_gets_through_all_three_chapters_from_fresh_templates() {
     assert_eq!(open_tasks(state)[2], Some(2));
     save(state, &mut v, lage, &body(hint(lage, 2)));
     state.press(&mut v, "6", 60.0);
-    assert_eq!(open_tasks(state), [None; 3]);
+    assert_eq!(open_tasks(state)[..3], [None; 3]);
+    chapter_four(state, &mut v);
+    assert_eq!(open_tasks(state), [None; 4]);
 
     // Beim nächsten Start ist alles noch da.
     state.save();
     let mut again = Outage::in_folder(dir.0.clone());
-    assert_eq!(open_tasks(again.state()), [None; 3]);
+    assert_eq!(open_tasks(again.state()), [None; 4]);
     assert_eq!(fs::read_to_string(dir.0.join("handsteuerung.rs")).unwrap(), source);
 }
 
@@ -265,9 +296,10 @@ fn every_key_is_locked_until_its_chapter() {
     let more = [K::KeyI, K::KeyJ, K::KeyK, K::KeyL, K::KeyU, K::KeyO, K::KeyV, K::KeyC, K::KeyB];
     let aims = [K::Digit5, K::Digit6, K::Digit7, K::Digit8, K::Digit9];
     let auto = [K::KeyP, K::Digit4];
+    let werk = [K::Comma];
     // Kapitel 1: Nichts geht.
     let mut s = Spiel::neu("zu", 1);
-    for key in manual.into_iter().chain(more).chain(aims).chain(auto) {
+    for key in manual.into_iter().chain(more).chain(aims).chain(auto).chain(werk) {
         let (mode, hint) = s.tap(key);
         assert_eq!(mode, Mode::Coast, "{key:?}");
         assert!(hint.is_some_and(|h| h.ends_with("ausgefallen")), "{key:?} {hint:?}");
@@ -281,7 +313,7 @@ fn every_key_is_locked_until_its_chapter() {
 
     // Kapitel 2, erste Aufgabe: M, A, D.
     let mut s = Spiel::neu("drehen", 2);
-    for key in manual.into_iter().chain(more).chain(aims).chain(auto) {
+    for key in manual.into_iter().chain(more).chain(aims).chain(auto).chain(werk) {
         let open = [K::KeyM, K::KeyA, K::KeyD].contains(&key);
         assert_eq!(s.tap(key).0 == Mode::Manual, open, "{key:?}");
     }
@@ -294,6 +326,46 @@ fn every_key_is_locked_until_its_chapter() {
     for key in auto {
         assert_eq!(s.tap(key), (Mode::Coast, Some("Autopilot ausgefallen")), "{key:?}");
     }
+    assert_eq!(s.tap(K::Comma), (Mode::Coast, Some("Triebwerk ausgefallen")));
+
+    // Kapitel 4: Komma zündet.
+    let mut s = Spiel::neu("werk", 4);
+    assert_eq!(s.tap(K::Comma), (Mode::Manual, None));
+}
+
+#[test]
+fn comma_ignites_and_aborts_and_the_hand_takes_over() {
+    use KeyCode as K;
+    let mut s = Spiel::neu("zuenden", 4);
+    let burning = |s: &mut Spiel| {
+        let mut game = s.app.world_mut().resource_mut::<Game>();
+        game.voyage().engine().burning().is_some()
+    };
+    let press = |s: &mut Spiel, key| {
+        s.key(key, true);
+        s.key(key, false);
+    };
+    press(&mut s, K::Comma);
+    assert!(burning(&mut s));
+    press(&mut s, K::Comma);
+    assert!(!burning(&mut s), "nochmal Komma bricht ab");
+    for key in [K::KeyX, K::KeyV, K::KeyC, K::KeyB, K::KeyN, K::KeyM, K::KeyR] {
+        press(&mut s, K::Comma);
+        assert!(burning(&mut s), "{key:?}");
+        press(&mut s, key);
+        assert!(!burning(&mut s), "{key:?}");
+    }
+    // Ausrichten und Drehen lassen das Programm weiterlaufen.
+    press(&mut s, K::Comma);
+    for key in [K::Digit5, K::KeyA, K::KeyH, K::KeyP, K::Digit4] {
+        press(&mut s, key);
+        assert!(burning(&mut s), "{key:?}");
+    }
+    // Im Terminal ist das Komma nur Text.
+    press(&mut s, K::Comma);
+    press(&mut s, K::Period);
+    press(&mut s, K::Comma);
+    assert!(!burning(&mut s));
 }
 
 #[test]

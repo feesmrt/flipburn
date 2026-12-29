@@ -264,7 +264,8 @@ impl Editor {
     /// die der Spieler schreiben soll.
     pub fn in_die_funktion(&mut self) {
         let text = self.text();
-        let Some(kopf) = text.lines().position(|l| l.contains("fn ausrichten")) else { return };
+        let funktion = |l: &str| l.contains("fn ausrichten") || l.contains("fn schub(");
+        let Some(kopf) = text.lines().position(funktion) else { return };
         // Die erste `}` ganz links danach schließt sie.
         let Some(ende) = text.lines().skip(kopf + 1).position(|l| l.starts_with('}')) else {
             return;

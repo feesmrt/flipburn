@@ -9,6 +9,7 @@ use crate::{
     aufgaben::{Bremsprobe, Soll},
     programm::{aufruf, wert},
 };
+use mission::burn::{self, Burn, End};
 use std::{collections::VecDeque, path::Path, sync::Arc};
 
 /// Zeichenbreite je Punkt Schriftgröße (Fira Mono).
@@ -24,6 +25,10 @@ const HINWEIS: f64 = 6.0;
 const LUECKE: f64 = 0.45;
 /// So oft wird gekürzt, bevor abgeschnitten wird.
 const STUFEN: u8 = 4;
+/// Tempo, ab dem das Triebwerk als gezündet gilt, in m/s.
+const GEZUENDET: f64 = 5.0;
+/// So weit darf es über das Ziel hinausgehen, in m/s.
+const DARUEBER: f64 = 2.0;
 
 /// Wofür eine Zeile steht; danach richtet sich die Farbe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,6 +139,11 @@ pub struct Sitzung {
     /// Die Rechnung stimmt, es fehlt nur noch der Flug.
     flugreif: [bool; System::ANZAHL],
     bremsprobe: Bremsprobe,
+    /// Der laufende Lauf des Triebwerksprogramms.
+    brennen: Option<Burn>,
+    temperatur: f64,
+    /// Wie der letzte Lauf ausging.
+    bericht: Option<(Ton, String)>,
     /// Meldungen des Bordcomputers, die noch nicht weggeklickt sind.
     meldungen: VecDeque<&'static str>,
     /// Zuletzt geschaffte Aufgabe und Restzeit der Anzeige.
@@ -172,7 +182,78 @@ fn rechne_nach(system: System, nummer: usize, programm: &Programm) -> Result<(),
     Ok(())
 }
 
+/// Zahl mit Komma und einer Stelle.
+fn komma(x: f64) -> String {
+    format!("{x:.1}").replace('.', ",")
+}
+
+/// Wie ein Lauf ausging, mit Zahlen.
+fn bericht(lauf: &Burn) -> (Ton, String) {
+    let zeit = komma(lauf.seconds());
+    let stand = format!("{} von {:.0} m/s", komma(lauf.gained), lauf.goal);
+    let ueber = komma(lauf.over());
+    let zu_weit = lauf.over() > DARUEBER;
+    match lauf.end {
+        Some(End::Overheat) => {
+            let dabei = if zu_weit {
+                format!("Da warst du schon {ueber} m/s über dem Ziel.")
+            } else {
+                format!("Erreicht waren {stand}.")
+            };
+            let text = format!("Schutzabschaltung bei 1000 °C nach {zeit} s. {dabei}");
+            (Ton::Fehler, text)
+        }
+        _ if zu_weit => {
+            let text = format!("Bei {ueber} m/s über dem Ziel abgeschaltet, erlaubt sind 2,0.");
+            (Ton::Warnung, text)
+        }
+        Some(End::Done) => {
+            let heiss = lauf.peak;
+            (Ton::Gut, format!("Ziel erreicht: {stand} in {zeit} s, höchstens {heiss:.0} °C."))
+        }
+        _ => (Ton::Warnung, format!("Abgebrochen bei {stand} nach {zeit} s.")),
+    }
+}
+
 impl Sitzung {
+    /// Die nächste Zündung bekommt das weite Ziel: ab „Nicht überhitzen“.
+    pub fn weites_ziel(&self) -> bool {
+        !matches!(self.offen(System::Triebwerk), Some(0 | 1))
+    }
+
+    /// Einmal je Bild: der laufende Lauf, falls es einen gibt.
+    pub fn brennt(&mut self, lauf: Option<Burn>, temperatur: f64) {
+        (self.brennen, self.temperatur) = (lauf, temperatur);
+        if let Some(lauf) = lauf {
+            self.bericht = None;
+            self.gezuendet(&lauf);
+        }
+    }
+
+    /// Ein Lauf ist zu Ende.
+    pub fn brennschluss(&mut self, lauf: &Burn) {
+        let system = System::Triebwerk;
+        self.brennen = None;
+        self.bericht = Some(bericht(lauf));
+        self.gezuendet(lauf);
+        if lauf.end != Some(End::Done) || lauf.over() > DARUEBER {
+            return;
+        }
+        match self.offen(system) {
+            Some(1) => self.loese(system, 1),
+            // Nur, wer das weite Ziel hatte.
+            Some(2) if lauf.long => self.loese(system, 2),
+            _ => {}
+        }
+    }
+
+    fn gezuendet(&mut self, lauf: &Burn) {
+        let system = System::Triebwerk;
+        if self.frei(system) && self.offen(system) == Some(0) && lauf.gained >= GEZUENDET {
+            self.loese(system, 0);
+        }
+    }
+
     /// Mit gespeichertem Fortschritt; der Bordcomputer meldet sich zum offenen
     /// Kapitel.
     pub fn mit_stand(stand: Stand) -> Self {
@@ -216,13 +297,17 @@ impl Sitzung {
 
     /// Das erste nicht geschaffte Kapitel, am Ende das letzte.
     pub fn aktuell(&self) -> System {
-        System::ALLE.into_iter().find(|&s| !self.fertig(s)).unwrap_or_default()
+        let letztes = System::ALLE[System::ANZAHL - 1];
+        System::ALLE.into_iter().find(|&s| !self.fertig(s)).unwrap_or(letztes)
     }
 
     /// Ein neu geladenes Programm: sofort nachrechnen.
     pub fn pruefe(&mut self, programm: Arc<Programm>) {
         let system = programm.system();
         self.programme[system.nummer()] = Some(programm);
+        if system == System::Triebwerk {
+            self.bericht = None;
+        }
         if system == System::Handsteuerung {
             self.bremsprobe = Bremsprobe::default();
         }
@@ -311,6 +396,7 @@ impl Sitzung {
     pub fn neuer_versuch(&mut self) {
         self.pruefung.neuer_versuch();
         self.bremsprobe = Bremsprobe::default();
+        (self.brennen, self.bericht) = (None, None);
     }
 
     /// Deckt den nächsten Tipp der offenen Aufgabe auf.
@@ -501,6 +587,10 @@ impl Sitzung {
     /// Messwerte bzw. Ergebnis der Testwerte, `melde!` und ob überhaupt
     /// jemand antwortet.
     fn lage(&self, a: &Anzeige, out: &mut Blatt) {
+        if a.system == System::Triebwerk {
+            self.triebwerk(a, out);
+            return;
+        }
         if a.system != System::Lageregelung {
             let s = a.system.nummer();
             if let Some(befund) = &self.befund[s] {
@@ -533,6 +623,39 @@ impl Sitzung {
                 };
                 out.absatz(text, Ton::Leise, 1.0);
             }
+        }
+        if let Some(meldung) = a.meldung {
+            out.gekuerzt(&format!("melde!: {meldung}"), Ton::Text, 1.0, 2);
+        }
+    }
+}
+
+impl Sitzung {
+    /// Die Werte während des Brennens, danach wie es ausging.
+    fn triebwerk(&self, a: &Anzeige, out: &mut Blatt) {
+        let stumm = !a.hat_programm || matches!(a.zustand, Some(Zustand::Abgestuerzt(_)));
+        if let Some(lauf) = self.brennen {
+            let werte = [
+                format!("t.tempo = {:.1}", lauf.gained),
+                format!("t.ziel = {:.0}", lauf.goal),
+                format!("t.temperatur = {:.0}", self.temperatur),
+            ];
+            out.teile(&werte, "   ", Ton::Code, 1.0);
+            if stumm {
+                let text = "Kein Programm antwortet: Das Triebwerk bleibt aus.";
+                out.absatz(text, Ton::Fehler, 1.0);
+            } else if lauf.over() > DARUEBER {
+                let text =
+                    format!("Schon {} m/s über dem Ziel. Komma bricht ab.", komma(lauf.over()));
+                out.absatz(&text, Ton::Warnung, 1.0);
+            } else if lauf.thrust == 0.0 && lauf.gained < lauf.goal && lauf.peak < burn::WARM {
+                let text = "Dein Programm gibt gerade keinen Schub. Komma bricht ab.";
+                out.absatz(text, Ton::Warnung, 1.0);
+            }
+        } else if let Some((ton, text)) = &self.bericht {
+            out.absatz(text, *ton, 1.0);
+        } else if stumm {
+            out.absatz("Noch antwortet kein Programm auf Komma.", Ton::Leise, 1.0);
         }
         if let Some(meldung) = a.meldung {
             out.gekuerzt(&format!("melde!: {meldung}"), Ton::Text, 1.0, 2);

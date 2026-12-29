@@ -5,9 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+mission = { path = "../mission" }
 serde_json = "1"
 sim = { path = "../sim" }
 wasmi = "2"
-
-[dev-dependencies]
-mission = { path = "../mission" }

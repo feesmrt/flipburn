@@ -1,7 +1,14 @@
 //! Eine laufende Reise: Schiff, Uhr, Flug und Planung. `game` reicht nur
 //! Eingaben herein und zeichnet.
 
-use crate::{Flight, FlightConfig, Planner, lens, scene::reference_body, thrusters, trail::Trail};
+use crate::{
+    Flight, FlightConfig, Planner,
+    burn::{self, Burn, End, Engine},
+    lens,
+    scene::reference_body,
+    thrusters,
+    trail::Trail,
+};
 use sim::{
     AU, Aim, Assist, Body, G0, Helm, Impact, ManualInput, Mode, Pilot, Quat, SimClock, State, Vec3,
     Vessel,
@@ -47,6 +54,8 @@ pub const SUN_HINT: &str = "Um die Sonne ist kein Orbit möglich";
 pub const OUTAGE_HINT: &str = "Lageregelung ausgefallen";
 pub const HAND_HINT: &str = "Handsteuerung ausgefallen";
 pub const AUTOPILOT_HINT: &str = "Autopilot ausgefallen";
+pub const ENGINE_HINT: &str = "Triebwerk ausgefallen";
+pub const HOT_HINT: &str = "Triebwerk zu heiß: erst unter 600 °C wieder";
 /// So weit reicht der Schubhebel über 0 und 1 hinaus, wenn ein Programm ihn
 /// begrenzt.
 const LEVER: (f64, f64) = (-0.5, 1.5);
@@ -99,11 +108,19 @@ pub struct Systems {
     pub boost: bool,
     /// Die Ausrichthilfen, über den Piloten.
     pub aim: bool,
+    /// Das Triebwerksprogramm, siehe [`Voyage::ignite`].
+    pub engine: bool,
 }
 
 impl Systems {
     fn manual(self) -> bool {
-        self.yaw || self.thrusters || self.hold || self.throttle || self.boost || self.aim
+        self.yaw
+            || self.thrusters
+            || self.hold
+            || self.throttle
+            || self.boost
+            || self.aim
+            || self.engine
     }
 }
 
@@ -170,6 +187,11 @@ pub struct Voyage {
     lever_dir: f64,
     /// Zählt Neustarts und neue Flüge.
     journey: u64,
+    /// Temperatur und Lauf des Triebwerksprogramms.
+    engine: Engine,
+    program: Option<Arc<dyn burn::Program>>,
+    /// Die nächste Zündung bekommt das weite Ziel.
+    long_burn: bool,
 }
 
 impl Voyage {
@@ -211,6 +233,9 @@ impl Voyage {
             lever: None,
             lever_dir: 0.0,
             journey: 0,
+            engine: Engine::default(),
+            program: None,
+            long_burn: false,
         }
     }
 
@@ -248,6 +273,56 @@ impl Voyage {
     /// Die Programme hinter den Tasten.
     pub fn set_helm(&mut self, helm: Option<Arc<dyn Helm>>) {
         self.vessel.set_helm(helm);
+    }
+
+    /// Das Programm hinter dem Triebwerk und ob die nächste Zündung das weite
+    /// Ziel ([`burn::LONG`]) bekommt.
+    pub fn set_engine_program(&mut self, program: Option<Arc<dyn burn::Program>>, long: bool) {
+        (self.program, self.long_burn) = (program, long);
+    }
+
+    /// Temperatur und Lauf, für die Anzeige.
+    pub fn engine(&self) -> &Engine {
+        &self.engine
+    }
+
+    /// Die seit dem letzten Aufruf beendeten Läufe.
+    pub fn take_burns(&mut self) -> Vec<Burn> {
+        self.engine.take_finished()
+    }
+
+    /// Zündet das Triebwerksprogramm bzw. bricht es ab. Ohne Systemausfall
+    /// passiert nichts.
+    pub fn ignite(&mut self) {
+        let Some(systems) = self.systems else { return };
+        if self.crash.is_some() {
+            return;
+        }
+        if !systems.engine {
+            return self.show_hint(ENGINE_HINT);
+        }
+        if self.engine.burning().is_some() {
+            self.end_burn();
+            self.input.throttle = 0.0;
+            self.vessel.set_input(self.input);
+            return;
+        }
+        if self.engine.locked() {
+            return self.show_hint(HOT_HINT);
+        }
+        if !self.take_over_by_hand() {
+            return;
+        }
+        (self.lever, self.lever_dir) = (None, 0.0);
+        self.input.throttle = 0.0;
+        self.vessel.set_input(self.input);
+        let seconds = if self.long_burn { burn::LONG } else { burn::SHORT };
+        self.engine.start((seconds * self.vessel.max_accel()).round(), self.long_burn);
+    }
+
+    /// Ein laufendes Programm ist abgebrochen.
+    fn end_burn(&mut self) {
+        self.engine.stop(End::Abort);
     }
 
     /// Ändert sich mit jedem Neustart und neuen Flug.
@@ -440,7 +515,17 @@ impl Voyage {
             && self.vessel.impact().is_none()
             && self.vessel.ticks() + self.vessel.step_ticks() <= ticks
         {
-            self.vessel.advance_to(self.vessel.ticks() + self.vessel.step_ticks());
+            let step = self.vessel.step_ticks();
+            if self.engine.burning().is_some() {
+                self.input.throttle = self.engine.ask(self.program.as_deref());
+                self.vessel.set_input(self.input);
+            }
+            let fuel = self.vessel.ship().propellant > 0.0;
+            self.vessel.advance_to(self.vessel.ticks() + step);
+            if self.engine.step(self.vessel.max_accel(), step, fuel) {
+                self.input.throttle = 0.0;
+                self.vessel.set_input(self.input);
+            }
             let steering = self.vessel.steering();
             let (angle, rate) = steering.unwrap_or_default();
             if self.readings.len() >= READINGS {
@@ -472,6 +557,7 @@ impl Voyage {
         self.vessel.advance_to(contact);
         self.replanning.cancel();
         self.probe = None;
+        self.end_burn();
         self.crash = Some(Crash {
             body: hit.body,
             velocity: hit.velocity,
@@ -566,6 +652,7 @@ impl Voyage {
         next.set_pilot(self.vessel.pilot());
         next.set_helm(self.vessel.helm());
         next.journey = self.journey + 1;
+        next.set_engine_program(self.program.clone(), self.long_burn);
         if self.outage {
             next.start_outage();
         } else if self.attitude_failed() {
@@ -736,6 +823,10 @@ impl Voyage {
     }
 
     fn set_mode(&mut self, mode: Mode) {
+        if mode != Mode::Manual && self.engine.burning().is_some() {
+            self.end_burn();
+            self.input.throttle = 0.0;
+        }
         self.vessel.set_input(self.input);
         self.vessel.set_mode(mode);
         self.prediction_age = None;
@@ -769,6 +860,7 @@ impl Voyage {
         }
         if let Some(systems) = self.systems {
             if throttle <= 0.0 {
+                self.end_burn();
                 (self.lever, self.lever_dir) = (None, 0.0);
                 self.input.throttle = 0.0;
                 if self.mode() == Mode::Manual {
@@ -777,6 +869,7 @@ impl Voyage {
             } else if !systems.boost {
                 self.show_hint(HAND_HINT);
             } else if self.take_over_by_hand() {
+                self.end_burn();
                 self.lever = Some(throttle);
                 self.input.throttle = self.levered();
                 self.vessel.set_input(self.input);
@@ -852,6 +945,11 @@ impl Voyage {
         self.input.translate = translate;
         let dir = if systems.throttle { controls.throttle } else { 0.0 };
         if dir != 0.0 {
+            // V und C übernehmen, der Hebel beginnt beim Schub des Programms.
+            if self.engine.burning().is_some() {
+                self.end_burn();
+                (self.lever, self.lever_dir) = (Some(self.input.throttle), dir);
+            }
             let mut lever = self.lever.unwrap_or(0.0);
             // Neu gedrückt beginnt der Hebel am Anschlag, so wirkt die Taste
             // sofort.
@@ -861,7 +959,10 @@ impl Voyage {
             self.lever = Some((lever + dir * dt / THROTTLE_TIME).clamp(LEVER.0, LEVER.1));
         }
         self.lever_dir = dir;
-        self.input.throttle = self.levered();
+        // Solange das Programm läuft, gehört ihm der Schub.
+        if self.engine.burning().is_none() {
+            self.input.throttle = self.levered();
+        }
         self.vessel.set_input(self.input);
     }
 
@@ -1774,6 +1875,7 @@ mod tests {
         throttle: false,
         boost: false,
         aim: false,
+        engine: false,
     };
 
     /// Jede Taste und jeder Knopf, der etwas am Schiff ändern könnte.
@@ -1848,6 +1950,7 @@ mod tests {
                     throttle: true,
                     boost: true,
                     aim: false,
+                    engine: false,
                 },
                 &["A", "D", "W", "Q", "I", "O", "H", "M", "V", "C", "B"],
             ),
@@ -1859,6 +1962,7 @@ mod tests {
                     throttle: true,
                     boost: true,
                     aim: true,
+                    engine: false,
                 },
                 &["A", "D", "W", "Q", "I", "O", "H", "M", "V", "C", "B", "5-9"],
             ),
@@ -1902,6 +2006,7 @@ mod tests {
             throttle: true,
             boost: true,
             aim: false,
+            engine: false,
         };
         let mut v = outage(all);
         let up = Controls { throttle: 1.0, ..Controls::default() };
@@ -1973,5 +2078,148 @@ mod tests {
             values.map(f64::to_bits)
         };
         assert_eq!(flight(false), flight(true));
+    }
+
+    /// Vollschub, solange kühl, sonst gedrosselt, am Ziel aus.
+    #[derive(Debug)]
+    struct Careful;
+    impl burn::Program for Careful {
+        fn thrust(&self, gained: f64, goal: f64, temperature: f64) -> Option<f64> {
+            let drosseln = if temperature < 900.0 { 1.0 } else { 0.6 };
+            Some(if gained < goal { drosseln } else { 0.0 })
+        }
+    }
+
+    fn burning() -> Voyage {
+        let mut v = outage(Systems { engine: true, throttle: true, boost: true, ..LOCKED });
+        v.set_engine_program(Some(Arc::new(Careful)), true);
+        v.ignite();
+        assert!(v.engine().burning().is_some());
+        v
+    }
+
+    fn engine_bits(v: &Voyage) -> Vec<u64> {
+        let (ship, attitude) = v.render_state();
+        [ship.pos.x, ship.pos.y, ship.pos.z, ship.vel.x, ship.vel.y, attitude.w]
+            .into_iter()
+            .chain([v.engine().temperature(), v.vessel().ship().propellant])
+            .map(f64::to_bits)
+            .collect()
+    }
+
+    #[test]
+    fn a_burn_does_not_depend_on_frames_or_warp() {
+        let flight = |level: u32, frame: f64| {
+            let mut v = burning();
+            warp(&mut v, level);
+            while v.clock().elapsed() < 100.0 {
+                v.advance(frame);
+            }
+            assert_eq!(v.clock().elapsed(), 100.0);
+            (engine_bits(&v), v.take_burns())
+        };
+        let first = flight(1, 1.0 / 64.0);
+        assert_eq!(first.1.len(), 1);
+        assert_eq!(first.1[0].end, Some(End::Done));
+        for (level, frame) in [(1, 0.125), (10, 1.0 / 64.0), (10, 0.25), (100, 1.0 / 64.0)] {
+            assert_eq!(flight(level, frame), first, "{level}x {frame}");
+        }
+    }
+
+    #[test]
+    fn the_gained_speed_is_what_the_engine_really_gave() {
+        let mut v = burning();
+        let ship = *v.vessel().ship();
+        while v.engine().burning().is_some() {
+            v.advance(0.25);
+        }
+        let run = v.take_burns()[0];
+        let spent = ship.delta_v() - v.vessel().ship().delta_v();
+        assert!((spent - run.gained).abs() < 1e-6, "{spent} {}", run.gained);
+        assert!(run.over() < 0.4 && run.seconds() < 90.0, "{run:?}");
+        assert_eq!((v.mode(), v.throttle(), v.exhaust()), (Mode::Manual, 0.0, 0.0));
+    }
+
+    #[test]
+    fn the_hand_ends_a_burn_and_takes_over() {
+        let keys = |c: Controls| move |v: &mut Voyage| v.control(c, 0.2);
+        let up = Controls { throttle: 1.0, ..Controls::default() };
+        let down = Controls { throttle: -1.0, ..Controls::default() };
+        let presses: [(&str, Press, f64); 6] = [
+            ("X", Box::new(|v| v.set_throttle(0.0)), 0.0),
+            ("B", Box::new(|v| v.set_throttle(1.0)), 1.0),
+            // Vom Schub des Programms aus weiter.
+            ("V", Box::new(keys(up)), 1.0),
+            ("C", Box::new(keys(down)), 0.9),
+            ("N", Box::new(Voyage::coast), 0.0),
+            ("M", Box::new(Voyage::toggle_manual), 0.0),
+        ];
+        for (name, press, throttle) in presses {
+            let mut v = burning();
+            v.advance(0.25);
+            assert_eq!(v.throttle(), 1.0);
+            press(&mut v);
+            assert!(v.engine().burning().is_none(), "{name}");
+            assert_eq!(v.take_burns()[0].end, Some(End::Abort), "{name}");
+            v.control(Controls::default(), 0.1);
+            v.advance(0.25);
+            if v.mode() == Mode::Manual {
+                assert!((v.throttle() - throttle).abs() < 1e-12, "{name} {}", v.throttle());
+            } else {
+                assert_eq!(v.exhaust(), 0.0, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn restart_and_a_new_flight_mid_burn_start_cold() {
+        for plan in [false, true] {
+            let mut v = burning();
+            for _ in 0..40 {
+                v.advance(0.25);
+            }
+            assert!(v.engine().temperature() > 400.0);
+            if plan {
+                v.plan_new();
+                wait(&mut v);
+            } else {
+                v.restart();
+            }
+            assert!(v.engine().shown().is_none() && v.take_burns().is_empty());
+            assert_eq!((v.engine().temperature(), v.throttle()), (burn::COLD, 0.0));
+            // Das Programm bleibt.
+            v.ignite();
+            v.advance(0.25);
+            assert_eq!(v.throttle(), 1.0);
+        }
+    }
+
+    #[test]
+    fn without_an_outage_the_ignition_does_nothing() {
+        let flight = |press: bool| {
+            let mut v = voyage();
+            v.set_engine_program(Some(Arc::new(Careful)), true);
+            if press {
+                v.ignite();
+            }
+            for _ in 0..40 {
+                v.advance(0.25);
+            }
+            assert!(v.hint().is_none() && v.engine().shown().is_none());
+            bits(&v)
+        };
+        assert_eq!(flight(false), flight(true));
+        let mut v = voyage();
+        v.toggle_manual();
+        v.ignite();
+        assert!(v.engine().shown().is_none() && v.hint().is_none());
+    }
+
+    #[test]
+    fn a_locked_engine_only_says_so() {
+        let mut v = outage(LOCKED);
+        v.ignite();
+        assert_eq!((v.mode(), v.hint()), (Mode::Coast, Some(ENGINE_HINT)));
+        assert!(v.engine().shown().is_none());
     }
 }

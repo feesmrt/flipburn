@@ -193,6 +193,50 @@ pub const AUFGABEN: [Aufgabe; 3] = [
     },
 ];
 
+pub(crate) const TRIEBWERK: [Aufgabe; 3] = [
+    Aufgabe {
+        titel: "Zündung",
+        auftrag: "Gib in schub Schub, speichere, schließe mit Esc und drücke Komma (,) oder unten \
+                  den Knopf ZÜNDEN. Geschafft ab 5 m/s; X bricht ab.",
+        tipps: [
+            "Die letzte Zeile ist die Antwort: So viel Schub will dein Programm. Bei 0.0 ist das \
+             Triebwerk aus.",
+            "1.0 ist voller Schub, 0.5 halber. Rust will eine Kommazahl, mit Punkt.",
+            "Ersetze die Zeile 0.0 durch: 1.0",
+        ],
+        faelle: &[],
+        flug: true,
+    },
+    Aufgabe {
+        titel: "Abschalten",
+        auftrag: "Schub, bis t.tempo das t.ziel erreicht, dann 0.0; höchstens 2 m/s darüber. \
+                  Zünde mit Komma: Nach 3 Sekunden 0.0 am Ziel endet das Programm.",
+        tipps: [
+            "Du brauchst if und else: einen Fall mit Schub, einen ohne.",
+            "t.tempo ist, was du schon hast, t.ziel, was du willst. Vergleiche die beiden mit <.",
+            "if t.tempo < t.ziel { 1.0 } else { 0.0 }",
+        ],
+        faelle: &[],
+        flug: true,
+    },
+    Aufgabe {
+        titel: "Nicht überhitzen",
+        auftrag: "Das Ziel ist jetzt weit: Mit vollem Schub schaltet der Schutz vorher bei 1000 °C \
+                  ab. Komm ohne Abschaltung an (Komma zündet).",
+        tipps: [
+            "Ist t.temperatur hoch, nimm Schub zurück. Mit etwa 0.7 bleibt es gerade unter 1000.",
+            "Mit && (und) prüfst du zwei Dinge: noch nicht am Ziel und noch kühl. „Noch kühl?“ \
+             passt in eine eigene kleine Funktion.",
+            "Ersetze den Inhalt durch: fn kuehl(t: &Triebwerk) -> bool { t.temperatur < 900.0 }\n\
+             if t.tempo < t.ziel && kuehl(t) { 1.0 }\n\
+             else if t.tempo < t.ziel { 0.6 }\n\
+             else { 0.0 }",
+        ],
+        faelle: &[],
+        flug: true,
+    },
+];
+
 /// Drehrate zum Ziel, ab der sich die Nase erkennbar bewegt, in °/s.
 const LEBENSZEICHEN: f64 = 1.0;
 /// Drehrate, ab der „auf das Ziel zu“ zählt, in °/s.

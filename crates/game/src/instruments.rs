@@ -496,6 +496,8 @@ pub fn update(
         && !voyage.is_replanning();
     let crash = voyage.crash().map(|c| c.since);
     let active = voyage.assist().map(|a| a.aim);
+    // Ausgefallene Ausrichthilfen sind sichtbar gedämpft.
+    let locked = voyage.systems().is_some_and(|s| !s.aim);
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     let shown_aim = |index: usize| {
         let (aim, opposite, names) = ASSISTS[index];
@@ -617,14 +619,22 @@ pub fn update(
                 bg.0 = if on {
                     color(aim).mix(&Color::BLACK, 0.72).with_alpha(0.94)
                 } else {
-                    GROUND.with_alpha(if free { 0.86 } else { 0.6 })
+                    GROUND.with_alpha(match (locked, free) {
+                        (true, _) => 0.45,
+                        (false, true) => 0.86,
+                        (false, false) => 0.6,
+                    })
                 };
             }
             if let Some(mut border) = border {
                 *border = BorderColor::all(if on {
                     color(aim)
                 } else {
-                    ICE.with_alpha(if free { 0.16 } else { 0.07 })
+                    ICE.with_alpha(match (locked, free) {
+                        (true, _) => 0.03,
+                        (false, true) => 0.16,
+                        (false, false) => 0.07,
+                    })
                 });
             }
         } else if let Some(&AssistIcon(index)) = icon {
@@ -636,7 +646,11 @@ pub fn update(
             );
             let Some(material) = material else { continue };
             let (aim, _) = shown_aim(index);
-            let alpha = if free { 1.0 } else { 0.35 };
+            let alpha = match (locked, free) {
+                (true, _) => 0.22,
+                (false, true) => 1.0,
+                (false, false) => 0.35,
+            };
             let head = Vec4::new(1.0, 10.0, kind(aim), alpha);
             if materials.get(&material.0).is_some_and(|m| m.params.head != head)
                 && let Some(mut m) = materials.get_mut(&material.0)
@@ -711,7 +725,11 @@ pub fn update(
                 _ => {}
             }
         } else if let Ok((assist, key)) = assist_texts.get(entity) {
-            let alpha = if free { 1.0 } else { 0.4 };
+            let alpha = match (locked, free) {
+                (true, _) => 0.3,
+                (false, true) => 1.0,
+                (false, false) => 0.4,
+            };
             if let Some(&AssistText(index)) = assist {
                 let (aim, name) = shown_aim(index);
                 if text.0 != name {

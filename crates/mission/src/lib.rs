@@ -3,6 +3,7 @@
 
 pub mod air;
 pub mod blast;
+pub mod burn;
 pub mod control;
 pub mod flight;
 pub mod galaxy;

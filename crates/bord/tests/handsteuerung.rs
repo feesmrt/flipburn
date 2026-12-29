@@ -9,8 +9,15 @@ use mission::{Controls, Flight, FlightConfig, Systems, Voyage};
 use sim::{Body, Vec3, time::from_date};
 use std::sync::Arc;
 
-const ALLES: Systems =
-    Systems { yaw: true, thrusters: true, hold: true, throttle: true, boost: true, aim: false };
+const ALLES: Systems = Systems {
+    yaw: true,
+    thrusters: true,
+    hold: true,
+    throttle: true,
+    boost: true,
+    aim: false,
+    engine: false,
+};
 
 fn voyage(quelle: &str) -> Voyage {
     let config = FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination: Body::Mars };

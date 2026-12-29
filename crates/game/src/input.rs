@@ -70,6 +70,11 @@ pub fn keys(
             voyage.aim(if shift { opposite } else { aim });
         }
     }
+    // Triebwerksprogramm; alle Buchstaben sind schon belegt. Wirkt nur bei
+    // einem Systemausfall.
+    if keys.just_pressed(KeyCode::Comma) {
+        voyage.ignite();
+    }
     if keys.just_pressed(KeyCode::KeyH) {
         voyage.toggle_hold();
     }

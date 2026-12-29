@@ -189,6 +189,23 @@ impl Layout {
         Rect { min: [target.min[0], top], size: [target.size[0], 76.0 * self.scale] }
     }
 
+    /// Knopf „Zünden“ rechts neben der Ausrichtleiste.
+    pub fn ignition(&self) -> Rect {
+        let last = self.button(BUTTONS - 1);
+        let x = last.min[0] + last.size[0] + 2.0 * GAP * self.scale;
+        Rect { min: [x, last.min[1]], size: last.size }
+    }
+
+    /// Anzeige des Triebwerks: rechts unter der Batterie, über der rechten
+    /// Spalte.
+    pub fn engine(&self, below: f64) -> Rect {
+        let battery = self.battery(below);
+        let height = 86.0 * self.scale;
+        let lowest = self.columns()[1].min[1] - height - BOARD_GAP;
+        let top = (battery.min[1] + battery.size[1] + BOARD_GAP).min(lowest);
+        Rect { min: [battery.min[0], top], size: [battery.size[0], height] }
+    }
+
     /// Platz für die Meldung des Bordcomputers: oben, zwischen Datum und Ziel.
     /// Die Höhe ist die höchste, die sie braucht.
     pub fn story(&self) -> Rect {
@@ -277,7 +294,7 @@ mod tests {
     #[test]
     fn desk_keeps_lens_buttons_and_ship_free() {
         let labels = [29, 6, 7, 13, 15];
-        let tabs = [10, 15, 14];
+        let tabs = [10, 15, 14, 9];
         for window in WINDOWS.into_iter().chain([[1024.0, 640.0]]) {
             let l = Layout::new(window);
             let d = l.desk(&labels, &tabs);
@@ -332,6 +349,32 @@ mod tests {
                 assert!(story.size[0] >= 380.0, "{window:?} {story:?}");
                 assert!(!story.overlaps(&l.desk(&[29, 6], &[10]).panel), "{window:?}");
             }
+        }
+    }
+
+    #[test]
+    fn engine_display_and_ignition_keep_clear() {
+        for window in WINDOWS.into_iter().chain([[1024.0, 640.0]]) {
+            let l = Layout::new(window);
+            let fixed: Vec<Rect> = [l.lens(), l.top_left(), l.target(0.0), l.board()]
+                .into_iter()
+                .chain(l.columns())
+                .chain((0..BUTTONS).map(|i| l.button(i)))
+                .collect();
+            for new in [l.ignition(), l.engine(0.0)] {
+                for i in 0..2 {
+                    assert!(new.min[i] >= 0.0 && new.min[i] + new.size[i] <= window[i]);
+                }
+                for r in &fixed {
+                    assert!(!new.overlaps(r), "{window:?} {new:?} {r:?}");
+                }
+                assert!(!new.overlaps(&l.battery(0.0)), "{window:?} {new:?}");
+                if window[0] >= 1024.0 {
+                    assert!(!new.overlaps(&l.desk(&[29, 6], &[10]).panel), "{window:?}");
+                    assert!(!new.overlaps(&l.story()), "{window:?}");
+                }
+            }
+            assert!(!l.ignition().overlaps(&l.engine(0.0)), "{window:?}");
         }
     }
 

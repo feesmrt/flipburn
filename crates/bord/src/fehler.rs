@@ -60,7 +60,8 @@ fn in_datei(span: &Value) -> Option<&Value> {
 }
 
 /// Die Dateien aller Systeme; je Lauf liegt nur eine davon im Ordner.
-const SPIELER: [&str; System::ANZAHL] = ["notstrom.rs", "handsteuerung.rs", "lageregelung.rs"];
+const SPIELER: [&str; System::ANZAHL] =
+    ["notstrom.rs", "handsteuerung.rs", "lageregelung.rs", "triebwerk.rs"];
 
 fn primaer(diagnose: &Value) -> Option<&Value> {
     list(diagnose, "spans").iter().filter(|s| s["is_primary"] == true).find_map(in_datei)
@@ -258,8 +259,11 @@ fn erklaere(diagnose: &Value, span: &Value, quelle: &str, system: System) -> Feh
         ),
         "E0425" | "E0423" | "E0433" | "E0412" => {
             let sensoren = system == System::Lageregelung;
+            let triebwerk = system == System::Triebwerk;
             let hint = if sensoren && (name == "winkel" || name == "drehrate") {
                 format!("Die Sensorwerte erreichst du über s: s.{name}")
+            } else if triebwerk && ["tempo", "ziel", "temperatur"].contains(&name.as_str()) {
+                format!("Die Werte des Triebwerks erreichst du über t: t.{name}")
             } else if name == "True" || name == "False" {
                 "true und false schreibt man klein.".into()
             } else {
@@ -269,6 +273,12 @@ fn erklaere(diagnose: &Value, span: &Value, quelle: &str, system: System) -> Feh
             };
             ("Unbekannter Name", format!("Rust kennt „{name}“ nicht. {hint}"))
         }
+        "E0609" | "E0610" if system == System::Triebwerk => (
+            "Unbekanntes Feld",
+            "Das Triebwerk hat genau drei Werte: t.tempo, t.ziel und t.temperatur. Zahlen selbst \
+             haben keine Felder."
+                .into(),
+        ),
         "E0609" | "E0610" if system != System::Lageregelung => (
             "Unbekanntes Feld",
             "Zahlen sowie true und false haben keine Felder: Schreibe den Namen ohne Punkt \
