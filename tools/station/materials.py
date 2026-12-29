@@ -1,11 +1,11 @@
-"""Stoffe fürs Rendern: die des Schiffs mit etwas Unruhe in Farbe und Glanz."""
+"""Materials for rendering the build scene: those of the ship with some variation in colour and gloss."""
 import bpy
 
 import geo
 from stations import STATIONS
 
 EXTRA = {
-    # Grundfarbe, Metall, Rauheit, Leuchtfarbe, Stärke
+    # base colour, metal, roughness, emission colour, strength
     "Paint": ((0.5, 0.25, 0.03), 0.1, 0.5, None, 0),
     "Solar": ((0.008, 0.02, 0.085), 0.75, 0.22, None, 0),
     "Radiator": ((0.62, 0.64, 0.66), 0.35, 0.38, None, 0),
@@ -16,7 +16,7 @@ EXTRA = {
 
 
 def vary(mat, amount=0.22, scale=0.22):
-    """Flecken in Helligkeit und Rauheit aus der Weltposition."""
+    """Patches in brightness and roughness from the world position."""
     n, l = mat.node_tree.nodes, mat.node_tree.links
     p = n["Principled BSDF"]
     pos = n.new("ShaderNodeNewGeometry")
@@ -47,6 +47,7 @@ def vary(mat, amount=0.22, scale=0.22):
 
 
 def make(name):
+    """Blender material `name`; structural ones get `vary`."""
     if name not in EXTRA:
         m = geo.material(name)
     else:
@@ -66,7 +67,8 @@ def make(name):
 
 
 def all_materials():
-    base = [make(n) for n in geo.MATERIALIEN]
+    """{"base": list in MATERIALS order, "paint": {station: material in its colour}}."""
+    base = [make(n) for n in geo.MATERIALS]
     paint = {}
     for name, (_, color) in STATIONS.items():
         m = make("Paint")

@@ -1,6 +1,11 @@
-"""Baut das Schiff „Kestrel“ (eigener Entwurf). Nase +X, Meter.
+"""Builds the ship "Kestrel" (own design) in Blender.
 
-Aufruf: blender -b --factory-startup -P tools/ship/kestrel.py
+Units are metres; nose +X, up +Z, starboard -Y; the ship spans x = -50 to +50.
+The parts come from `drive`, `spine`, `hull` and `nose`, all made from the shells
+of `geo`. This script only builds the untextured source scene; `export` bakes and
+writes the model for the game.
+
+Run: blender -b --factory-startup -P tools/ship/kestrel.py
 """
 import os
 import random
@@ -11,42 +16,43 @@ import bpy
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import antrieb
-import bug
+import drive
+import nose
 import geo
-import rumpf
-import spant
+import hull
+import spine
 
-SAMMLUNG = "Kestrel"
+COLLECTION = "Kestrel"
 
 
-def entferne():
-    """Entfernt nur, was ein früherer Lauf selbst angelegt hat."""
-    for s in [c for c in bpy.data.collections if c.get(geo.MARKE)]:
-        for obj in [o for o in s.all_objects if o.get(geo.MARKE)]:
+def remove_previous():
+    """Remove only what an earlier run created itself."""
+    for s in [c for c in bpy.data.collections if c.get(geo.MARK)]:
+        for obj in [o for o in s.all_objects if o.get(geo.MARK)]:
             bpy.data.objects.remove(obj)
         bpy.data.collections.remove(s)
-    for daten in (bpy.data.meshes, bpy.data.materials):
-        for d in [d for d in daten if d.get(geo.MARKE) and d.users == 0]:
-            daten.remove(d)
+    for data in (bpy.data.meshes, bpy.data.materials):
+        for d in [d for d in data if d.get(geo.MARK) and d.users == 0]:
+            data.remove(d)
 
 
 def build(seed: int = 7) -> bpy.types.Collection:
-    entferne()
-    zufall = random.Random(seed)
-    sammlung = bpy.data.collections.new(SAMMLUNG)
-    sammlung[geo.MARKE] = True
-    bpy.context.scene.collection.children.link(sammlung)
-    materialien = [geo.material(n) for n in geo.MATERIALIEN]
-    teile = []
-    for modul in (antrieb, spant, rumpf, bug):
-        teile.extend(modul.baue(zufall))
-    for t in teile:
-        t.objekt(sammlung, materialien)
-    return sammlung
+    """Build the ship into a new collection and return it. `seed` fixes the random details."""
+    remove_previous()
+    rng = random.Random(seed)
+    collection = bpy.data.collections.new(COLLECTION)
+    collection[geo.MARK] = True
+    bpy.context.scene.collection.children.link(collection)
+    materials = [geo.material(n) for n in geo.MATERIALS]
+    parts = []
+    for module in (drive, spine, hull, nose):
+        parts.extend(module.build(rng))
+    for t in parts:
+        t.to_object(collection, materials)
+    return collection
 
 
 if __name__ == "__main__":
     s = build()
-    print("Objekte:", len(s.objects), "Dreiecke:",
+    print("Objects:", len(s.objects), "Triangles:",
           sum(len(p.vertices) - 2 for o in s.objects for p in o.data.polygons))

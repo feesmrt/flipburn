@@ -1,8 +1,12 @@
-"""Prüft das Schiff gegen die festen Vorgaben. Endet mit Code 1 bei Verletzung.
+"""Checks the ship against the fixed requirements. Exits with code 1 on a violation.
 
-Aufruf: blender -b --factory-startup -P tools/ship/check.py -- [--leer]
-  --leer       misst eine leere Sammlung (muss scheitern)
-  --glb DATEI  prüft die exportierte Datei, in ein leeres Blender eingelesen
+Dimensions, thruster bells and jets, triangle and material budget, closed shells,
+nothing floating, no coplanar overlaps; for the exported file also UVs and textures.
+Metres; nose +X, up +Z, starboard -Y.
+
+Run: blender -b --factory-startup -P tools/ship/check.py -- [--empty]
+  --empty      measures an empty collection (must fail)
+  --glb FILE   checks the exported file, imported into an empty Blender
 """
 import hashlib
 import json
@@ -19,174 +23,179 @@ from mathutils.bvhtree import BVHTree
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import duesen
+import thrusters
 
 
-def verschweisse(punkte, ecken, schalen):
-    """Führt Ecken derselben Schale am selben Ort zusammen. Nötig für eine wieder
-    eingelesene .glb: dort sind sie an UV-Nähten und scharfen Kanten getrennt.
-    Über Schalen hinweg wird nichts verschmolzen (Attribut _SCHALE)."""
-    schluessel = np.column_stack([np.round(punkte * 2000).astype(np.int64), schalen])
-    _, erste, neu = np.unique(schluessel, axis=0, return_index=True, return_inverse=True)
-    return punkte[erste], [[int(neu[i]) for i in f] for f in ecken]
+def weld(points, corners, shell_ids):
+    """Merge vertices of the same shell at the same place. Needed for a re-imported
+    .glb: there they are split at UV seams and sharp edges. Nothing is merged across
+    shells (attribute _SCHALE)."""
+    keys = np.column_stack([np.round(points * 2000).astype(np.int64), shell_ids])
+    _, first_index, fresh = np.unique(keys, axis=0, return_index=True, return_inverse=True)
+    return points[first_index], [[int(fresh[i]) for i in f] for f in corners]
 
 
-def sammle(sammlung, schweissen=False):
-    """Alle Dreiecke nach Anwendung der Modifikatoren, in Weltkoordinaten."""
-    tiefe = bpy.context.evaluated_depsgraph_get()
-    punkte, ecken, stoffe, namen, schalen = [], [], set(), [], []
-    versatz = 0
-    for obj in sorted(sammlung.all_objects, key=lambda o: o.name):
+def gather(collection, welding=False):
+    """All polygons after applying the modifiers, in world coordinates."""
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    points, corners, material_names, names, shell_ids = [], [], set(), [], []
+    shift = 0
+    for obj in sorted(collection.all_objects, key=lambda o: o.name):
         if obj.type != "MESH":
             continue
-        ev = obj.evaluated_get(tiefe)
-        netz = ev.to_mesh()
+        ev = obj.evaluated_get(depsgraph)
+        mesh = ev.to_mesh()
         m = obj.matrix_world
-        punkte.extend(tuple(m @ v.co) for v in netz.vertices)
-        if schweissen:
-            schalen.extend(int(round(d.value)) for d in netz.attributes["_SCHALE"].data)
-        for p in netz.polygons:
-            stoffe.add(netz.materials[p.material_index].name if netz.materials else "-")
-            v = [versatz + i for i in p.vertices]
-            ecken.append(v)
-            namen.append(obj.name)
-        versatz += len(netz.vertices)
+        points.extend(tuple(m @ v.co) for v in mesh.vertices)
+        if welding:
+            shell_ids.extend(int(round(d.value)) for d in mesh.attributes["_SCHALE"].data)
+        for p in mesh.polygons:
+            material_names.add(mesh.materials[p.material_index].name if mesh.materials else "-")
+            v = [shift + i for i in p.vertices]
+            corners.append(v)
+            names.append(obj.name)
+        shift += len(mesh.vertices)
         ev.to_mesh_clear()
-    punkte = np.array(punkte, dtype=float).reshape(-1, 3)
-    if schweissen:
-        punkte, ecken = verschweisse(punkte, ecken, np.array(schalen))
-    return punkte, ecken, stoffe, namen
+    points = np.array(points, dtype=float).reshape(-1, 3)
+    if welding:
+        points, corners = weld(points, corners, np.array(shell_ids))
+    return points, corners, material_names, names
 
 
-class Vereinigung:
+class UnionFind:
+    """Disjoint sets over the indices 0..n-1."""
     def __init__(self, n):
         self.p = list(range(n))
 
-    def finde(self, a):
+    def find(self, a):
+        """Representative of the set of `a`, with path halving."""
         while self.p[a] != a:
             self.p[a] = self.p[self.p[a]]
             a = self.p[a]
         return a
 
-    def verbinde(self, a, b):
-        self.p[self.finde(a)] = self.finde(b)
+    def union(self, a, b):
+        """Merge the sets of `a` and `b`."""
+        self.p[self.find(a)] = self.find(b)
 
 
-def teile(punkte, flaechen):
-    """Zerlegt in zusammenhängende Teile. Liefert Listen von Flächenindizes."""
-    u = Vereinigung(len(punkte))
-    for f in flaechen:
+def components(points, faces):
+    """Split into connected components. Returns lists of face indices."""
+    u = UnionFind(len(points))
+    for f in faces:
         for i in f[1:]:
-            u.verbinde(f[0], i)
-    gruppen = {}
-    for k, f in enumerate(flaechen):
-        gruppen.setdefault(u.finde(f[0]), []).append(k)
-    return list(gruppen.values())
+            u.union(f[0], i)
+    groups = {}
+    for k, f in enumerate(faces):
+        groups.setdefault(u.find(f[0]), []).append(k)
+    return list(groups.values())
 
 
-def offene_und_verkehrte(punkte, flaechen, gruppen):
-    offen, verkehrt = [], []
-    for nr, g in enumerate(gruppen):
-        kanten = {}
-        volumen = 0.0
-        null = punkte[flaechen[g[0]][0]]
+def open_and_inverted(points, faces, groups):
+    """(numbers of open or inconsistently wound components, of closed ones with inward normals)."""
+    open_parts, inverted = [], []
+    for number, g in enumerate(groups):
+        edges = {}
+        volume = 0.0
+        zero = points[faces[g[0]][0]]
         for k in g:
-            f = flaechen[k]
+            f = faces[k]
             for i, a in enumerate(f):
                 b = f[(i + 1) % len(f)]
-                kanten[(a, b)] = kanten.get((a, b), 0) + 1
-            a = punkte[f[0]] - null
+                edges[(a, b)] = edges.get((a, b), 0) + 1
+            a = points[f[0]] - zero
             for i in range(1, len(f) - 1):
-                volumen += np.dot(a, np.cross(punkte[f[i]] - null, punkte[f[i + 1]] - null)) / 6
-        # Geschlossen und einheitlich gewickelt: jede Kante genau einmal je Richtung.
-        if any(n != 1 or kanten.get((b, a), 0) != 1 for (a, b), n in kanten.items()):
-            offen.append(nr)
-        elif volumen <= 0:
-            verkehrt.append(nr)
-    return offen, verkehrt
+                volume += np.dot(a, np.cross(points[f[i]] - zero, points[f[i + 1]] - zero)) / 6
+        # Closed and consistently wound: every edge exactly once in each direction.
+        if any(n != 1 or edges.get((b, a), 0) != 1 for (a, b), n in edges.items()):
+            open_parts.append(number)
+        elif volume <= 0:
+            inverted.append(number)
+    return open_parts, inverted
 
 
-def schwebende(punkte, flaechen, gruppen, abstand=0.02):
-    """Anzahl Haufen sich berührender Teile (1 = nichts schwebt)."""
-    baeume, unten, oben, listen = [], [], [], []
-    for g in gruppen:
-        ids = sorted({i for k in g for i in flaechen[k]})
-        neu = {a: b for b, a in enumerate(ids)}
-        p = punkte[ids]
-        baeume.append(BVHTree.FromPolygons([Vector(v) for v in p], [[neu[i] for i in flaechen[k]] for k in g]))
-        unten.append(p.min(axis=0) - abstand)
-        oben.append(p.max(axis=0) + abstand)
-        listen.append(p)
-    unten, oben = np.array(unten), np.array(oben)
-    u = Vereinigung(len(gruppen))
-    reihenfolge = np.argsort(unten[:, 0])
-    for n, i in enumerate(reihenfolge):
-        for j in reihenfolge[n + 1:]:
-            if unten[j, 0] > oben[i, 0]:
+def clusters(points, faces, groups, tolerance=0.02):
+    """Groups of components that touch each other (one group = nothing floats), largest first."""
+    trees, lower, upper, point_lists = [], [], [], []
+    for g in groups:
+        ids = sorted({i for k in g for i in faces[k]})
+        fresh = {a: b for b, a in enumerate(ids)}
+        p = points[ids]
+        trees.append(BVHTree.FromPolygons([Vector(v) for v in p], [[fresh[i] for i in faces[k]] for k in g]))
+        lower.append(p.min(axis=0) - tolerance)
+        upper.append(p.max(axis=0) + tolerance)
+        point_lists.append(p)
+    lower, upper = np.array(lower), np.array(upper)
+    u = UnionFind(len(groups))
+    order = np.argsort(lower[:, 0])
+    for n, i in enumerate(order):
+        for j in order[n + 1:]:
+            if lower[j, 0] > upper[i, 0]:
                 break
-            if np.any(unten[i] > oben[j]) or np.any(unten[j] > oben[i]) or u.finde(i) == u.finde(j):
+            if np.any(lower[i] > upper[j]) or np.any(lower[j] > upper[i]) or u.find(i) == u.find(j):
                 continue
-            nah = bool(baeume[i].overlap(baeume[j]))
-            if not nah:
+            close = bool(trees[i].overlap(trees[j]))
+            if not close:
                 for a, b in ((i, j), (j, i)):
-                    for v in listen[a]:
-                        if np.all(v >= unten[b]) and np.all(v <= oben[b]):
-                            if baeume[b].find_nearest(Vector(v), abstand)[0] is not None:
-                                nah = True
+                    for v in point_lists[a]:
+                        if np.all(v >= lower[b]) and np.all(v <= upper[b]):
+                            if trees[b].find_nearest(Vector(v), tolerance)[0] is not None:
+                                close = True
                                 break
-                    if nah:
+                    if close:
                         break
-            if nah:
-                u.verbinde(i, j)
-    haufen = {}
-    for i in range(len(gruppen)):
-        haufen.setdefault(u.finde(i), []).append(i)
-    return sorted(haufen.values(), key=len, reverse=True)
+            if close:
+                u.union(i, j)
+    piles = {}
+    for i in range(len(groups)):
+        piles.setdefault(u.find(i), []).append(i)
+    return sorted(piles.values(), key=len, reverse=True)
 
 
-def deckungsgleiche(punkte, flaechen, gruppen):
-    """Paare gleichgerichteter Dreiecke verschiedener Teile in (fast) derselben Ebene,
-    die sich überlappen: sie würden flimmern."""
-    teil = {k: n for n, g in enumerate(gruppen) for k in g}
-    dreiecke, herkunft = [], []
-    for k, f in enumerate(flaechen):
+def coplanar_overlaps(points, faces, groups):
+    """Pairs of equally oriented triangles of different components in (almost) the
+    same plane that overlap: they would z-fight."""
+    part_of = {k: n for n, g in enumerate(groups) for k in g}
+    triangles, owner = [], []
+    for k, f in enumerate(faces):
         for i in range(1, len(f) - 1):
-            dreiecke.append((f[0], f[i], f[i + 1]))
-            herkunft.append(teil[k])
-    t = punkte[np.array(dreiecke)]
+            triangles.append((f[0], f[i], f[i + 1]))
+            owner.append(part_of[k])
+    t = points[np.array(triangles)]
     n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
-    laenge = np.linalg.norm(n, axis=1)
-    gut = laenge > 1e-9
-    n[gut] /= laenge[gut, None]
+    length = np.linalg.norm(n, axis=1)
+    ok = length > 1e-9
+    n[ok] /= length[ok, None]
     d = np.einsum("ij,ij->i", n, t[:, 0])
-    faecher = {}
-    for i in np.nonzero(gut)[0]:
-        schluessel = tuple(np.round(n[i] * 200).astype(int))
-        faecher.setdefault(schluessel, []).append(i)
-    funde = []
-    for liste in faecher.values():
-        if len(liste) < 2:
+    buckets = {}
+    for i in np.nonzero(ok)[0]:
+        keys = tuple(np.round(n[i] * 200).astype(int))
+        buckets.setdefault(keys, []).append(i)
+    finds = []
+    for entries in buckets.values():
+        if len(entries) < 2:
             continue
-        liste.sort(key=lambda i: d[i])
-        for a, i in enumerate(liste):
-            for j in liste[a + 1:]:
+        entries.sort(key=lambda i: d[i])
+        for a, i in enumerate(entries):
+            for j in entries[a + 1:]:
                 if d[j] - d[i] > 0.004:
                     break
-                if herkunft[i] == herkunft[j] or np.dot(n[i], n[j]) < 0.9999:
+                if owner[i] == owner[j] or np.dot(n[i], n[j]) < 0.9999:
                     continue
-                if ueberlappt(t[i], t[j], n[i]):
-                    funde.append((t[i].mean(axis=0), t[j].mean(axis=0)))
-    return funde
+                if overlaps(t[i], t[j], n[i]):
+                    finds.append((t[i].mean(axis=0), t[j].mean(axis=0)))
+    return finds
 
 
-def ueberlappt(a, b, normale):
-    achse = int(np.argmax(np.abs(normale)))
-    wahl = [k for k in range(3) if k != achse]
-    a, b = a[:, wahl], b[:, wahl]
-    for form in (a, b):
+def overlaps(a, b, normal):
+    """Separating axis test of two triangles projected along the dominant axis of `normal`."""
+    axis = int(np.argmax(np.abs(normal)))
+    keep = [k for k in range(3) if k != axis]
+    a, b = a[:, keep], b[:, keep]
+    for tri in (a, b):
         for i in range(3):
-            kante = form[(i + 1) % 3] - form[i]
-            q = np.array([-kante[1], kante[0]])
+            edge = tri[(i + 1) % 3] - tri[i]
+            q = np.array([-edge[1], edge[0]])
             l = np.linalg.norm(q)
             if l < 1e-9:
                 continue
@@ -197,197 +206,203 @@ def ueberlappt(a, b, normale):
     return True
 
 
-def abdruck(sammlung):
-    punkte, flaechen, _, _ = sammle(sammlung)
+def fingerprint(collection):
+    """Short hash of the geometry, to see whether two builds are identical."""
+    points, faces, _, _ = gather(collection)
     h = hashlib.sha256()
-    h.update(np.round(punkte, 5).tobytes())
-    h.update(str(flaechen).encode())
+    h.update(np.round(points, 5).tobytes())
+    h.update(str(faces).encode())
     return h.hexdigest()[:16]
 
 
-STRAHL_LANG, STRAHL_WINKEL = 7.0, math.radians(12)
+PLUME_LENGTH, PLUME_ANGLE = 7.0, math.radians(12)
 
 
-def strahltreffer(baum):
-    """Düsen, deren Strahlkegel etwas trifft. Strahlen von der Mündungsmitte
-    und vom Mündungsrand, bis zum halben und vollen Öffnungswinkel."""
-    funde = []
-    for d in duesen.tabelle():
-        ort, r = d["ort"], d["richtung"]
+def plume_hits(tree):
+    """Thrusters whose jet cone hits something. Rays from the centre and the rim of
+    the exit, up to half and full opening angle."""
+    finds = []
+    for d in thrusters.table():
+        pos, r = d["pos"], d["direction"]
         u = r.orthogonal().normalized()
         v = r.cross(u)
-        strahlen = []
+        rays = []
         for k in range(24):
             w = 2 * math.pi * k / 24
-            quer = u * math.cos(w) + v * math.sin(w)
-            for start, grad in ((0, 0), (0, 1), (1, 0), (1, 0.5), (1, 1)):
-                strahlen.append((ort + r * 0.02 + quer * (start * duesen.INNEN),
-                                 r * math.cos(grad * STRAHL_WINKEL) + quer * math.sin(grad * STRAHL_WINKEL)))
-        for a, richtung in strahlen:
-            treffer = baum.ray_cast(a, richtung, STRAHL_LANG)[0]
-            if treffer is not None:
-                funde.append((d["block"], d["art"], treffer))
+            across = u * math.cos(w) + v * math.sin(w)
+            for start, degrees in ((0, 0), (0, 1), (1, 0), (1, 0.5), (1, 1)):
+                rays.append((pos + r * 0.02 + across * (start * thrusters.INNER),
+                                 r * math.cos(degrees * PLUME_ANGLE) + across * math.sin(degrees * PLUME_ANGLE)))
+        for a, direction in rays:
+            hit = tree.ray_cast(a, direction, PLUME_LENGTH)[0]
+            if hit is not None:
+                finds.append((d["block"], d["kind"], hit))
                 break
-    return funde
+    return finds
 
 
-def ohne_glocke(baum):
-    """Düsen der Tabelle, an deren Ort keine Glocke sitzt: rückwärts muss der
-    Hals zu treffen sein und quer der Mündungsrand."""
-    fehlt = []
-    for d in duesen.tabelle():
-        ort, r = d["ort"], d["richtung"]
-        tief = baum.ray_cast(ort + r * 0.05, -r, 2.0)[3]
-        rand = baum.ray_cast(ort - r * 0.05, r.orthogonal().normalized(), 1.0)[3]
-        if tief is None or not 0.6 < tief < 1.0 or rand is None or not 0.9 * duesen.INNEN < rand <= duesen.INNEN:
-            fehlt.append((d["block"], d["art"]))
-    return fehlt
+def missing_bells(tree):
+    """Thrusters of the table with no bell at their position: looking back the throat
+    must be hit, and sideways the rim of the exit."""
+    missing = []
+    for d in thrusters.table():
+        pos, r = d["pos"], d["direction"]
+        back = tree.ray_cast(pos + r * 0.05, -r, 2.0)[3]
+        rim = tree.ray_cast(pos - r * 0.05, r.orthogonal().normalized(), 1.0)[3]
+        if back is None or not 0.6 < back < 1.0 or rim is None or not 0.9 * thrusters.INNER < rim <= thrusters.INNER:
+            missing.append((d["block"], d["kind"]))
+    return missing
 
 
-def pruefe(sammlung, schweissen=False):
-    """Gibt die Messwerte aus und liefert die Liste der Verletzungen."""
-    fehler = []
+def check_geometry(collection, welding=False):
+    """Print the measurements and return the list of violations."""
+    errors = []
 
-    def soll(bedingung, text):
-        print(("  ok     " if bedingung else "  FEHLER ") + text)
-        if not bedingung:
-            fehler.append(text)
+    def expect(condition, text):
+        """Print one result line and remember a failed condition."""
+        print(("  ok     " if condition else "  FAILED ") + text)
+        if not condition:
+            errors.append(text)
 
-    punkte, flaechen, stoffe, namen = sammle(sammlung, schweissen)
-    if not flaechen:
-        soll(False, "Sammlung enthält keine Geometrie")
-        return fehler
-    x = punkte[:, 0]
-    radius = np.hypot(punkte[:, 1], punkte[:, 2])
-    weit = np.linalg.norm(punkte, axis=1).max()
-    soll(abs(x.min() + 50) < 0.005, f"Heck bei x = {x.min():.3f} (soll -50)")
-    soll(abs(x.max() - 50) < 0.005, f"Bug bei x = {x.max():.3f} (soll +50)")
-    soll(weit < 58, f"größter Abstand vom Ursprung {weit:.2f} m (unter 58)")
-    mund = radius[x < -49.999].max()
-    soll(abs(mund - 7.5) < 0.02, f"Düsenmund Radius {mund:.3f} (soll 7,5)")
-    innen = radius[x < -49.0].min()
-    soll(innen > 5.0, f"freier Radius am Strahlbeginn x<-49: {innen:.2f} m (über 5)")
-    baum = BVHTree.FromPolygons([Vector(v) for v in punkte], flaechen)
-    treffer = baum.ray_cast(Vector((-60, 0.01, 0.013)), Vector((1, 0, 0)))[0]
-    soll(treffer is not None and treffer.x > -45, f"Düse innen offen bis x = {treffer.x if treffer else math.nan:.2f}")
-    anzahl = len(duesen.tabelle())
-    fehlt = ohne_glocke(baum)
-    soll(not fehlt, f"Steuerdüsen: {anzahl - len(fehlt)} von {anzahl} Glocken am Ort der Tabelle")
-    funde = strahltreffer(baum)
-    soll(not funde, f"Steuerstrahlen (7 m, 12 Grad): {len(funde)} von {anzahl} treffen das Schiff")
-    for b, art, ort in funde[:8]:
-        print("         bei", b, art, [round(a, 2) for a in ort])
-    dreiecke = sum(len(f) - 2 for f in flaechen)
-    soll(100_000 <= dreiecke <= 200_000, f"Dreiecke {dreiecke} (100000 bis 200000)")
-    soll(1 <= len(stoffe) <= 8 and "-" not in stoffe, f"Materialien {len(stoffe)}: {', '.join(sorted(stoffe))} (höchstens 8)")
-    entartet = 0
-    for f in flaechen:
-        p = punkte[f] - punkte[f[0]]
-        flaeche = sum(np.linalg.norm(np.cross(p[i], p[i + 1])) for i in range(1, len(f) - 1)) / 2
-        entartet += flaeche < 1e-6
-    soll(entartet == 0, f"entartete Flächen: {entartet}")
-    gruppen = teile(punkte, flaechen)
-    offen, verkehrt = offene_und_verkehrte(punkte, flaechen, gruppen)
-    soll(not offen, f"offene oder uneinheitlich gewickelte Teile: {len(offen)} von {len(gruppen)}")
-    soll(not verkehrt, f"geschlossene Teile mit Normalen nach innen: {len(verkehrt)}")
-    for nr in (offen + verkehrt)[:5]:
-        k = gruppen[nr][0]
-        print("         bei", namen[k], np.round(punkte[flaechen[k][0]], 2))
-    haufen = schwebende(punkte, flaechen, gruppen)
-    soll(len(haufen) == 1, f"zusammenhängende Haufen: {len(haufen)} (1 = nichts schwebt, Toleranz 2 cm)")
-    for h in haufen[1:9]:
-        k = gruppen[h[0]][0]
-        print("         lose:", namen[k], np.round(punkte[flaechen[k]].mean(axis=0), 2), f"({len(h)} Teile)")
-    funde = deckungsgleiche(punkte, flaechen, gruppen)
-    soll(not funde, f"deckungsgleiche, überlappende Flächenpaare: {len(funde)}")
-    for a, b in funde[:8]:
-        print("         bei", np.round(a, 2), np.round(b, 2))
-    return fehler
+    points, faces, material_names, names = gather(collection, welding)
+    if not faces:
+        expect(False, "collection contains no geometry")
+        return errors
+    x = points[:, 0]
+    radius = np.hypot(points[:, 1], points[:, 2])
+    farthest = np.linalg.norm(points, axis=1).max()
+    expect(abs(x.min() + 50) < 0.005, f"stern at x = {x.min():.3f} (expected -50)")
+    expect(abs(x.max() - 50) < 0.005, f"bow at x = {x.max():.3f} (expected +50)")
+    expect(farthest < 58, f"largest distance from the origin {farthest:.2f} m (below 58)")
+    mouth = radius[x < -49.999].max()
+    expect(abs(mouth - 7.5) < 0.02, f"nozzle exit radius {mouth:.3f} (expected 7.5)")
+    inner = radius[x < -49.0].min()
+    expect(inner > 5.0, f"clear radius at the start of the plume x<-49: {inner:.2f} m (above 5)")
+    tree = BVHTree.FromPolygons([Vector(v) for v in points], faces)
+    hit = tree.ray_cast(Vector((-60, 0.01, 0.013)), Vector((1, 0, 0)))[0]
+    expect(hit is not None and hit.x > -45, f"nozzle open inside up to x = {hit.x if hit else math.nan:.2f}")
+    count = len(thrusters.table())
+    missing = missing_bells(tree)
+    expect(not missing, f"thrusters: {count - len(missing)} of {count} bells at the position in the table")
+    finds = plume_hits(tree)
+    expect(not finds, f"thruster jets (7 m, 12 degrees): {len(finds)} of {count} hit the ship")
+    for b, kind, pos in finds[:8]:
+        print("         at", b, kind, [round(a, 2) for a in pos])
+    triangles = sum(len(f) - 2 for f in faces)
+    expect(100_000 <= triangles <= 200_000, f"triangles {triangles} (100000 to 200000)")
+    expect(1 <= len(material_names) <= 8 and "-" not in material_names, f"materials {len(material_names)}: {', '.join(sorted(material_names))} (at most 8)")
+    degenerate = 0
+    for f in faces:
+        p = points[f] - points[f[0]]
+        area = sum(np.linalg.norm(np.cross(p[i], p[i + 1])) for i in range(1, len(f) - 1)) / 2
+        degenerate += area < 1e-6
+    expect(degenerate == 0, f"degenerate faces: {degenerate}")
+    groups = components(points, faces)
+    open_parts, inverted = open_and_inverted(points, faces, groups)
+    expect(not open_parts, f"open or inconsistently wound parts: {len(open_parts)} of {len(groups)}")
+    expect(not inverted, f"closed parts with inward normals: {len(inverted)}")
+    for number in (open_parts + inverted)[:5]:
+        k = groups[number][0]
+        print("         at", names[k], np.round(points[faces[k][0]], 2))
+    piles = clusters(points, faces, groups)
+    expect(len(piles) == 1, f"connected groups: {len(piles)} (1 = nothing floats, tolerance 2 cm)")
+    for h in piles[1:9]:
+        k = groups[h[0]][0]
+        print("         loose:", names[k], np.round(points[faces[k]].mean(axis=0), 2), f"({len(h)} parts)")
+    finds = coplanar_overlaps(points, faces, groups)
+    expect(not finds, f"coplanar, overlapping face pairs: {len(finds)}")
+    for a, b in finds[:8]:
+        print("         at", np.round(a, 2), np.round(b, 2))
+    return errors
 
 
-def pruefe_datei(pfad):
-    """Was nur an der .glb selbst zu sehen ist: Aufbau, UVs, Texturen."""
-    fehler = []
+def check_file(path):
+    """What can only be seen in the .glb itself: layout, UVs, textures."""
+    errors = []
 
-    def soll(bedingung, text):
-        print(("  ok     " if bedingung else "  FEHLER ") + text)
-        if not bedingung:
-            fehler.append(text)
+    def expect(condition, text):
+        """Print one result line and remember a failed condition."""
+        print(("  ok     " if condition else "  FAILED ") + text)
+        if not condition:
+            errors.append(text)
 
-    with open(pfad, "rb") as f:
-        daten = f.read()
-    laenge = struct.unpack_from("<I", daten, 12)[0]
-    g = json.loads(daten[20:20 + laenge])
-    soll(len(daten) < 80e6, f"Dateigröße {len(daten) / 1e6:.1f} MB (unter 80)")
-    soll(not g.get("cameras") and "KHR_lights_punctual" not in g.get("extensionsUsed", []), "keine Kameras, keine Lampen")
-    erlaubt = {"KHR_materials_emissive_strength", "KHR_materials_specular", "KHR_materials_ior"}
-    soll(set(g.get("extensionsUsed", [])) <= erlaubt,
-         f"Erweiterungen: {', '.join(g.get('extensionsUsed', [])) or 'keine'} (ohne Draco und Meshopt)")
-    prim = [p for m in g["meshes"] for p in m["primitives"]]
-    soll(all({"POSITION", "NORMAL", "TANGENT", "TEXCOORD_0"} <= set(p["attributes"]) for p in prim),
-         f"{len(g['meshes'])} Netze, {len(prim)} Teile mit Ort, Normale, Tangente, UV")
-    soll(len(g["materials"]) <= 8, f"Materialien in der Datei: {len(g['materials'])}")
+    with open(path, "rb") as f:
+        data = f.read()
+    length = struct.unpack_from("<I", data, 12)[0]
+    g = json.loads(data[20:20 + length])
+    expect(len(data) < 80e6, f"file size {len(data) / 1e6:.1f} MB (below 80)")
+    expect(not g.get("cameras") and "KHR_lights_punctual" not in g.get("extensionsUsed", []), "no cameras, no lamps")
+    allowed = {"KHR_materials_emissive_strength", "KHR_materials_specular", "KHR_materials_ior"}
+    expect(set(g.get("extensionsUsed", [])) <= allowed,
+         f"extensions: {', '.join(g.get('extensionsUsed', [])) or 'none'} (no Draco, no Meshopt)")
+    prims = [p for m in g["meshes"] for p in m["primitives"]]
+    expect(all({"POSITION", "NORMAL", "TANGENT", "TEXCOORD_0"} <= set(p["attributes"]) for p in prims),
+         f"{len(g['meshes'])} meshes, {len(prims)} primitives with position, normal, tangent, UV")
+    expect(len(g["materials"]) <= 8, f"materials in the file: {len(g['materials'])}")
     for m in g["materials"]:
         pbr = m.get("pbrMetallicRoughness", {})
-        alle = ("baseColorTexture" in pbr and "metallicRoughnessTexture" in pbr and "normalTexture" in m
+        complete = ("baseColorTexture" in pbr and "metallicRoughnessTexture" in pbr and "normalTexture" in m
                 and "occlusionTexture" in m and "emissiveTexture" in m)
-        soll(alle, f"Material {m['name']}: Farbe, Rauheit/Metall, Normale, AO, Leuchten vorhanden")
-    soll(all("bufferView" in i for i in g["images"]),
-         "Bilder eingebettet: " + ", ".join(f"{i['name']} ({i['mimeType'].split('/')[1]})" for i in g["images"]))
-    return fehler
+        expect(complete, f"Material {m['name']}: colour, roughness/metal, normal, AO, emission present")
+    expect(all("bufferView" in i for i in g["images"]),
+         "images embedded: " + ", ".join(f"{i['name']} ({i['mimeType'].split('/')[1]})" for i in g["images"]))
+    return errors
 
 
-def pruefe_bilder_und_uvs(objekte):
-    fehler = []
+def check_images_and_uvs(objects):
+    """UVs within 0..1 and textures that are large enough and not uniform."""
+    errors = []
 
-    def soll(bedingung, text):
-        print(("  ok     " if bedingung else "  FEHLER ") + text)
-        if not bedingung:
-            fehler.append(text)
+    def expect(condition, text):
+        """Print one result line and remember a failed condition."""
+        print(("  ok     " if condition else "  FAILED ") + text)
+        if not condition:
+            errors.append(text)
 
-    for o in objekte:
+    for o in objects:
         uv = np.zeros(len(o.data.loops) * 2, dtype=np.float32)
         o.data.uv_layers.active.data.foreach_get("uv", uv)
-        soll(uv.min() >= 0 and uv.max() <= 1, f"UVs von {o.name} in 0..1: {uv.min():.4f} bis {uv.max():.4f}")
+        expect(uv.min() >= 0 and uv.max() <= 1, f"UVs of {o.name} in 0..1: {uv.min():.4f} to {uv.max():.4f}")
     for img in bpy.data.images:
         if img.type != "IMAGE" or not img.size[0]:
             continue
         a = np.zeros(img.size[0] * img.size[1] * 4, dtype=np.float32)
         img.pixels.foreach_get(a)
         a = a.reshape(-1, 4)[:, :3]
-        streuung = float(a.std(axis=0).max())
-        soll(img.size[0] >= 1024 and streuung > 0.003 and a.max() > 0.05,
-             f"Textur {img.name}: {img.size[0]}x{img.size[1]}, Mittel {a.mean():.3f}, Streuung {streuung:.3f}")
-    return fehler
+        spread = float(a.std(axis=0).max())
+        expect(img.size[0] >= 1024 and spread > 0.003 and a.max() > 0.05,
+             f"texture {img.name}: {img.size[0]}x{img.size[1]}, mean {a.mean():.3f}, spread {spread:.3f}")
+    return errors
 
 
 def main():
+    """Command line entry point; see the module docstring."""
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     if "--glb" in args:
-        pfad = os.path.abspath(args[args.index("--glb") + 1])
+        path = os.path.abspath(args[args.index("--glb") + 1])
         for o in list(bpy.data.objects):
             bpy.data.objects.remove(o)
-        fehler = pruefe_datei(pfad)
-        bpy.ops.import_scene.gltf(filepath=pfad)
-        sammlung = bpy.context.scene.collection
-        fehler += pruefe(sammlung, schweissen=True)
-        fehler += pruefe_bilder_und_uvs([o for o in sammlung.all_objects if o.type == "MESH"])
-    elif "--leer" in args:
-        sammlung = bpy.data.collections.new("Kestrel")
-        fehler = pruefe(sammlung)
+        errors = check_file(path)
+        bpy.ops.import_scene.gltf(filepath=path)
+        collection = bpy.context.scene.collection
+        errors += check_geometry(collection, welding=True)
+        errors += check_images_and_uvs([o for o in collection.all_objects if o.type == "MESH"])
+    elif "--empty" in args:
+        collection = bpy.data.collections.new("Kestrel")
+        errors = check_geometry(collection)
     else:
         import kestrel
-        erster = abdruck(kestrel.build(7))
-        sammlung = kestrel.build(7)
-        zweiter = abdruck(sammlung)
-        fehler = pruefe(sammlung)
-        gleich = erster == zweiter
-        print(("  ok     " if gleich else "  FEHLER ") + f"zwei Läufe gleich: {erster} / {zweiter}")
-        if not gleich:
-            fehler.append("nicht reproduzierbar")
-    print(f"ERGEBNIS: {'BESTANDEN' if not fehler else f'{len(fehler)} Verletzung(en)'}")
+        first = fingerprint(kestrel.build(7))
+        collection = kestrel.build(7)
+        second = fingerprint(collection)
+        errors = check_geometry(collection)
+        same = first == second
+        print(("  ok     " if same else "  FAILED ") + f"two runs identical: {first} / {second}")
+        if not same:
+            errors.append("not reproducible")
+    print(f"RESULT: {'PASSED' if not errors else f'{len(errors)} violation(s)'}")
     sys.stdout.flush()
-    sys.exit(1 if fehler else 0)
+    sys.exit(1 if errors else 0)
 
 
 if __name__ == "__main__":

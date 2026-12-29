@@ -1,23 +1,27 @@
-"""Stoffe der exportierten Station."""
+"""Materials of the exported station.
+
+Textured sets from `textures` with tile sizes in metres, emissive colours for
+windows and lamps, plain factors for the rest.
+"""
 import geo
 import textures
 
-# Satz -> (Erzeuger, Metallwert, um den die ORM-Karte liegt)
+# set -> (generator, metal value around which the ORM map lies)
 SETS = {"plates": (textures.plates, 0.5), "metal": (textures.metal, 0.9), "solar": (textures.solar, 0.9)}
-# Stoff -> (Satz, Kantenlänge einer Kachel in Metern)
+# material -> (set, edge length of a tile in metres)
 MAPPING = {
     "Hull": ("plates", 16.0), "HullDark": ("plates", 16.0), "Accent": ("plates", 12.0), "Paint": ("plates", 16.0),
     "Tank": ("plates", 11.0), "Metal": ("metal", 4.0), "Radiator": ("metal", 5.0), "Solar": ("solar", 2.0),
 }
 
-# Leuchtfarbe und Stärke, Größenordnung wie LEUCHTSTAERKE der Kestrel (2,0)
+# emission colour and strength, same order of magnitude as EMISSION_STRENGTH of the Kestrel (2.0)
 GLOWING = {
     "Window": ((1.0, 0.72, 0.38), 1.3),
     "Lamp": ((0.85, 0.92, 1.0), 3.0),
     "LampRed": ((1.0, 0.05, 0.02), 3.5),
     "LampGreen": ((0.05, 1.0, 0.25), 3.0),
 }
-# Grundfarbe (linear), Metall, Rauheit; dazu die Werte aus geo.material
+# base colour (linear), metal, roughness; in addition to the values of geo.material
 EXTRA = {
     "Paint": ((0.52, 0.25, 0.025), 0.1, 0.5),
     "Solar": ((0.008, 0.02, 0.085), 0.75, 0.22),
@@ -26,6 +30,7 @@ EXTRA = {
 
 
 def base(name):
+    """(colour, metalness, roughness) of a material."""
     if name in EXTRA:
         return EXTRA[name]
     if name in GLOWING:
@@ -36,7 +41,7 @@ def base(name):
 
 
 def materials(out, names, draft):
-    """Legt die Stoffe in der .glb an; liefert Name -> (Nummer, Kachel in m oder None)."""
+    """Create the materials in the .glb; returns name -> (index, tile in m or None)."""
     result, sets = {}, {}
     for name in names:
         color, metal, rough = base(name)

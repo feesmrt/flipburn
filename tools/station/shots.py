@@ -1,7 +1,7 @@
-"""Bilder der exportierten .glb (wieder eingelesen, nicht die Bauszene).
+"""Pictures of the exported .glb (re-imported, not the build scene).
 
-Aufruf: blender -b --factory-startup -P tools/station/shots.py -- --out DIR
-        [--glb DATEI] [--views ...] [--size 1920x1080] [--samples 64]
+Run: blender -b --factory-startup -P tools/station/shots.py -- --out DIR
+        [--glb FILE] [--views ...] [--size 1920x1080] [--samples 64]
 """
 import argparse
 import math
@@ -23,24 +23,26 @@ SUN = render.SUN
 
 
 def views(dock):
-    """Name -> (Auge, Ziel, waagerechter Bildwinkel, Sonne, mit Schiff an Platz 2)."""
+    """Name -> (eye, target, horizontal field of view, sun, with ship at port 2)."""
     def at(k, out, nose=0.0, side=0.0):
+        """Point relative to port k: along the approach axis, the nose and sideways."""
         m = dock[k]
         o, n = m.to_3x3().col[0], m.to_3x3().col[2]
         return m.translation + o * out + n * nose + o.cross(n) * side
 
     return {
-        "gesamt": ((330, -400, 190), (5, 0, -5), 40, SUN, True),
+        "overview": ((330, -400, 190), (5, 0, -5), 40, SUN, True),
         "dock150": (at(1, 150, 0, 0), at(1, -10), 62, (0.3, 0.55, 0.75), False),
         "dock40": (at(1, 40, -3, 5), at(1, -8), 50, (0.3, 0.55, 0.75), False),
         "ring": ((75, -125, 72), (25, -70, 58), 55, SUN, False),
-        "schrift": ((75, -90, 25), (52, 0, 3), 55, (0.35, -0.75, 0.55), False),
-        "schrift_oben": ((60, -25, 100), (58, 0, 5), 55, (0.3, -0.35, 0.9), False),
-        "streiflicht": ((170, -75, 30), (110, 0, 0), 55, (-0.55, -0.80, 0.22), True),
+        "lettering": ((75, -90, 25), (52, 0, 3), 55, (0.35, -0.75, 0.55), False),
+        "lettering_top": ((60, -25, 100), (58, 0, 5), 55, (0.3, -0.35, 0.9), False),
+        "grazing": ((170, -75, 30), (110, 0, 0), 55, (-0.55, -0.80, 0.22), True),
     }
 
 
 def main():
+    """Command line entry point."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
     ap.add_argument("--glb", default=TARGET)
@@ -52,11 +54,11 @@ def main():
     for o in list(bpy.data.objects):
         bpy.data.objects.remove(o)
     scene = bpy.context.scene
-    render.ship_render.richte(scene, args)
+    render.ship_render.setup(scene, args)
     scene.render.use_persistent_data = True
-    render.ship_render.welt(scene)
-    sun = render.ship_render.licht(scene, "sun", SUN, 4.6, (1.0, 0.95, 0.88), 0.5)
-    render.ship_render.licht(scene, "earthshine", (-0.2, -0.3, -1), 0.9, (0.45, 0.6, 1.0), 40)
+    render.ship_render.sky_world(scene)
+    sun = render.ship_render.add_sun(scene, "sun", SUN, 4.6, (1.0, 0.95, 0.88), 0.5)
+    render.ship_render.add_sun(scene, "earthshine", (-0.2, -0.3, -1), 0.9, (0.45, 0.6, 1.0), 40)
     render.earth(scene)
     cam = render.camera(scene)
     bpy.ops.import_scene.gltf(filepath=os.path.abspath(args.glb))
@@ -74,16 +76,16 @@ def main():
             o.hide_render = not with_ship
         sun.rotation_euler = Vector(toward).normalized().to_track_quat("Z", "Y").to_euler()
         cam.data.angle_x = math.radians(angle)
-        if name.startswith("dock"):  # wie im Spiel: die Ringachse (+X) ist oben
+        if name.startswith("dock"):  # as in the game: the ring axis (+X) is up
             forward = (Vector(target) - Vector(eye)).normalized()
             right = forward.cross(Vector((1, 0, 0))).normalized()
             cam.location = eye
             cam.rotation_euler = Matrix((right, right.cross(forward), -forward)).transposed().to_euler()
         else:
             render.aim(cam, Vector(eye), Vector(target))
-        scene.render.filepath = os.path.join(os.path.abspath(args.out), f"modell_{name}.png")
+        scene.render.filepath = os.path.join(os.path.abspath(args.out), f"model_{name}.png")
         bpy.ops.render.render(write_still=True)
-        print("BILD", scene.render.filepath, flush=True)
+        print("IMAGE", scene.render.filepath, flush=True)
 
 
 if __name__ == "__main__":

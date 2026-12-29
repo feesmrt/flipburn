@@ -1,5 +1,11 @@
-"""Zwei UV-Atlanten für das Schiff: verdeckte Flächen klein, baugleiche Teile
-(Drehsymmetrie um die Schubachse) teilen sich ihren Platz, eigene Packung."""
+"""Two UV atlases for the ship, with their own packing.
+
+Hidden faces get little space, and identical pieces (rotational symmetry about the
+thrust axis) share it. Works on the source scene of `kestrel.build` in metres
+(nose +X, up +Z, starboard -Y). `unwrap` writes the UVs, `shell_attributes` the per
+face values the materials read, `join_groups` merges each atlas group into one
+object. The atlas names and their image suffixes end up in kestrel.glb.
+"""
 import math
 import random
 
@@ -12,316 +18,325 @@ from mathutils.kdtree import KDTree
 
 import check
 
-ATLANTEN = {
-    "Rumpf": ("Rumpf", "Gondel", "Aufbau", "Schleuse", "Steuerduesen", "Bug"),
-    "Technik": ("Duese", "Schild", "Geruest", "Tanks", "Radiatoren"),
+# The order in which the shells draw their random values. It is part of the result:
+# changing it changes the baked textures.
+SHELL_ORDER = ("Superstructure", "Nose", "Nozzle", "Truss", "Nacelle", "Radiators", "Hull", "Shield", "Airlock",
+               "Thrusters", "Tanks")
+# atlas name (object, material and image names in the .glb) -> source objects
+ATLASES = {
+    "Rumpf": ("Hull", "Nacelle", "Superstructure", "Airlock", "Thrusters", "Nose"),
+    "Technik": ("Nozzle", "Shield", "Truss", "Tanks", "Radiators"),
 }
-# Drehsymmetrie je Objekt: (Schrittweite, Beginn des Sektors, der die Fläche besitzt)
-SYMMETRIE = {
-    "Duese": (90.0, -2.0),
-    "Schild": (120.0, -2.0),
-    "Geruest": (120.0, -2.0),
+# Rotational symmetry per object: (step in degrees, start of the sector that owns the area)
+SYMMETRY = {
+    "Nozzle": (90.0, -2.0),
+    "Shield": (120.0, -2.0),
+    "Truss": (120.0, -2.0),
     "Tanks": (120.0, -2.0),
-    "Radiatoren": (120.0, 30.0),
-    "Steuerduesen": (90.0, 0.0),
+    "Radiators": (120.0, 30.0),
+    "Thrusters": (90.0, 0.0),
 }
-LUECKE = 8  # Pixel zwischen den Inseln bei 4096
-STRAHLEN = 96
+GAP = 8  # pixels between the islands at 4096
+RAYS = 96
 
 
-def merkmale(sammlung, seed=11):
-    """Flächenattribute für die Materialien: Zufallswert und Größe je Schale.
-    Die Radiatorklingen und ihre Rohre bekommen eigene Materialien."""
-    zufall = random.Random(seed)
-    radiator = bpy.data.materials.new("Radiator")
-    rohr = bpy.data.materials.new("RadiatorRohr")
-    schale = 0
-    for obj in sorted(sammlung.objects, key=lambda o: o.name):
-        netz = obj.data
-        punkte = np.array([v.co for v in netz.vertices])
-        flaechen = [list(p.vertices) for p in netz.polygons]
-        wert = np.zeros(len(flaechen), dtype=np.float32)
-        groesse = np.zeros(len(flaechen), dtype=np.float32)
-        breite = np.zeros(len(flaechen), dtype=np.float32)
-        nummer = np.zeros(len(punkte), dtype=np.float32)
-        for g in check.teile(punkte, flaechen):
-            schale += 1
-            ids = sorted({i for k in g for i in flaechen[k]})
-            mass = float(np.ptp(punkte[ids], axis=0).max())
-            z = zufall.random()
-            # zweitgrößte Ausdehnung in den Hauptachsen: Rohre sind schmal
-            lage = punkte[ids] - punkte[ids].mean(axis=0)
-            achsen = np.linalg.svd(lage, full_matrices=False)[2]
-            quer = float(np.sort(np.ptp(lage @ achsen.T, axis=0))[1])
+def shell_attributes(collection, seed=11):
+    """Face attributes for the materials: a random value and the size of each shell.
+    The radiator blades and their pipes get materials of their own."""
+    rng = random.Random(seed)
+    radiator_mat = bpy.data.materials.new("Radiator")
+    pipe_mat = bpy.data.materials.new("RadiatorPipe")
+    shell_count = 0
+    for obj in [collection.objects[n] for n in SHELL_ORDER]:
+        mesh = obj.data
+        points = np.array([v.co for v in mesh.vertices])
+        faces = [list(p.vertices) for p in mesh.polygons]
+        values = np.zeros(len(faces), dtype=np.float32)
+        sizes = np.zeros(len(faces), dtype=np.float32)
+        widths = np.zeros(len(faces), dtype=np.float32)
+        shell_number = np.zeros(len(points), dtype=np.float32)
+        for g in check.components(points, faces):
+            shell_count += 1
+            ids = sorted({i for k in g for i in faces[k]})
+            extent = float(np.ptp(points[ids], axis=0).max())
+            z = rng.random()
+            # second largest extent along the principal axes: pipes are narrow
+            position = points[ids] - points[ids].mean(axis=0)
+            axes = np.linalg.svd(position, full_matrices=False)[2]
+            across = float(np.sort(np.ptp(position @ axes.T, axis=0))[1])
             for k in g:
-                wert[k], groesse[k], breite[k] = z, mass, quer
-            nummer[ids] = schale
-        # bleibt in der .glb: daran erkennt check.py die Schalen wieder
-        netz.attributes.new("_SCHALE", "FLOAT", "POINT").data.foreach_set("value", nummer)
-        for name, daten in (("zufall", wert), ("groesse", groesse), ("breite", breite)):
-            netz.attributes.new(name, "FLOAT", "FACE").data.foreach_set("value", daten)
-        if obj.name == "Radiatoren":
-            for alt, neu in (("HullDark", radiator), ("Metal", rohr)):
-                netz.materials.append(neu)
-                nr = len(netz.materials) - 1
-                von = netz.materials.find(alt)
-                for p in netz.polygons:
-                    if p.material_index == von:
-                        p.material_index = nr
+                values[k], sizes[k], widths[k] = z, extent, across
+            shell_number[ids] = shell_count
+        # stays in the .glb: check.py recognises the shells by it
+        mesh.attributes.new("_SCHALE", "FLOAT", "POINT").data.foreach_set("value", shell_number)
+        for name, data in (("shell_random", values), ("shell_size", sizes), ("shell_width", widths)):
+            mesh.attributes.new(name, "FLOAT", "FACE").data.foreach_set("value", data)
+        if obj.name == "Radiators":
+            for old, new in (("HullDark", radiator_mat), ("Metal", pipe_mat)):
+                mesh.materials.append(new)
+                number = len(mesh.materials) - 1
+                from_ = mesh.materials.find(old)
+                for p in mesh.polygons:
+                    if p.material_index == from_:
+                        p.material_index = number
 
 
-def verdeckte(sammlung):
-    """Je Objekt: welche Flächen von keiner Seite aus zu sehen sind."""
-    punkte, flaechen = [], []
-    for o in sammlung.objects:
-        n = len(punkte)
-        punkte += [v.co.copy() for v in o.data.vertices]
-        flaechen += [[n + i for i in p.vertices] for p in o.data.polygons]
-    baum = BVHTree.FromPolygons(punkte, flaechen)
-    richtungen = []
-    for i in range(STRAHLEN):
-        z = 1 - 2 * (i + 0.5) / STRAHLEN
+def hidden_faces(collection):
+    """Per object: which faces cannot be seen from any side."""
+    points, faces = [], []
+    for o in collection.objects:
+        n = len(points)
+        points += [v.co.copy() for v in o.data.vertices]
+        faces += [[n + i for i in p.vertices] for p in o.data.polygons]
+    tree = BVHTree.FromPolygons(points, faces)
+    directions = []
+    for i in range(RAYS):
+        z = 1 - 2 * (i + 0.5) / RAYS
         r, a = math.sqrt(1 - z * z), i * 2.399963
-        richtungen.append(Vector((r * math.cos(a), r * math.sin(a), z)))
-    ergebnis = {}
-    for o in sammlung.objects:
-        netz = o.data
-        zu = np.zeros(len(netz.polygons), dtype=bool)
-        for p in netz.polygons:
+        directions.append(Vector((r * math.cos(a), r * math.sin(a), z)))
+    result = {}
+    for o in collection.objects:
+        mesh = o.data
+        covered = np.zeros(len(mesh.polygons), dtype=bool)
+        for p in mesh.polygons:
             c, n = p.center, p.normal
-            offen = False
-            vor = [d for d in richtungen if d.dot(n) > 0.05]
-            for q in [c] + [netz.vertices[i].co.lerp(c, 0.12) for i in p.vertices]:
+            visible = False
+            prev = [d for d in directions if d.dot(n) > 0.05]
+            for q in [c] + [mesh.vertices[i].co.lerp(c, 0.12) for i in p.vertices]:
                 q = q + n * 0.004
-                if any(baum.ray_cast(q, d)[0] is None for d in vor):
-                    offen = True
+                if any(tree.ray_cast(q, d)[0] is None for d in prev):
+                    visible = True
                     break
-            zu[p.index] = not offen
-        ergebnis[o.name] = zu
-    return ergebnis
+            covered[p.index] = not visible
+        result[o.name] = covered
+    return result
 
 
-def doppelte(obj):
-    """Ordnet jeder Fläche die baugleiche Vertreterin zu (sonst sich selbst).
-    Liefert {Fläche: (Vertreterin, [Ecke der Vertreterin je Ecke])}."""
-    if obj.name not in SYMMETRIE:
+def duplicates(obj):
+    """Map every face to its identical representative (else to itself).
+
+    Returns {face: (representative, [corner of the representative for each corner])}."""
+    if obj.name not in SYMMETRY:
         return {}
-    schritt, beginn = SYMMETRIE[obj.name]
-    netz = obj.data
-    baum = KDTree(len(netz.polygons))
-    for p in netz.polygons:
-        baum.insert(p.center, p.index)
-    baum.balance()
+    step, start = SYMMETRY[obj.name]
+    mesh = obj.data
+    tree = KDTree(len(mesh.polygons))
+    for p in mesh.polygons:
+        tree.insert(p.center, p.index)
+    tree.balance()
 
-    def lage(p):
+    def sector_angle(p):
+        """Angle of the face centre about the X axis in degrees, counted from the sector start."""
         c = p.center
-        return (math.degrees(math.atan2(c.z, c.y)) - beginn) % 360.0
+        return (math.degrees(math.atan2(c.z, c.y)) - start) % 360.0
 
-    ergebnis = {}
-    for p in netz.polygons:
-        if math.hypot(p.center.y, p.center.z) < 0.05 or lage(p) < schritt:
+    result = {}
+    for p in mesh.polygons:
+        if math.hypot(p.center.y, p.center.z) < 0.05 or sector_angle(p) < step:
             continue
-        for k in range(1, int(round(360 / schritt))):
-            dreh = Matrix.Rotation(math.radians(-schritt * k), 3, "X")
-            ziel = dreh @ p.center
-            gefunden = None
-            for _, i, _ in baum.find_range(ziel, 0.002):
-                q = netz.polygons[i]
-                if (lage(q) >= schritt or q.material_index != p.material_index
+        for k in range(1, int(round(360 / step))):
+            turn = Matrix.Rotation(math.radians(-step * k), 3, "X")
+            goal = turn @ p.center
+            found = None
+            for _, i, _ in tree.find_range(goal, 0.002):
+                q = mesh.polygons[i]
+                if (sector_angle(q) >= step or q.material_index != p.material_index
                         or len(q.vertices) != len(p.vertices)):
                     continue
-                qe = [netz.vertices[v].co for v in q.vertices]
-                zuordnung = []
+                q_corners = [mesh.vertices[v].co for v in q.vertices]
+                mapping = []
                 for v in p.vertices:
-                    pv = dreh @ netz.vertices[v].co
-                    ab = [(e - pv).length for e in qe]
-                    j = int(np.argmin(ab))
-                    if ab[j] > 0.003:
+                    pv = turn @ mesh.vertices[v].co
+                    gaps = [(e - pv).length for e in q_corners]
+                    j = int(np.argmin(gaps))
+                    if gaps[j] > 0.003:
                         break
-                    zuordnung.append(j)
-                if len(zuordnung) == len(qe) and len(set(zuordnung)) == len(qe):
-                    gefunden = (i, zuordnung)
+                    mapping.append(j)
+                if len(mapping) == len(q_corners) and len(set(mapping)) == len(q_corners):
+                    found = (i, mapping)
                     break
-            if gefunden:
-                ergebnis[p.index] = gefunden
+            if found:
+                result[p.index] = found
                 break
-    return ergebnis
+    return result
 
 
-def inseln(obj, zu, dopp):
-    """Wächst Karten aus benachbarten Flächen ähnlicher Richtung. Große Ringe
-    werden in Sektoren zerlegt, damit die Packung nicht Löcher mitschleppt."""
-    netz = obj.data
-    kanten = {}
-    for p in netz.polygons:
+def islands(obj, covered, dup):
+    """Grow charts from neighbouring faces of similar direction. Large rings are
+    split into sectors so that the packing does not drag holes along."""
+    mesh = obj.data
+    edges = {}
+    for p in mesh.polygons:
         for k in p.edge_keys:
-            kanten.setdefault(k, []).append(p.index)
+            edges.setdefault(k, []).append(p.index)
 
-    def fach(p):
+    def sector(p):
+        """30 degree sector of a face around the axis; 0 for faces close to the axis."""
         c = p.center
         if math.hypot(c.y, c.z) < 2.5:
             return 0
         return int(((math.degrees(math.atan2(c.z, c.y)) + 1.0) % 360) // 30)
 
-    schluessel = [(bool(zu[p.index]), fach(p)) for p in netz.polygons]
-    frei = [p.index not in dopp for p in netz.polygons]
-    fertig = [not f for f in frei]
-    karten = []
-    # große Flächen zuerst als Keim: ihre Richtung bestimmt die Karte
-    for start in sorted(range(len(netz.polygons)), key=lambda i: -netz.polygons[i].area):
-        if fertig[start]:
+    keys = [(bool(covered[p.index]), sector(p)) for p in mesh.polygons]
+    exposed = [p.index not in dup for p in mesh.polygons]
+    done = [not f for f in exposed]
+    charts = []
+    # large faces first as seeds: their direction defines the chart
+    for start in sorted(range(len(mesh.polygons)), key=lambda i: -mesh.polygons[i].area):
+        if done[start]:
             continue
-        fertig[start] = True
-        n = netz.polygons[start].normal.copy()
-        karte, stapel = [start], [start]
-        while stapel:
-            a = stapel.pop()
-            for k in netz.polygons[a].edge_keys:
-                for b in kanten[k]:
-                    if fertig[b] or schluessel[b] != schluessel[start] or netz.polygons[b].normal.dot(n) < 0.62:
+        done[start] = True
+        n = mesh.polygons[start].normal.copy()
+        chart, stack = [start], [start]
+        while stack:
+            a = stack.pop()
+            for k in mesh.polygons[a].edge_keys:
+                for b in edges[k]:
+                    if done[b] or keys[b] != keys[start] or mesh.polygons[b].normal.dot(n) < 0.62:
                         continue
-                    fertig[b] = True
-                    karte.append(b)
-                    stapel.append(b)
-        karten.append((n, karte, bool(zu[start])))
-    return karten
+                    done[b] = True
+                    chart.append(b)
+                    stack.append(b)
+        charts.append((n, chart, bool(covered[start])))
+    return charts
 
 
-def projiziere(netz, ecken, n, karte):
-    """Ebene Projektion in Metern, in die kleinste umschließende Box gedreht."""
+def project(mesh, corners, n, chart):
+    """Planar projection in metres, rotated into the smallest enclosing box."""
     t = Vector((1, 0, 0)) if abs(n.x) < 0.9 else Vector((0, 1, 0))
     t = (t - n * t.dot(n)).normalized()
     b = n.cross(t)
-    ids = [v for i in karte for v in netz.polygons[i].vertices]
-    uv = np.array([(ecken[v].dot(t), ecken[v].dot(b)) for v in ids])
-    beste = None
-    for grad in range(0, 90, 6):
-        c, s = math.cos(math.radians(grad)), math.sin(math.radians(grad))
+    ids = [v for i in chart for v in mesh.polygons[i].vertices]
+    uv = np.array([(corners[v].dot(t), corners[v].dot(b)) for v in ids])
+    best = None
+    for degrees in range(0, 90, 6):
+        c, s = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
         r = uv @ np.array([[c, s], [-s, c]])
-        mass = np.ptp(r, axis=0)
-        flaeche = (mass[0] + 0.05) * (mass[1] + 0.05)
-        if beste is None or flaeche < beste[0] - 1e-9:
-            beste = (flaeche, r, mass)
-    _, r, mass = beste
+        extent = np.ptp(r, axis=0)
+        area = (extent[0] + 0.05) * (extent[1] + 0.05)
+        if best is None or area < best[0] - 1e-9:
+            best = (area, r, extent)
+    _, r, extent = best
     r = r - r.min(axis=0)
-    if mass[1] > mass[0]:
-        r = np.stack([r[:, 1], mass[0] - r[:, 0]], axis=1)
-        mass = mass[::-1]
-    return r, mass
+    if extent[1] > extent[0]:
+        r = np.stack([r[:, 1], extent[0] - r[:, 0]], axis=1)
+        extent = extent[::-1]
+    return r, extent
 
 
-def packe(masse, s, luecke, seite=4096):
-    """Regalpackung, höchste zuerst. masse in Metern, s in Pixel je Meter.
-    Liefert die Positionen oder None, wenn es nicht passt."""
-    breit = np.ceil(masse[:, 0] * s).astype(int) + 1 + luecke
-    hoch = np.ceil(masse[:, 1] * s).astype(int) + 1 + luecke
-    if breit.max() > seite:
+def pack(dims, s, gap, side=4096):
+    """Shelf packing, tallest first. dims in metres, s in pixels per metre.
+
+    Returns the positions, or None if the charts do not fit."""
+    widths = np.ceil(dims[:, 0] * s).astype(int) + 1 + gap
+    heights = np.ceil(dims[:, 1] * s).astype(int) + 1 + gap
+    if widths.max() > side:
         return None
-    pos = np.zeros((len(masse), 2))
-    regale = []  # [y, Höhe, belegte Breite]
-    oben = 0
-    for i in np.lexsort((-breit, -hoch)):
-        w, h = int(breit[i]), int(hoch[i])
-        for r in regale[-40:]:
-            if r[2] + w <= seite and h <= r[1]:
+    positions = np.zeros((len(dims), 2))
+    shelves = []  # [y, height, used width]
+    upper = 0
+    for i in np.lexsort((-widths, -heights)):
+        w, h = int(widths[i]), int(heights[i])
+        for r in shelves[-40:]:
+            if r[2] + w <= side and h <= r[1]:
                 break
         else:
-            if oben + h > seite:
+            if upper + h > side:
                 return None
-            r = [oben, h, 0]
-            regale.append(r)
-            oben += h
-        pos[i] = (r[2] + luecke / 2, r[0] + luecke / 2)
+            r = [upper, h, 0]
+            shelves.append(r)
+            upper += h
+        positions[i] = (r[2] + gap / 2, r[0] + gap / 2)
         r[2] += w
-    return pos
+    return positions
 
 
-def entfalte(sammlung):
-    """Schreibt die UVs aller Objekte. Liefert je Atlas Kennzahlen und je
-    Objekt die Flächen, die nur mitbenutzen (beim Backen ausgeblendet)."""
-    zu = verdeckte(sammlung)
-    objekte = {o.name: o for o in sammlung.objects}
-    kopien, werte = {}, {}
-    for atlas, namen in ATLANTEN.items():
-        karten, masse, flaeche_sicht, flaeche_uv = [], [], 0.0, 0.0
-        for name in namen:
-            obj = objekte[name]
-            netz = obj.data
-            netz.uv_layers.new(name="UVMap")
-            dopp = doppelte(obj)
-            kopien[name] = dopp
-            merker = np.zeros(len(netz.polygons), dtype=np.float32)
-            merker[list(dopp)] = 1.0
-            netz.attributes.new("kopie", "FLOAT", "FACE").data.foreach_set("value", merker)
-            ecken = [v.co for v in netz.vertices]
-            for n, karte, versteckt in inseln(obj, zu[name], dopp):
-                uv, mass = projiziere(netz, ecken, n, karte)
-                faktor = 0.12 if versteckt else 1.0
-                karten.append((name, karte, uv * faktor, faktor))
-                masse.append(mass * faktor)
-                if not versteckt:
-                    flaeche_sicht += sum(netz.polygons[i].area for i in karte)
-        masse = np.array(masse)
-        unten, oben = 1.0, 200.0
+def unwrap(collection):
+    """Write the UVs of all objects. Returns statistics per atlas and per object the
+    faces that only share space (hidden while baking)."""
+    covered = hidden_faces(collection)
+    objects = {o.name: o for o in collection.objects}
+    copies, values = {}, {}
+    for atlas, names in ATLASES.items():
+        charts, dims, visible_area, uv_area = [], [], 0.0, 0.0
+        for name in names:
+            obj = objects[name]
+            mesh = obj.data
+            mesh.uv_layers.new(name="UVMap")
+            dup = duplicates(obj)
+            copies[name] = dup
+            flags = np.zeros(len(mesh.polygons), dtype=np.float32)
+            flags[list(dup)] = 1.0
+            mesh.attributes.new("uv_copy", "FLOAT", "FACE").data.foreach_set("value", flags)
+            corners = [v.co for v in mesh.vertices]
+            for n, chart, hidden in islands(obj, covered[name], dup):
+                uv, extent = project(mesh, corners, n, chart)
+                factor = 0.12 if hidden else 1.0
+                charts.append((name, chart, uv * factor, factor))
+                dims.append(extent * factor)
+                if not hidden:
+                    visible_area += sum(mesh.polygons[i].area for i in chart)
+        dims = np.array(dims)
+        lower, upper = 1.0, 200.0
         for _ in range(22):
-            mitte = (unten + oben) / 2
-            if packe(masse, mitte, LUECKE) is None:
-                oben = mitte
+            middle = (lower + upper) / 2
+            if pack(dims, middle, GAP) is None:
+                upper = middle
             else:
-                unten = mitte
-        s = unten
-        pos = packe(masse, s, LUECKE)
-        for (name, karte, uv, faktor), p in zip(karten, pos):
-            netz = objekte[name].data
-            schicht = netz.uv_layers["UVMap"].data
+                lower = middle
+        s = lower
+        positions = pack(dims, s, GAP)
+        for (name, chart, uv, factor), p in zip(charts, positions):
+            mesh = objects[name].data
+            loft = mesh.uv_layers["UVMap"].data
             k = 0
-            for i in karte:
-                for l in netz.polygons[i].loop_indices:
-                    schicht[l].uv = (p + uv[k] * s + 0.5) / 4096
+            for i in chart:
+                for l in mesh.polygons[i].loop_indices:
+                    loft[l].uv = (p + uv[k] * s + 0.5) / 4096
                     k += 1
-            flaeche_uv += sum(netz.polygons[i].area for i in karte) * (faktor * s) ** 2
-        for name in namen:
-            netz = objekte[name].data
-            schicht = netz.uv_layers["UVMap"].data
-            for i, (j, zuordnung) in kopien[name].items():
-                quelle = list(netz.polygons[j].loop_indices)
-                for l, q in zip(netz.polygons[i].loop_indices, zuordnung):
-                    schicht[l].uv = schicht[quelle[q]].uv.copy()
-        werte[atlas] = {
-            "cm_je_pixel": 100.0 / s, "karten": len(karten), "sichtbar_m2": flaeche_sicht,
-            "belegt": flaeche_uv / 4096 ** 2, "kopierte_flaechen": sum(len(kopien[n]) for n in namen),
+            uv_area += sum(mesh.polygons[i].area for i in chart) * (factor * s) ** 2
+        for name in names:
+            mesh = objects[name].data
+            loft = mesh.uv_layers["UVMap"].data
+            for i, (j, mapping) in copies[name].items():
+                source = list(mesh.polygons[j].loop_indices)
+                for l, q in zip(mesh.polygons[i].loop_indices, mapping):
+                    loft[l].uv = loft[source[q]].uv.copy()
+        values[atlas] = {
+            "cm_per_pixel": 100.0 / s, "charts": len(charts), "visible_m2": visible_area,
+            "coverage": uv_area / 4096 ** 2, "shared_faces": sum(len(copies[n]) for n in names),
         }
-    return werte
+    return values
 
 
-def verschiebe(obj, um):
-    """Verschiebt die UVs der Mitbenutzer aus dem Bild (und wieder zurück)."""
-    schicht = obj.data.uv_layers["UVMap"].data
-    merker = np.zeros(len(obj.data.polygons), dtype=np.float32)
-    obj.data.attributes["kopie"].data.foreach_get("value", merker)
-    for i in np.nonzero(merker > 0.5)[0]:
+def shift_copies(obj, by):
+    """Shift the UVs of the sharing faces out of the image (and back with -by)."""
+    loft = obj.data.uv_layers["UVMap"].data
+    flags = np.zeros(len(obj.data.polygons), dtype=np.float32)
+    obj.data.attributes["uv_copy"].data.foreach_get("value", flags)
+    for i in np.nonzero(flags > 0.5)[0]:
         for l in obj.data.polygons[int(i)].loop_indices:
-            schicht[l].uv.x += um
+            loft[l].uv.x += by
 
 
-def vereine(sammlung):
-    """Trianguliert und fasst jede Atlasgruppe zu einem Objekt zusammen.
-    UVs und Flächenattribute bleiben dabei erhalten."""
-    ergebnis = {}
-    for atlas, namen in ATLANTEN.items():
-        objekte = [sammlung.objects[n] for n in namen]
-        for o in objekte:
+def join_groups(collection):
+    """Triangulate and join every atlas group into one object. UVs and face
+    attributes are kept."""
+    result = {}
+    for atlas, names in ATLASES.items():
+        objects = [collection.objects[n] for n in names]
+        for o in objects:
             bm = bmesh.new()
             bm.from_mesh(o.data)
             bmesh.ops.triangulate(bm, faces=bm.faces)
             bm.to_mesh(o.data)
             bm.free()
         bpy.ops.object.select_all(action="DESELECT")
-        for o in objekte:
+        for o in objects:
             o.select_set(True)
-        bpy.context.view_layer.objects.active = objekte[0]
+        bpy.context.view_layer.objects.active = objects[0]
         bpy.ops.object.join()
         obj = bpy.context.view_layer.objects.active
         obj.name = obj.data.name = atlas
-        ergebnis[atlas] = obj
-    return ergebnis
+        result[atlas] = obj
+    return result

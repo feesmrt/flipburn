@@ -1,6 +1,9 @@
-"""Renderbilder zur Abnahme (Cycles auf der GPU).
+"""Acceptance renders of the build scene (Cycles on the GPU).
 
-Aufruf: blender -b --factory-startup -P tools/station/render.py -- --out DIR
+The stations with docked ships above an Earth, and a catalogue of all parts.
+Metres, Blender axes (up +Z).
+
+Run: blender -b --factory-startup -P tools/station/render.py -- --out DIR
         [--views hub,hub_dock,depot,depot_dock,yard,yard_dock,all,parts]
         [--size 1920x1080] [--samples 96] [--prefix a_]
 """
@@ -28,12 +31,13 @@ _spec.loader.exec_module(ship_render)
 SUN = Vector((0.38, -0.42, 0.82)).normalized()
 EARTH_MAP = os.path.join(kit.SHIP_DIR, "..", "..", "crates", "game", "assets", "planets", "earth_day.jpg")
 EARTH_R = 60000.0
-ORBIT = EARTH_R * 420 / 6371  # Höhe im selben Verhältnis wie 420 km
+ORBIT = EARTH_R * 420 / 6371  # altitude in the same proportion as 420 km
 
 VIEWS = ("hub", "hub_dock", "depot", "depot_dock", "yard", "yard_dock", "all", "parts")
 
 
 def earth(scene):
+    """Textured globe with clouds, haze and a thin halo below the stations."""
     bpy.ops.mesh.primitive_uv_sphere_add(segments=384, ring_count=192, radius=EARTH_R)
     globe = bpy.context.object
     globe.name = "earth"
@@ -60,7 +64,7 @@ def earth(scene):
     l.new(dim.outputs[0], p.inputs["Base Color"])
     p.inputs["Roughness"].default_value = 0.9
     p.inputs["Specular IOR Level"].default_value = 0.05
-    # Dunstschleier: zum Horizont hin bläulich
+    # haze veil: bluish towards the horizon
     facing = n.new("ShaderNodeLayerWeight")
     facing.inputs["Blend"].default_value = 0.5
     power = n.new("ShaderNodeMath")
@@ -76,11 +80,11 @@ def earth(scene):
     globe.data.materials.append(m)
     globe.location = (0, 0, -(EARTH_R + ORBIT))
     globe.rotation_euler = (math.radians(62), math.radians(12), math.radians(200))
-    # dünner Saum über dem Horizont
+    # thin fringe above the horizon
     bpy.ops.mesh.primitive_uv_sphere_add(segments=384, ring_count=192, radius=EARTH_R * 1.012)
     halo = bpy.context.object
     halo.name = "halo"
-    bpy.ops.object.shade_smooth()  # sonst zeigt der Saum Streifen
+    bpy.ops.object.shade_smooth()  # else the fringe shows stripes
     halo.location = globe.location
     h = bpy.data.materials.new("halo")
     h.use_nodes = True
@@ -93,6 +97,7 @@ def earth(scene):
     l.new(geom.outputs["Normal"], dot.inputs[0])
     l.new(geom.outputs["Incoming"], dot.inputs[1])
     def smooth(lo, hi):
+        """Smoothstep of the view dot product between lo and hi."""
         k = n.new("ShaderNodeMapRange")
         k.interpolation_type = "SMOOTHSTEP"
         k.inputs["From Min"].default_value = lo
@@ -100,7 +105,7 @@ def earth(scene):
         l.new(dot.outputs["Value"], k.inputs["Value"])
         return k.outputs["Result"]
 
-    # hell am Rand der Kugel (Skalarprodukt 0,154), nach außen und innen auslaufend
+    # bright at the rim of the globe (dot product 0.154), fading outwards and inwards
     out_, in_ = smooth(0.02, 0.154), smooth(0.154, 0.36)
     inverse = n.new("ShaderNodeMath")
     inverse.operation = "SUBTRACT"
@@ -125,6 +130,7 @@ def earth(scene):
 
 
 def camera(scene):
+    """New scene camera."""
     cam = bpy.data.objects.new("camera", bpy.data.cameras.new("camera"))
     scene.collection.objects.link(cam)
     scene.camera = cam
@@ -135,6 +141,7 @@ def camera(scene):
 
 
 def aim(cam, eye, target):
+    """Point the camera from `eye` to `target` with Z up."""
     fwd = (target - eye).normalized()
     right = fwd.cross(Vector((0, 0, 1))).normalized()
     cam.location = eye
@@ -142,7 +149,7 @@ def aim(cam, eye, target):
 
 
 def fit(cam, points, toward, angle, aspect, margin=1.06):
-    """Stellt die Kamera in Richtung `toward` so, dass alle Punkte im Bild sind."""
+    """Place the camera in direction `toward` such that all points are in the picture."""
     toward = Vector(toward).normalized()
     fwd = -toward
     right = fwd.cross(Vector((0, 0, 1))).normalized()
@@ -162,6 +169,7 @@ def fit(cam, points, toward, angle, aspect, margin=1.06):
 
 
 def corners(objects):
+    """A sample of the world vertices of the meshes, for framing."""
     pts = []
     for o in objects:
         if o.type == "MESH":
@@ -171,17 +179,18 @@ def corners(objects):
 
 
 def station_objects(st):
+    """All mesh objects of a station."""
     return [o for _, _, objs in st.parts.values() for o in objs]
 
 
-# Station: (Blickrichtung der Gesamtansicht, belegte Plätze)
+# station: (view direction of the overview, occupied ports)
 OVERVIEW = {
     "hub": ((0.62, -0.66, 0.36), (1, 2)),
     "depot": ((0.45, -0.78, 0.40), (1,)),
     "yard": ((0.55, -0.72, 0.40), (1,)),
 }
-# Station: (Platz im Nahbild, belegte Plätze, Auge und Ziel relativ zum Platz in
-# (Anflugachse, Nase, quer), Bildwinkel)
+# station: (port in the close-up, occupied ports, eye and target relative to the port in
+# (approach axis, nose, side), field of view)
 CLOSE = {
     "hub": (4, (4, 2), (-18, 40, 52), (0, -8, 0), 62),
     "depot": (1, (1, 2), (2, 52, 34), (-3, -6, 0), 62),
@@ -190,19 +199,19 @@ CLOSE = {
 
 
 def render_parts(scene):
-    """Alle Teile des Baukastens einzeln in einem Raster, gleicher Maßstab je Zeile."""
+    """All parts of the kit singly in a grid, same scale per row."""
     mats = __import__("materials").all_materials()
     catalog = [
-        [("Knoten", parts.node()), ("Modul", parts.module(30, 6.0, 0.6)), ("Andockturm", parts.module(
-            40, 8.5, 0.7, [(20.0, f, "L") for f in ("+y", "+z", "-y", "-z")])), ("Lager", parts.bearing()),
-         ("Leitstand", parts.command())],
-        [("Gitterträger", parts.truss(48, 8.0, [(24.0, "+z", "S")])), ("Andockarm", parts.dock_arm()),
-         ("Tankbuendel", parts.tank_cluster()), ("Frachtgestell", parts.cargo_rack()), ("Antenne", parts.antenna()),
-         ("Schild", parts.sign("HAFEN 1", 4.0))],
-        [("Solarfluegel", parts.solar_wing(52, 20)), ("Radiator", parts.radiator(42, 16)),
-         ("Ausleger", parts.crane(20, 18))],
-        [("Werftgeruest", parts.shipyard_frame(52, 40, 32, 16)), ("Werkstueck", parts.hull_frame(44, 8)),
-         ("Wohnring", parts.wheel(34, 12, 4, 6, 8, 6))],
+        [("Node", parts.node()), ("Module", parts.module(30, 6.0, 0.6)), ("Docking tower", parts.module(
+            40, 8.5, 0.7, [(20.0, f, "L") for f in ("+y", "+z", "-y", "-z")])), ("Bearing", parts.bearing()),
+         ("Control room", parts.command())],
+        [("Truss", parts.truss(48, 8.0, [(24.0, "+z", "S")])), ("Docking arm", parts.dock_arm()),
+         ("Tank cluster", parts.tank_cluster()), ("Cargo rack", parts.cargo_rack()), ("Antenna", parts.antenna()),
+         ("Sign", parts.sign("HAFEN 1", 4.0))],
+        [("Solar wing", parts.solar_wing(52, 20)), ("Radiator", parts.radiator(42, 16)),
+         ("Crane", parts.crane(20, 18))],
+        [("Shipyard frame", parts.shipyard_frame(52, 40, 32, 16)), ("Workpiece", parts.hull_frame(44, 8)),
+         ("Habitat ring", parts.wheel(34, 12, 4, 6, 8, 6))],
     ]
     everything = []
     z = 0.0
@@ -215,13 +224,13 @@ def render_parts(scene):
                 f"cat_{label}": mats["paint"]["hub"]}})
             objs = st.parts["p"][2]
             root = st.collection.objects[f"cat_{label}"]
-            # schräg gestellt, damit Form und Tiefe lesbar sind
+            # at an angle, so that shape and depth can be read
             turn = Matrix.Rotation(math.radians(-32), 4, "Z")
-            if label in ("Wohnring",):
+            if label in ("Habitat ring",):
                 turn = Matrix.Rotation(math.radians(-62), 4, "Z")
-            if label in ("Solarfluegel", "Radiator"):
+            if label in ("Solar wing", "Radiator"):
                 turn = Matrix.Rotation(math.radians(18), 4, "Z") @ Matrix.Rotation(math.radians(55), 4, "X")
-            if label in ("Werkstueck",):
+            if label in ("Workpiece",):
                 turn = Matrix.Rotation(math.radians(-90), 4, "Y") @ Matrix.Rotation(math.radians(35), 4, "Z")
             root.matrix_world = turn
             bpy.context.view_layer.update()
@@ -241,7 +250,7 @@ def render_parts(scene):
             root.location.x -= width / 2
             root.location.z += z
             curve = bpy.data.curves.new(label, "FONT")
-            curve.body = label.replace("ue", "ü")
+            curve.body = label
             curve.align_x = "CENTER"
             curve.size = 5.0
             text = bpy.data.objects.new(label, curve)
@@ -260,6 +269,7 @@ def render_parts(scene):
 
 
 def main():
+    """Command line entry point."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
     ap.add_argument("--views", default=",".join(VIEWS))
@@ -271,11 +281,11 @@ def main():
     width, height = (int(v) for v in args.size.split("x"))
     stations = build.build()
     scene = bpy.context.scene
-    ship_render.richte(scene, args)
+    ship_render.setup(scene, args)
     scene.render.use_persistent_data = True
-    ship_render.welt(scene)
-    sun = ship_render.licht(scene, "sun", SUN, 4.6, (1.0, 0.95, 0.88), 0.5)
-    fill = ship_render.licht(scene, "earthshine", (-0.2, -0.3, -1), 0.9, (0.45, 0.6, 1.0), 40)
+    ship_render.sky_world(scene)
+    sun = ship_render.add_sun(scene, "sun", SUN, 4.6, (1.0, 0.95, 0.88), 0.5)
+    fill = ship_render.add_sun(scene, "earthshine", (-0.2, -0.3, -1), 0.9, (0.45, 0.6, 1.0), 40)
     earth(scene)
     cam = camera(scene)
     meshes = ship.load()
@@ -286,6 +296,7 @@ def main():
     base = {name: st.collection.objects[name] for name, st in stations.items()}
 
     def show(*names):
+        """Render only the named stations."""
         for name, st in stations.items():
             for o in st.collection.objects:
                 o.hide_render = name not in names
@@ -293,6 +304,7 @@ def main():
     extra = []
 
     def dock_ships(name, ports):
+        """Place ships at these ports of a station."""
         st = stations[name]
         for k in ports:
             extra.extend(ship.place(meshes, ship.docked(base[name].matrix_world @ st.docks[k - 1][1]), f"{name}{k}"))
@@ -327,7 +339,7 @@ def main():
             aim(cam, world(eye), world(target))
         elif view == "all":
             show(*stations)
-            # nebeneinander im selben Maßstab, gleich gedreht, mit langer Brennweite
+            # side by side at the same scale, turned alike, with a long focal length
             yaw = Matrix.Rotation(math.radians(-38), 4, "Z")
             x = 0.0
             for name in ("hub", "depot", "yard"):
@@ -356,8 +368,8 @@ def main():
                 (0.0, -1.0, 0.10), 30, aspect, 1.05)
         scene.render.filepath = os.path.join(os.path.abspath(args.out), f"{args.prefix}{view}.png")
         bpy.ops.render.render(write_still=True)
-        print("BILD", scene.render.filepath, flush=True)
-        if view == "parts":  # Katalog wieder abräumen
+        print("IMAGE", scene.render.filepath, flush=True)
+        if view == "parts":  # clear the catalogue again
             for c in [c for c in scene.collection.children if c.name.startswith("cat_")]:
                 for o in list(c.objects):
                     bpy.data.objects.remove(o)

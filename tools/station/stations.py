@@ -1,35 +1,36 @@
-"""Die Baulisten. Eine neue Station braucht nur hier einen neuen Eintrag.
+"""The parts lists. A new station only needs a new entry here.
 
-Zeile: (Name, Teil, Anbau). Anbau: at = "teil.anschluss", up = Weltrichtung der
-Oben-Achse (bei Andockarmen zeigt dorthin die Schiffsnase, bei Flügeln und
-Radiatoren ist es die Flächennormale). Sonne: +Z. Ringachse: +X.
+Row: (name, part, attachment). Attachment: at = "part.port", up = world direction
+of the up axis (on docking arms the ship's nose points there, on wings and
+radiators it is the face normal). Sun: +Z. Ring axis: +X.
 """
 from parts import (antenna, bearing, cargo_rack, command, crane, dock_arm, hull_frame, module, node, radiator,
                    shipyard_frame, sign, solar_wing, tank_cluster, truss, wheel)
 
 
 def on(at, up=None, own="root"):
+    """Attachment arguments for `Station.add`."""
     return {"at": at, "up": up, "own": own}
 
 
 def hub():
-    """Verkehrsknoten: drehender Ring, Andockturm mit vier Plätzen, große Flügel."""
+    """Traffic hub: rotating ring, docking tower with four ports, large wings."""
     faces = ("+y", "+z", "-y", "-z")
     tower = [(20.0, face, "L") for face in faces]
     numbers = [(31.0, face, str(i + 1), 4.6) for i, face in enumerate(faces)]
     name = [(52.0, face, "HAFEN 1", 3.8) for face in ("+z", "-z")]
     return [
         ("axle", bearing(24, 7.0), {}),
-        # Boden des Rings bei 104 m: 2 U/min ergeben 4,6 m/s² (0,47 g)
+        # floor of the ring at 104 m: 2 rpm give 4.6 m/s^2 (0.47 g)
         ("ring", wheel(100.0, 24, 6), on("axle.wheel", "+z")),
-        # nach vorn: Wohnröhre, Andockturm, Leitstand
+        # forward: habitat tube, docking tower, control room
         ("spine", module(80, 6.0, 0.6, [(30.0, "-y", "S"), (30.0, "+y", "S")], boards=name), on("axle.end", "+z")),
         ("tower", module(40, 8.5, 0.7, tower, boards=numbers, floods=32.0), on("spine.end", "+z")),
         ("bridge", command(8.0), on("tower.end", "+z")),
         ("sign", sign("HAFEN 1", 6.5), on("spine.-y0", "+z")),
         ("sign_b", sign("HAFEN 1", 6.5), on("spine.+y1", "+z")),
         *[(f"arm_{f}", dock_arm(32, i + 1), on(f"tower.{f}{i}", "+x")) for i, f in enumerate(faces)],
-        # nach hinten: Versorgung, Radiatoren, Kraftwerksträger
+        # aft: supply, radiators, power truss
         ("aft", module(50, 6.0, 0.35), on("axle.root", "+z")),
         ("aft_node", node(8.0, 16), on("aft.end", "+z")),
         ("rad_up", radiator(60, 18, "L"), on("aft_node.+z", "+y")),
@@ -43,7 +44,7 @@ def hub():
 
 
 def depot():
-    """Tanklager: langer Träger, Tanks, Radiatoren, zwei Plätze, unsymmetrisch."""
+    """Fuel depot: long truss, tanks, radiators, two ports, asymmetric."""
     spine = [(78.0, "-y", "L"), (196.0, "-y", "L"),
              (44.0, "+y", "S"), (76.0, "+y", "S"), (108.0, "+y", "S"),
              (136.0, "-z", "S"), (166.0, "-z", "S"),
@@ -67,7 +68,7 @@ def depot():
 
 
 def yard():
-    """Werft: kompakter Kern, offenes Gerüst mit Werkstück, Fracht, Leitstand."""
+    """Shipyard: compact core, open frame with a workpiece, cargo, control room."""
     quarters = [(18.0, "+y", "L"), (18.0, "-y", "L")]
     return [
         ("core", node(9.0, 18), {}),
@@ -89,7 +90,7 @@ def yard():
     ]
 
 
-# Name -> (Bauliste, Kennfarbe)
+# name -> (parts list, identification colour)
 STATIONS = {
     "hub": (hub, (0.52, 0.25, 0.025)),
     "depot": (depot, (0.33, 0.045, 0.025)),

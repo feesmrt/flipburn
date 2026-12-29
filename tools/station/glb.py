@@ -1,6 +1,7 @@
-"""Schreibt eine .glb ohne den Blender-Exporter: gleiche Eingabe, gleiche Bytes.
+"""Writes a .glb without the Blender exporter: same input, same bytes.
 
-Alle Werte kommen schon in glTF-Koordinaten an (+Y oben)."""
+All values arrive in glTF coordinates already (+Y up, metres).
+"""
 import json
 import struct
 import zlib
@@ -11,9 +12,9 @@ FLOAT, UBYTE, USHORT, UINT = 5126, 5121, 5123, 5125
 
 
 def png(rgb):
-    """8-Bit-RGB (Zeile 0 oben) als PNG."""
+    """8 bit RGB (row 0 on top) as PNG."""
     h, w, _ = rgb.shape
-    # Filter „Differenz zur Zeile darüber“: deutlich kleiner als ungefiltert
+    # filter "difference to the row above": much smaller than unfiltered
     rows = rgb.astype(np.int16)
     rows[1:] -= rgb[:-1].astype(np.int16)
     raw = np.empty((h, 1 + w * 3), dtype=np.uint8)
@@ -21,6 +22,7 @@ def png(rgb):
     raw[:, 1:] = (rows & 255).astype(np.uint8).reshape(h, -1)
 
     def chunk(kind, data):
+        """One PNG chunk with length and CRC."""
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
@@ -28,6 +30,7 @@ def png(rgb):
 
 
 class Glb:
+    """Collects the glTF document and its binary blob. The add methods return indices."""
     def __init__(self):
         self.blob = bytearray()
         self.doc = {"asset": {"version": "2.0", "generator": "flipburn tools/station/export.py"}, "scene": 0,
@@ -35,6 +38,7 @@ class Glb:
                     "bufferViews": []}
 
     def view(self, data, target=None):
+        """Append data as a 4 byte aligned buffer view."""
         while len(self.blob) % 4:
             self.blob.append(0)
         v = {"buffer": 0, "byteOffset": len(self.blob), "byteLength": len(data)}
@@ -45,6 +49,7 @@ class Glb:
         return len(self.doc["bufferViews"]) - 1
 
     def accessor(self, array, component, kind, target=34962, bounds=False, normalized=False):
+        """Accessor over a new buffer view; `bounds` adds min and max."""
         a = {"bufferView": self.view(array.tobytes(), target), "componentType": component, "count": len(array),
              "type": kind}
         if bounds:
@@ -56,6 +61,7 @@ class Glb:
         return len(self.doc["accessors"]) - 1
 
     def texture(self, name, rgb):
+        """Embed an image as PNG and return the texture index."""
         self.doc.setdefault("samplers", [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}])
         images = self.doc.setdefault("images", [])
         images.append({"name": name, "mimeType": "image/png", "bufferView": self.view(png(rgb))})
@@ -64,10 +70,12 @@ class Glb:
         return len(textures) - 1
 
     def material(self, material):
+        """Add a glTF material dictionary."""
         self.doc["materials"].append(material)
         return len(self.doc["materials"]) - 1
 
     def primitive(self, material, position, normal, uv=None, tangent=None, color=None, index=None):
+        """One primitive from per vertex arrays and triangle indices."""
         attributes = {"POSITION": self.accessor(position.astype(np.float32), FLOAT, "VEC3", bounds=True),
                       "NORMAL": self.accessor(normal.astype(np.float32), FLOAT, "VEC3")}
         if uv is not None:
@@ -83,10 +91,12 @@ class Glb:
         return {"attributes": attributes, "indices": idx, "material": material}
 
     def mesh(self, name, primitives):
+        """Add a mesh of several primitives."""
         self.doc["meshes"].append({"name": name, "primitives": primitives})
         return len(self.doc["meshes"]) - 1
 
     def node(self, name, parent=None, mesh=None, translation=None, rotation=None):
+        """Add a node below `parent`, or as a scene root."""
         n = {"name": name}
         if mesh is not None:
             n["mesh"] = mesh
@@ -103,6 +113,7 @@ class Glb:
         return i
 
     def write(self, path):
+        """Write the binary glTF file."""
         while len(self.blob) % 4:
             self.blob.append(0)
         self.doc["buffers"] = [{"byteLength": len(self.blob)}]

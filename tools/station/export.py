@@ -1,14 +1,14 @@
-"""Baut Hafen 1 und schreibt die spielfertige .glb.
+"""Builds Harbor 1 and writes the game-ready .glb.
 
-Aufruf: blender -b --factory-startup -P tools/station/export.py --
-        [--out crates/game/assets/hafen1.glb] [--docks DATEI.json] [--draft]
-  --draft  ohne Texturen und Umgebungsverdeckung (schnelle Vorabfassung)
+Run: blender -b --factory-startup -P tools/station/export.py --
+        [--out crates/game/assets/hafen1.glb] [--docks FILE.json] [--draft]
+  --draft  without textures and ambient occlusion (quick preview)
 
-Aufbau des glTF (+Y oben, Meter, gltf = (blender.x, blender.z, -blender.y)):
-  hub            Wurzel, Ursprung im Schwerpunkt (siehe `centroid`)
-  hub.ring       auf der Drehachse, Drehung um die lokale X-Achse
-  hub.dock_1..4  lokal +X = Anflugachse von der Station weg, lokal +Y (in
-                 Blender +Z) = Richtung der Schiffsnase
+Layout of the glTF (+Y up, metres, gltf = (blender.x, blender.z, -blender.y)):
+  hub            root, origin at the centroid (see `centroid`)
+  hub.ring       on the rotation axis, turns about the local X axis
+  hub.dock_1..4  local +X = approach axis away from the station, local +Y (in
+                 Blender +Z) = direction of the ship's nose
 """
 import argparse
 import json
@@ -34,17 +34,17 @@ import surfaces
 NAME = "hub"
 TARGET = os.path.normpath(os.path.join(HERE, "..", "..", "crates", "game", "assets", "hafen1.glb"))
 C = np.array(((1, 0, 0), (0, 0, 1), (0, -1, 0)), float)  # Blender -> glTF
-SECTORS = 6  # der Ring wiederholt sich alle 60 Grad
-AO_REACH = 5.0  # so weit verdeckt Geometrie
-AO_STRENGTH = 0.5  # voll verdeckt: Grundfarbe mal 1 - AO_STRENGTH
+SECTORS = 6  # the ring repeats every 60 degrees
+AO_REACH = 5.0  # geometry occludes up to this distance
+AO_STRENGTH = 0.5  # fully occluded: base colour times 1 - AO_STRENGTH
 AO_RAYS = 24
 
 
 class Soup:
-    """Dreiecke einer Baugruppe: je Ecke Ort, Normale; je Dreieck Stoff."""
+    """Triangles of an assembly: position and normal per corner, material per triangle."""
 
     def __init__(self, pieces):
-        """pieces: (Netz, 4x4 im Rahmen der Baugruppe)."""
+        """pieces: (mesh, 4x4 in the frame of the assembly)."""
         pos, nor, mat = [], [], []
         for mesh, matrix in pieces:
             mesh.calc_loop_triangles()
@@ -76,19 +76,20 @@ class Soup:
         self.area = length[keep] / 2
 
     def world(self, matrix):
+        """Corner positions (triangles x 3 x 3) placed by `matrix`."""
         m = np.array(matrix)
         return self.pos @ m[:3, :3].T + m[:3, 3]
 
 
 class Unit:
-    """Ein Netz im glb mit einer oder mehreren Lagen (in Stationskoordinaten)."""
+    """One mesh of the glb with one or more placements (in station coordinates)."""
 
     def __init__(self, name, soup, places, ring=False):
         self.name, self.soup, self.places, self.ring = name, soup, places, ring
 
 
 def units(st):
-    """Zerlegt die Station: Ringsektoren, mehrfach gleiche Teile, Rest als ein Netz."""
+    """Split the station: ring sectors, parts that occur several times, the rest as one mesh."""
     out = []
     ring_part, ring_matrix, ring_objects = st.parts[st.ring]
     segments = [o for o in ring_objects if "wheel_seg" in o.data.name]
@@ -104,7 +105,7 @@ def units(st):
     for name, (part, matrix, objects) in st.parts.items():
         if name == st.ring:
             continue
-        # die Platznummern unterscheiden sich; sonst wären die Arme nicht gleich
+        # the port numbers differ; otherwise the arms would not be equal
         single = [o for o in objects if o.data.name.startswith("dock_number")]
         rest += [(o.data, o.matrix_world.copy()) for o in single]
         objects = [o for o in objects if o not in single]
@@ -122,9 +123,9 @@ def units(st):
 
 
 def centroid(parts):
-    """Schwerpunkt bei einheitlicher Flächendichte: Die Station besteht aus
-    dünnwandigen Schalen und Streben, also zählt die Oberfläche jedes Dreiecks
-    gleich (auch innen liegende Flächen). Nutzlasten sind nicht berücksichtigt."""
+    """Centroid for uniform area density: the station consists of thin walled
+    shells and struts, so the surface of every triangle counts equally (inner
+    faces too). Payloads are not considered."""
     total, moment = 0.0, np.zeros(3)
     for u in parts:
         for place in u.places:
@@ -135,7 +136,7 @@ def centroid(parts):
 
 
 def hemisphere():
-    """Kosinusgewichtete Richtungen um +Z (Fibonacci), fest."""
+    """Cosine weighted directions about +Z (Fibonacci), fixed."""
     k = np.arange(AO_RAYS) + 0.5
     r = np.sqrt(k / AO_RAYS)
     w = k * math.pi * (3 - math.sqrt(5))
@@ -143,7 +144,7 @@ def hemisphere():
 
 
 def occlusion(parts):
-    """Je Baugruppe und Ecke ein Faktor 1 - AO_STRENGTH .. 1 (an der ersten Lage)."""
+    """Per assembly and corner a factor 1 - AO_STRENGTH .. 1 (at its first placement)."""
     points, base = [], 0
     for u in parts:
         for place in u.places:
@@ -159,7 +160,7 @@ def occlusion(parts):
         pos = u.soup.world(u.places[0])
         nor = u.soup.nor @ m[:3, :3].T
         centre = pos.mean(axis=1, keepdims=True)
-        # etwas ins Dreieck und von der Fläche weg, sonst steckt die Ecke im Nachbarn
+        # a little into the triangle and off the surface, else the corner sits inside its neighbour
         inward = centre - pos
         dist = np.linalg.norm(inward, axis=2, keepdims=True)
         sample = pos + inward * np.minimum(0.35 / np.maximum(dist, 1e-6), 0.3) + nor * 0.04
@@ -179,7 +180,7 @@ def occlusion(parts):
                 if hit is not None:
                     hidden += 1 - length / AO_REACH
                     inside += normal[0] * d[0] + normal[1] * d[1] + normal[2] * d[2] > 0
-            # in einer anderen Schale: diese Ecke ist nie zu sehen oder täuscht
+            # inside another shell: this corner is never visible, or would mislead
             value[i] = -1.0 if inside > AO_RAYS * 0.6 else hidden / AO_RAYS
         corner = value[inverse.ravel()].reshape(-1, 3)
         good = corner >= 0
@@ -190,14 +191,14 @@ def occlusion(parts):
 
 
 def projection(soup, tile):
-    """Würfelprojektion in Metern: UV (glTF), Tangente mit Händigkeit je Ecke."""
+    """Box projection in metres: UV (glTF), tangent with handedness per corner."""
     n = soup.face
     main = np.argmax(np.abs(n) * (1.0, 1.001, 1.002), axis=1)
     sign = np.where(n[np.arange(len(n)), main] >= 0, 1.0, -1.0)
     u, v = np.zeros_like(n), np.zeros_like(n)
     for axis, ui, vi, flip in ((0, 1, 2, 1), (1, 0, 2, -1), (2, 0, 1, None)):
         sel = main == axis
-        if flip is None:  # Deck und Boden
+        if flip is None:  # deck and floor
             u[sel, 0] = 1
             v[sel, 1] = sign[sel]
         else:
@@ -211,17 +212,17 @@ def projection(soup, tile):
 
 
 def mesh(out, unit, materials, ao):
-    """Ein glb-Netz mit einem Teilnetz je Stoff, Ecken zusammengelegt."""
+    """One glb mesh with one primitive per material, identical corners merged."""
     soup = unit.soup
     primitives = []
     for index in np.unique(soup.mat):
-        name = geo.MATERIALIEN[index]
+        name = geo.MATERIALS[index]
         sel = soup.mat == index
         number, tile = materials[name]
         columns = [soup.pos[sel] @ C.T, soup.nor[sel] @ C.T]
         if tile:
             uv, tangent, w = projection(soup, tile)
-            # ganze Kacheln abziehen, damit die Zahlen klein bleiben
+            # subtract whole tiles to keep the numbers small
             uv = uv[sel] - np.floor(uv[sel].min(axis=1, keepdims=True))
             columns += [uv, np.concatenate([tangent[sel] @ C.T, w[sel][:, :, None]], axis=2)]
         if ao is not None and name not in surfaces.GLOWING:
@@ -242,25 +243,28 @@ def mesh(out, unit, materials, ao):
 
 
 def quaternion(matrix):
+    """Rotation of a Blender matrix as a glTF quaternion (x, y, z, w)."""
     r = C @ np.array(matrix)[:3, :3] @ C.T
     q = Matrix(r.tolist()).to_quaternion()
     return (q.x, q.y, q.z, q.w)
 
 
 def vec(v):
+    """Vector as a list rounded to 0.1 mm."""
     return [round(float(x), 4) for x in v]
 
 
 def export(path, docks_path=None, draft=False):
+    """Build the hub, write the .glb to `path` and optionally the port data to `docks_path`."""
     t0 = time.time()
     st = build.build([NAME])[NAME]
     parts = units(st)
     centre = centroid(parts)
     ao = None if draft else occlusion(parts)
-    print(f"Umgebungsverdeckung nach {time.time() - t0:.0f} s", flush=True)
+    print(f"ambient occlusion after {time.time() - t0:.0f} s", flush=True)
 
     out = glb.Glb()
-    used = sorted({geo.MATERIALIEN[i] for u in parts for i in np.unique(u.soup.mat)})
+    used = sorted({geo.MATERIALS[i] for u in parts for i in np.unique(u.soup.mat)})
     materials = surfaces.materials(out, used, draft)
 
     shift = Matrix.Translation(-Vector(centre))
@@ -274,7 +278,7 @@ def export(path, docks_path=None, draft=False):
             world = shift @ place
             p = unit.soup.world(world).reshape(-1, 3)
             triangles += len(unit.soup.mat)
-            if unit.ring:  # der Ring dreht sich: weitester Punkt über alle Winkel
+            if unit.ring:  # the ring turns: farthest point over all angles
                 r = np.linalg.norm(p[:, 1:] - ring_centre[1:], axis=1) + np.linalg.norm(ring_centre[1:])
                 radius = max(radius, float(np.hypot(p[:, 0], r).max()))
                 offset = np.array(world.translation) - ring_centre
@@ -297,9 +301,9 @@ def export(path, docks_path=None, draft=False):
 
     objects = sum(len(u.places) for u in parts)
     info = {
-        "centroid_rule": "Flächenschwerpunkt aller Dreiecke (einheitliche Flächendichte)",
+        "centroid_rule": "area weighted centroid of all triangles (uniform area density)",
         "centroid_in_build_coordinates": vec(centre),
-        "node_axes": "hub.dock_n: lokal +X = Anflugachse, lokal +Y im glTF (+Z in Blender) = Schiffsnase",
+        "node_axes": "hub.dock_n: local +X = approach axis, local +Y in glTF (+Z in Blender) = ship nose",
         "docks": docks,
         "ring": {"name": f"{NAME}.ring", "blender": vec(ring_centre), "gltf": vec(C @ ring_centre),
                  "axis": "+X"},
@@ -316,11 +320,12 @@ def export(path, docks_path=None, draft=False):
         with open(docks_path, "w") as f:
             json.dump(info, f, indent=1, ensure_ascii=False)
     print("GLB", json.dumps({k: v for k, v in info.items() if k != "docks"}, ensure_ascii=False))
-    print(f"GLB {os.path.abspath(path)} {info['bytes'] / 1e6:.1f} MB nach {time.time() - t0:.0f} s")
+    print(f"GLB {os.path.abspath(path)} {info['bytes'] / 1e6:.1f} MB after {time.time() - t0:.0f} s")
     return info
 
 
 def main():
+    """Command line entry point."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=TARGET)
     ap.add_argument("--docks")

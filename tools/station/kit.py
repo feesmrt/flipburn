@@ -1,7 +1,8 @@
-"""Anschlüsse, Teile und Zusammenbau. Die Geometriehilfen kommen aus tools/ship.
+"""Ports, parts and assembly. The geometry helpers come from tools/ship.
 
-Ein Teil besteht aus Stücken (gemeinsam genutzte Netze mit Lage) und aus
-Anschlüssen. Lokal zeigt die Wurzel „root“ nach -X, das Teil wächst nach +X.
+A part consists of pieces (shared meshes with a placement) and of ports. Locally
+the port "root" points towards -X and the part grows towards +X. Metres; in the
+station the sun is +Z and the ring axis +X.
 """
 import os
 import random
@@ -15,42 +16,45 @@ from mathutils import Matrix, Vector
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHIP_DIR = os.path.normpath(os.path.join(HERE, "..", "ship"))
-# Hinten anhängen: check.py und render.py gibt es in beiden Ordnern.
+# append at the end: check.py and render.py exist in both folders
 if SHIP_DIR not in sys.path:
     sys.path.append(SHIP_DIR)
 
 import geo
 
-# Zusätzliche Stoffe hinten anhängen: die Nummern des Schiffs bleiben gleich.
+# append extra materials at the end: the numbers of the ship's stay the same
 for name in ("Paint", "Solar", "Radiator", "Lamp", "LampRed", "LampGreen"):
-    if name not in geo.MATERIALIEN:
-        geo.MATERIALIEN.append(name)
+    if name not in geo.MATERIALS:
+        geo.MATERIALS.append(name)
 
 TAG = "flipburn_station"
 AXES = {"+x": (1, 0, 0), "-x": (-1, 0, 0), "+y": (0, 1, 0), "-y": (0, -1, 0), "+z": (0, 0, 1), "-z": (0, 0, -1)}
 
 
 def axis(a):
+    """Unit vector from a name of `AXES` or from a vector."""
     return Vector(AXES[a]) if isinstance(a, str) else Vector(a).normalized()
 
 
 def frame(pos, direction, up):
-    """4x4 mit X = Richtung und Z = Oben."""
+    """4x4 with X = direction and Z = up."""
     x = Vector(direction).normalized()
     z = Vector(up)
     z = (z - x * z.dot(x)).normalized()
-    return geo.rahmen(Vector(pos), x, z.cross(x), z)
+    return geo.frame_matrix(Vector(pos), x, z.cross(x), z)
 
 
 @dataclass
 class Port:
+    """Connection point of a part."""
     pos: Vector
     direction: Vector
     up: Vector
-    size: str  # "L" Rumpf, "S" Geräte, "W" Drehlager
-    reach: float  # so nah muss Netz beider Teile liegen; dort dürfen sie sich berühren
+    size: str  # "L" hull, "S" equipment, "W" rotary bearing
+    reach: float  # mesh of both parts must lie this close; within it they may touch
 
     def frame(self):
+        """Matrix of the port: X = direction, Z = up."""
         return frame(self.pos, self.direction, self.up)
 
 
@@ -58,17 +62,20 @@ REACH = {"L": 4.2, "S": 1.8, "W": 10.0}
 
 
 class Part:
+    """A building block: pieces, ports and optional docking frame and role."""
     def __init__(self):
-        self.pieces = []  # (Schlüssel, Bauer, Matrix)
+        self.pieces = []  # (key, builder, matrix)
         self.ports = {}
-        self.dock = None  # Matrix des Andockplatzes: X = Anflugachse, Z = Schiffsnase
-        self.role = None  # "wing" oder "radiator": lokale Z-Achse ist die Flächennormale
-        self.panels = []  # Probepunkte auf Solarflächen für die Schattenprüfung
+        self.dock = None  # matrix of the docking port: X = approach axis, Z = ship nose
+        self.role = None  # "wheel", "wing" or "radiator"; for the latter two the local Z axis is the face normal
+        self.panels = []  # sample points on solar areas for the shadow check
 
     def piece(self, key, builder, matrix=None):
+        """Add a mesh; `builder(shells, rng)` makes it, `key` identifies identical meshes."""
         self.pieces.append((key, builder, matrix or Matrix()))
 
     def port(self, name, pos, direction, size="L", up=None):
+        """Add a port; `up` defaults to +Z, or +X for ports along Z."""
         d = axis(direction)
         if up is None:
             up = (0, 0, 1) if abs(d.z) < 0.9 else (1, 0, 0)
@@ -79,13 +86,13 @@ _meshes = {}
 
 
 def mesh_for(key, builder, materials):
-    """Jedes Netz entsteht einmal; alle gleichen Stücke teilen es sich."""
+    """Every mesh is made once; all equal pieces share it. The random seed is derived from the key."""
     mesh = _meshes.get(key)
     if mesh is None:
-        t = geo.Teil(key)
+        t = geo.Shells(key)
         builder(t, random.Random(zlib.crc32(key.encode())))
         holder = bpy.data.collections.new("_tmp")
-        obj = t.objekt(holder, materials)
+        obj = t.to_object(holder, materials)
         mesh = obj.data
         bpy.data.objects.remove(obj)
         bpy.data.collections.remove(holder)
@@ -94,28 +101,31 @@ def mesh_for(key, builder, materials):
 
 
 def reset():
+    """Forget the cached meshes."""
     _meshes.clear()
 
 
 class Station:
+    """An assembled station: parts with their world matrices, joints and docking ports."""
     def __init__(self, name, collection):
         self.name = name
         self.collection = collection
-        self.parts = {}  # Name -> (Part, Weltmatrix, Objekte)
-        self.joints = []  # (Elternteil, Anschluss, Kind, Anschluss)
-        self.docks = []  # (Name, Matrix, Teilname)
+        self.parts = {}  # name -> (Part, world matrix, objects)
+        self.joints = []  # (parent part, port, child, port)
+        self.docks = []  # (name, matrix, part name)
         self.ring = None
 
     def port(self, part, port):
+        """Port of a placed part in station coordinates."""
         p, m, _ = self.parts[part]
         q = p.ports[port]
         r = m.to_3x3()
         return Port(m @ q.pos, r @ q.direction, r @ q.up, q.size, q.reach)
 
     def add(self, name, part, at=None, own="root", up=None, offset=None):
-        """Hängt ein Teil mit seinem Anschluss `own` an `at` = "teil.anschluss".
-        `up` ist die Weltrichtung der Oben-Achse des Anschlusses. `offset` verschiebt
-        absichtlich (nur für die Gegenproben)."""
+        """Attach a part with its port `own` to `at` = "part.port".
+        `up` is the world direction of the up axis of the port. `offset` shifts it on
+        purpose (only for the counter tests)."""
         matrix = Matrix()
         if at:
             parent, port_name = at.split(".", 1)
@@ -132,7 +142,7 @@ class Station:
 
 
 def assemble(name, rows, materials, origin=None):
-    """Baut eine Station aus ihrer Bauliste: (Name, Teil, {Anbau})."""
+    """Build a station from its parts list: (name, part, {attachment})."""
     collection = bpy.data.collections.new(name)
     collection[TAG] = True
     bpy.context.scene.collection.children.link(collection)
@@ -144,7 +154,7 @@ def assemble(name, rows, materials, origin=None):
     collection.objects.link(root)
     if origin is not None:
         root.location = origin
-    paint = geo.MATERIALIEN.index("Paint")
+    paint = geo.MATERIALS.index("Paint")
     for part_name, (part, matrix, objects) in st.parts.items():
         parent = root
         if part.role == "wheel":
