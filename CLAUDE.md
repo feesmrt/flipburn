@@ -2,6 +2,7 @@
 
 Weltraumsimulation im Sonnensystem: realistische Orbitalmechanik, Schiffe mit
 starkem Dauerschub. Sprache mit dem Nutzer, Kommentare und Oberfläche: Deutsch.
+Programmcode (alle Namen, auch im Spielercode): Englisch.
 Aufbau und Tasten stehen in `README.md`, die nächsten Schritte in `PLAN.md`.
 
 ## Befehle
@@ -76,6 +77,14 @@ Aufbau und Tasten stehen in `README.md`, die nächsten Schritte in `PLAN.md`.
 - Das offene Terminal leert `ButtonInput` nach dem Lesen. Neue Tasten müssen
   über `ButtonInput` gehen, sonst lösen sie beim Tippen aus.
 - `scene::apparent` holt ferne Körper heran und gilt nur für das aktuelle Auge.
+- Ohne Vorzeigen im Fenster bremst nichts die CPU: Der Messmodus braucht
+  `screenshot::PacePlugin`, sonst 6 GB Speicher und falsche Bildzeiten.
+- Bevy filtert die Spiegelumgebung sonst in jedem Bild neu.
+  `environment::FilterPlugin` lässt es nur zu, wenn `Surroundings::revision`
+  steigt: Wer die Umgebung ändert, zählt sie hoch.
+- Wolken und Wasser liegen als R8, Normalen als RG8 auf der Karte: Liest
+  `planet.wgsl` mehr Kanäle, muss `planets::narrow` mit.
+- `footprint` zählt nach dem Laden 20 bis 30 s lang freigegebene Puffer mit.
 
 ## Stand
 
@@ -101,9 +110,15 @@ Aufbau und Tasten stehen in `README.md`, die nächsten Schritte in `PLAN.md`.
   Screenshots geprüft. Echte Tastatur, Maus und Verständlichkeit der Aufgaben
   sind noch zu beurteilen. Entwurf für alle sechs Kapitel:
   `docs/superpowers/specs/2026-12-29-kaltstart-design.md`.
-- Bordcomputer zum Fragen (`bord::gespraech`, `lexikon`, `regeln`): festes Lexikon
+- Bordcomputer zum Fragen (`bord::conversation`, `lexicon`, `rules`): festes Lexikon
   ohne LLM, Tests grün, an Screenshots geprüft, Tastatur und Maus noch zu
-  beurteilen. Ein LLM soll später an `antworte` ansetzen.
+  beurteilen. Ein LLM soll später an `answer` ansetzen.
+- Fehlersuchen (Kapitel 3 `shortest_way`, Kapitel 4 `mean`) und Kapitel
+  5 Scanner (Listen): Tests grün, an Screenshots geprüft. Tastatur, Maus und
+  Verständlichkeit sind noch zu beurteilen. `frame/attitude.rs` und
+  `board.rs` rechnen den Kompass gleich, nur gemeinsam ändern.
+- `bord::migration` stellt Spielerdateien mit den früheren deutschen Namen beim
+  Start um (Alt bleibt als `.vorher`).
 - Später: Ego-Perspektive im Cockpit, die in die Schiffsansicht umschaltet
   (`CameraMode::Cockpit` ist vorbereitet).
 - Bekannte Lücken: kein Luftwiderstand, kein Landen, der Autopilot weicht der

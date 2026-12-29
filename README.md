@@ -172,22 +172,36 @@ geschrieben, je drei Aufgaben mit drei Tipps:
 
 | Kapitel | Datei in `programme/` | Funktionen | gibt frei |
 |---|---|---|---|
-| 1 Notstrom | `notstrom.rs` | `hauptschalter`, `restzeit`, `warnung` | Licht, Anzeigen, Batterie |
-| 2 Handsteuerung | `handsteuerung.rs` | `drehen`, `halten`, `schubhebel` | A D (dein Code), dann W S Q E, I J K L U O und H, dann V C B |
-| 3 Lageregelung | `lageregelung.rs` | `ausrichten` | Ausrichthilfen 5 bis 9 |
-| 4 Triebwerk | `triebwerk.rs` | `schub` | Komma: Triebwerksprogramm |
+| 1 Notstrom | `emergency_power.rs` | `main_switch`, `time_left`, `warning` | Licht, Anzeigen, Batterie |
+| 2 Handsteuerung | `manual_control.rs` | `turn`, `hold`, `throttle` | A D (dein Code), dann W S Q E, I J K L U O und H, dann V C B |
+| 3 Lageregelung | `attitude.rs` | `align`, `shortest_way` | Ausrichthilfen 5 bis 9 |
+| 4 Triebwerk | `engine.rs` | `thrust`, `mean` | Komma: Triebwerksprogramm |
+| 5 Scanner | `scanner.rs` | `count`, `nearby`, `nearest` | Himmelskörper auf der Tafel |
+
+Programmcode ist englisch, auch die Variablen; Oberfläche und Erklärungen sind
+deutsch. In Kapitel 3 und 4 ist die zweite Aufgabe eine Fehlersuche:
+`shortest_way` bzw. `mean` stehen mit zwei falschen Stellen in der Vorlage. Das
+Schiff rechnet `s.angle` und `e.temperature` mit diesen Funktionen aus, ein
+Fehler wirkt also im Flug. Geprüft wird an festen Werten. Kapitel 5 übt Listen,
+`for` und `Option`; der Scanner sieht etwa einmal je Sekunde neu nach (Abstand
+zur Oberfläche in Mio. km, `mission::scan`).
+
+Dateien mit den früheren deutschen Namen stellt das Spiel beim Start einmalig um
+(`bord::migration`): Es entsteht die englische Datei, die alte bleibt als
+`<alter Name>.vorher` erhalten. Umbenannt werden nur die bekannten Namen, eigene
+Variablen bleiben. Fehlt dabei `shortest_way` oder `mean`, wird die Funktion
+unten angehängt und Aufgabe 2 dieses Kapitels ist wieder offen.
 
 In Kapitel 4 zündet **Komma** (oder der Knopf „Zünden“ rechts neben der
 Ausrichtleiste) das Programm; nochmal Komma oder X bricht ab, V, C und B
-übernehmen von Hand. Das Schiff fragt `schub` achtmal je Sekunde Flugzeit, die
+übernehmen von Hand. Das Schiff fragt `thrust` achtmal je Sekunde Flugzeit, die
 Nase bleibt, wo sie ist (die Ausrichthilfen dürfen weiterlaufen). Das Programm
-endet, wenn das Ziel erreicht ist und es 3 s lang 0.0 liefert. `t.tempo` ist
+endet, wenn das Ziel erreicht ist und es 3 s lang 0.0 liefert. `e.speed` ist
 das seit der Zündung aus dem Schub gewonnene Tempo. Das Triebwerk heizt sich
 dabei auf (`mission::burn`): Vollschub aus dem Kalten reicht knapp 25 s, dann
 schaltet der Schutz bei 1000 °C ab, neu gezündet wird erst unter 600 °C. Die
 Temperatur gibt es nur für das Programm; Schub von Hand heizt nicht, und im
-normalen Spiel tut Komma nichts. Sensoren und Orbit (Kapitel 5 und 6) fehlen
-noch.
+normalen Spiel tut Komma nichts. Ablauf und Orbit (Kapitel 6) fehlen noch.
 
 Gesperrte Tasten melden, welches System fehlt. X (Schub aus) geht immer,
 Autopilot (P) und Orbit (4) bleiben aus. Eine offene Aufgabe gibt ihre Taste
@@ -214,7 +228,7 @@ Der Fortschritt steht in `programme/fortschritt.json`; fehlt die Datei, beginnt
 es von vorn, der eigene Code bleibt. Ungespeicherter Text liegt als
 `<Datei>.sicherung` daneben und kommt beim nächsten Start zurück. `neu`
 verschiebt alles nach `programme/alt-<Zeit>` und löscht nichts. Zum Ansehen
-eines Kapitels: `FLIPBURN_KAPITEL=2` (speichert keinen Fortschritt). Editor,
+eines Kapitels: `FLIPBURN_KAPITEL=2` (speichert den gewählten Stand nicht; alte Dateien werden trotzdem umgestellt). Editor,
 Übersetzen, Ausführen und Aufgaben stehen in `crates/bord`.
 
 ## Orbit und Absturz

@@ -69,7 +69,14 @@ neu gestartet.
 - [x] Bordterminal im Spiel
 - [x] Kapitel 1 bis 4: Notstrom, Handsteuerung, Lageregelung, Triebwerk
 - [ ] Selbst durchspielen, danach Texte, Tipps und Schwierigkeit nachziehen
-- [ ] Kapitel 5 Sensoren und 6 Orbit
+- [x] Bordcomputer zum Fragen, Kniffe nach jeder Aufgabe
+- [x] Mehr Abwechslung: zwei Fehlersuchen (Kapitel 3 und 4), Kapitel 5 Scanner mit
+      Listen
+- [ ] Danach Funkspruch (Text) und Kapitel 6 Ablauf und Orbit (`enum`)
+- [x] Programmcode auf Englisch: Namen im Spielercode (Funktionen, Felder, Dateien)
+      und in `bord`; vorhandene Spielerdateien mit Sicherungskopie umstellen
+- [ ] Bordcomputer mit LLM: erst lokal (z. B. Gemma), dann auch DeepInfra oder
+      OpenRouter
 
 ## 5. Spielbarer Kern
 - [ ] Andocken an einer Station
@@ -77,6 +84,18 @@ neu gestartet.
 - [ ] Sensoren mit Lichtlaufzeit
 
 Danach entscheiden: Handel, Kampf oder Missionen als Schwerpunkt.
+
+## Backlog (Ideen des Nutzers, für später)
+- **Eigener Autopilot ohne Grenzen:** Man schreibt ein vollständiges Programm
+  beliebiger Komplexität, das zum Beispiel allein zum Mars fliegt, an einer Station
+  andockt, Waren einlädt, zur Erde zurückfliegt, andockt und auslädt. Braucht
+  Stationen, Andocken, Waren und Programme, die sich etwas merken.
+- **Externe Schnittstelle:** Das Schiff von außen steuern, über ROS 2 oder eine
+  allgemeine Schnittstelle. Die Grafik kann dann in eine Art Standby gehen.
+- **Mehrere Sprachen:** Im ersten Schritt Deutsch (wie jetzt) und Englisch,
+  umschaltbar. Betrifft Oberfläche und HUD, im Lernmodus auch Aufgaben, Tipps,
+  Lexikon, Kniffe, Fehlermeldungen und die Fragen an den Bordcomputer. Der
+  Programmcode ist in jeder Sprache derselbe, auf Englisch.
 
 ## Offene Entscheidungen
 - **Epoche:** Soll das Spiel nach 2050 spielen, braucht es andere Bahndaten,
