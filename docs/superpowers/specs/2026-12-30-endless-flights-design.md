@@ -1,7 +1,7 @@
 # Unlimited flights between planets and stations: design
 
-**Status: wanted by the user on 2026-12-30, built together with or right after the station at Mars
-(`2026-12-30-mars-station-design.md`). The details below are proposals.**
+**Status: wanted by the user on 2026-12-30 and built (`2026-12-30-endless-flights.md`); still to be
+judged by the user: real mouse and keyboard and how understandable it is.**
 
 ## Goal
 One continuous journey: Harbor 1 - Mars - Depot 2 - back to Harbor 1 - Venus and so on, as often as

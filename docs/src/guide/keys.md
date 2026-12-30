@@ -24,10 +24,14 @@ where you type with your own layout. `Z` and `Y` both work for the next target.
 | Key | Effect |
 |---|---|
 | `Z` / `Y` | next destination |
-| `←` / `→` (with `Shift`) | start date ±1 day (±30) |
 | `G` / `F` | thrust for the next flight ±0.05 g |
-| `Enter` | plan and start |
-| `R` | same flight again |
+| `Enter` | [fly on](planning.md#flying-on) from here to the destination; docked: leave the dock first |
+| `←` / `→` (with `Shift`) | date of a fresh journey ±1 day (±30) |
+| `Shift`+`Enter` | [fresh journey](planning.md#a-fresh-journey) from Earth on that date, full tank |
+| `R` | start over; after a crash back to the last dock |
+
+`R` and `Shift`+`Enter` ask for a second press once there is progress. In the
+learning mode `Enter` starts a fresh journey on the chosen date.
 
 ## Control
 

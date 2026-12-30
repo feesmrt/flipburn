@@ -524,7 +524,10 @@ fn content(label: Field, i: &Instruments, mode: Mode) -> (String, Option<Color>)
             Some(phase) => format!("{} · {phase}", i.mode).to_uppercase(),
             None => i.mode.to_uppercase(),
         },
-        L::Next => i.next_flight.clone(),
+        L::Next => {
+            let tint = if i.next_flight_short { RED } else { DIM };
+            return (i.next_flight.clone(), Some(tint));
+        }
         L::Help => t!("0: Hilfe", "0: help").into(),
         L::Menu => menu_text::HINT.get().into(),
         L::TargetName => {
@@ -789,8 +792,14 @@ pub fn update(
             let r = rect_of(block);
             let mut new = node.clone();
             new.display = display(Some(block));
+            // The top left block is as tall as its lines: in small windows the smallest font
+            // outgrows the design height, and the lines would run into each other.
+            let fixed = block != Block::TopLeft;
+            if !fixed {
+                (new.width, new.height) = (Val::Px(r.size[0] as f32), Val::Auto);
+            }
             node.set_if_neq(new);
-            place(&mut node, r.min, Some(r.size));
+            place(&mut node, r.min, fixed.then_some(r.size));
         } else if let Some(&Backdrop(block)) = backdrop {
             let r = rect_of(block);
             let grow = [0.2 * r.size[0], 0.3 * r.size[1]];

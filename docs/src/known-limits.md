@@ -15,6 +15,14 @@
 - Some planned paths come as close as 0.034 AU to the Sun.
 - Replanning (`P` after flying by hand) does not check whether the fuel is
   enough. The HUD warns once the tank is too small for the rest of the plan.
+- A further leg is refused if the way found leads through a body; there is no
+  route around it. A first flight and a fresh journey are checked neither for
+  propellant nor for collisions.
+- Planning a leg usually takes well under a second and hard cases about 6 s
+  (measured on 18 cores; with fewer it takes longer). A ship that is about to
+  hit a body close by can take up to half a minute. Time stands still meanwhile.
+- A journey ends with the orbit data in 2050. Venus, Mercury and Jupiter have no
+  station, so their legs end without a place to refuel.
 
 ## Stations
 
@@ -23,8 +31,8 @@
   collision** yet; you fly straight through it.
 - The autopilot knows nothing of a station's body: on its way back to its place
   behind Depot 2 it may fly through it.
-- A flight whose thrust needs more propellant than one tank holds never arrives.
-  Planning does not check this.
+- A first flight whose thrust needs more propellant than one tank holds never
+  arrives; further legs are checked and refused.
 - A bump pushes the ship back without turning it and does no damage.
 - Refuelling costs nothing, and it is the only action at a station.
 - Docking mode is not available in the learning mode.

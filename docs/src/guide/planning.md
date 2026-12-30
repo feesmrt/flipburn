@@ -3,29 +3,77 @@
 A flight uses *flip and burn*: accelerate towards the target, turn the ship
 around, then brake with the same thrust until you arrive in an orbit there.
 
-Your choice for the next flight is shown at the top left (“New flight”). It
-counts only after you press `Enter`.
+The game is one long journey with one ship, one clock and one tank. From wherever
+you are, `Enter` flies on: from Harbor 1 to Mars, from there back, then to Venus,
+and so on, as often as you like.
+
+## Flying on
+
+The line at the top left says what `Enter` would do, for example
+`Enter: Depot 2 (Mars) · 0.30 g · 3 d 6 h · 121 t`: destination, thrust, flight
+time and propellant. It is counted from now and follows your ship.
 
 | Key | Choice |
 |---|---|
-| `Z` or `Y` | next destination: Mars, Venus, Mercury, Jupiter |
+| `Z` or `Y` | next destination: Harbor 1 (Earth), Depot 2 (Mars), Venus, Mercury, Jupiter |
+| `G` / `F` | more / less thrust, in steps of 0.05 g (from 0.05 g to 1 g) |
+| `Enter` | fly on from here |
+
+A station and its planet are one destination: the flight ends 3 km beside the
+station. You can also choose on the [map](map.md): click a station or a planet
+and press **Fly there**.
+
+While the flight is planned, time stands still. Usually that takes well under a
+second; the hardest cases take a few seconds. Then the ship gets the chosen
+thrust and the autopilot flies. If the body you are orbiting is in the way, the
+autopilot first waits on its orbit until it has come round, for up to one orbit
+(at Harbor 1 up to a day, at Jupiter several weeks). The display says so:
+*Waiting on the orbit: engine off, start in 5 h 20 min*. Speed up time with `↑`.
+
+Docked, `Enter` first takes the ship away from the dock: the clamps push it off,
+the thrusters take it 1 km straight out along the dock's line (about four minutes
+of flight time, up to 100× time warp), then the flight begins. Any thruster or
+turn key, `M`, `N` or `Shift`+`4` cancels this and leaves the ship to you.
+
+### When a flight is refused
+
+Nothing changes then, and a message says why:
+
+| Message | What to do |
+|---|---|
+| *Not enough propellant: at most 0.15 g (key F)* | press `F` until the line shows that thrust, then `Enter` |
+| *Not enough propellant: refuel first* | dock at Harbor 1 or Depot 2 and [refuel](docking.md#docked) |
+| *The way leads through Earth* | wait a while, or choose another destination |
+| *Already there: …* | choose another destination with `Z` |
+| *Arrival outside 1800 to 2050* | the orbit data ends here |
+
+The line at the top left turns red when the tank is too small. A flight needs 2 %
+more than it uses, as a reserve.
+
+## A fresh journey
+
+`Shift`+`Enter` starts over at Earth, on the date you choose, with a full tank.
+While you change the date, the line at the top left shows it for a few seconds.
+
+| Key | Choice |
+|---|---|
 | `←` / `→` | start date one day earlier / later |
 | `Shift`+`←` / `→` | 30 days earlier / later |
-| `G` / `F` | more / less thrust, in steps of 0.05 g (from 0.05 g to 1 g) |
-| `Enter` | plan and start |
+| `Shift`+`Enter` | fresh journey from Earth (not to Harbor 1, where it starts) |
 
-The game starts with a flight on 10 September 2035 to Mars at 0.3 g.
+The game starts with a flight on 10 September 2035 to Mars at 0.3 g. While a
+fresh journey is being planned, the current one keeps running.
 
-While a new flight is being planned, the current one keeps running. If planning
-fails (for example, too little thrust for that date), the old flight remains and
-a message tells you why.
-
-## During a flight
+## Starting over
 
 | Key | Effect |
 |---|---|
-| `R` | the same flight from the beginning, full tank |
+| `R` | the journey from its start again, full tank |
 | `P` | autopilot: resume the plan, or plan again from where you are |
+
+Once you have flown a leg, docked or arrived, `R` and `Shift`+`Enter` ask first:
+press the key a second time within three seconds. After a crash `R` takes you
+back to the last dock, or else to the start.
 
 While replanning with `P`, time stands still. If it fails, the ship keeps
 drifting.
@@ -46,6 +94,7 @@ press `P`: the autopilot returns, or plans anew if you are far off.
 ## Fuel
 
 The ship has a tank of 250 t of fuel on a 500 t hull and a fictional fusion
-drive. That gives about 1,820 km/s of delta-v. Long or very fast trips can need
-more; the HUD warns you. A flight whose thrust needs more propellant than one
-tank holds never arrives: the engine stops and the ship drifts on.
+drive. That gives about 1,820 km/s of delta-v. A flight that needs more than the
+tank holds is refused with the thrust that suffices. Only the first flight and a
+fresh journey are not checked: if they need more than one tank, the HUD warns
+you, the engine stops and the ship drifts on.

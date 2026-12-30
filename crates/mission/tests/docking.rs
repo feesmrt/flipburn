@@ -690,7 +690,14 @@ fn the_panel_lists_refuelling_and_undocking() {
     assert!((p.share - 0.4).abs() < 1e-3);
     let rows: Vec<_> =
         p.rows.iter().map(|r| (r.key.as_str(), r.name.as_str(), r.status.as_str())).collect();
-    assert_eq!(rows, [("5", "Auftanken", "bereit"), ("⇧4", "Ablegen", "bereit")]);
+    assert_eq!(
+        rows,
+        [
+            ("5", "Auftanken", "bereit"),
+            ("Enter", "Nach Depot 2 (Mars)", "3 T 6 h · 97 t"),
+            ("⇧4", "Ablegen", "bereit"),
+        ]
+    );
     assert_eq!(Service::ALL, [Service::Refuel]);
     v.serve(1);
     assert!(!v.vessel().refuelling());
@@ -704,7 +711,8 @@ fn the_panel_lists_refuelling_and_undocking() {
             ("Docked · Dock 2", "Propellant 100 t of 250 t")
         );
         assert_eq!((p.rows[0].name.as_str(), p.rows[0].status.as_str()), ("Refuel", "running"));
-        assert_eq!(p.rows[1].name, "Undock");
+        assert_eq!(p.rows[1].name, "To Depot 2 (Mars)");
+        assert_eq!(p.rows[2].name, "Undock");
     });
     v.serve(0);
     assert!(!v.vessel().refuelling());

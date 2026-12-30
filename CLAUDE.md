@@ -90,6 +90,11 @@ to date with every change), the next steps in `PLAN.md`.
   with stale parts.
 - The ship model is in Git LFS: even `git push --dry-run` uploads real files
   through the hook.
+- `crates/mission/tests/data/saves-before-legs.json` holds saves of the version
+  before further legs: never regenerate it, it shows that old saves still load.
+- A further leg (`mission::leg`) searches in parallel threads but takes the
+  results in order; keep every trial a function of its inputs alone. The moment a
+  departure ends is a control step of the ship, not a frame.
 - Player code is asked per control step, never per frame, and every call starts
   with the same memory. Otherwise the flight depends on the frame rate.
 - The open terminal empties `ButtonInput` after reading. New keys must go through
@@ -181,6 +186,11 @@ to date with every change), the next steps in `PLAN.md`.
   (`sim::Keeping`); the time warp falls to 1x before every planned arrival. Tests
   green, checked on screenshots and scripted runs; real mouse and keyboard still
   to be judged.
+- Unlimited flights (`mission::leg`): `Enter` flies on from here with the
+  propellant on board, `Shift`+`Enter` starts a fresh journey, map button "Fly
+  there", row in the docked panel; tests green, checked on screenshots and a
+  scripted journey. Real mouse, keyboard and understandability still to be judged.
+  The learning mode keeps its former `Enter`.
 - Documentation: book in `docs/src`, English throughout.
 - Later: first-person view in the cockpit that switches to the ship view
   (`CameraMode::Cockpit` is prepared).

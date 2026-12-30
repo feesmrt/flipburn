@@ -5,6 +5,7 @@
 use lang::Lang;
 use mission::{
     Controls, DESTINATIONS, Flight, FlightConfig, Systems, Voyage,
+    docking::RowState,
     flight::parking_radius,
     hud,
     leg::{Outlook, Refusal, destination_name},
@@ -918,9 +919,9 @@ fn after_a_crash_back_to_the_last_dock() {
     let held = v.vessel().ship().propellant;
     let since = v.vessel().docked().unwrap().since;
     crash(&mut v);
-    assert_eq!(keys_line(&v), "R: zurück zum letzten Dock    Enter: neuer Flug");
+    assert_eq!(keys_line(&v), "R: zurück zum letzten Dock    Umschalt+Enter: neue Reise");
     lang::with(Lang::English, || {
-        assert_eq!(keys_line(&v), "R: back to the last dock    Enter: new flight");
+        assert_eq!(keys_line(&v), "R: back to the last dock    Shift+Enter: new journey");
     });
     // Enter would throw the dock away, so it asks.
     v.depart();
@@ -948,7 +949,7 @@ fn after_a_crash_without_a_dock() {
     let mut v = reload(&v);
     let ticks = v.clock().ticks();
     crash(&mut v);
-    assert_eq!(keys_line(&v), "R: zurück zum geladenen Stand    Enter: neuer Flug");
+    assert_eq!(keys_line(&v), "R: zurück zum geladenen Stand    Umschalt+Enter: neue Reise");
     v.press_restart();
     assert!(v.crash().is_none() && v.clock().ticks() == ticks);
 }
@@ -1024,4 +1025,66 @@ fn the_learning_mode_stays_as_it_was() {
         v.press_fresh();
         assert!(v.is_planning());
     }
+}
+
+/// With Mercury in the way the autopilot waits on its orbit, and the display says for how long.
+#[test]
+fn waiting_on_the_orbit_is_told() {
+    let mut v = at(date(1), Body::Mercury);
+    set_out(&mut v, Body::Venus).unwrap();
+    let wait = v.flight().plan.start.t - v.clock().time();
+    assert!((14_000.0..16_000.0).contains(&wait), "{wait} s");
+    let note = "Warte auf der Bahn: Triebwerk aus, Start in 4 h 10 min";
+    let i = hud::instruments(&v);
+    assert_eq!((i.phase, i.hints.as_slice()), (Some("Warten"), &[note.to_string()][..]));
+    lang::with(Lang::English, || {
+        let i = hud::instruments(&v);
+        assert_eq!(i.hints, ["Waiting on the orbit: engine off, start in 4 h 10 min"]);
+        assert_eq!(i.phase, Some("Waiting"));
+    });
+    let start = v.flight().plan.start.t;
+    fly_to(&mut v, start + 60.0);
+    let i = hud::instruments(&v);
+    assert!(i.phase == Some("Schub") && i.hints.is_empty(), "{:?}", i.hints);
+}
+
+/// The row of the docked panel does what Enter does.
+#[test]
+fn the_panel_flies_on() {
+    let mut v = Voyage::from_json(&docked_at_harbor()).unwrap();
+    let row = |v: &Voyage| mission::docking::panel(v).unwrap().rows[1].clone();
+    assert_eq!((row(&v).key.as_str(), row(&v).state), ("Enter", RowState::Ready));
+    v.pending.destination = Body::Earth;
+    assert_eq!((row(&v).status.as_str(), row(&v).state), ("du bist da", RowState::Done));
+    v.pending.destination = Body::Jupiter;
+    v.pending.g = 1.0;
+    // The preview is computed again for the new choice.
+    assert_eq!((row(&v).status.as_str(), row(&v).state), ("Tank zu klein", RowState::Short));
+    let i = hud::instruments(&v);
+    assert!(i.next_flight_short && i.next_flight.ends_with("\nTank zu klein"), "{}", i.next_flight);
+    v.pending = FlightConfig { destination: Body::Mars, g: 0.3, ..v.pending };
+    mission::docking::choose(&mut v, 1);
+    assert_eq!(row(&v).status, "wird geprüft");
+    assert_eq!(hud::instruments(&v).next_flight, "Nächster Flug: Depot 2 (Mars)");
+    wait(&mut v);
+    assert!(v.departing(), "{:?}", v.refusal());
+    let hints = hud::instruments(&v).hints;
+    assert!(hints.iter().any(|h| h.starts_with("Abflug: ")), "{hints:?}");
+}
+
+/// Falling towards a planet with too little thrust to miss it, the answer comes at once: no
+/// search could find a way.
+#[test]
+fn a_fall_that_no_thrust_can_stop_is_refused_at_once() {
+    let v = usual();
+    let t = v.clock().time();
+    let earth = Body::Earth.state(t);
+    let out = (v.station(Site::Harbor1).state(t).pos - earth.pos).normalize();
+    let mut v = placed(&v, State { t, pos: earth.pos - out * 1.2e7, vel: earth.vel });
+    v.pending = FlightConfig { destination: Body::Earth, g: 0.05, ..v.pending };
+    let asked = std::time::Instant::now();
+    v.depart();
+    wait(&mut v);
+    assert_eq!(v.refusal(), Some(Refusal::Through(Body::Earth)));
+    assert!(asked.elapsed() < Duration::from_secs(10), "{:?}", asked.elapsed());
 }

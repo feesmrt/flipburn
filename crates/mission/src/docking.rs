@@ -8,7 +8,9 @@
 //! 1 is the rim of the area for cross and ring.
 
 use crate::{
-    Voyage, hud, lens,
+    Voyage, hud,
+    leg::{self, NextLeg, Outlook},
+    lens,
     station::{self, Site},
 };
 use lang::t;
@@ -256,6 +258,8 @@ pub enum RowState {
     Running,
     /// Nothing left to do.
     Done,
+    /// Cannot be done: the tank is too small for the leg.
+    Short,
 }
 
 impl Service {
@@ -281,7 +285,7 @@ impl Service {
     /// The word for that, in the current language.
     pub fn status(self, vessel: &Vessel) -> &'static str {
         match (self, self.state(vessel)) {
-            (Self::Refuel, RowState::Ready) => t!("bereit", "ready"),
+            (Self::Refuel, RowState::Ready | RowState::Short) => t!("bereit", "ready"),
             (Self::Refuel, RowState::Running) => t!("läuft", "running"),
             (Self::Refuel, RowState::Done) => t!("Tank voll", "tank full"),
         }
@@ -317,22 +321,58 @@ pub struct Panel {
     pub tank: String,
     /// Fill level of the tank, 0 to 1.
     pub share: f64,
-    /// The services in the order of [`Service::ALL`], then undocking.
+    /// The services in the order of [`Service::ALL`], then the departure for the chosen
+    /// destination, then undocking.
     pub rows: Vec<Row>,
 }
+
+/// Number of rows of a [`Panel`].
+pub const PANEL_ROWS: usize = Service::ALL.len() + 2;
 
 /// Key of the first service; the next ones follow.
 const FIRST_KEY: usize = 5;
 
-/// Does what row `index` of the [`panel`] stands for: the services first, then undocking.
+/// Does what row `index` of the [`panel`] stands for: the services first, then the departure,
+/// then undocking.
 pub fn choose(voyage: &mut Voyage, index: usize) {
     if !voyage.docked() {
         return;
     }
     match index.cmp(&Service::ALL.len()) {
         Ordering::Less => voyage.serve(index),
-        Ordering::Equal => voyage.toggle_docking(),
+        Ordering::Equal => voyage.depart(),
+        Ordering::Greater if index == Service::ALL.len() + 1 => voyage.toggle_docking(),
         Ordering::Greater => {}
+    }
+}
+
+/// The row of the departure: where Enter leads and what it takes.
+fn departure(voyage: &Voyage) -> Row {
+    // While a departure is being checked, its destination counts.
+    let checking = voyage.pending_leg();
+    let destination = checking.unwrap_or(voyage.pending.destination);
+    let name = leg::destination_name(destination);
+    let (status, state) = match checking {
+        Some(_) => (t!("wird geprüft", "checking").into(), RowState::Running),
+        None => outlook(voyage.next_leg()),
+    };
+    Row {
+        key: "Enter".into(),
+        name: t!(format!("Nach {name}"), format!("To {name}")),
+        status,
+        state,
+    }
+}
+
+fn outlook(leg: NextLeg) -> (String, RowState) {
+    match leg.outlook {
+        Outlook::Ready => {
+            let fuel = hud::grouped(leg.propellant / 1e3, 0);
+            (format!("{} · {fuel} t", hud::travel(leg.seconds)), RowState::Ready)
+        }
+        Outlook::Short => (t!("Tank zu klein", "tank too small").into(), RowState::Short),
+        Outlook::Here => (t!("du bist da", "you are there").into(), RowState::Done),
+        Outlook::Unknown => (t!("keine Flugbahn", "no trajectory").into(), RowState::Short),
     }
 }
 
@@ -357,6 +397,9 @@ pub fn panel(voyage: &Voyage) -> Option<Panel> {
             state: s.state(vessel),
         })
         .collect();
+    let mut departure = departure(voyage);
+    departure.status = status(&departure.status);
+    rows.push(departure);
     rows.push(Row {
         key: "⇧4".into(),
         name: t!("Ablegen", "Undock").into(),

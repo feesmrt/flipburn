@@ -21,7 +21,7 @@ use serde_json::Value;
 use sim::{
     Body, G0, State, Station, Vec3, Vessel,
     autopilot::{
-        FALLBACK_MARGINS, PLAN_MARGIN, REPLAN_FLIP_TIME, Target, estimate, replan_moving_at,
+        FALLBACK_MARGINS, PLAN_MARGIN, Plan, REPLAN_FLIP_TIME, Target, estimate, replan_moving_at,
         replan_moving_near,
     },
     docking::DEPART_DELTA_V,
@@ -32,7 +32,8 @@ use sim::{
 use std::{
     f64::consts::TAU,
     sync::{
-        Mutex, PoisonError,
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::{Receiver, TryRecvError, channel},
     },
     thread,
@@ -52,6 +53,12 @@ const NEAR_MARGINS: [f64; 7] = [PLAN_MARGIN, 0.94, 0.93, 0.92, 0.91, 0.8, 0.6];
 const WAITS: u32 = 8;
 /// Step attempts for the coast before a plan starts.
 const ATTEMPTS: u64 = 100_000;
+/// [`coast_hit`] looks at this many seconds of the coast at a time.
+const COAST_PIECE: f64 = 600.0;
+/// [`doomed`] looks this far ahead, in s; later the thrust can always have made the difference.
+const DOOM_HORIZON: f64 = 3600.0;
+/// The length of its steps in s.
+const DOOM_STEP: f64 = 10.0;
 /// The preview of the next leg is computed again after this many seconds of real time.
 const PREVIEW_PERIOD: f64 = 0.25;
 /// The line about the fresh journey stays this long after its date has changed, in s.
@@ -253,6 +260,168 @@ fn goals(
         .into()
 }
 
+/// The body the ship hits when it coasts for `wait` s from `now`. The coast is looked at in
+/// pieces and ends with the first hit, well before the middle of the body.
+fn coast_hit(mut now: State, wait: f64) -> Option<Body> {
+    let end = now.t + wait;
+    while now.t < end {
+        let states = coast_path(now, end.min(now.t + COAST_PIECE), ATTEMPTS)?;
+        if let Some(hit) = find_impact(&states, |_| Vec3::ZERO) {
+            return hit.obstacle.body();
+        }
+        now = *states.last()?;
+    }
+    None
+}
+
+/// The body the ship falls into whatever it does with `accel` m/s²: its coast goes deeper below
+/// the surface than that thrust can have carried it aside by then. Every plan would be rejected
+/// for hitting it, but the thorough search takes up to a minute to work that out.
+///
+/// With thrust the ship is at most `d` from where it would have coasted, `d'' = accel + k²·d`,
+/// `k²` being the steepest change of gravity on the way there, that at the coasting ship's
+/// distance.
+fn doomed(start: State, accel: f64) -> Option<Body> {
+    let body = reference_body(start.pos, start.t);
+    let (mut s, mut aside, mut speed, mut inside) = (start, 0.0, 0.0, false);
+    while s.t < start.t + DOOM_HORIZON {
+        s = *coast_path(s, s.t + DOOM_STEP, ATTEMPTS)?.last()?;
+        // Gravity is held constant below half the radius.
+        let r = (s.pos - body.position(s.t)).length().max(0.5 * body.radius());
+        speed += (accel + 2.0 * body.mu() / r.powi(3) * aside) * DOOM_STEP;
+        aside += speed * DOOM_STEP;
+        let depth = body.radius() - (s.pos - body.position(s.t)).length();
+        if depth > aside {
+            return Some(body);
+        }
+        // Grazed and out again.
+        if inside && depth < 0.0 {
+            break;
+        }
+        inside |= depth > 0.0;
+    }
+    None
+}
+
+/// One attempt of the search for a plan.
+#[derive(Clone, Copy)]
+struct Trial {
+    /// Which of the [`goals`].
+    side: usize,
+    /// Share of the thrust.
+    margin: f64,
+    /// The quick search of [`replan_moving_near`], otherwise the thorough one.
+    quick: bool,
+}
+
+/// What a trial finds.
+type Found = Option<(Plan, Target)>;
+
+/// What all trials of a search start from.
+#[derive(Clone)]
+struct Search {
+    vessel: Vessel,
+    station: Option<Station>,
+    destination: Body,
+    wait: f64,
+}
+
+impl Search {
+    /// The quick search on every side, then the thorough one of a replanning.
+    fn trials(&self) -> Vec<Trial> {
+        let sides = goals(self.vessel.state(), self.station, self.destination).len();
+        let near = (0..sides)
+            .flat_map(|side| NEAR_MARGINS.map(|m| Trial { side, margin: m, quick: true }));
+        let full = (0..sides)
+            .flat_map(|side| FALLBACK_MARGINS.map(|m| Trial { side, margin: m, quick: false }));
+        near.chain(full).collect()
+    }
+
+    fn run(&self, Trial { side, margin, quick }: Trial) -> Found {
+        let goal = goals(self.vessel.state(), self.station, self.destination).swap_remove(side);
+        let replan = if quick { replan_moving_near } else { replan_moving_at };
+        replan(&self.vessel, goal, margin, self.wait).ok()
+    }
+}
+
+/// The results of the trials in their order. The first, which mostly succeeds, runs right here; if
+/// it is not enough, the others run side by side, since a thorough search that fails takes seconds.
+/// Each result depends on its trial alone, so what is found is the same as one after another.
+fn search(
+    vessel: &Vessel,
+    station: Option<Station>,
+    destination: Body,
+    wait: f64,
+) -> impl Iterator<Item = Found> {
+    let search = Search { vessel: vessel.clone(), station, destination, wait };
+    let mut trials = search.trials();
+    let rest = trials.split_off(1.min(trials.len()));
+    let first = search.clone();
+    let now = trials.into_iter().map(move |t| first.run(t));
+    now.chain(std::iter::once_with(move || InOrder::spawn(search, rest)).flatten())
+}
+
+/// Results of trials that run in threads of their own, handed out in the order of the trials.
+struct InOrder {
+    results: Receiver<(usize, Found)>,
+    /// Those that came in before their turn.
+    early: Vec<Option<Found>>,
+    next: usize,
+    /// Set when nobody waits any more: no further trial is begun.
+    done: Arc<AtomicBool>,
+}
+
+impl InOrder {
+    fn spawn(search: Search, trials: Vec<Trial>) -> Self {
+        let (sender, results) = channel();
+        let done = Arc::new(AtomicBool::new(false));
+        let early = vec![None; trials.len()];
+        let trials = Arc::new(trials);
+        let taken = Arc::new(AtomicUsize::new(0));
+        // Two cores stay free for the game, which draws on while the clock stands.
+        let cores = thread::available_parallelism().map_or(1, usize::from);
+        for _ in 0..cores.saturating_sub(2).clamp(1, trials.len().max(1)) {
+            let (search, trials, taken) = (search.clone(), trials.clone(), taken.clone());
+            let (sender, done) = (sender.clone(), done.clone());
+            thread::spawn(move || {
+                while !done.load(Ordering::Relaxed) {
+                    let i = taken.fetch_add(1, Ordering::Relaxed);
+                    let Some(&trial) = trials.get(i) else { break };
+                    // A send error means that the answer has been found.
+                    if sender.send((i, search.run(trial))).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        Self { results, early, next: 0, done }
+    }
+}
+
+impl Iterator for InOrder {
+    type Item = Found;
+
+    fn next(&mut self) -> Option<Found> {
+        let i = self.next;
+        if i >= self.early.len() {
+            return None;
+        }
+        while self.early[i].is_none() {
+            // A trial panicked; the caller reports the planning as aborted.
+            let (k, found) = self.results.recv().expect("a trial of the search was lost");
+            self.early[k] = Some(found);
+        }
+        self.next += 1;
+        self.early[i].take()
+    }
+}
+
+impl Drop for InOrder {
+    fn drop(&mut self) {
+        self.done.store(true, Ordering::Relaxed);
+    }
+}
+
 /// Flight time in s and Δv in m/s from `now` with the thrust `g`, estimated.
 fn estimated(now: State, station: Option<Station>, destination: Body, g: f64) -> (f64, f64) {
     let Some(goal) = goals(now, station, destination).into_iter().next() else {
@@ -298,22 +467,16 @@ impl Problem {
 
     /// [`Problem::solve`] after a coast of at least `wait` s.
     fn solve_after(&self, wait: f64, g: f64) -> Result<Flight, Refusal> {
+        // A plan after a wait that ends in a body is of no use, and working out its start through
+        // the middle of that body would take minutes.
+        let now = self.vessel.state();
+        if let Some(body) = coast_hit(now, wait).or_else(|| doomed(now, g * G0)) {
+            return Err(Refusal::Through(body));
+        }
         let mut vessel = self.vessel.clone();
         vessel.set_max_accel(g * G0);
         let mut struck = None;
-        let goals = goals(vessel.state(), self.station, self.destination);
-        // The quick search on every side, then the thorough one of a replanning.
-        let near = goals.iter().flat_map(|way| NEAR_MARGINS.map(|m| (way, m, true)));
-        let full = goals.iter().flat_map(|way| FALLBACK_MARGINS.map(|m| (way, m, false)));
-        for (goal, margin, quick) in near.chain(full) {
-            let found = if quick {
-                replan_moving_near(&vessel, goal, margin, wait)
-            } else {
-                replan_moving_at(&vessel, goal, margin, wait)
-            };
-            let Ok((plan, target)) = found else {
-                continue;
-            };
+        for (plan, target) in search(&vessel, self.station, self.destination, wait).flatten() {
             let config = FlightConfig { date: plan.start.t, g, destination: self.destination };
             let flight = Flight::from_plan(config, plan).map_err(|_| Refusal::ArrivalDate)?;
             // Until the plan starts the ship coasts.
@@ -383,6 +546,11 @@ impl Voyage {
         self.legs.pending.as_ref().is_some_and(|l| l.stage == Stage::Departing)
     }
 
+    /// Where the leg leads that has been asked for and does not fly yet.
+    pub fn pending_leg(&self) -> Option<Body> {
+        self.legs.pending.as_ref().map(|l| l.config.destination)
+    }
+
     /// Why the last leg asked for is not flown.
     pub fn refusal(&self) -> Option<Refusal> {
         self.legs.refusal
@@ -394,7 +562,7 @@ impl Voyage {
     }
 
     /// The station the ship is at, if it is that of `destination`: in docking range and at rest.
-    fn there(&self, destination: Body) -> Option<Site> {
+    pub(crate) fn there(&self, destination: Body) -> Option<Site> {
         let site = Site::at(destination)?;
         let (ship, attitude) = self.render_state();
         let station = self.station(site);
@@ -428,15 +596,16 @@ impl Voyage {
                 leg
             }
             _ => {
-                let leg = self.look_ahead();
+                let leg = self.estimate_leg(destination);
                 *preview = Some((leg, 0.0));
                 leg
             }
         }
     }
 
-    fn look_ahead(&self) -> NextLeg {
-        let FlightConfig { g, destination, .. } = self.pending;
+    /// Like [`Voyage::next_leg`] for any destination, computed at once.
+    pub fn estimate_leg(&self, destination: Body) -> NextLeg {
+        let g = self.pending.g;
         let extra = if self.docked() { DEPART_DELTA_V } else { 0.0 };
         let now = self.vessel.state();
         let (seconds, delta_v) = estimated(now, self.goal_station(destination), destination, g);
@@ -452,6 +621,12 @@ impl Voyage {
             Outlook::Short
         };
         NextLeg { destination, g, seconds, propellant, outlook }
+    }
+
+    /// Chooses `destination` and flies there, as [`Voyage::depart`]: the button of the map.
+    pub fn fly_there(&mut self, destination: Body) {
+        self.pending.destination = destination;
+        self.depart();
     }
 
     /// Flies on to the chosen destination with the chosen thrust, from here and now and with the

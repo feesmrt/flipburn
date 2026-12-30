@@ -37,8 +37,12 @@ scanner works).
 ## Panels
 
 The panel of a body shows its distance, its speed relative to you and the signal
-delay (how long radio takes to get there). For Mars, Venus, Mercury and Jupiter
-it also has a button **Set as target**; then press `Enter` to plan.
+delay (how long radio takes to get there). For a destination (Harbor 1 or Earth,
+Depot 2 or Mars, Venus, Mercury, Jupiter) it also shows what the flight would
+take with the chosen thrust, and a button **Fly there**, which does what `Enter`
+does with that destination. A station and its planet are the same destination:
+*Harbor 1 (Earth)*, *Depot 2 (Mars)*. Where you are already, the button says
+*You are there*.
 
 In the learning mode, the route and the measured values stay hidden until the
 systems that provide them are repaired.

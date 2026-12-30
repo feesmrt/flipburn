@@ -48,7 +48,8 @@ While you fly by hand, the warp is limited to 100×.
 | `M` | **Manual** on / off. Off means drifting. |
 | `N` | **Drift.** All engines off. |
 | `4` | **Orbit.** Settle into a circular orbit and hold it, see below. |
-| `R` | Start the same flight again, with a full tank. |
+| `Enter` | [Fly on](planning.md#flying-on) from here to the chosen destination. |
+| `R` | Start the journey over, with a full tank. |
 
 ## Flying by hand
 
@@ -85,8 +86,9 @@ your target again.
 
 If your path leads into a body, the HUD warns you, and the time warp is slowed
 so that at least 10 real seconds remain before impact. Touching the mean radius
-destroys the ship: it glows and explodes. Press `R` to try again, or `Enter` to
-plan the flight chosen at the top left.
+destroys the ship: it glows and explodes. Press `R` to return to the last dock
+(or to the start), or `Enter` for a
+[fresh journey](planning.md#a-fresh-journey).
 
 ## Harbor 1
 

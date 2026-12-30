@@ -25,6 +25,8 @@ Saves are JSON files in `spielstaende/`.
 
 A save holds the flight bit for bit and your view. In the learning mode it also
 holds your progress, the battery and all your programs, including unsaved text.
+A flight that is being planned or a departure from a dock carries on after
+loading, and a loaded save is a state `R` can return to after a crash.
 
 The autosave is written before every load and when you quit (menu, closing the
 window, `Cmd`+`Q`). In free flight it is written only after at least a minute of

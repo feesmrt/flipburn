@@ -104,8 +104,10 @@ The game teaches Rust: failed ship systems are restarted with your own code.
 - [x] Second station, Depot 2 in Mars orbit (`mission::station::Site`): the
       autopilot arrives and stays beside it, docking and refuelling as at Harbor 1;
       real mouse and keyboard still to be judged
-- [ ] Unlimited flights between planets and stations: draft in
-      `docs/superpowers/specs/2026-12-30-endless-flights-design.md`
+- [x] Unlimited flights between planets and stations (`mission::leg`, design
+      `docs/superpowers/specs/2026-12-30-endless-flights-design.md`): `Enter` flies on
+      with the propellant on board; real mouse and keyboard and understandability
+      still to be judged
 - [ ] Crew strain from high thrust, waste heat and radiators
 - [ ] Sensors with light-travel time
 

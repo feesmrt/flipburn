@@ -190,19 +190,19 @@ fn destroyed_line(obstacle: Obstacle, velocity: f64, in_km: impl Fn(f64) -> Stri
 fn crash_keys(voyage: &Voyage) -> &'static str {
     match voyage.return_point() {
         Some(true) => t!(
-            "R: zurück zum letzten Dock    Enter: neuer Flug",
-            "R: back to the last dock    Enter: new flight"
+            "R: zurück zum letzten Dock    Umschalt+Enter: neue Reise",
+            "R: back to the last dock    Shift+Enter: new journey"
         ),
         Some(false) => t!(
-            "R: zurück zum geladenen Stand    Enter: neuer Flug",
-            "R: back to the loaded save    Enter: new flight"
+            "R: zurück zum geladenen Stand    Umschalt+Enter: neue Reise",
+            "R: back to the loaded save    Shift+Enter: new journey"
         ),
         None => t!("R: Neustart    Enter: neuer Flug", "R: restart    Enter: new flight"),
     }
 }
 
 /// Time of travel: "2 T 14 h", "5 h 20 min" or "40 min".
-fn travel(seconds: f64) -> String {
+pub(crate) fn travel(seconds: f64) -> String {
     let minutes = (seconds / 60.0).round() as u64;
     let (days, hours, minutes) = (minutes / 1440, minutes / 60 % 24, minutes % 60);
     match (days, hours) {
@@ -212,18 +212,25 @@ fn travel(seconds: f64) -> String {
     }
 }
 
-/// The line about the next leg and whether the tank is too small for it.
+/// The line about the next leg and whether the tank is too small for it. While a leg is being
+/// prepared it names that one.
 fn leg_line(voyage: &Voyage) -> (String, bool) {
+    if let Some(destination) = voyage.pending_leg() {
+        let goal = leg::destination_name(destination);
+        return (t!(format!("Nächster Flug: {goal}"), format!("Next flight: {goal}")), false);
+    }
     let leg = voyage.next_leg();
     let (goal, g) = (leg::destination_name(leg.destination), grouped(leg.g, 2));
     let head = format!("Enter: {goal} · {g} g");
     let tail = match leg.outlook {
-        Outlook::Here => t!("du bist da", "you are there").into(),
+        Outlook::Here => {
+            t!("du bist da\nZ: anderes Ziel", "you are there\nZ: other destination").into()
+        }
         Outlook::Unknown => t!("keine Flugbahn", "no trajectory").into(),
         Outlook::Ready | Outlook::Short => {
             let fuel = grouped(leg.propellant / 1e3, 0);
             let short = if leg.outlook == Outlook::Short {
-                t!(" · Tank zu klein", " · tank too small")
+                t!("\nTank zu klein", "\ntank too small")
             } else {
                 ""
             };
@@ -231,6 +238,16 @@ fn leg_line(voyage: &Voyage) -> (String, bool) {
         }
     };
     (format!("{head} · {tail}"), leg.outlook == Outlook::Short)
+}
+
+/// A coast before the start this long is worth a note; turning takes about a minute.
+const WAIT_NOTE: f64 = 120.0;
+
+/// How long the autopilot still coasts before the engine starts the plan, in s: it waits on its
+/// orbit until the way is clear, or turns the ship.
+pub fn waiting(voyage: &Voyage) -> Option<f64> {
+    let left = voyage.flight().plan.start.t - voyage.clock().time();
+    (voyage.mode() == Mode::Autopilot && voyage.crash().is_none() && left > 1.0).then_some(left)
 }
 
 /// The fresh journey as chosen.
@@ -493,6 +510,28 @@ fn replanning_text() -> &'static str {
     t!("Plane Flug neu, die Zeit steht ...", "Replanning, time is stopped ...")
 }
 
+fn next_leg_text() -> &'static str {
+    t!(
+        "Plane den nächsten Flug, die Zeit steht ...",
+        "Planning the next flight, time is stopped ..."
+    )
+}
+
+fn departing_text() -> &'static str {
+    t!(
+        "Abflug: erst 1 km weg vom Dock, dann beginnt der Flug (M: abbrechen)",
+        "Departing: 1 km away from the dock first, then the flight begins (M: cancel)"
+    )
+}
+
+fn waiting_text(left: f64) -> String {
+    let left = travel(left);
+    t!(
+        format!("Warte auf der Bahn: Triebwerk aus, Start in {left}"),
+        format!("Waiting on the orbit: engine off, start in {left}")
+    )
+}
+
 fn planning_text() -> &'static str {
     t!("Plane neuen Flug ...", "Planning a new flight ...")
 }
@@ -710,8 +749,12 @@ pub fn instruments(voyage: &Voyage) -> Instruments {
         warp: format!("{}×", grouped(f64::from(clock.warp()), 0)),
         paused: clock.is_paused(),
         mode: mode_name(voyage),
-        phase: (voyage.mode() == Mode::Autopilot && crash.is_none())
-            .then(|| voyage.flight().phase(clock.time()).label()),
+        phase: (voyage.mode() == Mode::Autopilot && crash.is_none()).then(|| {
+            match waiting(voyage) {
+                Some(_) => t!("Warten", "Waiting"),
+                None => voyage.flight().phase(clock.time()).label(),
+            }
+        }),
         target: TargetInfo {
             name: body_name(destination),
             distance: distance((ship.pos - goal.pos).length()),
@@ -813,7 +856,9 @@ fn alerts(voyage: &Voyage) -> Vec<Alert> {
         }
     }
     if let Some(error) = voyage.error() {
-        add(Severity::Warning, failure_line(&error));
+        // A refused leg is no error: its text stands for itself.
+        let text = if voyage.refusal().is_some() { error } else { failure_line(&error) };
+        add(Severity::Warning, text);
     }
     // Stable: within a level the order above remains.
     out.sort_by_key(|a| a.severity);
@@ -826,11 +871,16 @@ fn hints(voyage: &Voyage) -> Vec<String> {
     if let Some(hint) = voyage.hint() {
         add(hint.get());
     }
-    if voyage.is_replanning() {
-        add(replanning_text());
+    if voyage.departing() {
+        add(departing_text());
+    } else if voyage.is_replanning() {
+        add(if voyage.pending_leg().is_some() { next_leg_text() } else { replanning_text() });
     }
     if voyage.is_planning() {
         add(planning_text());
+    }
+    if let Some(left) = waiting(voyage).filter(|&left| left > WAIT_NOTE) {
+        add(&waiting_text(left));
     }
     if voyage.crash().is_none() && voyage.vessel().arrived() {
         add(arrived_text());

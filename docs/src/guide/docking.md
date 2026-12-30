@@ -91,8 +91,9 @@ After a bump a message says what was wrong:
 | *Tilted: line up with 7* | press `7` and wait for the ring |
 
 Beside the dock, more than about 6 m from its middle, the ship passes by. The
-rest of the station has no collision yet. After a crash, `R` starts again and
-`Enter` plans a new flight.
+rest of the station has no collision yet. After a crash, `R` takes you back to
+the last dock (or else to the start), and `Enter` starts a
+[fresh journey](planning.md#a-fresh-journey).
 
 ## Docked
 
@@ -105,7 +106,13 @@ row:
 | Action | Key | Notes |
 |---|---|---|
 | Refuel | `5` | 5 t per second, a whole tank takes 50 s; press again to stop |
+| Fly on | `Enter` | the row shows destination, flight time and propellant; `Z` and `G` / `F` change them |
 | Undock | `Shift`+`4` | the clamps open and push the ship off with 0.2 m/s |
+
+**Fly on** leaves the dock by itself: the clamps push the ship off, the
+thrusters take it 1 km straight out, and then the
+[flight to your destination](planning.md#flying-on) begins. Any thruster or turn
+key, `M`, `N` or `Shift`+`4` cancels this.
 
 While docked the engine, the thrusters, the pointing aids and the autopilot do
 nothing. Time runs up to 100 times faster. Saving works as usual.
@@ -127,7 +134,8 @@ flight anew.
 5. In the last 10 m stay below 0.3 m/s: use short taps on `L`, and correct the
    cross now and then. The closing speed is white while it is safe.
 6. The panel appears: you are docked. Press `5` to refuel.
-7. Press `Shift`+`4` to undock.
+7. Choose a destination with `Z` and press `Enter`: the ship leaves the dock and
+   flies there. (`Shift`+`4` only undocks.)
 
 The chosen dock is the nearest one you are on the right side of. If the display
 says *Behind the dock*, fly around the station first, or choose another dock with

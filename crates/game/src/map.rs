@@ -31,7 +31,6 @@ use bevy::{
     ui::UiGlobalTransform,
 };
 use bord::System;
-use lang::t;
 use mission::{
     Focus, Voyage,
     map::{
@@ -55,7 +54,7 @@ const LABELS: usize = 64;
 /// Info panels: flight, orbit, selected object.
 const PANELS: usize = 3;
 /// Rows per panel.
-const ROWS: usize = 4;
+const ROWS: usize = 5;
 /// Index of the panel about the selected object (the only one with buttons).
 const INFO: usize = 2;
 
@@ -86,7 +85,7 @@ pub struct PanelRow(usize, usize);
 /// Text in a row: panel, row and whether it is the value (right) rather than the name.
 #[derive(Component)]
 pub struct PanelCell(usize, usize, bool);
-/// "Set as target" button of the info panel.
+/// "Fly there" button of the info panel.
 #[derive(Component)]
 pub struct ChooseButton;
 /// Its text.
@@ -564,10 +563,11 @@ pub fn panels(
         if close {
             view.selected = None;
         } else if choose
-            && let Some(focus @ Focus::Body(body)) = view.selected
-            && info::choice(voyage, focus, lesson) == Choice::Open
+            && let Some(focus) = view.selected
+            && info::choice(voyage, focus, lesson) == Choice::Fly
+            && let Some(destination) = info::destination_of(focus)
         {
-            voyage.pending.destination = body;
+            voyage.fly_there(destination);
         }
     }
 
@@ -623,7 +623,7 @@ pub fn panels(
             new.margin.top = px(5.0);
             new.padding = UiRect::axes(px(6.0), px(2.0));
             new.border_radius = BorderRadius::all(px(4.0));
-            let open = choice == Choice::Open;
+            let open = choice == Choice::Fly;
             let hover = open && interaction.is_some_and(|&i| i != Interaction::None);
             if let Some(mut background) = background {
                 background.0 = TEAL.with_alpha(match (open, hover) {
@@ -649,11 +649,8 @@ pub fn panels(
             let found = contents[index].as_ref().and_then(|p| p.rows.get(row));
             (found.map(|r| if value { r.1.clone() } else { r.0.clone() }), 12.0)
         } else if button {
-            let label = match choice {
-                Choice::Chosen => t!("Ziel für Enter", "Target for Enter"),
-                _ => t!("Als Ziel wählen", "Set as target"),
-            };
-            (Some(label.into()), 12.0)
+            let destination = view.selected.and_then(info::destination_of);
+            (destination.map(|d| choice.label(d)), 12.0)
         } else if parent.parent() == footer {
             (Some(info::footer(view.cam.focus)), 10.5)
         } else {

@@ -16,7 +16,7 @@ Numbers used by the game (`mission::flight`):
 | start | circular orbit around Earth, radius 42,164 km |
 | flip time | 120 s without thrust |
 | planned thrust | 95 % of the chosen g (the rest is reserve for control) |
-| parking orbits (radius) | Mars 20,428 km, Venus 40,000 km, Mercury 20,000 km, Jupiter 1,882,700 km |
+| parking orbits (radius) | Earth 42,164 km (Harbor 1), Mars 20,428 km, Venus 40,000 km, Mercury 20,000 km, Jupiter 1,882,700 km |
 
 The path is not checked for collisions while planning; the game warns
 afterwards.
@@ -46,6 +46,30 @@ changes only how long the player watches, never the path.
 `replan` plans from the current motion. The new plan starts only when the ship
 can have turned into the new direction; until then it coasts. If no path is
 found with 95 % thrust, it tries 80 % and 60 %.
+
+## Further legs
+
+`Voyage::depart` (`mission::leg`) plans the next leg from the current state. The
+search tries, in this order, a quick solve (`replan_moving_near`) with several
+shares of the thrust, then the thorough one (`replan_moving_at`), on each side of
+the destination orbit. The first trial runs alone; if it does not do, the others
+run in parallel threads and their results are taken in the same order, so the
+flight found is the same as one after another.
+
+The quick solve starts from the guess of `sim::autopilot::estimate` and limits
+its trial changes so that each moves the arrival by about 10 km at most
+(`NEAR_REACH`). With the usual 1 m/s a trial after a long flight moved the
+arrival by 1,700 km, and many long flights at low thrust were not found.
+
+If the body the ship orbits is in the way, the start is moved on in eighths of an
+orbit (`leg::WAITS`) until the way is clear. A wait whose coast ends in a body is
+dropped before any plan is computed.
+
+A ship that falls towards a body with too little thrust to miss it is refused at
+once: `leg::doomed` adds up how far the engine could push the ship sideways
+during the fall, and if that is less than the depth of the impact, no search
+runs. The bound takes the gravity gradient where the coasting ship is, so it is
+close but not a proof.
 
 ## Orbit mode
 

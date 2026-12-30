@@ -1,20 +1,20 @@
 //! The panel of a docked ship in the ship view: title, tank with its bar and one clickable row per
 //! action. Texts come from `mission::docking::panel`, the places from `mission::layout`; a click
-//! does what `mission::docking::choose` says. There is one row per service and one to undock, so a
-//! new service needs nothing here.
+//! does what `mission::docking::choose` says. There is one row per service, one for the departure
+//! and one to undock, so a new service needs nothing here.
 //!
 //! [`setup`] runs at `Startup`; [`click`] (only while the menu is closed) and [`update`] run in the
 //! `Update` chain of `main`, beside the HUD, which hides what the panel replaces.
 
 use crate::{
     Game, ScreenState,
-    instruments::{DIM, GROUND, ICE, Power, TEAL},
+    instruments::{DIM, GROUND, ICE, Power, RED, TEAL},
     menu::Options,
     ui::UiRoot,
 };
 use bevy::{prelude::*, text::FontSize, ui::FocusPolicy};
 use mission::{
-    docking::{self, RowState, Service},
+    docking::{self, PANEL_ROWS, RowState},
     screen::{Rect, ViewKind},
 };
 
@@ -54,9 +54,6 @@ pub enum Cell {
 #[derive(Component)]
 pub struct Points(f64);
 
-/// Number of rows: the services, then undocking.
-const ROWS: usize = Service::ALL.len() + 1;
-
 /// A text of the panel; content and size are set by [`update`].
 fn text(points: f64, color: Color) -> impl Bundle {
     (
@@ -90,7 +87,7 @@ pub fn setup(mut commands: Commands) {
         .id();
     let fill = Node { height: Val::Percent(100.0), ..default() };
     commands.spawn((fill, BackgroundColor(TEAL), Fill, ChildOf(bar)));
-    for index in 0..ROWS {
+    for index in 0..PANEL_ROWS {
         let node = Node {
             border: UiRect::all(Val::Px(1.0)),
             align_items: AlignItems::Center,
@@ -194,6 +191,7 @@ pub fn update(
                 let accent = if row.state == RowState::Running { TEAL } else { ICE };
                 let (fill, edge) = match (row.state, hover) {
                     (RowState::Done, _) => (0.02, 0.08),
+                    (RowState::Short, _) => (0.02, 0.18),
                     (RowState::Running, false) => (0.12, 0.7),
                     (RowState::Running, true) => (0.24, 1.0),
                     (RowState::Ready, false) => (0.05, 0.18),
@@ -247,7 +245,12 @@ pub fn update(
                     }
                     Cell::Status => {
                         let running = row.state == RowState::Running;
-                        (row.status.as_str(), if running { TEAL } else { DIM })
+                        let tint = match row.state {
+                            RowState::Short => RED,
+                            _ if running => TEAL,
+                            _ => DIM,
+                        };
+                        (row.status.as_str(), tint)
                     }
                 };
                 node.set_if_neq(new);

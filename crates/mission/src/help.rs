@@ -491,8 +491,8 @@ impl Sheet {
             )
         } else {
             t!(
-                "Der Autopilot bringt dich allein zum Ziel (oben rechts): Gas geben, wenden, bremsen.",
-                "The autopilot can take you to the target (top right) alone: speed up, flip, brake."
+                "Der Autopilot bringt dich allein zum Ziel (oben rechts): Gas geben, wenden, bremsen. Danach fliegt Enter weiter.",
+                "The autopilot can take you to the target (top right) alone: speed up, flip, brake. Then Enter flies on."
             )
         };
         c.y += self.lines(c.x, c.y, c.w, intro, 14.0, Tone::Text) + 24.0;
@@ -753,6 +753,7 @@ impl Sheet {
             (vec![I::Tab], t!("nächstes Dock", "next dock")),
             (vec![I::Shift, I::Tab], t!("voriges Dock", "previous dock")),
             (vec![I::Letter('H')], t!("Bremsen an / aus", "braking on / off")),
+            (vec![I::Enter], t!("angedockt: weiterfliegen", "docked: fly on")),
         ] {
             self.row(&mut l, &keys, text, free);
         }
@@ -834,12 +835,12 @@ impl Sheet {
             free,
         );
         self.row(&mut l, &[I::Wheel], t!("näher heran / weiter weg", "zoom in / out"), free);
-        self.row(
-            &mut l,
-            &[I::Click],
-            t!("Karte: Körper oder Schiff wählen", "map: pick a body or the ship"),
-            free,
-        );
+        let pick = if self.context.outage {
+            t!("Karte: Körper oder Schiff wählen", "map: pick a body or the ship")
+        } else {
+            t!("Karte: anklicken, dann „Fliegen“", "map: click, then “Fly there”")
+        };
+        self.row(&mut l, &[I::Click], pick, free);
         self.row(
             &mut l,
             &[I::Tab],
@@ -873,7 +874,72 @@ impl Sheet {
         self.row(&mut r, &[I::Shift, key], vsync, free);
     }
 
+    /// The next leg, the fresh journey and starting over.
     fn plan(&mut self) {
+        if self.context.outage {
+            return self.plan_lesson();
+        }
+        use Input as I;
+        use Need::Nothing as free;
+        let [mut l, mut r] = Self::columns(124.0);
+        r.keys = 118.0;
+        self.heading(&mut l, t!("Weiterfliegen", "Flying on"));
+        self.paragraph(
+            &mut l,
+            t!(
+                "Oben links steht, wohin Enter fliegt, wie lange und mit wie viel Treibstoff. Los geht es dort, wo du gerade bist.",
+                "Top left shows where Enter flies, how long and how much propellant. You set off from where you are."
+            ),
+            Tone::Dim,
+        );
+        let target = t!("Ziel (Z oder Y, egal)", "target (Z or Y)");
+        self.row(&mut l, &[I::Letter('Z'), I::Letter('Y')], target, free);
+        let thrust = t!("mehr / weniger Schub", "more / less thrust");
+        self.row(&mut l, &[I::Letter('G'), I::Letter('F')], thrust, free);
+        self.row(&mut l, &[I::Enter], t!("losfliegen", "set off"), free);
+        self.heading(&mut l, t!("Tank zu klein?", "Tank too small?"));
+        self.paragraph(
+            &mut l,
+            t!(
+                "Die Zeile wird rot. Weniger Schub (F) spart Treibstoff, dauert aber länger. Sonst an einer Station auftanken.",
+                "The line turns red. Less thrust (F) saves propellant but takes longer. Otherwise refuel at a station."
+            ),
+            Tone::Dim,
+        );
+
+        self.heading(&mut r, t!("Neu beginnen", "Starting afresh"));
+        let day = t!("Startdatum", "start date");
+        self.row(&mut r, &[I::Left, I::Right], day, free);
+        let month = t!("30 Tage", "30 days");
+        self.row(&mut r, &[I::Shift, I::Left, I::Right], month, free);
+        let fresh = t!("neue Reise von der Erde", "new journey from Earth");
+        self.row(&mut r, &[I::Shift, I::Enter], fresh, free);
+        let over = t!("Reise von vorn", "start over");
+        self.row(&mut r, &[I::Letter('R')], over, free);
+        r.y += 6.0;
+        self.paragraph(
+            &mut r,
+            t!(
+                "R und Shift+Enter fragen nach: zweimal drücken. Nach einem Absturz führt R zum letzten Dock zurück.",
+                "R and Shift+Enter ask: press twice. After a crash R returns to the last dock."
+            ),
+            Tone::Dim,
+        );
+        let resume = t!("Autopilot: weiter", "autopilot: resume");
+        self.row(&mut r, &[I::Letter('P')], resume, Need::Autopilot);
+        r.y += 6.0;
+        self.paragraph(
+            &mut r,
+            t!(
+                "Beim Planen steht die Zeit. Muss der Autopilot erst auf seiner Bahn warten, sagt die Anzeige, wie lange.",
+                "Time stops while planning. If the autopilot must first wait on its orbit, the display says how long."
+            ),
+            Tone::Dim,
+        );
+    }
+
+    /// In the learning mode Enter keeps planning a fresh journey.
+    fn plan_lesson(&mut self) {
         use Input as I;
         use Need::Nothing as free;
         let [mut l, mut r] = Self::columns(124.0);

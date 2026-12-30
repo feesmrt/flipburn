@@ -2,7 +2,12 @@
 //! current language. Values are taken from the voyage in world axes.
 
 use super::chart::{bound, en_route};
-use crate::{DESTINATIONS, Focus, Voyage, hud, orbit, station, station::Site};
+use crate::{
+    DESTINATIONS, Focus, Voyage, hud,
+    leg::{self, Outlook},
+    orbit, station,
+    station::Site,
+};
 use lang::t;
 use sim::{Body, C};
 
@@ -36,7 +41,7 @@ pub fn flight(voyage: &Voyage, lesson: bool) -> Option<Panel> {
     if lesson || voyage.crash().is_some() || voyage.vessel().arrived() || now >= end {
         return None;
     }
-    let goal = hud::body_name(flight.config.destination).to_uppercase();
+    let goal = leg::destination_name(flight.config.destination).to_uppercase();
     let flying = en_route(voyage);
     let title = if flying {
         t!(format!("FLUG NACH {goal}"), format!("FLIGHT TO {goal}"))
@@ -84,14 +89,13 @@ pub fn body(voyage: &Voyage, body: Body, scan: bool) -> Panel {
     let delay =
         if delay < 10.0 { format!("{} s", hud::decimal(delay, 2)) } else { hud::span(delay) };
     let value = |v: String| if scan { v } else { t!("Scanner fehlt", "no scanner").into() };
-    Panel {
-        title: hud::body_name(body).to_uppercase(),
-        rows: vec![
-            row(t!("Entfernung", "Distance"), value(hud::distance(distance))),
-            row(t!("Tempo relativ", "Relative speed"), value(hud::speed(speed))),
-            row(t!("Funklaufzeit", "Signal delay"), value(delay)),
-        ],
-    }
+    let mut rows = vec![
+        row(t!("Entfernung", "Distance"), value(hud::distance(distance))),
+        row(t!("Tempo relativ", "Relative speed"), value(hud::speed(speed))),
+        row(t!("Funklaufzeit", "Signal delay"), value(delay)),
+    ];
+    rows.extend(cost(voyage, Focus::Body(body)));
+    Panel { title: hud::body_name(body).to_uppercase(), rows }
 }
 
 /// The clicked station. Without `scan` the measurements are still locked.
@@ -101,36 +105,76 @@ pub fn station(voyage: &Voyage, site: Site, scan: bool) -> Panel {
     let value = |v: String| if scan { v } else { t!("Scanner fehlt", "no scanner").into() };
     let distance = station::distance_text((state.pos - ship.pos).length());
     let speed = station::speed_text((state.vel - ship.vel).length());
-    Panel {
-        title: site.name().to_uppercase(),
-        rows: vec![
-            row(t!("Entfernung", "Distance"), value(distance)),
-            row(t!("Tempo relativ", "Relative speed"), value(speed)),
-        ],
-    }
+    let mut rows = vec![
+        row(t!("Entfernung", "Distance"), value(distance)),
+        row(t!("Tempo relativ", "Relative speed"), value(speed)),
+    ];
+    rows.extend(cost(voyage, Focus::Station(site)));
+    Panel { title: site.name().to_uppercase(), rows }
 }
 
-/// The button "Als Ziel wählen" ("choose as target").
+/// The destination a clicked object stands for; a station and its planet are one.
+pub fn destination_of(focus: Focus) -> Option<Body> {
+    let body = match focus {
+        Focus::Ship => return None,
+        Focus::Station(site) => site.body(),
+        Focus::Body(body) => body,
+    };
+    DESTINATIONS.contains(&body).then_some(body)
+}
+
+/// The button "Fliegen" ("fly there").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
-    /// Not a possible destination, or learning mode.
+    /// Not a possible destination, after an impact, while a leg is being prepared, or in the
+    /// learning mode.
     Hidden,
-    /// Can be chosen.
-    Open,
-    /// Already the destination of the next flight.
-    Chosen,
+    /// Flies there, like Enter with this destination.
+    Fly,
+    /// The ship is there already.
+    Here,
+}
+
+impl Choice {
+    /// The words on the button for this destination, in the current language.
+    pub fn label(self, destination: Body) -> String {
+        let name = leg::destination_name(destination);
+        match self {
+            Self::Here => t!("Du bist da", "You are there").into(),
+            _ => t!(format!("Fliegen: {name}"), format!("Fly there: {name}")),
+        }
+    }
 }
 
 /// The state of the button for this focus.
 pub fn choice(voyage: &Voyage, focus: Focus, lesson: bool) -> Choice {
-    let Focus::Body(body) = focus else { return Choice::Hidden };
-    if lesson || voyage.crash().is_some() || !DESTINATIONS.contains(&body) {
+    let Some(destination) = destination_of(focus) else { return Choice::Hidden };
+    let busy = voyage.pending_leg().is_some() || voyage.is_replanning();
+    if lesson || voyage.learning() || voyage.crash().is_some() || busy {
         Choice::Hidden
-    } else if voyage.pending.destination == body {
-        Choice::Chosen
+    } else if voyage.there(destination).is_some() {
+        Choice::Here
     } else {
-        Choice::Open
+        Choice::Fly
     }
+}
+
+/// The row with what flying to the clicked object would take.
+fn cost(voyage: &Voyage, focus: Focus) -> Option<(String, String)> {
+    if choice(voyage, focus, voyage.learning()) != Choice::Fly {
+        return None;
+    }
+    let next = voyage.estimate_leg(destination_of(focus)?);
+    let value = match next.outlook {
+        Outlook::Ready => {
+            let fuel = hud::grouped(next.propellant / 1e3, 0);
+            format!("{} · {fuel} t", hud::travel(next.seconds))
+        }
+        Outlook::Short => t!("Tank zu klein", "tank too small").into(),
+        _ => return None,
+    };
+    let g = hud::grouped(next.g, 2);
+    Some((t!(format!("Flug ({g} g)"), format!("Flight ({g} g)")), value))
 }
 
 /// The line at the bottom: focus and controls.
@@ -157,7 +201,7 @@ mod tests {
     fn panels_for_the_flight() {
         let voyage = voyage();
         let plan = flight(&voyage, false).unwrap();
-        assert_eq!(plan.title, "FLUG NACH MARS");
+        assert_eq!(plan.title, "FLUG NACH DEPOT 2 (MARS)");
         assert_eq!(plan.rows.len(), 3);
         assert_eq!(flight(&voyage, true), None);
         assert_eq!(orbit_panel(&voyage), None);
@@ -185,20 +229,35 @@ mod tests {
         assert_eq!(panel.rows[1].1, station::speed_text(speed));
         assert_eq!(panel.rows[1].1, "0,04 m/s");
         assert_eq!(station(&voyage, Site::Harbor1, false).rows[1].1, "Scanner fehlt");
-        assert_eq!(choice(&voyage, Focus::Station(Site::Depot2), false), Choice::Hidden);
+        assert_eq!(panel.rows.len(), 2, "the ship is at Harbor 1 already");
+        assert_eq!(choice(&voyage, Focus::Station(Site::Harbor1), false), Choice::Here);
+        assert_eq!(choice(&voyage, Focus::Station(Site::Depot2), false), Choice::Fly);
+        let depot = station(&voyage, Site::Depot2, true);
+        assert_eq!(depot.rows[2], row("Flug (0,30 g)", "3 T 6 h · 121 t"));
+        assert_eq!(body(&voyage, Body::Mars, true).rows[3], depot.rows[2]);
     }
 
+    /// A station and its planet stand for the same destination.
     #[test]
-    fn the_target_button() {
+    fn the_fly_button() {
         let mut voyage = voyage();
         let at = |v: &Voyage, b| choice(v, Focus::Body(b), false);
-        assert_eq!(at(&voyage, Body::Mars), Choice::Chosen);
-        assert_eq!(at(&voyage, Body::Venus), Choice::Open);
+        assert_eq!(at(&voyage, Body::Mars), Choice::Fly);
+        assert_eq!(at(&voyage, Body::Venus), Choice::Fly);
+        assert_eq!(at(&voyage, Body::Earth), Choice::Here);
         assert_eq!(at(&voyage, Body::Saturn), Choice::Hidden);
         assert_eq!(choice(&voyage, Focus::Ship, false), Choice::Hidden);
         assert_eq!(choice(&voyage, Focus::Body(Body::Venus), true), Choice::Hidden);
-        voyage.pending.destination = Body::Venus;
-        assert_eq!(at(&voyage, Body::Venus), Choice::Chosen);
+        assert_eq!(destination_of(Focus::Station(Site::Depot2)), Some(Body::Mars));
+        assert_eq!(Choice::Fly.label(Body::Mars), "Fliegen: Depot 2 (Mars)");
+        lang::with(lang::Lang::English, || {
+            assert_eq!(Choice::Fly.label(Body::Earth), "Fly there: Harbor 1 (Earth)");
+        });
+        voyage.fly_there(Body::Venus);
+        assert_eq!(voyage.pending.destination, Body::Venus);
+        assert!(voyage.is_replanning());
+        // Nothing to offer while the leg is being planned.
+        assert_eq!(at(&voyage, Body::Mars), Choice::Hidden);
     }
 
     #[test]
