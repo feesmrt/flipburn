@@ -24,7 +24,7 @@ The game speaks German and English. It starts in German; the
 |---|---|
 | play | [Quick start](quick-start.md), then the [player guide](guide/flying.md) |
 | learn Rust by playing | [Story and chapters](learning/chapters.md) |
-| work on the code | [Architecture](architecture.md) and [Contributing](contributing/README.md) |
+| work on the code | [Architecture](architecture.md) and [Contributing](contributing/index.md) |
 
 ## Status
 

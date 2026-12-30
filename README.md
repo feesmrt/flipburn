@@ -5,7 +5,8 @@ mechanics and ships whose engines burn for days. Accelerate, flip, burn, arrive.
 
 ![The ship under thrust near Earth, with Harbor 1 behind it](docs/src/images/ship-view.jpg)
 
-The full documentation is the book in [`docs/src`](docs/src/introduction.md).
+The full documentation is a book: [read it online](https://feesmrt.github.io/flipburn/)
+or in [`docs/src`](docs/src/introduction.md).
 
 ## Status
 
@@ -83,7 +84,7 @@ explains but does not solve. No Rust knowledge needed.
 - Developers: [architecture](docs/src/architecture.md),
   [physics](docs/src/physics/README.md), [rendering](docs/src/rendering/README.md),
   [learning mode internals](docs/src/internals/learning-mode.md),
-  [models](docs/src/models.md), [contributing](docs/src/contributing/README.md)
+  [models](docs/src/models.md), [contributing](docs/src/contributing/index.md)
 
 To read it as a website, install [mdBook](https://rust-lang.github.io/mdBook/)
 (`cargo install mdbook`) and run `mdbook serve docs --open`.

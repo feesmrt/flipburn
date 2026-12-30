@@ -38,7 +38,7 @@
 - [Learning mode internals](internals/learning-mode.md)
   - [Add a task or a chapter](internals/add-a-chapter.md)
 - [Models and textures](models.md)
-- [Contributing](contributing/README.md)
+- [Contributing](contributing/index.md)
   - [Screenshots and scripted runs](contributing/screenshots.md)
   - [Languages](contributing/languages.md)
   - [Known traps](contributing/traps.md)

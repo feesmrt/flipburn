@@ -1,0 +1,67 @@
+# Builds the documentation book (docs/) and publishes it on GitHub Pages.
+# Needs once: Settings > Pages > Source "GitHub Actions", and under
+# Settings > Environments > github-pages every branch below as allowed branch.
+name: Docs
+
+on:
+  push:
+    # rust-prototyp can go once it is merged into main.
+    branches: [main, rust-prototyp]
+    paths:
+      - docs/book.toml
+      - docs/src/**
+      - .github/workflows/docs.yml
+  pull_request:
+    paths:
+      - docs/book.toml
+      - docs/src/**
+      - .github/workflows/docs.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MDBOOK_VERSION: 0.5.4
+  MDBOOK_SHA256: 5222beabd3e37dc5be0d18ff99b79058469354db5c220153a1b92db5ba12be89
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7 # without Git LFS: the book needs no models
+      - name: Install mdBook
+        run: |
+          file="mdbook-v${MDBOOK_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$file" \
+            "https://github.com/rust-lang/mdBook/releases/download/v${MDBOOK_VERSION}/$file"
+          echo "${MDBOOK_SHA256}  $RUNNER_TEMP/$file" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP/bin" mdbook
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Build the book
+        run: mdbook build docs
+      - uses: actions/upload-pages-artifact@v5
+        if: github.event_name != 'pull_request'
+        with:
+          path: docs/book
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    # One publication at a time; a running one is finished.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

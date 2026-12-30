@@ -47,5 +47,8 @@ mdbook build docs           # HTML in docs/book (not committed)
 cargo doc --no-deps         # API documentation from the source
 ```
 
+Every push that changes the book publishes it on GitHub Pages
+(`.github/workflows/docs.yml`): <https://feesmrt.github.io/flipburn/>.
+
 The book is plain Markdown and also reads well on GitHub. This book was written
 with mdBook 0.5.4.

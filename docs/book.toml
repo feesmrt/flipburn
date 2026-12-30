@@ -9,6 +9,8 @@ build-dir = "book"
 
 [output.html]
 git-repository-url = "https://github.com/feesmrt/flipburn"
+# GitHub Pages serves the book below this path; the page for wrong links needs it.
+site-url = "/flipburn/"
 
 [output.html.search]
 enable = true
