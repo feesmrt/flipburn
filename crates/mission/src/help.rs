@@ -749,7 +749,10 @@ impl Sheet {
                 t!("Kreuz ist oben / unten", "cross is up / down"),
             ),
             (vec![I::Letter('L'), I::Letter('J')], t!("näher / weiter weg", "closer / away")),
-            (vec![I::Shift], t!("halten: volle Kraft", "hold: full force")),
+            (
+                vec![I::Shift],
+                t!("halten: volle Kraft, schneller drehen", "hold: full force, faster turns"),
+            ),
             (vec![I::Tab], t!("nächstes Dock", "next dock")),
             (vec![I::Shift, I::Tab], t!("voriges Dock", "previous dock")),
             (vec![I::Letter('H')], t!("Bremsen an / aus", "braking on / off")),

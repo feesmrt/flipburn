@@ -7,7 +7,7 @@ use sim::{
     autopilot::{Target, flip_and_burn},
     docking::{
         CONTACT_RADIUS, DOCK_ACCEL, DOCK_RATE, Docking, Fault, HATCH, PULL_IN, Port, Touch,
-        UNDOCK_SPEED,
+        UNDOCK_SPEED, turn_rate,
     },
     ship::{Ship, TANK},
     time::from_date,
@@ -175,7 +175,7 @@ fn align_reaches_the_docked_attitude() {
             let mut done = 0.0;
             for step in 1..=2400 {
                 v.advance_to(step * 8);
-                assert!(v.rates().length() <= DOCK_RATE + 1e-9);
+                assert!(v.rates().length() <= Limits::default().rate + 1e-9);
                 if step == 1 {
                     axis = v.rates().normalize();
                 }
@@ -193,38 +193,78 @@ fn align_reaches_the_docked_attitude() {
     assert_eq!(starts, 24);
     assert!(halves >= 6, "{halves}");
     assert!(overshoot < 0.1 * DEG);
-    assert!(slowest < 185.0, "{slowest}");
+    // Far from the port a half turn takes 23 s, as without docking.
+    assert!(slowest < 25.0, "{slowest}");
+}
+
+/// Close to the port the ship turns slowly, further out faster, up to its own limit.
+#[test]
+fn the_rate_of_turn_falls_towards_the_port() {
+    for (distance, degrees) in [(0.0, 1.0), (5.0, 1.0), (10.0, 2.0), (25.0, 5.0), (50.0, 10.0)] {
+        assert!((turn_rate(distance) - degrees * DEG).abs() < 1e-12, "{distance} m");
+    }
+    // The hatch swings while the ship turns, so the distance is taken anew in every step; it is
+    // rounded by a few µm this far from the Sun.
+    let away = |v: &Vessel| hatch(v.state(), v.attitude(), Vec3::ZERO, PORTS[0]).0.length();
+    for (along, tilt) in [(3.0, 20.0), (20.0, 90.0), (40.0, 180.0)] {
+        for by_hand in [false, true] {
+            let mut v = Approach { along, tilt, ..Approach::new(PORTS[0], 0.0) }.ship();
+            v.set_docking(Some(docking(!by_hand)));
+            let rotate = if by_hand { Vec3::Z } else { Vec3::ZERO };
+            v.set_input(ManualInput { rotate, hold: true, ..ManualInput::default() });
+            let mut fastest = 0.0_f64;
+            for step in 1..=160 {
+                let limit = turn_rate(away(&v) + 1e-4).max(v.rates().length() - 0.25 * DEG);
+                v.advance_to(step * 8);
+                assert!(v.rates().length() <= limit + 1e-9, "{along} m, {by_hand}, {step}");
+                fastest = fastest.max(v.rates().length());
+            }
+            assert!(fastest >= DOCK_RATE - 1e-9, "{along} m, {by_hand}: {fastest}");
+        }
+    }
+}
+
+/// Shift turns faster by hand at the port, but not the automatic alignment, since it is also
+/// held to brake.
+#[test]
+fn full_force_also_turns_faster_by_hand() {
+    let near = Approach { along: 3.0, tilt: 60.0, ..Approach::new(PORTS[0], 0.0) };
+    let mut v = near.ship();
+    v.set_input(ManualInput { rotate: Vec3::Z, full: true, hold: true, ..ManualInput::default() });
+    v.advance_to(ticks(2.0));
+    assert!((v.rates().length() - 3.0 * DEG).abs() < 1e-9);
+
+    let mut v = near.ship();
+    v.set_docking(Some(docking(true)));
+    v.set_input(held(Vec3::ZERO, true, true));
+    v.advance_to(ticks(2.0));
+    assert!(v.rates().length() < 2.0 * DEG, "{}", v.rates().length() / DEG);
 }
 
 #[test]
 fn a_fast_turn_is_braked_gently() {
     for align in [false, true] {
-        // Turning at 10°/s when the mode comes on.
-        let mut v = ship(Vec3::ZERO, false);
-        v.set_docking(None);
-        v.set_mode(Mode::Manual);
-        v.set_input(ManualInput { rotate: Vec3::Z, ..ManualInput::default() });
-        v.advance_to(ticks(8.0));
-        assert!((v.rates().length() - 10.0 * DEG).abs() < 1e-9);
-        v.set_input(held(Vec3::ZERO, false, false));
+        // Turning at 10°/s beside the port, too far aside to touch it.
+        let rates = Vec3::Z * (10.0 * DEG);
+        let mut v =
+            Approach { along: 3.0, aside: 10.0, rates, ..Approach::new(PORTS[0], 0.0) }.ship();
         v.set_docking(Some(docking(align)));
+        v.set_input(held(Vec3::ZERO, false, false));
         let limit = Limits::default().accel / 8.0;
-        for step in 65..=400 {
+        for step in 1..=400 {
             let before = v.rates();
             v.advance_to(step * 8);
             assert!((v.rates() - before).length() <= limit + 1e-9, "{align}");
         }
-        assert!(v.rates().length() <= DOCK_RATE + 1e-9);
+        assert!(v.rates().length() < 5.0 * DEG, "{align}: {}", v.rates().length() / DEG);
     }
 }
 
 #[test]
-fn the_stick_turns_slowly_and_ends_the_alignment() {
+fn the_stick_ends_the_alignment() {
     let mut v = ship(Vec3::ZERO, true);
     v.set_input(ManualInput { rotate: Vec3::Z, ..ManualInput::default() });
     assert!(!v.docking().unwrap().align);
-    v.advance_to(ticks(5.0));
-    assert!((v.rates().length() - DOCK_RATE).abs() < 1e-9);
 
     let mut v = ship(Vec3::ZERO, true);
     v.set_assist(Some(Assist { aim: Aim::Prograde, body: Body::Earth }));
@@ -587,7 +627,11 @@ fn pushing_on_never_gets_through() {
         for step in 1..=480_u64 {
             let mut input = held(Vec3::new(0.0, -1.0, 0.0), true, true);
             if turning {
-                input.rotate = Vec3::Z * if (step / 32) % 2 == 0 { 1.0 } else { -1.0 };
+                // To and fro at 1°/s; faster, the hatch would swing past the rim of the port.
+                // A tiny stick keeps the rate, none would brake it.
+                let way = if (step / 32) % 2 == 0 { 1.0 } else { -1.0 };
+                let more = way * v.rates().z < 0.999 * DOCK_RATE;
+                input.rotate = Vec3::Z * way * if more { 1.0 } else { 1e-9 };
             }
             v.set_input(input);
             v.advance_to(step * 8);

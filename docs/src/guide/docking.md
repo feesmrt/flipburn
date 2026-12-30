@@ -18,7 +18,8 @@ In docking mode
 
 - the main engine is locked,
 - the thrusters are fine (0.05 m/s²), and `Shift` held gives full force (0.5 m/s²),
-- the ship turns at most 1° per second,
+- the ship turns more slowly close to the dock: as fast as ever beyond 50 m, 1° per
+  second within 5 m. `Shift` held allows 3° per second there when you turn by hand,
 - **without a thruster key the ship brakes by itself** and comes to rest next to
   the dock; `H` switches this off and on,
 - time runs at most 10 times faster.
@@ -33,7 +34,7 @@ In docking mode
 | `7` | turn the ship to fit the dock (again: stop) |
 | `I` `K` `U` `O` | move sideways and up or down |
 | `L` `J` | closer / away, once the ship is lined up |
-| `Shift` (held) | full force, also for braking |
+| `Shift` (held) | full force, also for braking, and faster turns by hand |
 | `Tab` / `Shift`+`Tab` | next / previous dock (ship view) |
 | `W` `S` `A` `D` `Q` `E` | turn by hand |
 | `H` | braking and rotation damping off / on |

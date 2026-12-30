@@ -20,7 +20,8 @@
 //!
 //! In docking mode ([`Vessel::set_docking`], part of manual control) the main
 //! engine stays off, the thrusters are fine ([`DOCK_ACCEL`]) unless
-//! [`ManualInput::full`] is held, and the ship turns at most at [`DOCK_RATE`].
+//! [`ManualInput::full`] is held, and the ship turns the slower
+//! the closer the port is ([`turn_rate`]), by hand with `full` at least at [`DOCK_RATE_FULL`].
 //! With hold, the axes without a thruster key brake the velocity relative to
 //! the station.
 //!
@@ -42,8 +43,9 @@ use crate::{
     autopilot::{PLAN_MARGIN, Plan, Target},
     clock::TICKS_PER_SECOND,
     docking::{
-        CONTACT_RADIUS, DEPART_DISTANCE, DEPART_SPEED, DOCK_ACCEL, DOCK_RATE, Docked, Docking,
-        HATCH, PULL_IN, REFUEL_RATE, Touch, UNDOCK_DISTANCE, UNDOCK_SPEED, judge,
+        CONTACT_RADIUS, DEPART_DISTANCE, DEPART_SPEED, DOCK_ACCEL, DOCK_RATE, DOCK_RATE_FULL,
+        Docked, Docking, HATCH, PULL_IN, REFUEL_RATE, Touch, UNDOCK_DISTANCE, UNDOCK_SPEED, judge,
+        turn_rate,
     },
     ephemeris::{gravity, gravity_from, positions},
     impact::{self, Impact, Obstacle},
@@ -169,7 +171,7 @@ pub struct ManualInput {
     /// Brakes the rotation around all axes without input, and while docking
     /// the motion relative to the dock along all axes without a thruster key.
     pub hold: bool,
-    /// Full thruster force; only read while docking.
+    /// Full thruster force and faster turns by hand; only read while docking.
     pub full: bool,
 }
 
@@ -1184,13 +1186,17 @@ impl Vessel {
     }
 
     /// Manual control while docking: no main engine, rotation as by hand or
-    /// into the docked attitude but slow, fine thrusters, and braking relative
+    /// into the docked attitude but slow near the port, fine thrusters, and braking relative
     /// to the station on the axes without a key.
     fn dock(&self, docking: Docking, core: &Core, h: f64) -> Command {
         let input = &self.input;
         let t = core.state.t;
-        let limits = Limits { rate: DOCK_RATE, ..self.limits };
         let still = input.rotate == Vec3::ZERO;
+        // Shift is also held to brake: only turning by hand gets faster with it.
+        let least = if input.full && !still { DOCK_RATE_FULL } else { DOCK_RATE };
+        let distance = docking.hatch(core.state, core.attitude).length();
+        let rate = turn_rate(distance).max(least).min(self.limits.rate);
+        let limits = Limits { rate, ..self.limits };
         let wanted = if still && docking.align {
             attitude::steer_to(core.attitude, core.rates, docking.attitude(t), limits, h)
         } else if let Some(assist) = self.assist.filter(|_| still) {
@@ -1199,7 +1205,7 @@ impl Vessel {
             self.sticks(core, h)
         };
         // A ship that already turns faster is braked, not stopped at once.
-        let rates = attitude::slew(core.rates, clamp_length(wanted, DOCK_RATE), limits.accel * h);
+        let rates = attitude::slew(core.rates, clamp_length(wanted, rate), limits.accel * h);
 
         let force = if input.full { RCS_MANUAL } else { DOCK_ACCEL };
         let keys = input.translate;

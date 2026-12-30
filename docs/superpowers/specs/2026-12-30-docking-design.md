@@ -36,7 +36,7 @@ taken; `4` is the orbit autopilot and thus a relative). In this mode:
 |---|---|
 | main engine | locked, so that a wrong key does not end in the station |
 | thrusters | fine: 0.05 m/s² instead of 0.5 m/s²; hold `Shift` for full force |
-| turning | fine as well: at most 1°/s |
+| turning | slower near the port: 1°/s within 5 m, the ship's 10°/s from 50 m (was 1°/s everywhere, far too slow) |
 | braking | without a thruster key the speed relative to the dock goes to zero; `H` switches this together with the rotation damping |
 | nose | with aid `7` the ship lines itself up with the dock; target is the dock, not Mars |
 | dock | the nearest free one; `Tab` chooses another |

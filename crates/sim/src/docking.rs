@@ -10,8 +10,20 @@ use crate::{Quat, State, Station, Vec3, attitude, clock::TICKS_PER_SECOND};
 
 /// Acceleration of the fine thrusters while docking, in m/s².
 pub const DOCK_ACCEL: f64 = 0.05;
-/// Largest rotation rate while docking, in rad/s (1°/s).
+/// Largest rotation rate right at the port, in rad/s (1°/s).
 pub const DOCK_RATE: f64 = std::f64::consts::PI / 180.0;
+/// The same by hand with full force, in rad/s (3°/s). The hatch is 27 m from
+/// the centre of mass and swings with 1.4 m/s then, below [`CRASH_SPEED`].
+pub const DOCK_RATE_FULL: f64 = 3.0 * DOCK_RATE;
+/// Up to this distance of the hatch from the port, in m, [`DOCK_RATE`] holds.
+pub const DOCK_RATE_WITHIN: f64 = 5.0;
+
+/// Largest rotation rate in rad/s while docking with the hatch `distance` m
+/// from the port: [`DOCK_RATE`] close by, further out in proportion to the
+/// distance. The ship's own limit comes on top; it takes over at 50 m.
+pub fn turn_rate(distance: f64) -> f64 {
+    DOCK_RATE * (distance / DOCK_RATE_WITHIN).max(1.0)
+}
 
 /// The hatch meets the plane of the port only this close to its middle, in m;
 /// further out the ship passes (flange 3.9 m, end of the hatch 2.4 m).
