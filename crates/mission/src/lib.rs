@@ -2,8 +2,9 @@
 //! and `cli` are thin layers on top of it, so everything here can be tested without Bevy.
 //!
 //! [`voyage`] is the flying game itself: a [`Flight`] from [`flight`] or a ship steered by hand,
-//! its crash and its readings. [`map`], [`scene`], [`layout`] and [`hud`] turn that into things to
-//! draw; [`menu`], [`help`], [`settings`] and [`save`] are what surrounds it.
+//! its crash and its readings; [`docking`] holds the rules for the way into a port. [`map`],
+//! [`scene`], [`layout`] and [`hud`] turn that into things to draw; [`menu`], [`help`],
+//! [`settings`] and [`save`] are what surrounds it.
 //!
 //! Quantities are SI and `f64` unless stated otherwise. Positions come from `sim` and are
 //! heliocentric in the ecliptic frame J2000 ("ecliptic frame": x towards the vernal equinox, z
@@ -16,6 +17,7 @@ pub mod air;
 pub mod blast;
 pub mod burn;
 pub mod control;
+pub mod docking;
 pub mod flight;
 pub mod galaxy;
 pub mod globe;

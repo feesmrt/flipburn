@@ -92,7 +92,7 @@ plan the flight chosen at the top left.
 
 Harbor 1 is a space station with a rotating ring. It circles Earth at the height
 where your flight starts, about a kilometre from you, to the side of your
-course. Its marker shows the distance. You cannot dock yet, and there is no
-collision.
+course. Its marker shows the distance. In [docking mode](docking.md) you can
+dock there and refuel.
 
 ![Harbor 1 seen from nearby](../images/harbor-1.jpg)

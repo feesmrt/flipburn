@@ -1,0 +1,378 @@
+//! The rules of the docking mode: how close it has to be, how fast time may run and which port is
+//! chosen first, and what the docking display shows ([`display`]). Docked, the player picks from
+//! the services of the station ([`Service`], [`panel`]). The control law, contact and clamps are in
+//! `sim`, switching and the locks in [`crate::voyage`].
+//!
+//! The disc of the display looks out of the hatch (-Y of the body frame) with +Z at the top, so
+//! the nose is on the left. Its coordinates are those of [`crate::lens`]: x to the right, y up,
+//! 1 is the rim of the area for cross and ring.
+
+use crate::{
+    Voyage, hud, lens,
+    station::{self, DOCKS},
+};
+use lang::t;
+use sim::{
+    Quat, State, Station, Vec3, Vessel,
+    attitude::NOSE,
+    docking::{DOCK_ACCEL, DOCK_ANGLE, DOCK_ASIDE, DOCK_CLOSING, Docking, HATCH, Relative},
+    ship::TANK,
+    vessel::RCS_MANUAL,
+};
+use std::cmp::Ordering;
+
+/// Docking mode can be switched on up to this distance from the hatch to the centre of the
+/// station, in m.
+pub const RANGE: f64 = 5e3;
+/// Highest time warp while docking.
+pub const WARP: u32 = 10;
+/// Within this distance in front of the port only the speed with which the clamps catch counts
+/// as safe, in m.
+const FINAL: f64 = 10.0;
+/// Sideways offset at which the cross reaches the rim of the disc, in m.
+const CROSS_RIM: f64 = 500.0;
+/// The hatch counts as behind the port when it is this far behind it, in m.
+const BEHIND: f64 = 1.0;
+/// A thruster key lights up when the offset along its direction exceeds this, in m,
+const KEY_ASIDE: f64 = 0.35;
+/// and this share of the whole offset in the disc: the main direction first.
+const KEY_SHARE: f64 = 0.25;
+
+/// Distance from the hatch of the ship to the centre of the station in m.
+pub fn distance(station: &Station, ship: State, attitude: Quat) -> f64 {
+    (ship.pos + attitude.rotate(HATCH.position) - station.state(ship.t).pos).length()
+}
+
+/// The port (index into [`DOCKS`]) closest to the hatch. Ports whose front side the hatch is on
+/// come first.
+pub fn nearest(station: &Station, ship: State, attitude: Quat) -> usize {
+    let rank = |i: usize| {
+        let docking = Docking { station: *station, port: DOCKS[i], align: false };
+        let r = docking.relative(ship, attitude, Vec3::ZERO);
+        (r.along < 0.0, r.offset.length())
+    };
+    let ranks: [(bool, f64); DOCKS.len()] = std::array::from_fn(rank);
+    let order = |a: &usize, b: &usize| {
+        let (a, b) = (ranks[*a], ranks[*b]);
+        a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
+    };
+    (0..DOCKS.len()).min_by(order).unwrap_or(0)
+}
+
+/// How the closing speed compares with what the thrusters can still brake.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Closing {
+    /// The fine thrusters stop the ship in front of the port.
+    Safe,
+    /// Only full force (Shift) still does.
+    Brake,
+    /// Not even full force does.
+    Collision,
+}
+
+/// Judges the closing speed. Behind the port there is nothing to run into from this side. Close to
+/// the port more than [`DOCK_CLOSING`] would end in a bump, so it is no longer safe.
+pub fn closing(r: &Relative) -> Closing {
+    let braking = |accel: f64| r.closing * r.closing / (2.0 * accel);
+    if r.closing <= 0.0 || r.along < 0.0 {
+        Closing::Safe
+    } else if braking(RCS_MANUAL) > r.along {
+        Closing::Collision
+    } else if braking(DOCK_ACCEL) > r.along || r.along <= FINAL && r.closing > DOCK_CLOSING {
+        Closing::Brake
+    } else {
+        Closing::Safe
+    }
+}
+
+/// Whether the hatch is behind the port, on the side of the station.
+pub fn behind(r: &Relative) -> bool {
+    r.along < -BEHIND
+}
+
+/// Place in the disc of a vector of the body frame: (x, z) seen from the hatch, scaled to the
+/// radius `radius`. A vector along the hatch axis lies in the middle.
+fn in_disc(v: Vec3, radius: f64) -> [f64; 2] {
+    let flat = v.x.hypot(v.z);
+    if flat < 1e-9 { [0.0, 0.0] } else { [-v.x / flat * radius, v.z / flat * radius] }
+}
+
+/// The cross: where the approach axis is as seen from the hatch. Fly towards it.
+pub fn cross(aside: Vec3) -> [f64; 2] {
+    let radius = (aside.x.hypot(aside.z) / CROSS_RIM).min(1.0).powf(0.3);
+    in_disc(aside, radius)
+}
+
+/// Which of the keys I, K, U, O point towards the cross.
+fn keys(aside: Vec3) -> [bool; 4] {
+    let least = KEY_ASIDE.max(KEY_SHARE * aside.x.hypot(aside.z));
+    [aside.x, -aside.x, aside.z, -aside.z].map(|v| v > least)
+}
+
+/// `v` turned by the rotation vector `turn`.
+fn turned(turn: Vec3, v: Vec3) -> Vec3 {
+    let angle = turn.length();
+    if angle < 1e-12 { v } else { Quat::from_axis_angle(turn * (1.0 / angle), angle).rotate(v) }
+}
+
+/// The ring: where the hatch has to look, as a mark of the course lens. In the middle means the
+/// hatch looks straight at the port.
+pub fn ring(turn: Vec3) -> [f64; 2] {
+    let wanted = turned(turn, HATCH.axis);
+    let flat = wanted.x.hypot(wanted.z);
+    let angle = flat.atan2(wanted.dot(HATCH.axis));
+    // Exactly backwards there is no direction: the bottom of the rim.
+    if flat < 1e-9 && angle > 1.0 { [0.0, -1.0] } else { in_disc(wanted, lens::radius(angle)) }
+}
+
+/// The notch on the ring: where the nose has to point, as a unit vector. On the left, where the
+/// nose is, means nothing is left to turn about the hatch axis.
+pub fn notch(turn: Vec3) -> [f64; 2] {
+    match in_disc(turned(turn, NOSE), 1.0) {
+        [0.0, 0.0] => [-1.0, 0.0],
+        at => at,
+    }
+}
+
+/// Everything the docking display shows, with texts in the chosen language. Positions are in the
+/// disc.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Display {
+    /// The cross of the sideways offset.
+    pub cross: [f64; 2],
+    /// Radius of the circle around the middle within which the cross is good enough.
+    pub tolerance: f64,
+    /// The sideways offset is good enough.
+    pub cross_good: bool,
+    /// The ring of the angle error.
+    pub ring: [f64; 2],
+    /// Direction of the notch on the ring.
+    pub notch: [f64; 2],
+    /// The angle error is good enough.
+    pub ring_good: bool,
+    /// The thruster keys I (left), K (right), U (up), O (down) that bring the ship to the cross.
+    pub keys: [bool; 4],
+    /// Closing speed, negative while moving away.
+    pub closing: String,
+    /// Colour kind of the closing speed.
+    pub closing_kind: Closing,
+    /// Label of the closing speed.
+    pub closing_name: String,
+    /// Sideways offset.
+    pub offset: String,
+    /// Label of the offset.
+    pub offset_name: String,
+    /// "Winkel 3,2°".
+    pub angle: String,
+    /// What key 7 does.
+    pub align: String,
+    /// Distance from hatch to port.
+    pub distance: String,
+    /// "ABSTAND · DOCK 2".
+    pub distance_name: String,
+    /// Sideways speed.
+    pub drift: String,
+    /// Label of the sideways speed.
+    pub drift_name: String,
+    /// "Treibstoff 250 t".
+    pub propellant: String,
+    /// The keys towards the port and back, once the ship is lined up.
+    pub approach: String,
+    /// Label of aid button 7.
+    pub button: &'static str,
+}
+
+/// Metres with one decimal near by, further out as [`station::distance_text`].
+fn metres(value: f64) -> String {
+    if value < 99.95 {
+        format!("{} m", hud::decimal(value, 1))
+    } else {
+        station::distance_text(value)
+    }
+}
+
+/// The display for the port with index `port`; `propellant` in kg, `aligning`: the ship turns
+/// itself.
+pub fn display(port: usize, r: &Relative, propellant: f64, aligning: bool) -> Display {
+    let (aside, angle) = (r.aside.length(), r.turn.length());
+    let ring_good = angle <= DOCK_ANGLE;
+    let speed = station::speed_text(r.closing.abs());
+    let away = r.closing < -0.005;
+    let degrees = angle.to_degrees();
+    let degrees = hud::decimal(degrees, usize::from(degrees < 99.95));
+    let number = port + 1;
+    let tons = hud::grouped(propellant / 1e3, 0);
+    let approach = if behind(r) {
+        ""
+    } else if ring_good && r.along <= FINAL {
+        t!("höchstens 0,3 m/s", "at most 0.3 m/s")
+    } else if ring_good {
+        t!("L: näher · J: zurück", "L: closer · J: back")
+    } else {
+        t!("erst 7: ausrichten", "first 7: line up")
+    };
+    Display {
+        cross: cross(r.aside),
+        tolerance: (DOCK_ASIDE / CROSS_RIM).powf(0.3),
+        cross_good: aside <= DOCK_ASIDE && !behind(r),
+        ring: ring(r.turn),
+        notch: notch(r.turn),
+        ring_good,
+        keys: keys(r.aside),
+        closing: if away { format!("-{speed}") } else { speed },
+        closing_kind: closing(r),
+        closing_name: t!("ANNÄHERUNG", "CLOSING").into(),
+        offset: metres(aside),
+        offset_name: t!("VERSATZ", "OFFSET").into(),
+        angle: t!(format!("Winkel {degrees}°"), format!("Angle {degrees}°")),
+        align: if aligning {
+            t!("7: richtet aus", "7: lining up").into()
+        } else {
+            t!("7: zum Dock drehen", "7: turn to the dock").into()
+        },
+        distance: metres(r.offset.length()),
+        distance_name: t!(format!("ABSTAND · DOCK {number}"), format!("DISTANCE · DOCK {number}")),
+        drift: station::speed_text(r.drift),
+        drift_name: t!("SEITLICH", "SIDEWAYS").into(),
+        propellant: t!(format!("Treibstoff {tons} t"), format!("Propellant {tons} t")),
+        approach: approach.into(),
+        button: "DOCK",
+    }
+}
+
+/// What the station offers a docked ship. A new one needs a variant, its place in [`Service::ALL`]
+/// and its arm in each method here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Service {
+    /// Filling the tank.
+    Refuel,
+}
+
+/// Where a row of the panel stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowState {
+    /// Can be started.
+    Ready,
+    /// Under way; the key stops it.
+    Running,
+    /// Nothing left to do.
+    Done,
+}
+
+impl Service {
+    /// All of them, in the order of the list.
+    pub const ALL: [Self; 1] = [Self::Refuel];
+
+    /// The name in the current language.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Refuel => t!("Auftanken", "Refuel"),
+        }
+    }
+
+    /// How far it is with this ship.
+    pub fn state(self, vessel: &Vessel) -> RowState {
+        match self {
+            Self::Refuel if vessel.refuelling() => RowState::Running,
+            Self::Refuel if vessel.ship().propellant >= TANK => RowState::Done,
+            Self::Refuel => RowState::Ready,
+        }
+    }
+
+    /// The word for that, in the current language.
+    pub fn status(self, vessel: &Vessel) -> &'static str {
+        match (self, self.state(vessel)) {
+            (Self::Refuel, RowState::Ready) => t!("bereit", "ready"),
+            (Self::Refuel, RowState::Running) => t!("läuft", "running"),
+            (Self::Refuel, RowState::Done) => t!("Tank voll", "tank full"),
+        }
+    }
+
+    /// Starts it, or stops it while it runs. Only a secured ship is served.
+    pub fn toggle(self, vessel: &mut Vessel) {
+        match self {
+            Self::Refuel => vessel.set_refuelling(!vessel.refuelling()),
+        }
+    }
+}
+
+/// One line of the panel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    /// The key that does it.
+    pub key: String,
+    /// What it does.
+    pub name: String,
+    /// How far it is.
+    pub status: String,
+    /// The same as a kind, for the colour.
+    pub state: RowState,
+}
+
+/// What a docked ship is offered, with texts in the chosen language.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Panel {
+    /// "Angedockt · Dock 2".
+    pub title: String,
+    /// The tank as text.
+    pub tank: String,
+    /// Fill level of the tank, 0 to 1.
+    pub share: f64,
+    /// The services in the order of [`Service::ALL`], then undocking.
+    pub rows: Vec<Row>,
+}
+
+/// Key of the first service; the next ones follow.
+const FIRST_KEY: usize = 5;
+
+/// Does what row `index` of the [`panel`] stands for: the services first, then undocking.
+pub fn choose(voyage: &mut Voyage, index: usize) {
+    if !voyage.docked() {
+        return;
+    }
+    match index.cmp(&Service::ALL.len()) {
+        Ordering::Less => voyage.serve(index),
+        Ordering::Equal => voyage.toggle_docking(),
+        Ordering::Greater => {}
+    }
+}
+
+/// The panel of a docked ship.
+pub fn panel(voyage: &Voyage) -> Option<Panel> {
+    if !voyage.docked() {
+        return None;
+    }
+    let vessel = voyage.vessel();
+    let number = voyage.docking()?.0 + 1;
+    // While the ship is pulled in nothing can be started yet.
+    let status = |text: &str| {
+        if vessel.secured() { text.into() } else { t!("zieht ein", "pulling in").into() }
+    };
+    let mut rows: Vec<Row> = Service::ALL
+        .into_iter()
+        .enumerate()
+        .map(|(i, s)| Row {
+            key: (FIRST_KEY + i).to_string(),
+            name: s.name().into(),
+            status: status(s.status(vessel)),
+            state: s.state(vessel),
+        })
+        .collect();
+    rows.push(Row {
+        key: "⇧4".into(),
+        name: t!("Ablegen", "Undock").into(),
+        status: status(t!("bereit", "ready")),
+        state: RowState::Ready,
+    });
+    let propellant = vessel.ship().propellant;
+    let (now, full) = (hud::grouped(propellant / 1e3, 0), hud::grouped(TANK / 1e3, 0));
+    Some(Panel {
+        title: t!(format!("Angedockt · Dock {number}"), format!("Docked · Dock {number}")),
+        tank: t!(
+            format!("Treibstoff {now} t von {full} t"),
+            format!("Propellant {now} t of {full} t")
+        ),
+        share: (propellant / TANK).clamp(0.0, 1.0),
+        rows,
+    })
+}

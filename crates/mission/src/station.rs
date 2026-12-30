@@ -10,7 +10,7 @@ use crate::{
     scene::{OrbitCamera, Placement, apparent, from_scene, to_scene},
 };
 use lang::t;
-use sim::Vec3;
+use sim::{Vec3, docking::Port};
 
 /// The station's name in the current language.
 pub fn name() -> &'static str {
@@ -22,27 +22,16 @@ pub const RADIUS: f64 = 215.1;
 /// Centre of the habitat ring (body frame, m); it turns about the axis +X.
 pub const RING_CENTER: Vec3 = Vec3::new(27.916, -0.0054, -0.064);
 
-/// A docking port in the body frame of the station.
-#[derive(Clone, Copy, Debug)]
-pub struct Dock {
-    /// Position of the docking ring in m.
-    pub position: Vec3,
-    /// Approach axis, away from the station.
-    pub axis: Vec3,
-    /// Direction of the ship's nose when docked.
-    pub nose: Vec3,
-}
-
 /// The ports 1 to 4 on the tower; everywhere the nose points along the ring axis.
-pub const DOCKS: [Dock; 4] = [
+pub const DOCKS: [Port; 4] = [
     dock(Vec3::new(139.916, 41.0476, -0.064), Vec3::new(0.0, 1.0, 0.0)),
     dock(Vec3::new(139.916, -0.0054, 40.989), Vec3::new(0.0, 0.0, 1.0)),
     dock(Vec3::new(139.916, -41.0583, -0.064), Vec3::new(0.0, -1.0, 0.0)),
     dock(Vec3::new(139.916, -0.0054, -41.117), Vec3::new(0.0, 0.0, -1.0)),
 ];
 
-const fn dock(position: Vec3, axis: Vec3) -> Dock {
-    Dock { position, axis, nose: Vec3::new(1.0, 0.0, 0.0) }
+const fn dock(position: Vec3, axis: Vec3) -> Port {
+    Port { position, axis, nose: Vec3::new(1.0, 0.0, 0.0) }
 }
 
 /// Place in the first picture: tangents of the angles beside and above the middle of the picture,

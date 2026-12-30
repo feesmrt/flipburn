@@ -36,7 +36,7 @@ FLIPBURN_SCREENSHOT=$PWD/saturn.png FLIPBURN_PLACE=saturn FLIPBURN_RADII=6 \
 | `FLIPBURN_HARBOR=x,y,z` | ship at this place near Harbor 1, metres in the station frame (x ring axis, z towards the Sun) |
 | `FLIPBURN_SKY=center\|anticenter\|nebula1`…`nebula4` | look at the sky in that direction |
 | `FLIPBURN_WITHOUT=ship,text` | hide ship and/or text |
-| `FLIPBURN_WINDOW=WxH` | window size |
+| `FLIPBURN_WINDOW=WxH` | window size (also for scripted runs) |
 
 ### Map, menu, help, flight state
 
@@ -45,7 +45,7 @@ FLIPBURN_SCREENSHOT=$PWD/saturn.png FLIPBURN_PLACE=saturn FLIPBURN_RADII=6 \
 | `FLIPBURN_VIEW=map` | the map |
 | `FLIPBURN_MAP_FOCUS`, `FLIPBURN_MAP_SELECT` | focused / clicked object: a body name, `ship` or `harbor` |
 | `FLIPBURN_MAP_DISTANCE` (m), `FLIPBURN_MAP_PITCH`, `FLIPBURN_MAP_YAW` (degrees) | map camera |
-| `FLIPBURN_HELP=1`…`6` | help open on that tab |
+| `FLIPBURN_HELP=1`…`6` | help open on that tab (4 is Docking outside the learning mode) |
 | `FLIPBURN_MENU=main\|save\|load\|settings\|restart` | pause menu open |
 | `FLIPBURN_PERF=1` | performance display |
 | `FLIPBURN_THROTTLE=0`…`1` | manual thrust (otherwise the autopilot flies) |

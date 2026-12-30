@@ -5,6 +5,9 @@
 
 use crate::C;
 
+/// Propellant in a full tank, in kg.
+pub const TANK: f64 = 250e3;
+
 /// Masses and drive of a ship.
 #[derive(Clone, Copy, Debug)]
 pub struct Ship {
@@ -46,7 +49,7 @@ impl Ship {
 impl Default for Ship {
     /// 500 t dry mass, 250 t propellant, exhaust velocity 1.5 % c.
     fn default() -> Self {
-        Self { dry_mass: 500e3, propellant: 250e3, exhaust_velocity: 0.015 * C }
+        Self { dry_mass: 500e3, propellant: TANK, exhaust_velocity: 0.015 * C }
     }
 }
 

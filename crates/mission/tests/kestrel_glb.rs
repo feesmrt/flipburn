@@ -9,7 +9,7 @@ use mission::{
     scene::{MIN_DISTANCE, SHIP_RADIUS, to_scene},
     thrusters::THRUSTERS,
 };
-use sim::Vec3;
+use sim::{Vec3, docking::HATCH};
 use std::io::{Read, Seek, SeekFrom};
 
 struct Positions {
@@ -93,4 +93,24 @@ fn every_thruster_sits_in_a_bell() {
         let middle = rim.iter().fold(Vec3::ZERO, |a, &b| a + b) * (1.0 / rim.len().max(1) as f64);
         assert!(rim.len() >= 12 && middle.length() < 0.05, "{t:?}: {} {middle:?}", rim.len());
     }
+}
+
+#[test]
+fn the_hatch_is_at_the_airlock() {
+    let (at, axis) = (to_scene(HATCH.position), to_scene(HATCH.axis));
+    let points: Vec<Vec3> =
+        read().points.iter().map(|p| Vec3::new(p[0], p[1], p[2]) - at).collect();
+    let across = |d: Vec3| (d - axis * d.dot(axis)).length();
+    // The face of the ring: in the plane of the hatch, all around its middle.
+    let rim: Vec<Vec3> = points
+        .iter()
+        .copied()
+        .filter(|d| d.dot(axis).abs() < 0.05 && (1.6..2.5).contains(&across(*d)))
+        .collect();
+    let middle = rim.iter().fold(Vec3::ZERO, |a, &b| a + b) * (1.0 / rim.len().max(1) as f64);
+    assert!(rim.len() >= 48 && across(middle) < 0.05, "{} {middle:?}", rim.len());
+    // Nothing sticks out of its middle.
+    let out = points.iter().filter(|d| across(**d) < 1.0 && d.dot(axis) < 3.0);
+    let out = out.map(|d| d.dot(axis)).fold(f64::NEG_INFINITY, f64::max);
+    assert!((-0.2..0.05).contains(&out), "{out}");
 }

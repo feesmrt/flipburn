@@ -11,7 +11,9 @@
 //! turned. [`integrator`] advances a state, [`autopilot`] plans a flight that
 //! accelerates, flips and brakes, [`track`] keeps the planned path. [`vessel`]
 //! flies the ship in fixed control steps with the help of [`attitude`], [`aim`]
-//! and [`ship`], and [`impact`] finds where it strikes a body. [`clock`] counts
+//! and [`ship`], and [`impact`] finds where it strikes a body. [`station`] is
+//! the space station and [`docking`] the way to its ports, contact and the
+//! docked state. [`clock`] counts
 //! simulation time in whole ticks. The result of a flight depends on the
 //! simulation time only, never on frame rate or time warp.
 //!
@@ -25,6 +27,7 @@ pub mod aim;
 pub mod attitude;
 pub mod autopilot;
 pub mod clock;
+pub mod docking;
 pub mod ephemeris;
 pub mod impact;
 pub mod integrator;
@@ -39,8 +42,9 @@ pub mod vessel;
 pub use aim::{Aim, Assist};
 pub use attitude::Quat;
 pub use clock::{ClockSnapshot, SimClock};
+pub use docking::Docking;
 pub use ephemeris::Body;
-pub use impact::Impact;
+pub use impact::{Impact, Obstacle};
 pub use integrator::State;
 pub use station::Station;
 pub use track::Track;

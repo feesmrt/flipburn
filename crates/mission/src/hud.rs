@@ -7,11 +7,12 @@
 //! kinds ([`Cause`]) instead of strings.
 
 use crate::{
-    FlightConfig, Voyage, Warning, flight::date_in_range, lens, orbit, scene::reference_body,
+    FlightConfig, Voyage, Warning, docking, flight::date_in_range, lens, orbit,
+    scene::reference_body, station,
 };
 use lang::t;
 use sim::{
-    AU, Aim, Body, C, Mode,
+    AU, Aim, Body, C, Mode, Obstacle,
     attitude::{NOSE, time_left},
     autopilot::PlanError,
     ship::Ship,
@@ -169,12 +170,17 @@ fn on_body(body: Body) -> String {
     format!("{at} {}", body_name(body))
 }
 
-/// The message after the impact; `speed` including its unit.
-fn destroyed_line(body: Body, speed: &str) -> String {
-    t!(
-        format!("Zerstört: Aufschlag {} mit {speed}", on_body(body)),
-        format!("Destroyed: hit {} at {speed}", the(body))
-    )
+/// The message after the impact. At a body the speed (m/s) is given in km/s, at the station in
+/// m/s.
+fn destroyed_line(obstacle: Obstacle, velocity: f64, in_km: impl Fn(f64) -> String) -> String {
+    let (on, hit, speed) = match obstacle {
+        Obstacle::Body(body) => (on_body(body), the(body), in_km(velocity)),
+        Obstacle::Station { .. } => {
+            let name = station::name();
+            (format!("auf {name}"), name, station::speed_text(velocity))
+        }
+    };
+    t!(format!("Zerstört: Aufschlag {on} mit {speed}"), format!("Destroyed: hit {hit} at {speed}"))
 }
 
 fn crash_keys() -> &'static str {
@@ -240,6 +246,12 @@ fn orbit_lines(voyage: &Voyage, line: &mut impl FnMut(&str)) {
 fn mode_name(voyage: &Voyage) -> &'static str {
     if voyage.crash().is_some() {
         return t!("zerstört", "destroyed");
+    }
+    if voyage.docked() {
+        return t!("Angedockt", "Docked");
+    }
+    if voyage.docking().is_some() {
+        return t!("Andocken", "Docking");
     }
     match voyage.mode() {
         Mode::Orbit if voyage.vessel().orbit_radius().is_some() => t!("im Orbit", "in orbit"),
@@ -323,8 +335,8 @@ fn status(voyage: &Voyage, out: &mut String) {
         out.push('\n');
     };
     if let Some(crash) = voyage.crash() {
-        let speed = decimal(crash.velocity.length() / 1e3, 1);
-        line(&destroyed_line(crash.body, &format!("{speed} km/s")));
+        let km = |v: f64| format!("{} km/s", decimal(v / 1e3, 1));
+        line(&destroyed_line(crash.obstacle, crash.velocity.length(), km));
         line(crash_keys());
     } else {
         orbit_lines(voyage, &mut line);
@@ -372,6 +384,13 @@ fn status(voyage: &Voyage, out: &mut String) {
     if let Some(error) = voyage.error() {
         line(&failure_line(&error));
     }
+}
+
+fn behind_text() -> &'static str {
+    t!(
+        "Hinter dem Dock: erst um die Station herum",
+        "Behind the dock: fly around the station first"
+    )
 }
 
 fn doomed_text() -> &'static str {
@@ -566,8 +585,10 @@ pub struct Instruments {
     pub delta_v: Gauge,
     /// Remaining propellant, as a share of a full ship.
     pub propellant: Gauge,
-    /// Orbit data near a body; `None` around the Sun and after an impact.
+    /// Orbit data near a body; `None` around the Sun, after an impact and while docking.
     pub orbit: Option<OrbitInfo>,
+    /// The docking display, which takes the place of lens marks, columns and orbit data.
+    pub docking: Option<docking::Display>,
     /// The engaged aiming aid, if any.
     pub assist: Option<AssistInfo>,
     /// "Drehung 4,2 °/s" (rate of rotation).
@@ -632,17 +653,22 @@ pub fn instruments(voyage: &Voyage) -> Instruments {
             format!("{} t", grouped(vessel.ship().propellant / 1e3, 0)),
             vessel.ship().propellant / full.propellant,
         ),
-        orbit: orbit_now(voyage).filter(|_| crash.is_none()).map(|(body, o)| OrbitInfo {
-            body: body_name(body),
-            altitude: distance(o.altitude),
-            periapsis: if o.periapsis < 0.0 {
-                t!("unter Boden", "below ground").into()
-            } else {
-                distance(o.periapsis)
-            },
-            apoapsis: o.apoapsis.map(distance),
-            period: o.period.map_or_else(|| t!("Fluchtbahn", "Escape trajectory").into(), span),
+        docking: voyage.docking().map(|(port, r)| {
+            docking::display(port, &r, vessel.ship().propellant, voyage.dock_aligned())
         }),
+        orbit: orbit_now(voyage).filter(|_| crash.is_none() && voyage.docking().is_none()).map(
+            |(body, o)| OrbitInfo {
+                body: body_name(body),
+                altitude: distance(o.altitude),
+                periapsis: if o.periapsis < 0.0 {
+                    t!("unter Boden", "below ground").into()
+                } else {
+                    distance(o.periapsis)
+                },
+                apoapsis: o.apoapsis.map(distance),
+                period: o.period.map_or_else(|| t!("Fluchtbahn", "Escape trajectory").into(), span),
+            },
+        ),
         assist: assist_info(voyage),
         rotation: {
             let rate = grouped(vessel.rates().length().to_degrees(), 1);
@@ -650,10 +676,8 @@ pub fn instruments(voyage: &Voyage) -> Instruments {
         },
         hold: voyage.hold(),
         alerts: alerts(voyage),
-        destroyed: crash.map(|c| {
-            let speed = speed(c.velocity.length());
-            [destroyed_line(c.body, &speed), crash_keys().into()]
-        }),
+        destroyed: crash
+            .map(|c| [destroyed_line(c.obstacle, c.velocity.length(), speed), crash_keys().into()]),
         hints: hints(voyage),
         // With failed attitude control the line only gets in the way.
         next_flight: if voyage.attitude_failed() {
@@ -705,6 +729,9 @@ fn alerts(voyage: &Voyage) -> Vec<Alert> {
         }
         if voyage.orbit_doomed() {
             add(Severity::Critical, doomed_text().into());
+        }
+        if voyage.docking().is_some_and(|(_, r)| docking::behind(&r)) {
+            add(Severity::Warning, behind_text().into());
         }
         if vessel.ship().propellant <= 0.0 {
             add(Severity::Critical, empty_text().into());

@@ -1,6 +1,8 @@
 # Docking at Harbor 1: design
 
-**Status: draft, waiting for approval. Nothing of it is built.**
+**Status: steps 1 and 2 of the order below are built
+(`docs/superpowers/plans/2026-12-30-docking-step-1.md` and `-step-2.md`), steps 3 and 4
+are not started.**
 
 ## Goal
 Fly the last kilometre to Harbor 1 by hand and dock, with the attitude thrusters
@@ -84,10 +86,17 @@ depend on the frame rate; the relative path within a step is tested, not only it
 
 ## Order
 1. Mode, braking, display (can be flown at once, still without contact)
-2. Contact, docking, undocking, saves
+2. Contact, docking, undocking, saves, station actions (refuelling first)
 3. Collision with the rest of the station
 4. Hatch camera, corridor, floodlights that light the station
 
-## Open questions for the user
-1. Bumps: only a bounce and a message (recommended for now), or damage to the ship?
-2. After docking: only refuel (recommended as a first use), or nothing yet?
+## Decided
+1. Bumps: the ship only bounces off, with a message. No damage for now.
+2. After docking the player chooses from a list of actions at the station. There will be
+   several over time; the first and for now only one is refuelling. Step 2 therefore builds
+   the list so that an action can be added without touching the docking itself.
+3. Later the player can write a docking program in Rust, as a completely optional task for
+   those who no longer want to dock by hand. Docking by hand always stays possible, and no
+   chapter or progress depends on the program. For this the program gets the same values as
+   the display (`sim::docking::Relative`) and answers with the same inputs as the keys
+   (thrusters and rotation), so that nothing has to be rebuilt for it. Not part of steps 1 to 4.

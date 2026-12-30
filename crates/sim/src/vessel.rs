@@ -13,16 +13,32 @@
 //! rates are in the body frame (rad/s), see [`crate::attitude`]. The main
 //! engine pushes along the nose only; small thrusters (RCS) push in any
 //! direction. Thrusters do not produce torque, and turning costs no propellant.
+//!
+//! In docking mode ([`Vessel::set_docking`], part of manual control) the main
+//! engine stays off, the thrusters are fine ([`DOCK_ACCEL`]) unless
+//! [`ManualInput::full`] is held, and the ship turns at most at [`DOCK_RATE`].
+//! With hold, the axes without a thruster key brake the velocity relative to
+//! the station.
+//!
+//! The hatch meeting the plane of the chosen port from the front, within
+//! [`CONTACT_RADIUS`], is a contact; [`judge`] decides what follows. A bump
+//! throws the ship back, a crash ends the flight, and a catch hands the ship to
+//! the clamps: until [`Vessel::undock`] its place and attitude follow from the
+//! time alone, and the tank can be filled.
 
 use crate::{
     Assist, Body, State, Track, Vec3,
     attitude::{self, Limits, NOSE, Quat, angle_between},
     autopilot::{PLAN_MARGIN, Plan, Target},
     clock::TICKS_PER_SECOND,
+    docking::{
+        CONTACT_RADIUS, DOCK_ACCEL, DOCK_RATE, Docked, Docking, HATCH, PULL_IN, REFUEL_RATE, Touch,
+        UNDOCK_DISTANCE, UNDOCK_SPEED, judge,
+    },
     ephemeris::{gravity, gravity_from, positions},
-    impact::{self, Impact},
+    impact::{self, Impact, Obstacle},
     integrator::{Tolerance, dopri5_bounded, leapfrog},
-    ship::Ship,
+    ship::{Ship, TANK},
 };
 use std::{f64::consts::PI, fmt::Debug, sync::Arc};
 
@@ -36,6 +52,13 @@ pub const RCS_ACCEL: f64 = 0.05;
 /// Acceleration of the thrusters by hand in m/s²: stronger, so that one feels
 /// the motion. The autopilot stays with [`RCS_ACCEL`].
 pub const RCS_MANUAL: f64 = 0.5;
+
+/// Share of the closing speed with which a bump throws the ship back.
+const BOUNCE: f64 = 0.4;
+/// The hatch leaves a bump at least this fast, in m/s.
+const BOUNCE_LEAST: f64 = 0.1;
+/// Distance in front of the port to which a bump sets the hatch, in m.
+const BOUNCE_GAP: f64 = 1e-3;
 
 /// Position and velocity feedback: natural frequency 0.02 rad/s, critically
 /// damped. Much slower than the attitude control.
@@ -124,8 +147,11 @@ pub struct ManualInput {
     pub rotate: Vec3,
     /// Thrusters in the body frame, length at most 1.
     pub translate: Vec3,
-    /// Brakes the rotation around all axes without input.
+    /// Brakes the rotation around all axes without input, and while docking
+    /// the motion relative to the dock along all axes without a thruster key.
     pub hold: bool,
+    /// Full thruster force; only read while docking.
+    pub full: bool,
 }
 
 /// The plan being followed, its target, the reference path and the end time of
@@ -184,6 +210,14 @@ pub struct VesselSnapshot {
     pub assist: Option<Assist>,
     /// Plan and target being followed.
     pub route: Option<(Plan, Target)>,
+    /// The docking mode, if on.
+    pub docking: Option<Docking>,
+    /// Held by the clamps of the port in `docking`.
+    pub docked: Option<Docked>,
+    /// Just undocked and still moving away from the port.
+    pub leaving: bool,
+    /// Propellant is flowing into the tank.
+    pub refuelling: bool,
     /// The built-in attitude control has failed.
     pub failed: bool,
 }
@@ -212,8 +246,13 @@ struct Core {
     /// step.
     bodies: [Vec3; Body::ALL.len()],
     orbit: Option<Insertion>,
-    /// Set as soon as the ship has touched a body.
+    /// Set as soon as the ship is destroyed.
     impact: Option<Impact>,
+    docked: Option<Docked>,
+    leaving: bool,
+    refuelling: bool,
+    /// The last contact with the port and its tick.
+    touch: Option<(u64, Touch)>,
     /// The pilot's axis of rotation in the body frame, across the nose.
     axis: Option<Vec3>,
 }
@@ -257,6 +296,7 @@ pub struct Vessel {
     input: ManualInput,
     assist: Option<Assist>,
     route: Option<Route>,
+    docking: Option<Docking>,
     pilot: Option<Arc<dyn Pilot>>,
     helm: Option<Arc<dyn Helm>>,
     /// The built-in attitude control has failed.
@@ -279,6 +319,10 @@ impl Vessel {
             bodies,
             orbit: None,
             impact: None,
+            docked: None,
+            leaving: false,
+            refuelling: false,
+            touch: None,
             axis: None,
         };
         Self {
@@ -290,6 +334,7 @@ impl Vessel {
             input: ManualInput::default(),
             assist: None,
             route: None,
+            docking: None,
             pilot: None,
             helm: None,
             failed: false,
@@ -307,6 +352,7 @@ impl Vessel {
             input,
             assist,
             route,
+            docking,
             pilot: _,
             helm: _,
             failed,
@@ -322,6 +368,10 @@ impl Vessel {
             bodies: _,
             orbit,
             impact: _,
+            docked,
+            leaving,
+            refuelling,
+            touch: _, // only for the message at the time
             axis,
         } = *core;
         VesselSnapshot {
@@ -343,6 +393,10 @@ impl Vessel {
                 let Route { plan, target, track: _, end: _ } = r;
                 (*plan, *target)
             }),
+            docking: *docking,
+            docked,
+            leaving,
+            refuelling,
             failed: *failed,
         }
     }
@@ -371,6 +425,10 @@ impl Vessel {
             bodies,
             orbit: s.orbit,
             impact: None,
+            docked: s.docked.filter(|_| s.docking.is_some()),
+            leaving: s.leaving,
+            refuelling: s.refuelling,
+            touch: None,
             axis: s.axis,
         };
         Some(Self {
@@ -382,6 +440,7 @@ impl Vessel {
             input: s.input,
             assist: s.assist,
             route,
+            docking: s.docking,
             pilot: None,
             helm: None,
             failed: s.failed,
@@ -432,6 +491,10 @@ impl Vessel {
     pub fn assist(&self) -> Option<Assist> {
         self.assist
     }
+    /// The docking mode, if on.
+    pub fn docking(&self) -> Option<Docking> {
+        self.docking
+    }
     /// The plan last engaged, also after its end.
     pub fn plan(&self) -> Option<&Plan> {
         self.route.as_ref().map(|r| &r.plan)
@@ -476,6 +539,7 @@ impl Vessel {
         let core = &self.core;
         let active = self.failed
             && self.mode == Mode::Manual
+            && core.docked.is_none()
             && self.input.rotate == Vec3::ZERO
             && core.impact.is_none();
         let assist = self.assist.filter(|_| active)?;
@@ -485,8 +549,54 @@ impl Vessel {
         Some((angle, rate))
     }
 
-    /// The contact that destroyed the ship. Afterwards it rests relative to the
-    /// body and all engines are off.
+    /// How the clamps hold the ship, if they do.
+    pub fn docked(&self) -> Option<Docked> {
+        self.core.docked
+    }
+    /// Docked and pulled all the way in.
+    pub fn secured(&self) -> bool {
+        self.core.docked.is_some_and(|d| self.core.ticks.saturating_sub(d.since) >= PULL_IN)
+    }
+    /// Propellant is flowing into the tank.
+    pub fn refuelling(&self) -> bool {
+        self.core.refuelling
+    }
+    /// The last contact with the port and the tick at which it took effect. Not
+    /// saved.
+    pub fn touch(&self) -> Option<(u64, Touch)> {
+        self.core.touch
+    }
+    /// Starts or stops refuelling. Starting needs a secured ship with room in
+    /// the tank; it ends by itself when the tank is full.
+    pub fn set_refuelling(&mut self, on: bool) {
+        self.core.refuelling = on && self.secured() && self.core.ship.propellant < TANK;
+    }
+    /// Opens the clamps of a secured ship and pushes it off along the port
+    /// axis. Docking mode stays on; its braking lets the ship move away until
+    /// the hatch is [`UNDOCK_DISTANCE`] out or a thruster key is pressed.
+    pub fn undock(&mut self) {
+        let Some(docking) = self.docking.filter(|_| self.secured()) else { return };
+        let t = self.core.state.t;
+        let out = docking.station.attitude(t).rotate(docking.port.axis);
+        self.core.state.vel = docking.velocity(t) + out * UNDOCK_SPEED;
+        self.release();
+        self.core.leaving = true;
+    }
+
+    /// Opens the clamps without a push.
+    fn release(&mut self) {
+        self.core.docked = None;
+        self.core.leaving = false;
+        self.core.refuelling = false;
+    }
+
+    fn end_docking(&mut self) {
+        self.docking = None;
+        self.release();
+    }
+
+    /// The contact that destroyed the ship. Afterwards it rests relative to
+    /// what it hit and all engines are off.
     pub fn impact(&self) -> Option<Impact> {
         self.core.impact
     }
@@ -523,6 +633,7 @@ impl Vessel {
         self.core.orbit = Some(Insertion { body, normal, radius: None });
         self.mode = Mode::Orbit;
         self.assist = None;
+        self.end_docking();
         true
     }
 
@@ -533,19 +644,36 @@ impl Vessel {
         self.core.rates = Vec3::ZERO;
     }
     /// Takes effect from the next control step. Every mode except manual
-    /// control switches the pointing assist off.
+    /// control switches the pointing assist and docking off.
     pub fn set_mode(&mut self, mode: Mode) {
         self.mode = mode;
         if mode != Mode::Manual {
             self.assist = None;
+            self.end_docking();
         }
     }
+    /// Switches the docking mode on or off, from the next control step on.
+    /// Switching on (or changing the port) takes manual control and switches
+    /// the pointing assist off. Switching off opens the clamps; while they
+    /// hold, nothing else can be changed.
+    pub fn set_docking(&mut self, docking: Option<Docking>) {
+        if docking.is_none() {
+            return self.end_docking();
+        }
+        if self.core.docked.is_some() {
+            return;
+        }
+        self.mode = Mode::Manual;
+        self.assist = None;
+        self.docking = docking;
+    }
     /// Takes effect from the next control step. Turning by hand switches the
-    /// pointing assist off.
+    /// pointing assist and the alignment with the dock off.
     pub fn set_input(&mut self, input: ManualInput) {
         self.input = input;
         if input.rotate != Vec3::ZERO {
             self.assist = None;
+            self.stop_aligning();
         }
     }
     /// Takes effect from the next control step: under manual control the nose
@@ -556,6 +684,15 @@ impl Vessel {
             self.core.axis = None;
         }
         self.assist = assist;
+        if assist.is_some() {
+            self.stop_aligning();
+        }
+    }
+
+    fn stop_aligning(&mut self) {
+        if let Some(docking) = &mut self.docking {
+            docking.align = false;
+        }
     }
 
     /// Follows the plan from now on and switches the autopilot on. The
@@ -567,6 +704,7 @@ impl Vessel {
         self.core.hold = None;
         self.mode = Mode::Autopilot;
         self.assist = None;
+        self.end_docking();
     }
 
     fn time(&self, ticks: u64) -> f64 {
@@ -579,6 +717,9 @@ impl Vessel {
         let mut core = self.core;
         self.run(&mut core, ticks);
         self.core = core;
+        if core.impact.is_some() {
+            self.end_docking();
+        }
     }
 
     /// State and attitude for the display at `ticks`, including the step in
@@ -609,12 +750,21 @@ impl Vessel {
             }
         }
         if let Some(hit) = core.impact {
-            // Rests relative to the body, from the tick of the contact at the
+            // Rests relative to what it hit, from the tick of the contact at the
             // earliest.
             let contact = ((hit.t - self.epoch) * f64::from(TICKS_PER_SECOND)).ceil() as u64;
             core.ticks = ticks.max(contact);
-            let body = hit.body.state(self.time(core.ticks));
-            core.state = State { pos: body.pos + hit.normal * hit.body.radius(), ..body };
+            let t = self.time(core.ticks);
+            core.state = match hit.obstacle {
+                Obstacle::Body(body) => {
+                    let center = body.state(t);
+                    State { pos: center.pos + hit.normal * body.radius(), ..center }
+                }
+                Obstacle::Station { station, at } => {
+                    let center = station.state(t);
+                    State { pos: center.pos + station.attitude(t).rotate(at), ..center }
+                }
+            };
         }
     }
 
@@ -628,6 +778,59 @@ impl Vessel {
     /// Control step of length `control` ticks, of which `part` ticks are flown.
     /// A contact is only searched for in full steps.
     fn step(&self, core: &mut Core, control: u64, part: u64) {
+        let ticks = core.ticks + part;
+        let t = self.time(ticks);
+        let bodies = positions(t);
+        match (core.docked, self.docking) {
+            (Some(docked), Some(docking)) => self.held(core, docked, docking, ticks, &bodies),
+            _ => self.fly(core, control, part, &bodies),
+        }
+        core.bodies = bodies;
+        self.check_orbit(core);
+        // After the end of the plan the reference is an orbit of its own: the
+        // final target state, carried along under gravity.
+        if let Some(route) = self.route.as_ref().filter(|r| t >= r.end) {
+            let (from, span) = match core.hold {
+                Some(hold) => (hold, t - hold.t),
+                None => (route.target.state(route.end), t - route.end),
+            };
+            let mut hold = leapfrog(from, span, gravity);
+            hold.t = t;
+            core.hold = Some(hold);
+        }
+    }
+
+    /// One step in the clamps: place and attitude follow from the tick, and the
+    /// tank fills.
+    fn held(
+        &self,
+        core: &mut Core,
+        docked: Docked,
+        docking: Docking,
+        ticks: u64,
+        bodies: &[Vec3; Body::ALL.len()],
+    ) {
+        if core.refuelling {
+            let span = (ticks - core.ticks) as f64 / f64::from(TICKS_PER_SECOND);
+            core.ship.propellant = (core.ship.propellant + REFUEL_RATE * span).min(TANK);
+            core.refuelling = core.ship.propellant < TANK;
+        }
+        (core.state, core.attitude) = docked.pose(&docking, ticks, self.time(ticks));
+        core.rates = Vec3::ZERO;
+        core.gravity = gravity_from(bodies, core.state.pos);
+        core.ticks = ticks;
+    }
+
+    /// One step in free flight, and the contact test at the end of a full one.
+    fn fly(&self, core: &mut Core, control: u64, part: u64, bodies: &[Vec3; Body::ALL.len()]) {
+        if core.leaving
+            && let Some(docking) = self.docking
+            && (self.input.translate != Vec3::ZERO
+                || docking.hatch(core.state, core.attitude).dot(docking.port.axis)
+                    >= UNDOCK_DISTANCE)
+        {
+            core.leaving = false;
+        }
         let seconds = |n: u64| n as f64 / f64::from(TICKS_PER_SECOND);
         let (h, dt) = (seconds(control), seconds(part));
         let command = self.command(core, h);
@@ -643,35 +846,92 @@ impl Vessel {
         let (s, t) = (core.state, self.time(ticks));
         let half = s.vel + (core.gravity + thrust) * (0.5 * dt);
         let pos = s.pos + half * dt;
-        let bodies = positions(t);
-        let g = gravity_from(&bodies, pos);
+        let g = gravity_from(bodies, pos);
         let state = State { t, pos, vel: half + (g + thrust) * (0.5 * dt) };
 
         core.axis = command.axis.or(core.axis);
+        let before = core.attitude;
         core.attitude = attitude::integrate(core.attitude, core.rates, rates, dt);
         core.rates = rates;
         core.ticks = ticks;
         core.state = state;
         core.gravity = g;
         if part == control {
-            core.impact = impact::contact((s, &core.bodies), (state, &bodies));
+            core.impact = impact::contact((s, &core.bodies), (state, bodies));
             if core.impact.is_some() {
+                core.rates = Vec3::ZERO;
+            } else if let Some(docking) = self.docking {
+                self.meet_port(core, docking, (s, before), bodies);
+            }
+        }
+    }
+
+    /// Whether the hatch met the plane of the port from the front in the step
+    /// that led from `from` to the state of `core`, and what follows.
+    fn meet_port(
+        &self,
+        core: &mut Core,
+        docking: Docking,
+        from: (State, Quat),
+        bodies: &[Vec3; Body::ALL.len()],
+    ) {
+        let axis = docking.port.axis;
+        let (a, b) = (docking.hatch(from.0, from.1), docking.hatch(core.state, core.attitude));
+        let (before, after) = (a.dot(axis), b.dot(axis));
+        if !(before > 0.0 && after <= 0.0) {
+            return;
+        }
+        // Where in the step, and how far from the middle of the port.
+        let u = before / (before - after);
+        let crossing = a + (b - a) * u;
+        let aside = crossing - axis * crossing.dot(axis);
+        if aside.length() > CONTACT_RADIUS {
+            return;
+        }
+        let t = core.state.t;
+        let station = docking.station.attitude(t);
+        let mut r = docking.relative(core.state, core.attitude, core.rates);
+        // The offset at the moment of the contact, everything else at the end.
+        r.aside = core.attitude.inverse().rotate(station.rotate(aside));
+        let touch = judge(&r);
+        core.touch = Some((core.ticks, touch));
+        let out = station.rotate(axis);
+        match touch {
+            Touch::Docked => {
+                let goal = docking.attitude(t);
+                let docked = Docked {
+                    since: core.ticks,
+                    offset: b,
+                    turn: attitude::rotation_to(goal, core.attitude),
+                };
+                (core.state, core.attitude) = docked.pose(&docking, core.ticks, t);
+                core.docked = Some(docked);
+                core.leaving = false;
+                core.rates = Vec3::ZERO;
+            }
+            Touch::Bump(_) => {
+                let push = ((1.0 + BOUNCE) * r.closing).max(r.closing + BOUNCE_LEAST).max(0.0);
+                core.state.vel += out * push;
+                core.state.pos += out * (BOUNCE_GAP - after);
+            }
+            Touch::Crash => {
+                let place = |s: State| {
+                    let center = docking.station.state(s.t);
+                    docking.station.attitude(s.t).inverse().rotate(s.pos - center.pos)
+                };
+                let (p, q) = (place(from.0), place(core.state));
+                core.impact = Some(Impact {
+                    t: from.0.t + (t - from.0.t) * u,
+                    obstacle: Obstacle::Station { station: docking.station, at: p + (q - p) * u },
+                    normal: Vec3::ZERO,
+                    // Of the hatch, as judged.
+                    velocity: (core.state.vel - docking.velocity(t))
+                        + core.attitude.rotate(core.rates.cross(HATCH.position)),
+                });
                 core.rates = Vec3::ZERO;
             }
         }
-        core.bodies = bodies;
-        self.check_orbit(core);
-        // After the end of the plan the reference is an orbit of its own: the
-        // final target state, carried along under gravity.
-        if let Some(route) = self.route.as_ref().filter(|r| t >= r.end) {
-            let (from, span) = match core.hold {
-                Some(hold) => (hold, t - hold.t),
-                None => (route.target.state(route.end), t - route.end),
-            };
-            let mut hold = leapfrog(from, span, gravity);
-            hold.t = t;
-            core.hold = Some(hold);
-        }
+        core.gravity = gravity_from(bodies, core.state.pos);
     }
 
     /// Attitude in the middle of a piece of `dt` s, at whose end the rates
@@ -722,12 +982,15 @@ impl Vessel {
             action: Action::Direct { main: 0.0, rcs_body: Vec3::ZERO },
             axis: None,
         };
-        if core.impact.is_some() {
+        if core.impact.is_some() || core.docked.is_some() {
             return coast;
         }
         match self.mode {
             Mode::Coast => coast,
-            Mode::Manual => self.manual(core, h),
+            Mode::Manual => match self.docking {
+                Some(docking) => self.dock(docking, core, h),
+                None => self.manual(core, h),
+            },
             Mode::Autopilot => self.route.as_ref().map_or(coast, |r| self.guide(r, core, h)),
             Mode::Orbit => core.orbit.map_or(coast, |o| self.insert(o, core, h)),
         }
@@ -747,6 +1010,12 @@ impl Vessel {
             }
             return Command { rates: self.follow(assist, core, thrust, h), action, axis: None };
         }
+        Command { rates: self.sticks(core, h), action, axis: None }
+    }
+
+    /// Rotation rates from the sticks and from holding.
+    fn sticks(&self, core: &Core, h: f64) -> Vec3 {
+        let input = &self.input;
         let max = self.limits.accel * h;
         let axis = |rate: f64, stick: f64| {
             if stick != 0.0 {
@@ -761,7 +1030,50 @@ impl Vessel {
         };
         let (w, r) = (core.rates, input.rotate);
         let rates = Vec3::new(axis(w.x, r.x), axis(w.y, r.y), axis(w.z, r.z));
-        Command { rates: clamp_length(rates, self.limits.rate), action, axis: None }
+        clamp_length(rates, self.limits.rate)
+    }
+
+    /// Manual control while docking: no main engine, rotation as by hand or
+    /// into the docked attitude but slow, fine thrusters, and braking relative
+    /// to the station on the axes without a key.
+    fn dock(&self, docking: Docking, core: &Core, h: f64) -> Command {
+        let input = &self.input;
+        let t = core.state.t;
+        let limits = Limits { rate: DOCK_RATE, ..self.limits };
+        let still = input.rotate == Vec3::ZERO;
+        let wanted = if still && docking.align {
+            attitude::steer_to(core.attitude, core.rates, docking.attitude(t), limits, h)
+        } else if let Some(assist) = self.assist.filter(|_| still) {
+            self.follow(assist, core, Vec3::ZERO, h)
+        } else {
+            self.sticks(core, h)
+        };
+        // A ship that already turns faster is braked, not stopped at once.
+        let rates = attitude::slew(core.rates, clamp_length(wanted, DOCK_RATE), limits.accel * h);
+
+        let force = if input.full { RCS_MANUAL } else { DOCK_ACCEL };
+        let keys = input.translate;
+        let mut rcs_body = clamp_length(keys, 1.0) * force;
+        if input.hold {
+            // What brings the velocity at the end of the step to that of the
+            // station, in the attitude in which the thrust will act.
+            let mut goal = docking.velocity(t + h);
+            if core.leaving {
+                goal += docking.station.attitude(t + h).rotate(docking.port.axis) * UNDOCK_SPEED;
+            }
+            let need = (goal - core.state.vel) * (1.0 / h) - core.gravity;
+            let middle = attitude::integrate(
+                core.attitude,
+                core.rates,
+                core.rates + (rates - core.rates) * 0.5,
+                0.5 * h,
+            );
+            let need = middle.inverse().rotate(need);
+            let free = |key: f64, value: f64| if key == 0.0 { value } else { 0.0 };
+            let brake = Vec3::new(free(keys.x, need.x), free(keys.y, need.y), free(keys.z, need.z));
+            rcs_body += clamp_length(brake, force);
+        }
+        Command { rates, action: Action::Direct { main: 0.0, rcs_body }, axis: None }
     }
 
     /// A rotation rate after one step of holding with the [`Helm`], differing

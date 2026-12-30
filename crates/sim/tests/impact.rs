@@ -1,7 +1,7 @@
 //! Impact: first contact, preview and independence of how the time is divided.
 
 use sim::{
-    Body, G0, ManualInput, Mode, State, Vec3, Vessel,
+    Body, G0, ManualInput, Mode, Obstacle, State, Vec3, Vessel,
     ephemeris::gravity,
     impact::find_impact,
     integrator::{Tolerance, dopri5, leapfrog},
@@ -64,7 +64,7 @@ fn contact_time_matches_a_fine_integration() {
         let hit = v.impact().expect("no impact");
         let exact = exact_contact(body, start);
         println!("{body:?}: after {:.3} s, error {:.4} s", hit.t - start.t, hit.t - exact);
-        assert_eq!(hit.body, body);
+        assert_eq!(hit.obstacle, Obstacle::Body(body));
         // The control step of 1 s sets the accuracy.
         assert!((hit.t - exact).abs() < 0.1, "{body:?}: {}", hit.t - exact);
         assert!(altitude(body, v.state()).abs() < 1e-3);
@@ -127,7 +127,7 @@ fn prediction_matches_the_flight() {
             hit.t - start.t,
             p.t - hit.t
         );
-        assert_eq!(p.body, body);
+        assert_eq!(p.obstacle, Obstacle::Body(body));
         assert!((p.t - hit.t).abs() < 1.0);
     }
     // A stable orbit does not warn.

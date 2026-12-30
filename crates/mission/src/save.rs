@@ -14,21 +14,25 @@ use crate::{
     burn::{Burn, End, Engine},
     flight::{date_in_range, parking_radius},
     hud::{Cause, PlanFailure},
+    station::DOCKS,
     trail::{TRAIL_POINTS, Trail},
     voyage::{
-        AUTOPILOT_HINT, ENGINE_HINT, HAND_HINT, HINT, HINT_TIME, HOT_HINT, LEVER, OUTAGE_HINT,
-        PROBE_CHUNK, READINGS, Reading, SUN_HINT, TRAIL_TICKS, hit_on, plan_path,
+        ASIDE_HINT, AUTOPILOT_HINT, CAUGHT_HINT, DOCKED_HINT, DOCKING_RANGE_HINT, DRIFT_HINT,
+        ENGINE_HINT, FAST_HINT, HAND_HINT, HINT, HINT_TIME, HOT_HINT, LEVER, LOCKED_HINT,
+        OUTAGE_HINT, PROBE_CHUNK, READINGS, Reading, SUN_HINT, TILTED_HINT, TRAIL_TICKS, hit_on,
+        plan_path, port_index, station_of,
     },
 };
 use lang::{Text, t};
 use serde_json::{Value, json};
 use sim::{
-    Aim, Assist, Body, ClockSnapshot, Insertion, ManualInput, Mode, Quat, SimClock, State, Track,
-    Vec3, Vessel, VesselSnapshot,
+    Aim, Assist, Body, ClockSnapshot, Insertion, ManualInput, Mode, Quat, SimClock, State, Station,
+    Track, Vec3, Vessel, VesselSnapshot,
     autopilot::{Plan, Target},
     clock::TICKS_PER_SECOND,
+    docking::{DOCK_ANGLE, Docked, Docking},
     impact::find_impact,
-    ship::Ship,
+    ship::{Ship, TANK},
     time::from_date,
     vessel::{Activity, STEP_AUTO, coast_path},
 };
@@ -39,6 +43,10 @@ const ATTEMPTS: u64 = 100_000;
 const MAX_PLAN: f64 = 3.2e8;
 /// No prediction reaches further, in s.
 const MAX_PREDICTION: f64 = 1.1e6;
+/// The clamps catch no further from the port than this, in m.
+const MAX_CAUGHT: f64 = 1.0;
+/// A docked ship is this close to the place that follows from the capture, in m, m/s and rad.
+const SAME_PLACE: f64 = 1e-3;
 /// Ticks that `f64` still counts exactly.
 const MAX_TICKS: u64 = 1 << 53;
 /// Limits far beyond anything a ship reaches.
@@ -46,8 +54,24 @@ const MAX_POS: f64 = 1e17;
 const MAX_VEL: f64 = 1e8;
 const MAX_ACCEL: f64 = 1e3;
 
-const HINTS: [Text; 7] =
-    [HINT, SUN_HINT, OUTAGE_HINT, HAND_HINT, AUTOPILOT_HINT, ENGINE_HINT, HOT_HINT];
+// Saved as index: new hints go to the end.
+const HINTS: [Text; 15] = [
+    HINT,
+    SUN_HINT,
+    OUTAGE_HINT,
+    HAND_HINT,
+    AUTOPILOT_HINT,
+    ENGINE_HINT,
+    HOT_HINT,
+    DOCKING_RANGE_HINT,
+    LOCKED_HINT,
+    DOCKED_HINT,
+    CAUGHT_HINT,
+    FAST_HINT,
+    ASIDE_HINT,
+    DRIFT_HINT,
+    TILTED_HINT,
+];
 const MODES: [Mode; 4] = [Mode::Coast, Mode::Manual, Mode::Autopilot, Mode::Orbit];
 const ENDS: [End; 3] = [End::Done, End::Abort, End::Overheat];
 const CAUSES: [Cause; 5] =
@@ -87,6 +111,7 @@ impl Voyage {
             lever,
             lever_dir,
             journey: _,
+            seen_touch: _, // only for the message at the time
             engine,
             program: _,
             long_burn,
@@ -131,7 +156,7 @@ impl Voyage {
         let pending = read_config(field(v, "pending")?)?;
         let flight = read_flight(field(v, "flight")?)?;
         let origin = read_flight(field(v, "origin")?)?;
-        let ship = read_vessel(field(v, "vessel")?)?;
+        let ship = read_vessel(field(v, "vessel")?, station_of(&origin))?;
         let clock = read_clock(field(v, "clock")?)?;
 
         // Clock and ship belong together: otherwise the next step would catch up endlessly.
@@ -226,6 +251,7 @@ impl Voyage {
             lever,
             lever_dir: num(v, "lever_dir", -1e6, 1e6)?,
             journey: 0,
+            seen_touch: None,
             engine: read_engine(field(v, "engine")?)?,
             program: None,
             long_burn: boolean(v, "long_burn")?,
@@ -276,8 +302,13 @@ fn name(x: impl std::fmt::Debug) -> String {
 }
 
 fn controls(i: ManualInput) -> Value {
-    let ManualInput { throttle, rotate, translate, hold } = i;
-    json!({ "throttle": throttle, "rotate": vec3(rotate), "translate": vec3(translate), "hold": hold })
+    let ManualInput { throttle, rotate, translate, hold, full } = i;
+    let mut out = json!({ "throttle": throttle, "rotate": vec3(rotate), "translate": vec3(translate), "hold": hold });
+    // Written only when on, so that other saves stay as they were.
+    if full {
+        out["full"] = json!(true);
+    }
+    out
 }
 
 fn ship_state(s: VesselSnapshot) -> Value {
@@ -297,6 +328,10 @@ fn ship_state(s: VesselSnapshot) -> Value {
         input,
         assist,
         route,
+        docking,
+        docked,
+        leaving,
+        refuelling,
         failed,
     } = s;
     let Quat { w, x, y, z } = attitude;
@@ -315,7 +350,7 @@ fn ship_state(s: VesselSnapshot) -> Value {
             json!({ "body": name(body), "offset": vec3(offset), "velocity": vec3(velocity) });
         json!({ "plan": plan(p), "target": target })
     });
-    json!({
+    let mut out = json!({
         "epoch": epoch,
         "max_accel": max_accel,
         "ticks": ticks,
@@ -334,7 +369,23 @@ fn ship_state(s: VesselSnapshot) -> Value {
         "assist": assist,
         "route": route,
         "failed": failed,
-    })
+    });
+    // The station follows from the flight the journey began with.
+    if let Some(d) = docking {
+        out["docking"] = json!({ "port": port_index(d), "align": d.align });
+        // Written only when set, so that other saves stay as they were.
+        if let Some(Docked { since, offset, turn }) = docked {
+            out["docking"]["docked"] =
+                json!({ "since": since, "offset": vec3(offset), "turn": vec3(turn) });
+        }
+        if leaving {
+            out["docking"]["leaving"] = json!(true);
+        }
+        if refuelling {
+            out["docking"]["refuelling"] = json!(true);
+        }
+    }
+    out
 }
 
 fn clock_state(c: ClockSnapshot) -> Value {
@@ -515,10 +566,11 @@ fn read_controls(v: &Value) -> Result<ManualInput, String> {
         rotate: vector(v, "rotate", 10.0)?,
         translate: vector(v, "translate", 10.0)?,
         hold: boolean(v, "hold")?,
+        full: v.get("full").map(|x| flag(x, "full")).transpose()?.unwrap_or(false),
     })
 }
 
-fn read_vessel(v: &Value) -> Result<VesselSnapshot, String> {
+fn read_vessel(v: &Value, station: Station) -> Result<VesselSnapshot, String> {
     let epoch = date(v, "epoch")?;
     let ticks = int(v, "ticks", MAX_TICKS)?;
     let t = epoch + ticks as f64 / f64::from(TICKS_PER_SECOND);
@@ -567,7 +619,16 @@ fn read_vessel(v: &Value) -> Result<VesselSnapshot, String> {
         };
         Ok((read_plan(field(r, "plan")?)?, target))
     };
-    Ok(VesselSnapshot {
+    let mode = named(v, "mode", &MODES)?;
+    let docking = |d: &Value| -> Result<Docking, String> {
+        // Docking is part of manual control.
+        if mode != Mode::Manual {
+            return Err(bad("docking"));
+        }
+        let port = DOCKS[int(d, "port", DOCKS.len() as u64 - 1)? as usize];
+        Ok(Docking { station, port, align: boolean(d, "align")? })
+    };
+    let mut snapshot = VesselSnapshot {
         epoch,
         max_accel: num(v, "max_accel", 1e-3, MAX_ACCEL)?,
         ticks,
@@ -588,12 +649,54 @@ fn read_vessel(v: &Value) -> Result<VesselSnapshot, String> {
             .transpose()?,
         orbit: optional(v, "orbit")?.map(orbit).transpose()?,
         axis: optional(v, "axis")?.map(|a| read_vec3(a, "axis", 1.1)).transpose()?,
-        mode: named(v, "mode", &MODES)?,
+        mode,
         input: read_controls(field(v, "input")?)?,
         assist: optional(v, "assist")?.map(assist).transpose()?,
         route: optional(v, "route")?.map(route).transpose()?,
+        docking: v.get("docking").filter(|x| !x.is_null()).map(docking).transpose()?,
+        docked: None,
+        leaving: false,
+        refuelling: false,
         failed: boolean(v, "failed")?,
-    })
+    };
+    if let (Some(docking), Some(d)) = (snapshot.docking, v.get("docking")) {
+        read_clamps(d, docking, &mut snapshot)?;
+    }
+    Ok(snapshot)
+}
+
+/// What the clamps of `docking` add to a ship.
+fn read_clamps(d: &Value, docking: Docking, s: &mut VesselSnapshot) -> Result<(), String> {
+    let set = |key| d.get(key).map(|x| flag(x, key)).transpose().map(|x| x.unwrap_or(false));
+    s.leaving = set("leaving")?;
+    s.refuelling = set("refuelling")?;
+    if let Some(x) = d.get("docked") {
+        let docked = Docked {
+            since: int(x, "since", s.ticks)?,
+            offset: vector(x, "offset", MAX_CAUGHT)?,
+            turn: vector(x, "turn", DOCK_ANGLE + SAME_PLACE)?,
+        };
+        if docked.turn.length() > DOCK_ANGLE + SAME_PLACE || s.leaving {
+            return Err(bad("docked"));
+        }
+        // Only a ship that really is where the clamps hold it.
+        let t = s.epoch + s.ticks as f64 / f64::from(TICKS_PER_SECOND);
+        let (at, attitude) = docked.pose(&docking, s.ticks, t);
+        if (s.pos - at.pos).length() > SAME_PLACE
+            || (s.vel - at.vel).length() > SAME_PLACE
+            || s.attitude.angle_to(attitude) > SAME_PLACE
+            || s.rates != Vec3::ZERO
+        {
+            return Err(bad("docked"));
+        }
+        s.docked = Some(docked);
+    }
+    // Only a secured ship takes on propellant, and only while there is room.
+    let secured = s.docked.is_some_and(|d| s.ticks - d.since >= sim::docking::PULL_IN);
+    if s.refuelling && !(secured && s.ship.propellant < TANK) {
+        return Err(bad("refuelling"));
+    }
+    Ok(())
 }
 
 fn read_clock(v: &Value) -> Result<ClockSnapshot, String> {

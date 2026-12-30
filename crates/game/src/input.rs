@@ -20,10 +20,12 @@ use sim::{Aim, Vec3 as DVec3, time::DAY};
 
 /// One-shot keys, every frame:
 ///
-/// - 1 ship view, 2 map, T toggle; Tab cycle the map focus (Shift: backwards).
+/// - 1 ship view, 2 map, T toggle; Tab cycle the map focus (Shift: backwards), in the ship view
+///   while docking the next port instead.
 /// - Space pause, Up / Down faster / slower time.
-/// - M manual control, P autopilot, N coast, 4 orbit autopilot.
-/// - 5 to 9 pointing aids (Shift on 7 to 9: opposite direction).
+/// - M manual control, P autopilot, N coast, 4 orbit autopilot, Shift+4 docking mode.
+/// - 5 to 9 pointing aids (Shift on 7 to 9: opposite direction); docked, the services of the
+///   station.
 /// - Comma start or abort the engine program, H attitude hold, X throttle 0, B full throttle.
 /// - G / F raise / lower the planned acceleration, Right / Left move the departure date by 1 day
 ///   (Shift: 30), Z (or Y) next destination, Enter plan the new flight, R restart the flight.
@@ -53,7 +55,12 @@ pub fn keys(
     if keys.just_pressed(KeyCode::ArrowDown) {
         voyage.slower();
     }
-    if keys.just_pressed(KeyCode::Tab) {
+    if keys.just_pressed(KeyCode::Tab)
+        && screen.0.view == ViewKind::Ship
+        && voyage.docking().is_some()
+    {
+        voyage.next_dock(shift);
+    } else if keys.just_pressed(KeyCode::Tab) {
         let focus = cycle_focus(view.cam.focus, shift);
         view.cam.set_focus(focus);
         // An open info panel follows the focus.
@@ -69,17 +76,30 @@ pub fn keys(
         voyage.coast();
     }
     if keys.just_pressed(KeyCode::Digit4) {
-        voyage.orbit();
+        if shift {
+            voyage.toggle_docking();
+        } else {
+            voyage.orbit();
+        }
     }
-    // Pointing aids; with Shift 7 to 9 aim the opposite way.
-    for (key, aim, opposite) in [
+    // Pointing aids; with Shift 7 to 9 aim the opposite way. Docked, the same digits are the
+    // services of the station.
+    for (service, (key, aim, opposite)) in [
         (KeyCode::Digit5, Aim::Prograde, Aim::Prograde),
         (KeyCode::Digit6, Aim::Retrograde, Aim::Retrograde),
         (KeyCode::Digit7, Aim::Target, Aim::AntiTarget),
         (KeyCode::Digit8, Aim::Normal, Aim::AntiNormal),
         (KeyCode::Digit9, Aim::RadialOut, Aim::RadialIn),
-    ] {
-        if keys.just_pressed(key) {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if !keys.just_pressed(key) {
+            continue;
+        }
+        if voyage.docked() {
+            voyage.serve(service);
+        } else {
             voyage.aim(if shift { opposite } else { aim });
         }
     }
@@ -141,6 +161,7 @@ pub fn steering(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut game: ResM
         throttle: axis(KeyCode::KeyV, KeyCode::KeyC),
         left: keys.pressed(KeyCode::KeyA),
         right: keys.pressed(KeyCode::KeyD),
+        full: keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]),
     };
     game.voyage().control(controls, time.delta_secs_f64());
 }

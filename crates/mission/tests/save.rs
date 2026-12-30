@@ -420,6 +420,68 @@ fn hostile_values_are_rejected() {
     }
 }
 
+/// In docking mode, lining up and pushing with full force.
+fn docking() -> (Voyage, Controls) {
+    let mut v = voyage();
+    v.toggle_docking();
+    v.next_dock(false);
+    v.aim(Aim::Target);
+    let push = Controls { translate: Vec3::new(1.0, 0.0, -1.0), full: true, ..Controls::default() };
+    for _ in 0..30 {
+        v.control(push, 0.1);
+        v.advance(0.1);
+    }
+    assert!(v.docking().is_some() && v.dock_aligned());
+    (v, push)
+}
+
+#[test]
+fn docking_continues_bit_for_bit() {
+    let (mut v, push) = docking();
+    let port = v.docking().unwrap().0;
+    let copy = reload(&v);
+    assert_eq!(copy.docking().unwrap().0, port);
+    assert!(copy.dock_aligned() && copy.vessel().input().full);
+    same(&mut v, 60, push);
+    let (mut v, _) = docking();
+    same(&mut v, 60, Controls::default());
+}
+
+#[test]
+fn saves_without_the_docking_fields_load() {
+    // Without docking mode they are not even written.
+    let mut old = voyage().to_json().unwrap();
+    assert!(old["vessel"].get("docking").is_none() && old["input"].get("full").is_none());
+    assert!(Voyage::from_json(&old).unwrap().docking().is_none());
+    // An older save has neither of them.
+    old = docking().0.to_json().unwrap();
+    for part in ["/input", "/vessel/input"] {
+        assert!(old.pointer_mut(part).unwrap().as_object_mut().unwrap().remove("full").is_some());
+    }
+    old["vessel"].as_object_mut().unwrap().remove("docking").unwrap();
+    let copy = Voyage::from_json(&old).unwrap();
+    assert!(copy.docking().is_none() && !copy.vessel().input().full);
+}
+
+#[test]
+fn a_broken_docking_mode_is_an_error() {
+    let good = docking().0.to_json().unwrap();
+    assert!(survive(&good));
+    for (path, value) in [
+        ("/vessel/docking/port", json!(4)),
+        ("/vessel/docking/port", json!(u64::MAX)),
+        ("/vessel/docking/port", json!(-1)),
+        ("/vessel/docking/align", json!(1)),
+        ("/vessel/docking", json!({ "port": 0 })),
+        ("/vessel/docking", json!("x")),
+        ("/vessel/mode", json!("Coast")),
+    ] {
+        let mut broken = good.clone();
+        *broken.pointer_mut(path).unwrap() = value;
+        assert!(Voyage::from_json(&broken).is_err(), "{path}");
+    }
+}
+
 /// Hafen 1 is tied to the start of the flight: replanning, restart and loading do not move it, a
 /// new flight begins next to it again.
 #[test]

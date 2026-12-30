@@ -1,0 +1,134 @@
+# Docking at Harbor 1
+
+Docking mode helps you fly the last kilometre to a dock of Harbor 1 with the
+attitude thrusters. Arrive slowly and straight and the clamps catch the ship;
+docked, you can refuel.
+
+Press `Shift`+`4` within 5 km of the station. You start about 1 km from it, so
+this works right at the beginning of a flight. Press `Shift`+`4` again to leave;
+the ship stays in manual control. The learning mode has no docking mode.
+
+In docking mode
+
+- the main engine is locked,
+- the thrusters are fine (0.05 m/s²), and `Shift` held gives full force (0.5 m/s²),
+- the ship turns at most 1° per second,
+- **without a thruster key the ship brakes by itself** and comes to rest next to
+  the dock; `H` switches this off and on,
+- time runs at most 10 times faster.
+
+![The docking display on the way to a dock](../images/docking.jpg)
+
+## Keys
+
+| Key | Effect |
+|---|---|
+| `Shift`+`4` | docking mode on / off |
+| `7` | turn the ship to fit the dock (again: stop) |
+| `I` `K` `U` `O` | move sideways and up or down |
+| `L` `J` | closer / away, once the ship is lined up |
+| `Shift` (held) | full force, also for braking |
+| `Tab` / `Shift`+`Tab` | next / previous dock (ship view) |
+| `W` `S` `A` `D` `Q` `E` | turn by hand |
+| `H` | braking and rotation damping off / on |
+| `5` (docked) | start or stop refuelling |
+| `Shift`+`4` (docked) | undock |
+
+## The display
+
+The course lens below turns into a view **out of the hatch**, the door on the
+right-hand side of the ship. The nose of the ship is on the **left** of the disc.
+
+- **Cross:** where the dock's approach line is. The letter at the rim next to it
+  lights up: that is the key to press. Fly towards the cross until it sits in the
+  small circle in the middle (less than 0.5 m aside). The dashed line shows the
+  way. Far offsets are drawn closer in, so the last metres are easy to see.
+- **Ring:** where the hatch has to look. When it is in the middle, the hatch
+  faces the dock. The notch on the ring shows where the nose has to point; it
+  belongs on the left. Both turn teal within 5°.
+- **Left:** speed towards the dock (closing), sideways offset and angle.
+- **Right:** distance, sideways speed and propellant.
+
+The closing speed changes colour:
+
+| Colour | Meaning | What to do |
+|---|---|---|
+| white | the fine thrusters can stop you in time | carry on |
+| amber | only full force still can, or in the last 10 m you are faster than 0.3 m/s | hold `Shift` without any other key |
+| red | you will hit the dock even with full force | hold `Shift` and steer past it with `I` `K` `U` `O` |
+
+In the 3D view, a mark such as `+ Dock 2` shows the chosen port, with an arrow at
+the edge of the screen when it is out of sight. The thruster flames are drawn
+stronger than the fine thrust is, so that you can see them.
+
+## Contact
+
+The clamps only work in docking mode and only at the chosen dock. What happens
+when the hatch reaches it depends on how you arrive. All values are those of the
+hatch against the dock.
+
+| Result | When | What happens |
+|---|---|---|
+| docked | towards the dock at most 0.3 m/s, at most 0.5 m beside it, at most 0.1 m/s sideways, at most 5° tilted | the clamps close and pull the ship in within 4 s |
+| bump | anything else up to 2 m/s | the ship bounces off; no damage |
+| crash | faster than 2 m/s | the ship explodes |
+
+After a bump a message says what was wrong:
+
+| Message | Do this |
+|---|---|
+| *Too fast: at most 0.3 m/s* | come in slower, with short taps on `L` |
+| *Too far off: cross to the middle* | back off and centre the cross |
+| *Sliding sideways: brake first* | let go of the keys until the ship is still |
+| *Tilted: line up with 7* | press `7` and wait for the ring |
+
+Beside the dock, more than about 6 m from its middle, the ship passes by. The
+rest of the station has no collision yet. After a crash, `R` starts again and
+`Enter` plans a new flight.
+
+## Docked
+
+![The panel of a docked ship while it refuels](../images/docked.jpg)
+
+The ship moves with the station and uses no propellant. Instead of the docking
+display a panel shows the tank and what you can do. Press the key or click the
+row:
+
+| Action | Key | Notes |
+|---|---|---|
+| Refuel | `5` | 5 t per second, a whole tank takes 50 s; press again to stop |
+| Undock | `Shift`+`4` | the clamps open and push the ship off with 0.2 m/s |
+
+While docked the engine, the thrusters, the pointing aids and the autopilot do
+nothing. Time runs up to 100 times faster. Saving works as usual.
+
+After undocking, docking mode stays on. The ship drifts out and comes to rest
+about 10 m from the dock, or sooner when you press a thruster key. Press
+`Shift`+`4` again to leave docking mode, then `P` for the autopilot to plan your
+flight anew.
+
+## Docking for the first time
+
+1. At the start of a flight press `Shift`+`4`. The top left now says *Docking*.
+2. Press `7`. The ship turns until the ring is in the middle. With `↑` the time
+   runs faster; `↓` slows it down again.
+3. Look at the cross and press the key whose letter is lit. Hold `Shift` as well
+   for the long way, and let go early: the ship brakes by itself.
+4. When the cross is in the middle, hold `L` to come closer. Let go and the ship
+   stops. From 1 m/s it needs 10 m to stop, from 2 m/s already 40 m.
+5. In the last 10 m stay below 0.3 m/s: use short taps on `L`, and correct the
+   cross now and then. The closing speed is white while it is safe.
+6. The panel appears: you are docked. Press `5` to refuel.
+7. Press `Shift`+`4` to undock.
+
+The chosen dock is the nearest one you are on the right side of. If the display
+says *Behind the dock*, fly around the station first, or choose another dock with
+`Tab`.
+
+If you would rather turn by hand, press the key for where the mark is. Turning by
+hand stops `7`.
+
+| Mark | Left | Right | Top | Bottom |
+|---|---|---|---|---|
+| ring | `A` | `D` | `Q` | `E` |
+| notch | | | `S` | `W` |

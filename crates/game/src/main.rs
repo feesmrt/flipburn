@@ -7,14 +7,14 @@
 //!
 //! `main` builds the voyage and the initial look, then registers:
 //!
-//! - `Startup`: the `setup` of `map`, `ship_view`, `planets`, `blast`, `ui`, `instruments` and
-//!   `perf` (not chained). `menu` and `outage` add their own setups.
+//! - `Startup`: the `setup` of `map`, `ship_view`, `planets`, `blast`, `ui`, `instruments`,
+//!   `dock_panel` and `perf` (not chained). `menu` and `outage` add their own setups.
 //! - `PostStartup`: `scenario::setup` then `screenshot::setup` (developer pictures only).
 //! - `Update`, one chain: input and clock (`input::keys`, `input::steering`, `input::mouse`,
 //!   `map::mouse`, `input::advance`), camera switch (`ui::cameras`), ship view (camera, ship,
 //!   plume, puffs, planets, sky, lights, station), map (camera, panels, planets, sky, lines), HUD
-//!   (`instruments::click`, `instruments::update`) and `ui::markers`. The chain fixes the order so
-//!   that everything drawn in a frame shows the same instant.
+//!   (`instruments::click`, `instruments::update`, the docked panel beside them) and `ui::markers`.
+//!   The chain fixes the order so that everything drawn in a frame shows the same instant.
 //! - Also in `Update`: `blast::systems` after the engine lamps; `blast::crash` and
 //!   `screenshot::explosion` between `input::advance` and the ship camera; model loading, shadows,
 //!   sky environment and the picture helper after the sun light; `perf::update` after the camera
@@ -32,6 +32,7 @@
 //! save and restarting replace them as a set (`menu`).
 
 mod blast;
+mod dock_panel;
 mod environment;
 mod glb;
 mod input;
@@ -195,6 +196,7 @@ fn main() {
                 blast::setup,
                 ui::setup,
                 instruments::setup,
+                dock_panel::setup,
                 perf::setup,
             ),
         )
@@ -223,7 +225,13 @@ fn main() {
                 ship_view::engine,
                 station::place,
                 (map::camera, map::panels, planets::update_map, map::sky, map::draw).chain(),
-                (instruments::click.run_if(menu::closed), instruments::update).chain(),
+                (
+                    instruments::click.run_if(menu::closed),
+                    dock_panel::click.run_if(menu::closed),
+                    instruments::update,
+                    dock_panel::update,
+                )
+                    .chain(),
                 ui::markers,
             )
                 .chain(),

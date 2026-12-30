@@ -11,19 +11,22 @@
 use crate::{
     Flight, FlightConfig, Planner,
     burn::{self, Burn, End, Engine},
+    docking,
     hud::PlanFailure,
     lens,
     scene::reference_body,
-    station, thrusters,
+    station::{self, DOCKS},
+    thrusters,
     trail::Trail,
 };
 use lang::Text;
 use sim::{
-    AU, Aim, Assist, Body, G0, Helm, Impact, ManualInput, Mode, Pilot, Quat, SimClock, State,
-    Station, Vec3, Vessel,
+    AU, Aim, Assist, Body, G0, Helm, Impact, ManualInput, Mode, Obstacle, Pilot, Quat, SimClock,
+    State, Station, Vec3, Vessel,
     attitude::NOSE,
     autopilot::{Target, replan},
     clock::TICKS_PER_SECOND,
+    docking::{Docking, Fault, Relative, Touch},
     impact::find_impact,
     ship::Ship,
     time::{DAY, from_date},
@@ -76,6 +79,29 @@ pub const HOT_HINT: Text = Text::new(
     "Triebwerk zu heiß: erst unter 600 °C wieder",
     "Engine too hot: wait until it is below 600 °C",
 );
+/// Hint: too far from the station for the docking mode.
+pub const DOCKING_RANGE_HINT: Text =
+    Text::new("Andocken erst unter 5 km", "Docking only within 5 km");
+/// Hint: the main engine stays off while docking.
+pub const LOCKED_HINT: Text =
+    Text::new("Haupttriebwerk im Andockmodus gesperrt", "Main engine locked in docking mode");
+/// Hint: the clamps hold, so nothing flies.
+pub const DOCKED_HINT: Text =
+    Text::new("Angedockt: ablegen mit Umschalt+4", "Docked: undock with Shift+4");
+/// Hint: the clamps have closed.
+pub const CAUGHT_HINT: Text = Text::new("Angedockt", "Docked");
+/// Hint after a bump: closing too fast.
+pub const FAST_HINT: Text = Text::new("Zu schnell: höchstens 0,3 m/s", "Too fast: at most 0.3 m/s");
+/// Hint after a bump: too far off the port axis.
+pub const ASIDE_HINT: Text =
+    Text::new("Zu weit daneben: Kreuz in die Mitte", "Too far off: cross to the middle");
+/// Hint after a bump: moving sideways.
+pub const DRIFT_HINT: Text =
+    Text::new("Seitlich zu schnell: erst abbremsen", "Sliding sideways: brake first");
+/// Hint after a bump: not in the docked attitude.
+pub const TILTED_HINT: Text = Text::new("Schief: mit 7 ausrichten", "Tilted: line up with 7");
+/// Gain of the thruster flames while docking; only the picture, not the flight.
+const FINE_SHOWN: f64 = 4.0;
 /// How far the throttle lever reaches beyond 0 and 1 when a program limits it.
 pub(crate) const LEVER: (f64, f64) = (-0.5, 1.5);
 /// Tilt of the nose out of the orbital plane at the start of a system outage, in radians.
@@ -84,11 +110,12 @@ const OUTAGE_TILT: f64 = std::f64::consts::FRAC_PI_3;
 /// The ship is destroyed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Crash {
-    /// The body hit.
-    pub body: Body,
-    /// Velocity relative to the body in m/s.
+    /// What was hit.
+    pub obstacle: Obstacle,
+    /// Velocity relative to it in m/s.
     pub velocity: Vec3,
-    /// From the centre of the body to the point of impact, unit vector (world).
+    /// From the centre of the body to the point of impact, unit vector (world); zero at the
+    /// station.
     pub normal: Vec3,
     /// Real time since the contact in s; runs although the clock stands.
     pub since: f64,
@@ -160,6 +187,8 @@ pub struct Controls {
     pub left: bool,
     /// The key D.
     pub right: bool,
+    /// Full thruster force (Shift); only acts in docking mode and is no input by itself.
+    pub full: bool,
 }
 
 /// The journey being played: ship, clock, flight plan and everything shown about them.
@@ -209,6 +238,8 @@ pub struct Voyage {
     pub(crate) lever_dir: f64,
     /// Counts restarts and new flights.
     pub(crate) journey: u64,
+    /// The last contact that has been reported.
+    pub(crate) seen_touch: Option<(u64, Touch)>,
     /// Temperature and run of the engine program.
     pub(crate) engine: Engine,
     pub(crate) program: Option<Arc<dyn burn::Program>>,
@@ -255,6 +286,7 @@ impl Voyage {
             lever: None,
             lever_dir: 0.0,
             journey: 0,
+            seen_touch: None,
             engine: Engine::default(),
             program: None,
             long_burn: false,
@@ -358,8 +390,133 @@ impl Voyage {
     /// Hafen 1 is tied to the start of the flight the journey began with: replanning and saves
     /// change nothing about it.
     pub fn station(&self) -> Station {
-        let plan = &self.origin.plan;
-        Station::new(plan.start, station::start_offset(plan.start.pos, plan.phases()[0].1))
+        station_of(&self.origin)
+    }
+
+    /// The chosen port (index into [`DOCKS`]) and the ship relative to it, while docking.
+    pub fn docking(&self) -> Option<(usize, Relative)> {
+        let docking = self.vessel.docking().filter(|_| self.crash.is_none())?;
+        let (ship, attitude) = self.render_state();
+        let relative = docking.relative(ship, attitude, self.vessel.rates());
+        Some((port_index(docking), relative))
+    }
+
+    /// Heliocentric position of the chosen port in the displayed instant, while docking.
+    pub fn dock_position(&self) -> Option<Vec3> {
+        let docking = self.vessel.docking().filter(|_| self.crash.is_none())?;
+        let t = self.render_state().0.t;
+        let station = docking.station;
+        Some(station.state(t).pos + station.attitude(t).rotate(docking.port.position))
+    }
+
+    /// Whether the ship is lining itself up with the port.
+    pub fn dock_aligned(&self) -> bool {
+        self.vessel.docking().is_some_and(|d| d.align)
+    }
+
+    /// Whether the clamps of a port hold the ship.
+    pub fn docked(&self) -> bool {
+        self.crash.is_none() && self.vessel.docked().is_some()
+    }
+
+    /// Starts or stops the service with this index in [`docking::Service::ALL`]; nothing unless
+    /// docked and pulled in.
+    pub fn serve(&mut self, index: usize) {
+        if !self.vessel.secured() || self.crash.is_some() {
+            return;
+        }
+        if let Some(service) = docking::Service::ALL.get(index) {
+            service.toggle(&mut self.vessel);
+        }
+    }
+
+    /// Switches docking mode on, from every mode near enough to the station, or off again; then
+    /// the ship stays in manual control. Docked it undocks instead, and the mode stays on.
+    pub fn toggle_docking(&mut self) {
+        if self.crash.is_some() {
+            return;
+        }
+        if self.docked() {
+            return self.undock();
+        }
+        if self.vessel.docking().is_some() {
+            return self.vessel.set_docking(None);
+        }
+        if self.systems.is_some() || self.attitude_failed() {
+            return self.show_hint(OUTAGE_HINT);
+        }
+        let station = self.station();
+        let (ship, attitude) = self.render_state();
+        if docking::distance(&station, ship, attitude) > docking::RANGE {
+            return self.show_hint(DOCKING_RANGE_HINT);
+        }
+        let port = DOCKS[docking::nearest(&station, ship, attitude)];
+        self.enter_manual();
+        while self.clock.warp() > docking::WARP {
+            self.clock.slower();
+        }
+        self.vessel.set_docking(Some(Docking { station, port, align: false }));
+    }
+
+    fn undock(&mut self) {
+        // Still being pulled in.
+        if !self.vessel.secured() {
+            return;
+        }
+        while self.clock.warp() > docking::WARP {
+            self.clock.slower();
+        }
+        self.vessel.undock();
+        // The plan knows nothing of this place.
+        self.left_plan = true;
+        self.prediction_age = None;
+    }
+
+    /// While docked nothing flies: says so and returns `true`.
+    fn held(&mut self) -> bool {
+        let held = self.docked();
+        if held {
+            self.show_hint(DOCKED_HINT);
+        }
+        held
+    }
+
+    /// Reports a new contact with a port. A catch also lets go of the keys, so that none of them
+    /// still counts after undocking.
+    fn note_touch(&mut self) {
+        let touch = self.vessel.touch();
+        if touch == self.seen_touch {
+            return;
+        }
+        self.seen_touch = touch;
+        match touch.map(|t| t.1) {
+            Some(Touch::Docked) => {
+                self.input.rotate = Vec3::ZERO;
+                self.input.translate = Vec3::ZERO;
+                self.input.full = false;
+                self.vessel.set_input(self.input);
+                self.show_hint(CAUGHT_HINT);
+            }
+            Some(Touch::Bump(fault)) => self.show_hint(match fault {
+                Fault::Fast => FAST_HINT,
+                Fault::Aside => ASIDE_HINT,
+                Fault::Drift => DRIFT_HINT,
+                Fault::Tilted => TILTED_HINT,
+            }),
+            // The crash has its own report.
+            Some(Touch::Crash) | None => {}
+        }
+    }
+
+    /// Chooses the next port, or the one before; nothing outside of docking mode or while docked.
+    pub fn next_dock(&mut self, back: bool) {
+        let free = self.crash.is_none() && self.vessel.docked().is_none();
+        let Some(docking) = self.vessel.docking().filter(|_| free) else {
+            return;
+        };
+        let step = if back { DOCKS.len() - 1 } else { 1 };
+        let port = DOCKS[(port_index(docking) + step) % DOCKS.len()];
+        self.vessel.set_docking(Some(Docking { port, ..docking }));
     }
 
     /// The ship.
@@ -414,7 +571,7 @@ impl Voyage {
     /// Body and time left in s if the ship, flown as it is now, hits something.
     pub fn collision(&self) -> Option<(Body, f64)> {
         let hit = self.expected_hit()?;
-        Some((hit.body, (hit.t - self.clock.time()).max(0.0)))
+        Some((hit.obstacle.body()?, (hit.t - self.clock.time()).max(0.0)))
     }
     /// The orbit autopilot will not prevent the impact.
     pub fn orbit_doomed(&self) -> bool {
@@ -454,12 +611,14 @@ impl Voyage {
     }
 
     /// Unsmoothed strength of each nozzle of [`thrusters::THRUSTERS`]. Without propellant all stay
-    /// dark, even if the ship is still turning.
+    /// dark, even if the ship is still turning. The fine thrust of docking mode is drawn stronger
+    /// than it is ([`FINE_SHOWN`]), otherwise it could hardly be seen.
     pub fn thruster_levels(&self) -> [f64; thrusters::COUNT] {
         if self.vessel.ship().propellant <= 0.0 {
             return [0.0; thrusters::COUNT];
         }
-        thrusters::levels(self.activity.rcs, self.activity.turn, self.vessel.limits())
+        let gain = if self.vessel.docking().is_some() { FINE_SHOWN } else { 1.0 };
+        thrusters::levels(self.activity.rcs * gain, self.activity.turn, self.vessel.limits())
     }
 
     /// Rate of turn of the heading on the map in rad/s, counter-clockwise positive.
@@ -488,6 +647,8 @@ impl Voyage {
         self.vessel.set_attitude_failure(failed);
         self.readings.clear();
         if failed {
+            // A failure does not ask: the clamps open.
+            self.vessel.set_docking(None);
             self.coast();
         }
     }
@@ -523,6 +684,7 @@ impl Voyage {
         if !self.is_replanning() {
             self.clock.advance(dt);
             self.fly();
+            self.note_touch();
             self.check_crash(dt);
         }
         self.activity = self.vessel.activity();
@@ -594,7 +756,7 @@ impl Voyage {
         self.probe = None;
         self.end_burn();
         self.crash = Some(Crash {
-            body: hit.body,
+            obstacle: hit.obstacle,
             velocity: hit.velocity,
             normal: hit.normal,
             since: since.min(dt),
@@ -714,10 +876,16 @@ impl Voyage {
             self.clock.toggle_pause();
         }
     }
-    /// One time warp step up, limited to [`MANUAL_WARP`] when flying by hand.
+    /// One time warp step up, limited to [`MANUAL_WARP`] when flying by hand or docked and to
+    /// [`docking::WARP`] while docking.
     pub fn faster(&mut self) {
-        if self.crash.is_none() && (self.mode() != Mode::Manual || self.clock.warp() < MANUAL_WARP)
-        {
+        let limit = match self.mode() {
+            _ if self.docked() => MANUAL_WARP,
+            _ if self.vessel.docking().is_some() => docking::WARP,
+            Mode::Manual => MANUAL_WARP,
+            _ => u32::MAX,
+        };
+        if self.crash.is_none() && self.clock.warp() < limit {
             self.clock.faster();
             // The preview now has to reach further.
             self.prediction_age = None;
@@ -732,7 +900,7 @@ impl Voyage {
 
     /// Take the controls, or go back to coasting.
     pub fn toggle_manual(&mut self) {
-        if self.crash.is_some() {
+        if self.crash.is_some() || self.held() {
             return;
         }
         if self.mode() == Mode::Manual {
@@ -755,6 +923,7 @@ impl Voyage {
         self.input.throttle = 0.0;
         self.input.rotate = Vec3::ZERO;
         self.input.translate = Vec3::ZERO;
+        self.input.full = false;
         (self.lever, self.lever_dir) = (None, 0.0);
         self.set_mode(Mode::Manual);
     }
@@ -769,10 +938,15 @@ impl Voyage {
     }
 
     /// Switches an aiming aid on or, with the same direction, off. From coasting this changes to
-    /// manual control with throttle 0; autopilot and orbit are never left on the side.
+    /// manual control with throttle 0; autopilot and orbit are never left on the side. While
+    /// docking, the target aids line the ship up with the port instead.
     pub fn aim(&mut self, aim: Aim) {
-        if self.crash.is_some() {
+        if self.crash.is_some() || self.docked() {
             return;
+        }
+        if let Some(docking) = self.vessel.docking().filter(|_| aim.is_target()) {
+            let align = !docking.align;
+            return self.vessel.set_docking(Some(Docking { align, ..docking }));
         }
         if self.systems.is_some_and(|s| !s.aim) {
             return self.show_hint(OUTAGE_HINT);
@@ -794,7 +968,7 @@ impl Voyage {
 
     /// All engines off.
     pub fn coast(&mut self) {
-        if self.crash.is_some() {
+        if self.crash.is_some() || self.held() {
             return;
         }
         self.replanning.cancel();
@@ -803,6 +977,9 @@ impl Voyage {
 
     /// Flies on with the plan if it still fits, otherwise replans.
     pub fn autopilot(&mut self) {
+        if self.held() {
+            return;
+        }
         if self.crash.is_some() || self.mode() == Mode::Autopilot || self.is_replanning() {
             return;
         }
@@ -832,6 +1009,9 @@ impl Voyage {
     /// Swings into a circular orbit around the body in whose sphere of influence the ship is, and
     /// holds it.
     pub fn orbit(&mut self) {
+        if self.held() {
+            return;
+        }
         if self.crash.is_some() || self.mode() == Mode::Orbit {
             return;
         }
@@ -900,6 +1080,12 @@ impl Voyage {
         if self.crash.is_some() {
             return;
         }
+        if throttle > 0.0 && self.held() {
+            return;
+        }
+        if self.vessel.docking().is_some() && throttle > 0.0 {
+            return self.show_hint(LOCKED_HINT);
+        }
         if let Some(systems) = self.systems {
             if throttle <= 0.0 {
                 self.end_burn();
@@ -937,20 +1123,36 @@ impl Voyage {
             return;
         }
         let dt = if real_dt.is_finite() { real_dt.clamp(0.0, MAX_FRAME) } else { 0.0 };
+        if self.docked() {
+            let flying = controls.rotate != Vec3::ZERO
+                || controls.translate != Vec3::ZERO
+                || controls.throttle > 0.0
+                || controls.left
+                || controls.right;
+            if flying {
+                self.show_hint(DOCKED_HINT);
+            }
+            return;
+        }
         if let Some(systems) = self.systems {
             return self.control_by_program(systems, controls, dt);
         }
         if self.mode() != Mode::Manual {
             // The autopilot is never left on the side.
-            if controls != Controls::default() {
+            if (Controls { full: false, ..controls }) != Controls::default() {
                 self.show_hint(HINT);
             }
             return;
         }
         self.input.rotate = controls.rotate;
         self.input.translate = controls.translate;
-        self.input.throttle =
-            (self.input.throttle + controls.throttle * dt / THROTTLE_TIME).clamp(0.0, 1.0);
+        let docking = self.vessel.docking().is_some();
+        self.input.full = controls.full && docking;
+        let lever = if docking { 0.0 } else { controls.throttle };
+        if docking && controls.throttle > 0.0 {
+            self.show_hint(LOCKED_HINT);
+        }
+        self.input.throttle = (self.input.throttle + lever * dt / THROTTLE_TIME).clamp(0.0, 1.0);
         self.vessel.set_input(self.input);
     }
 
@@ -1066,7 +1268,9 @@ impl Voyage {
             points.extend(self.prediction_states().into_iter().skip(1).map(|s| s.pos));
             let end = ship.t + horizon(ship);
             if let Some(hit) = self.coast_hit.filter(|h| h.t <= end && h.t >= ship.t) {
-                points.push(hit.body.position(hit.t) + hit.normal * hit.body.radius());
+                points.extend(
+                    hit.obstacle.body().map(|b| b.position(hit.t) + hit.normal * b.radius()),
+                );
             }
         }
         points
@@ -1078,6 +1282,17 @@ impl Voyage {
         points.push(self.render_state().0.pos);
         points
     }
+}
+
+/// The station of a journey that began with `origin`.
+pub(crate) fn station_of(origin: &Flight) -> Station {
+    let plan = &origin.plan;
+    Station::new(plan.start, station::start_offset(plan.start.pos, plan.phases()[0].1))
+}
+
+/// Which of [`DOCKS`] the ship flies to.
+pub(crate) fn port_index(docking: Docking) -> usize {
+    DOCKS.iter().position(|p| *p == docking.port).unwrap_or(0)
 }
 
 pub(crate) fn hit_on(flight: &Flight) -> Option<Impact> {
@@ -1104,6 +1319,7 @@ fn horizon(s: State) -> f64 {
 mod tests {
     use super::*;
     use crate::trail::TRAIL_POINTS;
+    use crate::{docking::Display, hud};
     use sim::autopilot::PlanError;
     use std::{sync::mpsc, thread, time::Duration, time::Instant};
 
@@ -1639,7 +1855,7 @@ mod tests {
         stage(&mut v, Body::Earth, Body::Earth.radius() + 20e3, -0.1, 0.0);
         until_crash(&mut v, 0.1);
         let crash = v.crash().unwrap();
-        assert_eq!(crash.body, Body::Earth);
+        assert_eq!(crash.obstacle, Obstacle::Body(Body::Earth));
         assert!(crash.velocity.length() > 500.0 && crash.since <= 0.1);
         assert_eq!((v.collision(), v.exhaust(), v.at_end_of_data()), (None, 0.0, false));
         assert_eq!(v.prediction(), [v.render_state().0.pos]);
@@ -1707,7 +1923,7 @@ mod tests {
         warp(&mut v, 100_000);
         let warned = until_crash(&mut v, MAX_FRAME);
         assert!(warned > 30.0 && v.clock.warp() == 1, "{warned}");
-        assert_eq!(v.crash().unwrap().body, Body::Mars);
+        assert_eq!(v.crash().unwrap().obstacle, Obstacle::Body(Body::Mars));
     }
 
     /// Coasting a fall, the plan catches it: no warning.
@@ -2275,5 +2491,104 @@ mod tests {
         v.ignite();
         assert_eq!((v.mode(), v.hint()), (Mode::Coast, Some(ENGINE_HINT)));
         assert!(v.engine().shown().is_none());
+    }
+
+    /// Docking mode on, with the ship changed by `change` first.
+    fn docking_with(change: impl FnOnce(&mut sim::VesselSnapshot, &Station)) -> Voyage {
+        let mut v = Voyage::new(Flight::new(config()).unwrap());
+        v.toggle_docking();
+        let mut s = v.vessel.snapshot();
+        change(&mut s, &v.station());
+        v.vessel = Vessel::restore(s, u64::MAX).unwrap();
+        v
+    }
+
+    fn finite(v: &Voyage) -> Display {
+        let (_, r) = v.docking().unwrap();
+        for x in [r.along, r.closing, r.drift, r.offset.length(), r.aside.length(), r.turn.length()]
+        {
+            assert!(x.is_finite());
+        }
+        let d = hud::instruments(v).docking.unwrap();
+        assert!(d.cross.iter().chain(&d.ring).chain(&d.notch).all(|x| x.abs() <= 1.0));
+        assert!(!format!("{d:?}").contains("NaN"), "{d:?}");
+        d
+    }
+
+    #[test]
+    fn switching_on_stops_the_engine_in_the_next_step() {
+        let mut v = Voyage::new(Flight::new(config()).unwrap());
+        // The autopilot first flips, later it burns.
+        warp(&mut v, 10);
+        while v.exhaust() < 0.9 {
+            assert!(v.clock().elapsed() < 120.0);
+            v.advance(0.1);
+        }
+        assert!(v.exhaust() > 0.9 && v.mode() == Mode::Autopilot, "{} {:?}", v.exhaust(), v.mode());
+        let fuel = v.vessel.ship().propellant;
+        v.toggle_docking();
+        assert!(v.docking().is_some());
+        // One control step at 10x.
+        v.advance(1.0 / 640.0);
+        assert_eq!((v.exhaust(), v.throttle()), (0.0, 0.0));
+        // Only the thrusters may still have used something.
+        assert!(fuel - v.vessel.ship().propellant < 1.0);
+    }
+
+    #[test]
+    fn an_empty_tank_stays_finite() {
+        let mut v = docking_with(|s, _| s.ship.propellant = 0.0);
+        v.aim(Aim::Target);
+        let keys = Controls { translate: Vec3::new(1.0, 1.0, 1.0), ..Controls::default() };
+        for _ in 0..40 {
+            v.control(keys, 0.25);
+            v.advance(0.25);
+        }
+        assert_eq!(v.vessel.ship().propellant, 0.0);
+        assert!(finite(&v).propellant.ends_with(" 0 t"));
+        assert_eq!(v.thruster_levels(), [0.0; thrusters::COUNT]);
+    }
+
+    #[test]
+    fn behind_the_port_stays_finite_and_warns() {
+        for behind in [3.0, 4000.0] {
+            let v = docking_with(|s, station| {
+                let port = DOCKS[port_index(s.docking.unwrap())];
+                let t = s.epoch + s.ticks as f64 / TICKS_PER_SECOND as f64;
+                let place = port.position - port.axis * behind;
+                let hatch = s.attitude.rotate(sim::docking::HATCH.position);
+                s.pos = station.state(t).pos + station.attitude(t).rotate(place) - hatch;
+            });
+            let d = finite(&v);
+            assert_eq!(d.approach, "");
+            let alerts = hud::instruments(&v).alerts;
+            assert!(alerts.iter().any(|a| a.text.starts_with("Hinter dem Dock")), "{alerts:?}");
+        }
+        let v = docking_with(|_, _| {});
+        assert!(hud::instruments(&v).orbit.is_none());
+        assert_eq!(hud::instruments(&v).mode, "Andocken");
+    }
+
+    #[test]
+    fn a_pause_changes_nothing() {
+        let mut v = docking_with(|_, _| {});
+        v.aim(Aim::Target);
+        v.advance(2.0);
+        v.toggle_pause();
+        let now = |v: &Voyage| {
+            let s = v.vessel.snapshot();
+            let state = format!("{:?}", (s.ticks, s.pos, s.vel, s.attitude, s.rates, s.ship));
+            (finite(v), state)
+        };
+        let before = now(&v);
+        let keys = Controls { translate: Vec3::Z, full: true, ..Controls::default() };
+        for _ in 0..20 {
+            v.control(keys, 0.25);
+            v.advance(0.25);
+        }
+        assert_eq!(now(&v), before);
+        // Releasing the keys during the pause leaves nothing behind.
+        v.control(Controls::default(), 0.25);
+        assert_eq!(v.vessel.snapshot().input.translate, Vec3::ZERO);
     }
 }

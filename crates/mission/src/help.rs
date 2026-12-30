@@ -41,6 +41,8 @@ pub enum Tab {
     Fly,
     /// The aiming aids.
     Aim,
+    /// Docking at Harbor 1; not in learning mode.
+    Dock,
     /// The map.
     Map,
     /// Planning a flight.
@@ -51,8 +53,9 @@ pub enum Tab {
 
 /// The tabs in their order.
 pub fn tabs(outage: bool) -> &'static [Tab] {
-    const ALL: [Tab; 6] = [Tab::Start, Tab::Fly, Tab::Aim, Tab::Map, Tab::Plan, Tab::Terminal];
-    if outage { &ALL } else { &ALL[..5] }
+    const NORMAL: [Tab; 6] = [Tab::Start, Tab::Fly, Tab::Aim, Tab::Dock, Tab::Map, Tab::Plan];
+    const OUTAGE: [Tab; 6] = [Tab::Start, Tab::Fly, Tab::Aim, Tab::Map, Tab::Plan, Tab::Terminal];
+    if outage { &OUTAGE } else { &NORMAL }
 }
 
 impl Tab {
@@ -62,6 +65,7 @@ impl Tab {
             Self::Start => Text::new("Erste Schritte", "First steps"),
             Self::Fly => Text::new("Fliegen", "Flying"),
             Self::Aim => Text::new("Ausrichten", "Pointing"),
+            Self::Dock => Text::new("Andocken", "Docking"),
             Self::Map => Text::new("Karte", "Map"),
             Self::Plan => Text::new("Flug planen", "Plan a flight"),
             Self::Terminal => Text::new("Bordterminal", "Terminal"),
@@ -725,6 +729,85 @@ impl Sheet {
         }
     }
 
+    fn dock(&mut self) {
+        use Input as I;
+        use Need::Nothing as free;
+        let [mut l, mut r] = Self::columns(124.0);
+        r.keys = 0.0;
+        self.heading(&mut l, t!("Tasten", "Keys"));
+        for (keys, text) in [
+            (vec![I::Shift, I::Digit(4)], t!("Andockmodus an / aus", "docking mode on / off")),
+            (vec![I::Shift, I::Digit(4)], t!("angedockt: ablegen", "docked: undock")),
+            (vec![I::Digit(5)], t!("angedockt: auftanken", "docked: refuel")),
+            (vec![I::Digit(7)], t!("Schiff zum Dock drehen", "turn the ship to the dock")),
+            (
+                vec![I::Letter('I'), I::Letter('K')],
+                t!("Kreuz ist links / rechts", "cross is left / right"),
+            ),
+            (
+                vec![I::Letter('U'), I::Letter('O')],
+                t!("Kreuz ist oben / unten", "cross is up / down"),
+            ),
+            (vec![I::Letter('L'), I::Letter('J')], t!("näher / weiter weg", "closer / away")),
+            (vec![I::Shift], t!("halten: volle Kraft", "hold: full force")),
+            (vec![I::Tab], t!("nächstes Dock", "next dock")),
+            (vec![I::Shift, I::Tab], t!("voriges Dock", "previous dock")),
+            (vec![I::Letter('H')], t!("Bremsen an / aus", "braking on / off")),
+        ] {
+            self.row(&mut l, &keys, text, free);
+        }
+        self.heading(&mut r, t!("So geht es", "How to do it"));
+        self.paragraph(
+            &mut r,
+            t!(
+                "Unter 5 km vor Hafen 1. Die Scheibe unten blickt aus der Luke, der Bug ist links.",
+                "Within 5 km of Harbor 1. The disc below looks out of the hatch, the nose is left."
+            ),
+            Tone::Text,
+        );
+        self.paragraph(
+            &mut r,
+            t!(
+                "1. Taste 7: das Schiff dreht sich passend, der Ring kommt in die Mitte.",
+                "1. Press 7: the ship turns the right way, the ring moves to the middle."
+            ),
+            Tone::Text,
+        );
+        self.paragraph(
+            &mut r,
+            t!(
+                "2. Zum Kreuz fliegen: die Taste am Rand, bei der es steht.",
+                "2. Fly towards the cross: the key on the rim next to it."
+            ),
+            Tone::Text,
+        );
+        self.paragraph(
+            &mut r,
+            t!(
+                "3. Mit L langsam näher. Ohne Taste bremst das Schiff von selbst.",
+                "3. Come closer slowly with L. Without a key the ship brakes by itself."
+            ),
+            Tone::Text,
+        );
+        self.heading(&mut r, t!("Kontakt", "Contact"));
+        self.paragraph(
+            &mut r,
+            t!(
+                "Andocken: höchstens 0,3 m/s, 0,5 m daneben, 5 Grad schief, 0,1 m/s seitlich.",
+                "To dock: at most 0.3 m/s, 0.5 m aside, 5 degrees tilted, 0.1 m/s sideways."
+            ),
+            Tone::Text,
+        );
+        self.paragraph(
+            &mut r,
+            t!(
+                "Sonst prallst du ab und erfährst warum. Über 2 m/s ist es ein Absturz.",
+                "Otherwise you bounce and are told why. Over 2 m/s it is a crash."
+            ),
+            Tone::Text,
+        );
+    }
+
     fn columns(keys: f64) -> [Column; 2] {
         let w = (INNER - COLUMN_GAP) / 2.0;
         [Column::new(PAD, w, keys), Column::new(PAD + w + COLUMN_GAP, w, keys)]
@@ -916,6 +999,7 @@ pub fn page(tab: Tab, context: Context) -> Page {
         Tab::Start => s.start(),
         Tab::Fly => s.fly(),
         Tab::Aim => s.aim(),
+        Tab::Dock => s.dock(),
         Tab::Map => s.map(),
         Tab::Plan => s.plan(),
         Tab::Terminal => s.terminal(),

@@ -700,11 +700,13 @@ impl Painter<'_> {
 
     /// Predicted or past impact.
     fn impact(&mut self) {
-        let (body, normal, text) = match (self.voyage.crash(), self.voyage.expected_impact()) {
-            (Some(c), _) => (c.body, c.normal, t!("Aufschlag", "Impact")),
-            (None, Some(hit)) => (hit.body, hit.normal, t!("Aufschlag hier", "Impact here")),
+        let (obstacle, normal, text) = match (self.voyage.crash(), self.voyage.expected_impact()) {
+            (Some(c), _) => (c.obstacle, c.normal, t!("Aufschlag", "Impact")),
+            (None, Some(hit)) => (hit.obstacle, hit.normal, t!("Aufschlag hier", "Impact here")),
             (None, None) => return,
         };
+        // A crash at the station has the station's own mark.
+        let Some(body) = obstacle.body() else { return };
         // The point lies on the sphere: the sphere must not hide it itself.
         let p = body.position(self.t) + normal * (body.radius() * 1.002);
         let Some(px) = self.eye.project(p) else { return };

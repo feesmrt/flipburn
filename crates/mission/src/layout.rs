@@ -141,6 +141,39 @@ pub struct Layout {
     pub code: f64,
 }
 
+/// Division of the panel of a docked ship.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DockPanel {
+    /// The whole panel.
+    pub panel: Rect,
+    /// "Angedockt · Dock 2".
+    pub title: Rect,
+    /// The tank as text.
+    pub tank: Rect,
+    /// The bar of the tank.
+    pub bar: Rect,
+    /// One line per action.
+    pub rows: Vec<Rect>,
+    /// Logical pixels per design point inside the panel. Small windows use a larger one than the
+    /// rest of the HUD: without lens and columns there is room.
+    pub scale: f64,
+}
+
+impl DockPanel {
+    /// Font size; never unreadably small.
+    pub fn font(&self, size: f64) -> f64 {
+        (size * self.scale).max(9.5)
+    }
+}
+
+/// Dimensions of the docked panel in design points.
+const DOCK_WIDTH: f64 = 420.0;
+const DOCK_PAD: f64 = 16.0;
+const DOCK_TITLE: f64 = 24.0;
+const DOCK_TANK: f64 = 18.0;
+const DOCK_BAR: f64 = 8.0;
+const DOCK_ROW: f64 = 34.0;
+
 /// Division of the pause menu.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MenuBox {
@@ -576,16 +609,68 @@ impl Layout {
         self.at(0.0, -(LENS + 8.0))[1]
     }
 
+    /// The panel of a docked ship with `rows` actions: centred at the bottom, where lens, columns
+    /// and aiming bar are otherwise. It stays below date and mode, with room for messages above it.
+    pub fn dock_panel(&self, rows: usize) -> DockPanel {
+        let [w, h] = self.window;
+        let n = rows as f64;
+        let height = 2.0 * DOCK_PAD
+            + (DOCK_TITLE + GAP)
+            + (DOCK_TANK + GAP)
+            + (DOCK_BAR + 2.0 * GAP)
+            + n * DOCK_ROW
+            + (n - 1.0).max(0.0) * GAP;
+        let top_left = self.top_left();
+        let room = h - top_left.min[1] - top_left.size[1] - MARGIN - BOARD_GAP;
+        let scale =
+            self.scale.max(SMALLEST).min((w - 2.0 * MARGIN) / DOCK_WIDTH).min(room / height);
+        let size = [DOCK_WIDTH * scale, height * scale];
+        let min = [0.5 * (w - size[0]), h - MARGIN * self.scale - size[1]];
+        let inner = |top: f64, height: f64| Rect {
+            min: [min[0] + DOCK_PAD * scale, min[1] + top * scale],
+            size: [(DOCK_WIDTH - 2.0 * DOCK_PAD) * scale, height * scale],
+        };
+        let tank = DOCK_PAD + DOCK_TITLE + GAP;
+        let bar = tank + DOCK_TANK + GAP;
+        let first = bar + DOCK_BAR + 2.0 * GAP;
+        DockPanel {
+            panel: Rect { min, size },
+            title: inner(DOCK_PAD, DOCK_TITLE),
+            tank: inner(tank, DOCK_TANK),
+            bar: inner(bar, DOCK_BAR),
+            rows: (0..rows).map(|i| inner(first + i as f64 * (DOCK_ROW + GAP), DOCK_ROW)).collect(),
+            scale,
+        }
+    }
+
+    /// Lower edge of the messages above the docked panel.
+    pub fn alerts_above(&self, panel: &DockPanel) -> f64 {
+        panel.panel.min[1] - BOARD_GAP
+    }
+
+    /// Where `alerts` messages stand that end at `bottom`.
+    fn alerts_area(&self, bottom: f64, alerts: usize) -> Rect {
+        let height = alerts as f64 * ALERT_LINE * self.scale;
+        let width = (520.0 * self.scale).min(self.window[0]);
+        Rect { min: [0.5 * (self.window[0] - width), bottom - height], size: [width, height] }
+    }
+
+    /// Like [`Layout::blocked`] for a docked ship.
+    pub fn blocked_docked(&self, below: f64, alerts: usize, panel: &DockPanel) -> Vec<Rect> {
+        let mut out = vec![panel.panel, self.top_left(), self.target(below)];
+        if alerts > 0 {
+            out.push(self.alerts_area(self.alerts_above(panel), alerts));
+        }
+        out
+    }
+
     /// Everything occupied, so that marks and names can give way.
     pub fn blocked(&self, below: f64, alerts: usize) -> Vec<Rect> {
         let mut out = vec![self.lens(), self.top_left(), self.target(below)];
         out.extend(self.columns());
         out.extend((0..BUTTONS).map(|i| self.button(i)));
         if alerts > 0 {
-            let height = alerts as f64 * ALERT_LINE * self.scale;
-            let width = (520.0 * self.scale).min(self.window[0]);
-            let min = [0.5 * (self.window[0] - width), self.alerts_bottom() - height];
-            out.push(Rect { min, size: [width, height] });
+            out.push(self.alerts_area(self.alerts_bottom(), alerts));
         }
         out
     }
@@ -628,6 +713,44 @@ mod tests {
         let font = |code| Layout::scaled(window, 1.0, code).desk(&[29, 6], &[10]).font;
         assert!((font(1.6) / font(1.0) - 1.6).abs() < 1e-9);
         assert!((font(0.8) / font(1.0) - 0.8).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_docked_panel_fits_every_window_and_covers_nothing() {
+        let extra = [[640.0, 360.0], [3840.0, 2160.0]];
+        for window in WINDOWS.into_iter().chain(extra) {
+            for l in layouts(window) {
+                for rows in 2..=6 {
+                    let p = l.dock_panel(rows);
+                    let inside = |a: &Rect, b: &Rect| {
+                        (0..2).all(|i| {
+                            a.min[i] >= b.min[i] - 1e-9
+                                && a.min[i] + a.size[i] <= b.min[i] + b.size[i] + 1e-9
+                        })
+                    };
+                    let screen = Rect { min: [0.0, 0.0], size: window };
+                    assert!(inside(&p.panel, &screen), "{window:?} {rows}");
+                    assert_eq!(p.rows.len(), rows);
+                    let parts = [p.title, p.tank, p.bar];
+                    let all: Vec<Rect> = parts.into_iter().chain(p.rows.clone()).collect();
+                    for (i, a) in all.iter().enumerate() {
+                        assert!(inside(a, &p.panel), "{window:?} {rows} {i}");
+                        for b in &all[i + 1..] {
+                            assert!(!a.overlaps(b), "{window:?} {rows} {i}");
+                        }
+                    }
+                    assert!(!p.panel.overlaps(&l.top_left()), "{window:?} {rows}");
+                    assert!(!p.panel.overlaps(&l.target(0.0)), "{window:?} {rows}");
+                    let blocked = l.blocked_docked(0.0, 2, &p);
+                    assert!(!blocked[3].overlaps(&p.panel), "{window:?} {rows}");
+                }
+                // With one service there is also room for two messages below the date.
+                let p = l.dock_panel(2);
+                let alerts = l.blocked_docked(0.0, 2, &p)[3];
+                assert!(!alerts.overlaps(&l.top_left()), "{window:?}");
+                assert!(p.font(13.0) >= 9.5 && p.scale >= l.scale.min(SMALLEST), "{window:?}");
+            }
+        }
     }
 
     #[test]

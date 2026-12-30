@@ -1,4 +1,5 @@
-//! Impact: the first contact with a body, in flight and in the preview.
+//! Impact: the contact that destroys the ship. With a body it is found here, in
+//! flight and in the preview; with a port of the station in [`crate::vessel`].
 //!
 //! The computation is relative to the body. Between two states the piece of
 //! path counts as a parabola made from their positions and velocities, so even
@@ -6,7 +7,7 @@
 //! mean radius: no terrain, no atmosphere, no landing.
 
 use crate::{
-    Body, State, Vec3,
+    Body, State, Station, Vec3,
     ephemeris::{gravity_from, positions},
     integrator::{Tolerance, dopri5, leapfrog},
     track::hermite,
@@ -19,17 +20,42 @@ const PIECE: f64 = 600.0;
 /// Reserve of the coarse check of the preview in m.
 const MARGIN: f64 = 5e3;
 
-/// A contact with a body.
+/// What the ship struck.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Obstacle {
+    /// A body of the solar system.
+    Body(Body),
+    /// The station, at a port.
+    Station {
+        /// The station.
+        station: Station,
+        /// Centre of the ship in the station frame, m; the wreck stays there.
+        at: Vec3,
+    },
+}
+
+impl Obstacle {
+    /// The body, if it was one.
+    pub fn body(self) -> Option<Body> {
+        match self {
+            Self::Body(body) => Some(body),
+            Self::Station { .. } => None,
+        }
+    }
+}
+
+/// A destructive contact.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Impact {
     /// Time of the first contact in s since J2000.
     pub t: f64,
-    /// The body hit.
-    pub body: Body,
+    /// What was hit.
+    pub obstacle: Obstacle,
     /// Unit vector from the centre of the body to the point of impact, world
-    /// coordinates.
+    /// coordinates; zero at the station, which has no ground.
     pub normal: Vec3,
-    /// Velocity relative to the body in m/s.
+    /// Velocity relative to the obstacle in m/s; at the station that of the
+    /// hatch.
     pub velocity: Vec3,
 }
 
@@ -61,7 +87,7 @@ pub fn contact(from: (State, &Bodies), to: (State, &Bodies)) -> Option<Impact> {
         let t = a.t + h * u;
         Impact {
             t,
-            body,
+            obstacle: Obstacle::Body(body),
             normal: offset.normalize(),
             velocity: a.vel + (b.vel - a.vel) * u - body.state(t).vel,
         }

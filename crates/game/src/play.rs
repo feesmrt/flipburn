@@ -8,8 +8,9 @@
 //!
 //! - A key name: `Escape`, `Enter`, `Space`, `Tab`, `Delete`, `Backspace`, `ArrowUp`, `ArrowDown`,
 //!   `ArrowLeft`, `ArrowRight`, `Super` (Cmd), `Shift`, `Period`, `Comma`, `F1`, `F3`, `Digit0` to
-//!   `Digit6`, `KeyA`, `KeyB`, `KeyE`, `KeyH`, `KeyM`, `KeyN`, `KeyP`, `KeyR`, `KeyS`, `KeyT`,
-//!   `KeyV`, `KeyX`, `KeyZ`. The key is pressed for 0.06 s; `KeyA:1.5` holds it for that many
+//!   `Digit9`, `KeyA`, `KeyB`, `KeyD`, `KeyE`, `KeyH`, `KeyI`, `KeyJ`, `KeyK`, `KeyL`, `KeyM`,
+//!   `KeyN`, `KeyO`, `KeyP`, `KeyQ`, `KeyR`, `KeyS`, `KeyT`, `KeyU`, `KeyV`, `KeyW`, `KeyX`,
+//!   `KeyZ`. The key is pressed for 0.06 s; `KeyA:1.5` holds it for that many
 //!   seconds; `Super+KeyS` presses several together. Unknown names are reported and skipped.
 //! - `text:…` types characters (`\n` is Enter, `\s` a semicolon).
 //! - `click:x,y` moves the cursor to logical pixel coordinates and left-clicks.
@@ -107,6 +108,18 @@ fn key(name: &str) -> Option<(KeyCode, Key)> {
         ("KeyT", K::KeyT, Key::Character("t".into())),
         ("KeyV", K::KeyV, Key::Character("v".into())),
         ("KeyX", K::KeyX, Key::Character("x".into())),
+        ("Digit7", K::Digit7, Key::Character("7".into())),
+        ("Digit8", K::Digit8, Key::Character("8".into())),
+        ("Digit9", K::Digit9, Key::Character("9".into())),
+        ("KeyD", K::KeyD, Key::Character("d".into())),
+        ("KeyI", K::KeyI, Key::Character("i".into())),
+        ("KeyJ", K::KeyJ, Key::Character("j".into())),
+        ("KeyK", K::KeyK, Key::Character("k".into())),
+        ("KeyL", K::KeyL, Key::Character("l".into())),
+        ("KeyO", K::KeyO, Key::Character("o".into())),
+        ("KeyQ", K::KeyQ, Key::Character("q".into())),
+        ("KeyU", K::KeyU, Key::Character("u".into())),
+        ("KeyW", K::KeyW, Key::Character("w".into())),
     ];
     named.into_iter().find(|k| k.0 == name).map(|(_, code, key)| (code, key))
 }

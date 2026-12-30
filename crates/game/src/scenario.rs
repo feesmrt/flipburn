@@ -10,7 +10,8 @@
 //! - `FLIPBURN_THROTTLE=0..1`: manual control with this throttle already during the run (see
 //!   `screenshot`).
 //!
-//! All of them only work together with `FLIPBURN_SCREENSHOT`.
+//! All of them only work together with `FLIPBURN_SCREENSHOT`; `FLIPBURN_WINDOW` also works with
+//! `FLIPBURN_PLAY`.
 
 use crate::Game;
 use bevy::prelude::*;
@@ -23,7 +24,9 @@ fn number(name: &str) -> Option<f64> {
 
 /// Applies the variables above to the voyage and the window.
 pub fn setup(mut game: ResMut<Game>, mut window: Single<&mut Window>) {
-    if std::env::var_os("FLIPBURN_SCREENSHOT").is_none() {
+    let picture = std::env::var_os("FLIPBURN_SCREENSHOT").is_some();
+    // The window size also holds for scripted runs (`play`).
+    if !picture && std::env::var_os("FLIPBURN_PLAY").is_none() {
         return;
     }
     if let Ok(size) = std::env::var("FLIPBURN_WINDOW")
@@ -32,6 +35,9 @@ pub fn setup(mut game: ResMut<Game>, mut window: Single<&mut Window>) {
     {
         window.resolution.set_scale_factor_override(Some(1.0));
         window.resolution.set(w as f32, h as f32);
+    }
+    if !picture {
+        return;
     }
     let voyage = game.voyage();
     // Set here so that the run below already flies with thrust.

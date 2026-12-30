@@ -18,6 +18,10 @@ off. You can also click the buttons below the course lens.
 Notes:
 
 - Thrust and thrusters stay in your hands.
+- In [docking mode](docking.md) key `7` is labelled *DOCK*: it turns the ship to
+  fit the chosen dock, with or without `Shift`.
+- While [docked](docking.md#docked) the aids do nothing; the digits are the
+  station's actions there.
 - If you are drifting, pressing an aid switches to manual control with zero
   thrust. The autopilot and the orbit autopilot are never left by accident.
 - Prograde, normal and radial are relative to the body in whose sphere of

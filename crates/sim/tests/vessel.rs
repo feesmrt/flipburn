@@ -164,6 +164,7 @@ fn activity_tells_what_the_next_step_does() {
         translate: Vec3::new(0.0, 0.0, 1.0),
         rotate: Vec3::new(0.0, 0.0, 1.0),
         hold: true,
+        full: false,
     });
     let manual = check(&mut v, 8);
     assert!((manual.main - 0.5).abs() < 1e-12);
@@ -185,6 +186,7 @@ fn activity_tells_what_the_next_step_does() {
             translate: Vec3::new(0.0, 1.0, 0.0),
             rotate: Vec3::new(1.0, 0.0, 0.0),
             hold: false,
+            full: false,
         });
         let a = v.activity();
         assert!(a.turn.x > 0.0);
@@ -217,6 +219,7 @@ fn state_is_independent_of_call_splitting() {
         rotate: Vec3::new(0.1, -0.3, 0.2),
         translate: Vec3::new(0.0, 1.0, -0.5),
         hold: false,
+        full: false,
     };
     let hold = ManualInput { hold: true, ..ManualInput::default() };
     // (tick, action): changes in the middle of a one-second step.

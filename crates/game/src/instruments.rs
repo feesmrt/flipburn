@@ -18,6 +18,7 @@ use bevy::{
 };
 use lang::{Text as Both, t};
 use mission::{
+    docking::{self, Closing},
     hud::{self, Instruments, Severity},
     layout, lens,
     menu::text as menu_text,
@@ -68,6 +69,17 @@ const ASSISTS: [(Aim, Aim, [Both; 2]); layout::BUTTONS] = [
 const PROGRADE: Both = Both::new("PROGRAD", "PROGRADE");
 /// Button name for retrograde.
 const RETROGRADE: Both = Both::new("RETROGRAD", "RETROGRADE");
+/// Radius of the area of the docking cross and ring in design points; the key letters lie beyond.
+const DOCK_DISC: f64 = 72.0;
+/// The middle of the ring stays this close to the middle, so that it never reaches the letters.
+const DOCK_RING_REACH: f32 = 52.0;
+/// Radius of the ring of the angle error in design points.
+const DOCK_RING: f64 = 20.0;
+/// The thruster keys on the rim of the docking display and their places in units of the radius.
+const DOCK_KEYS: [(&str, [f64; 2]); 4] =
+    [("I", [-1.0, 0.0]), ("K", [1.0, 0.0]), ("U", [0.0, -1.0]), ("O", [0.0, 1.0])];
+/// Distance of the key letters from the middle in design points.
+const DOCK_KEY_AT: f64 = 88.0;
 /// Seconds after the impact when the report appears; until then the picture belongs to the
 /// explosion.
 const REPORT_AFTER: f64 = 3.0;
@@ -89,16 +101,21 @@ fn kind(aim: Aim) -> f32 {
     Aim::ALL.iter().position(|&a| a == aim).map_or(-1.0, |i| i as f32)
 }
 
-/// Uniforms of `instruments.wgsl`: `head` = (kind: 0 lens, 1 symbol, 2 backdrop; half width;
-/// symbol; opacity), `arcs` = (engine, throttle lever or negative, delta-v, unused), `rings` =
-/// radii of the 10°, 30°, 90° rings and rim, `marks` = position, symbol (negative: invisible) and
-/// opacity (2: active).
+/// Uniforms of `instruments.wgsl`: `head` = (kind: 0 lens, 1 symbol, 2 backdrop, 3 docking
+/// display; half width; symbol; opacity), `arcs` = (engine, throttle lever or negative, delta-v,
+/// unused), `rings` = radii of the 10°, 30°, 90° rings and rim, `marks` = position, symbol
+/// (negative: invisible) and opacity (2: active). Only for the docking display: `cross` =
+/// position, tolerance radius, 1 if good; `ring` = position, radius, 1 if good; `notch` =
+/// direction, unused.
 #[derive(Clone, Copy, Default, ShaderType)]
 pub struct Params {
     head: Vec4,
     arcs: Vec4,
     rings: Vec4,
     marks: [Vec4; 8],
+    cross: Vec4,
+    ring: Vec4,
+    notch: Vec4,
 }
 
 /// UI material of the HUD shapes.
@@ -230,6 +247,8 @@ pub enum Field {
     Period,
     /// Degree label of the lens ring with this index.
     Ring(usize),
+    /// Thruster key with this index in `DOCK_KEYS`, on the rim of the docking display.
+    Key(usize),
     /// Line 0 or 1 of the crash report.
     Destroyed(usize),
 }
@@ -326,6 +345,10 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
     commands.spawn((MaterialNode(lens), absolute(), Lens, ChildOf(root)));
     for (i, _) in lens::RINGS.iter().enumerate() {
         commands.spawn((text(L::Ring(i), 8.5, 0.0, 0.0, DIM), ChildOf(root))).insert(absolute());
+    }
+
+    for (i, _) in DOCK_KEYS.iter().enumerate() {
+        commands.spawn((text(L::Key(i), 13.0, 0.0, 0.0, DIM), ChildOf(root))).insert(absolute());
     }
 
     // Top left block: date, warp, pause, mode, next flight, help and menu button.
@@ -444,14 +467,53 @@ pub fn click(
     for (interaction, &AssistButton(index)) in &buttons {
         if *interaction == Interaction::Pressed {
             let (aim, opposite, _) = ASSISTS[index];
-            game.voyage().aim(if shift { opposite } else { aim });
+            let voyage = game.voyage();
+            // While docking Shift means full force and does not turn the aids around.
+            let other = shift && voyage.docking().is_none();
+            voyage.aim(if other { opposite } else { aim });
         }
     }
+}
+
+/// Content and colour of the texts that the docking display replaces; `None` for all others.
+fn docking_content(label: Field, d: &docking::Display) -> Option<(String, Option<Color>)> {
+    use Field as L;
+    let good = |good: bool| if good { TEAL } else { ICE };
+    let (text, color) = match label {
+        L::Speed => (
+            &d.closing,
+            Some(match d.closing_kind {
+                Closing::Safe => ICE,
+                Closing::Brake => AMBER,
+                Closing::Collision => RED,
+            }),
+        ),
+        L::SpeedName => (&d.closing_name, None),
+        L::Thrust => (&d.offset, Some(good(d.cross_good))),
+        L::ThrustName => (&d.offset_name, None),
+        L::Angle => (&d.angle, Some(good(d.ring_good))),
+        L::Turn => (&d.align, None),
+        L::Height => (&d.distance, Some(ICE)),
+        L::HeightName => (&d.distance_name, None),
+        L::DeltaV => (&d.drift, None),
+        L::DeltaVName => (&d.drift_name, None),
+        L::Low => (&d.propellant, None),
+        L::Period => (&d.approach, None),
+        L::Key(n) => {
+            let color = if d.keys[n] { ICE } else { DIM.with_alpha(0.4) };
+            return Some((DOCK_KEYS[n].0.into(), Some(color)));
+        }
+        _ => return None,
+    };
+    Some((text.clone(), color))
 }
 
 /// Content and colour of a text; `None` keeps the colour.
 fn content(label: Field, i: &Instruments, mode: Mode) -> (String, Option<Color>) {
     use Field as L;
+    if let Some(shown) = i.docking.as_ref().and_then(|d| docking_content(label, d)) {
+        return shown;
+    }
     let orbit = i.orbit.as_ref();
     let assist = i.assist.as_ref();
     let text = match label {
@@ -473,9 +535,9 @@ fn content(label: Field, i: &Instruments, mode: Mode) -> (String, Option<Color>)
         L::TargetSpeed => {
             t!(format!("{} relativ", i.target.speed), format!("{} relative", i.target.speed))
         }
-        L::Speed => i.speed.clone(),
+        L::Speed => return (i.speed.clone(), Some(ICE)),
         L::SpeedName => i.speed_label.to_uppercase(),
-        L::Thrust => i.engine.text.clone(),
+        L::Thrust => return (i.engine.text.clone(), Some(ICE)),
         L::ThrustName if mode == Mode::Manual && i.engine != i.throttle => {
             t!(
                 format!("SCHUB · REGLER {}", i.throttle.text),
@@ -496,7 +558,9 @@ fn content(label: Field, i: &Instruments, mode: Mode) -> (String, Option<Color>)
                 t!(format!("{} · Halten aus", i.rotation), format!("{} · Hold off", i.rotation))
             }
         },
-        L::Height => orbit.map(|o| o.altitude.clone()).unwrap_or_default(),
+        L::Height => {
+            return (orbit.map(|o| o.altitude.clone()).unwrap_or_default(), Some(ICE));
+        }
         L::HeightName => {
             let body = |o: &hud::OrbitInfo| o.body.to_uppercase();
             orbit
@@ -525,7 +589,7 @@ fn content(label: Field, i: &Instruments, mode: Mode) -> (String, Option<Color>)
             let line = i.destroyed.as_ref().map(|d| d[n].clone()).unwrap_or_default();
             line.replace("    ", " · ")
         }
-        L::Pause => String::new(),
+        L::Pause | L::Key(_) => String::new(),
     };
     (text, None)
 }
@@ -611,11 +675,18 @@ pub fn update(
     // Failed pointing aids are visibly dimmed.
     let locked = voyage.systems().is_some_and(|s| !s.aim);
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    let dock = i.docking.as_ref();
+    // While docking Shift means full force and the target aid lines the ship up with the port.
     let shown_aim = |index: usize| {
         let (aim, opposite, names) = ASSISTS[index];
-        let other = opposite != aim && (active == Some(opposite) || shift);
-        if other { (opposite, names[1]) } else { (aim, names[0]) }
+        if let Some(d) = dock.filter(|_| aim == Aim::Target) {
+            return (aim, d.button);
+        }
+        let other = opposite != aim && (active == Some(opposite) || shift && dock.is_none());
+        if other { (opposite, names[1].get()) } else { (aim, names[0].get()) }
     };
+    let aligned = voyage.dock_aligned();
+    let lit_aim = |aim: Aim| active == Some(aim) || aim == Aim::Target && aligned;
 
     // The performance display sits at the top right, the target block moves below it.
     let (node, visibility) = *perf;
@@ -631,7 +702,13 @@ pub fn update(
         .chain(i.hints.iter().map(|h| (h.clone(), None)))
         .take(PILLS)
         .collect();
-    occupied.0 = l.blocked(below, pill_texts.len());
+    // Docked, a panel (`dock_panel`) takes the place of lens, columns and aiming bar.
+    let docked =
+        docking::panel(voyage).filter(|_| !chart && power.on).map(|p| l.dock_panel(p.rows.len()));
+    occupied.0 = match &docked {
+        Some(d) => l.blocked_docked(below, pill_texts.len(), d),
+        None => l.blocked(below, pill_texts.len()),
+    };
     occupied.0.extend(panel);
     occupied.0.extend(covered.1);
     if let Some(desk) = covered.0 {
@@ -650,7 +727,7 @@ pub fn update(
     let display = |block: Option<Block>| {
         let under = |c: Rect| c.overlaps(&l.columns()[0]);
         let on = match block {
-            Some(Block::Left | Block::Right) if chart => false,
+            Some(Block::Left | Block::Right) if chart || docked.is_some() => false,
             Some(Block::Left) if covered.0.is_some_and(under) => false,
             Some(Block::Destroyed) => crash.is_some_and(|t| t >= REPORT_AFTER),
             // It carries the menu button; its lines vanish one by one.
@@ -660,7 +737,7 @@ pub fn update(
         if on { Display::Flex } else { Display::None }
     };
     // Without power lens and aid row are missing too, messages stay.
-    let lit = if power.on && !chart { display(None) } else { Display::None };
+    let lit = if power.on && !chart && docked.is_none() { display(None) } else { Display::None };
     let rect_of = |block: Block| -> Rect {
         let [left, right] = l.columns();
         match block {
@@ -735,7 +812,7 @@ pub fn update(
             let [a, b, c] = lens::RINGS.map(radius);
             let params = &mut material.params;
             params.head = Vec4::new(0.0, layout::HALF as f32, 0.0, 1.0);
-            let lever = if mode == Mode::Manual && i.destroyed.is_none() {
+            let lever = if mode == Mode::Manual && i.destroyed.is_none() && dock.is_none() {
                 i.throttle.share as f32
             } else {
                 -1.0
@@ -751,6 +828,21 @@ pub fn update(
                 };
                 Vec4::new(x, -y, if m.visible { kind(m.aim) } else { -1.0 }, alpha)
             });
+            if let Some(d) = dock {
+                params.head.x = 3.0;
+                let flag = |b: bool| if b { 1.0 } else { 0.0 };
+                let at = |p: [f64; 2]| {
+                    let [x, y] = p.map(|v| (v * DOCK_DISC) as f32);
+                    Vec2::new(x, -y)
+                };
+                let tolerance = (d.tolerance * DOCK_DISC) as f32;
+                params.cross = at(d.cross).extend(tolerance).extend(flag(d.cross_good));
+                params.ring = at(d.ring)
+                    .clamp_length_max(DOCK_RING_REACH)
+                    .extend(DOCK_RING as f32)
+                    .extend(flag(d.ring_good));
+                params.notch = Vec4::new(d.notch[0] as f32, -d.notch[1] as f32, 0.0, 0.0);
+            }
         } else if let Some(&AssistButton(index)) = button {
             let r = l.button(index);
             place(&mut node, r.min, Some(r.size));
@@ -759,7 +851,7 @@ pub fn update(
             new.display = lit;
             node.set_if_neq(new);
             let (aim, _) = shown_aim(index);
-            let on = active == Some(aim);
+            let on = lit_aim(aim);
             if let Some(mut bg) = bg {
                 bg.0 = if on {
                     color(aim).mix(&Color::BLACK, 0.72).with_alpha(0.94)
@@ -805,7 +897,8 @@ pub fn update(
         } else if stack.is_some() {
             let mut new = node.clone();
             new.display = if crash.is_none() { Display::Flex } else { Display::None };
-            let bottom = if chart { inset.0 + 8.0 } else { l.window[1] - l.alerts_bottom() + 2.0 };
+            let alerts = docked.as_ref().map_or(l.alerts_bottom(), |d| l.alerts_above(d));
+            let bottom = if chart { inset.0 + 8.0 } else { l.window[1] - alerts + 2.0 };
             new.bottom = Val::Px(bottom as f32);
             new.left = Val::Px(clear as f32);
             // And it ends before the chat panel.
@@ -864,9 +957,23 @@ pub fn update(
                 // On the lower right diagonal, where a mark rarely lies.
                 let d = r * std::f64::consts::FRAC_1_SQRT_2;
                 let mut new = node.clone();
-                new.display = lit;
+                new.display = if dock.is_none() { lit } else { Display::None };
                 node.set_if_neq(new);
                 place(&mut node, l.at(d + 1.0, d - 4.0), None);
+                margin = 0.0;
+            }
+            if let Field::Key(n) = label {
+                let [x, y] = DOCK_KEYS[n].1.map(|v| v * DOCK_KEY_AT);
+                let mut new = node.clone();
+                new.display = if dock.is_some() { lit } else { Display::None };
+                node.set_if_neq(new);
+                // Centred on the place: one character, 0.6 by 1.2 of the font size.
+                let at = l.at(x, y);
+                place(
+                    &mut node,
+                    [at[0] - 0.3 * f64::from(size), at[1] - 0.6 * f64::from(size)],
+                    None,
+                );
                 margin = 0.0;
             }
         } else if let Ok((assist, key)) = assist_texts.get(entity) {
@@ -877,10 +984,10 @@ pub fn update(
             };
             if let Some(&AssistText(index)) = assist {
                 let (aim, name) = shown_aim(index);
-                if text.0 != name.get() {
-                    text.0 = name.get().into();
+                if text.0 != name {
+                    text.0 = name.into();
                 }
-                let c = if active == Some(aim) { ICE } else { DIM };
+                let c = if lit_aim(aim) { ICE } else { DIM };
                 tint.set_if_neq(TextColor(c.with_alpha(alpha)));
                 let y = 0.5 * (layout::BUTTON[1] * s - 1.2 * f64::from(size)) - 1.0;
                 place(&mut node, [29.0 * s, y], None);

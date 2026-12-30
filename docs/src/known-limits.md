@@ -18,8 +18,12 @@
 
 ## Harbor 1
 
-- **Docking is not implemented**, and the station has **no collision**: you fly
-  straight through it.
+- [Docking](guide/docking.md) is the only contact with the station: it happens
+  in docking mode and at the chosen dock. The rest of the station has **no
+  collision** yet; you fly straight through it.
+- A bump pushes the ship back without turning it and does no damage.
+- Refuelling costs nothing, and it is the only action at the station.
+- Docking mode is not available in the learning mode.
 - It moves on a fixed circle around Earth, so a drifting ship slowly moves away
   from it (less than 10 m in 10 minutes when you start at exactly its position
   and speed).

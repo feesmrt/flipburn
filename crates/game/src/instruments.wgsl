@@ -7,7 +7,7 @@
 
 // Same layout as `Params` in `instruments.rs`.
 struct Params {
-    // Kind (0 lens, 1 symbol, 2 backdrop), half width, symbol, opacity.
+    // Kind (0 lens, 1 symbol, 2 backdrop, 3 docking display), half width, symbol, opacity.
     head: vec4<f32>,
     // Engine, throttle lever (< 0: none), delta-v, unused.
     arcs: vec4<f32>,
@@ -15,6 +15,12 @@ struct Params {
     rings: vec4<f32>,
     // Position, symbol and opacity; symbol < 0: invisible. The active one has opacity 2.
     marks: array<vec4<f32>, 8>,
+    // Docking display only. Cross: position, tolerance radius, 1 if good.
+    cross: vec4<f32>,
+    // Ring of the angle error: position, radius, 1 if good.
+    ring: vec4<f32>,
+    // Direction of the notch on the ring, unused.
+    notch: vec4<f32>,
 };
 
 @group(1) @binding(0) var<uniform> u: Params;
@@ -140,18 +146,14 @@ fn gauge(p: vec2<f32>, radius: f32, share: f32, color: vec3<f32>) {
     }
 }
 
-// The course lens: ground, rings, ticks, dashed line to the active mark, nose, marks and the two
-// gauges.
-fn lens(p: vec2<f32>) {
+// Ground, rim and ticks of the disc.
+fn disc(p: vec2<f32>) {
     let rim = u.rings.w;
     let r = length(p);
     over(ground(), cover(r - rim - 4.0) * 0.86);
     // Faint shimmer towards the rim.
     over(ice(), cover(r - rim - 4.0) * 0.008 * smoothstep(0.4, 1.0, r / rim));
     over(ice(), line(abs(r - rim - 4.0), 0.8) * 0.06);
-    over(ice(), line(abs(r - u.rings.x), 0.8) * 0.085);
-    over(ice(), line(abs(r - u.rings.y), 0.8) * 0.065);
-    over(ice(), line(abs(r - u.rings.z), 1.2) * 0.19);
     over(ice(), line(abs(r - rim), 0.8) * 0.045);
     // Ticks every 10°, every third one longer.
     let step = PI / 18.0;
@@ -162,6 +164,32 @@ fn lens(p: vec2<f32>) {
     let inner = rim - select(2.5, 6.0, long);
     let along = max(max(inner - r, r - rim), 0.0);
     over(ice(), line(length(vec2<f32>(across, along)), 0.9) * select(0.1, 0.3, long));
+}
+
+// Left the engine (with a notch for the throttle lever), right delta-v.
+fn gauges(p: vec2<f32>) {
+    let left = vec2<f32>(-p.x, p.y);
+    let radius = u.rings.w + 14.0;
+    gauge(left, radius, u.arcs.x, amber());
+    let dv = select(teal(), coral(), u.arcs.z < 0.1);
+    gauge(p, radius, u.arcs.z, dv);
+    if u.arcs.y >= 0.0 {
+        let a = SPAN - 2.0 * SPAN * clamp(u.arcs.y, 0.0, 1.0);
+        let dir = vec2<f32>(cos(a), sin(a));
+        let notch = segment(left, dir * (radius - 6.0), dir * (radius + 6.0));
+        over(ground(), cover(notch - 2.0) * 0.9);
+        over(ice(), line(notch, 1.6));
+    }
+}
+
+// The course lens: the disc with rings, dashed line to the active mark, nose, marks and the two
+// gauges.
+fn lens(p: vec2<f32>) {
+    disc(p);
+    let r = length(p);
+    over(ice(), line(abs(r - u.rings.x), 0.8) * 0.085);
+    over(ice(), line(abs(r - u.rings.y), 0.8) * 0.065);
+    over(ice(), line(abs(r - u.rings.z), 1.2) * 0.19);
 
     // Dashed from the nose to the active mark.
     for (var i = 0; i < 8; i++) {
@@ -195,19 +223,49 @@ fn lens(p: vec2<f32>) {
         symbol(at, i32(m.z), select(6.8, 8.6, lit), min(m.w, 1.0));
     }
 
-    // Left the engine (with a notch for the throttle lever), right delta-v.
-    let left = vec2<f32>(-p.x, p.y);
-    let radius = rim + 14.0;
-    gauge(left, radius, u.arcs.x, amber());
-    let dv = select(teal(), coral(), u.arcs.z < 0.1);
-    gauge(p, radius, u.arcs.z, dv);
-    if u.arcs.y >= 0.0 {
-        let a = SPAN - 2.0 * SPAN * clamp(u.arcs.y, 0.0, 1.0);
-        let dir = vec2<f32>(cos(a), sin(a));
-        let notch = segment(left, dir * (radius - 6.0), dir * (radius + 6.0));
-        over(ground(), cover(notch - 2.0) * 0.9);
-        over(ice(), line(notch, 1.6));
+    gauges(p);
+}
+
+// The docking display, seen out of the hatch: the hatch in the middle with the circle within which
+// the cross is good, the cross of the approach axis and the ring of the angle with its notch.
+fn docking(p: vec2<f32>) {
+    disc(p);
+    let q = abs(p);
+    // Faint axes towards the four key letters.
+    let axes = min(segment(q, vec2<f32>(u.cross.z + 4.0, 0.0), vec2<f32>(74.0, 0.0)),
+                   segment(q, vec2<f32>(0.0, u.cross.z + 4.0), vec2<f32>(0.0, 74.0)));
+    over(ice(), line(axes, 0.8) * 0.12);
+    over(ice(), line(abs(length(p) - u.cross.z), 1.0) * 0.55);
+    over(ice(), cover(length(p) - 1.6) * 0.8);
+
+    let ring_color = select(ice(), teal(), u.ring.w > 0.5);
+    let at = p - u.ring.xy;
+    let circle = abs(length(at) - u.ring.z);
+    let dir = u.notch.xy;
+    let notch = segment(at, dir * (u.ring.z - 5.0), dir * (u.ring.z + 5.0));
+    over(ground(), cover(min(circle, notch) - 2.4) * 0.6);
+    over(ring_color, line(circle, 1.6));
+    over(ring_color, line(notch, 3.6));
+
+    let color = select(ice(), teal(), u.cross.w > 0.5);
+    let c = p - u.cross.xy;
+    let reach = length(u.cross.xy);
+    // Dashed from the hatch to the cross: the way to fly.
+    if u.cross.w < 0.5 && reach > u.cross.z + 14.0 {
+        let along = u.cross.xy / reach;
+        let t = clamp(dot(p, along), u.cross.z + 3.0, reach - 11.0);
+        let dash = fract(t / 7.0) * 7.0;
+        let gap = max(abs(dash - 1.8) - 1.8, 0.0);
+        over(color, line(length(vec2<f32>(length(p - along * t), gap)), 1.4) * 0.7);
     }
+    let a = abs(c);
+    let cross = min(segment(a, vec2<f32>(3.0, 0.0), vec2<f32>(9.0, 0.0)),
+                    segment(a, vec2<f32>(0.0, 3.0), vec2<f32>(0.0, 9.0)));
+    over(ground(), cover(cross - 3.0) * 0.85);
+    over(color, line(cross, 2.6));
+    over(color, cover(length(c) - 1.5));
+
+    gauges(p);
 }
 
 @fragment
@@ -225,6 +283,8 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     aa = 2.0 * u.head.y / in.size.x;
     if mode == 0 {
         lens(p);
+    } else if mode == 3 {
+        docking(p);
     } else {
         symbol(p, i32(u.head.z), u.head.y * 0.66, u.head.w);
     }

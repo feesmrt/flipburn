@@ -163,9 +163,18 @@ to date with every change), the next steps in `PLAN.md`.
   (the old one stays as `.vorher`).
 - Harbor 1 (`sim::station`, `mission::station`, `game/src/station.rs`): in ship
   view and map, checked on screenshots, tests green. Ring rotation, fly-by in
-  motion and clicking with a real mouse still to be judged. No docking, no
-  collision. The station hangs on the flight start (`voyage.origin`);
-  `hafen1_glb.rs` checks the docks against the model.
+  motion and clicking with a real mouse still to be judged. The station hangs on
+  the flight start (`voyage.origin`); `hafen1_glb.rs` checks the docks against the
+  model.
+- Docking steps 1 and 2 (`sim::docking`, `mission::docking`, `Shift`+`4`): mode,
+  braking, display, contact (docked, bump, crash), refuelling, undocking, saves;
+  tests green, checked on screenshots and scripted runs. Real keyboard, mouse,
+  feel of the approach and understandability still to be judged. Contact only in
+  docking mode at the chosen port; no collision with the rest of the station. All
+  values of the disc come from `mission::docking::display`, those of the docked
+  panel (`game/src/dock_panel.rs`) from `mission::docking::panel`.
+  `instruments.rs` `Params` and `instruments.wgsl` change together. A new station
+  action needs only a variant of `mission::docking::Service`.
 - Documentation: book in `docs/src`, English throughout.
 - Later: first-person view in the cockpit that switches to the ship view
   (`CameraMode::Cockpit` is prepared).

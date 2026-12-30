@@ -153,6 +153,8 @@ impl Default for Limits {
 /// Share of the acceleration with which the braking ramp is planned; the rest
 /// is reserve.
 const BRAKE_MARGIN: f64 = 0.9;
+/// This close to 180° (rad) [`steer_to`] keeps the sense of the turn.
+const HALF_TURN: f64 = 0.1;
 
 /// Changes the rotation rates towards `goal`, by at most `max_change` (length
 /// of the difference vector, rad/s).
@@ -185,6 +187,34 @@ pub fn steer(attitude: Quat, rates: Vec3, dir: Vec3, limits: Limits, h: f64) -> 
         let turning = Vec3::new(0.0, rates.y, rates.z);
         if turning.length() > 1e-9 { turning.normalize() } else { Vec3::Z }
     };
+    approach(rates, axis, angle, limits, h)
+}
+
+/// The rotation vector from the attitude `from` to `to` in the body frame of
+/// `from`: its length is the angle in radians, 0 to π.
+pub(crate) fn rotation_to(from: Quat, to: Quat) -> Vec3 {
+    let d = from.inverse() * to;
+    let v = Vec3::new(d.x, d.y, d.z);
+    // Of the two quaternions of a rotation the one with the shorter way.
+    let v = if d.w < 0.0 { -v } else { v };
+    v.normalize() * (2.0 * v.length().atan2(d.w.abs()))
+}
+
+/// Like [`steer`], but towards the whole attitude `goal`: one turn about the
+/// single axis that leads there, with the same profile.
+pub fn steer_to(attitude: Quat, rates: Vec3, goal: Quat, limits: Limits, h: f64) -> Vec3 {
+    let turn = rotation_to(attitude, goal);
+    let (mut axis, mut angle) = (turn.normalize(), turn.length());
+    // Close to 180° both senses are about as short: keep the one the ship
+    // already turns in, otherwise it would flutter.
+    if angle > PI - HALF_TURN && rates.dot(axis) < 0.0 {
+        (axis, angle) = (-axis, 2.0 * PI - angle);
+    }
+    approach(rates, axis, angle, limits, h)
+}
+
+/// One step of the turn by `angle` about the body axis `axis`, rest to rest.
+fn approach(rates: Vec3, axis: Vec3, angle: f64, limits: Limits, h: f64) -> Vec3 {
     // Largest rate at the end of the step from which one can still brake in
     // time. With linearly changing rates the step turns by h·(w0 + w1)/2;
     // `room` is the angle left if w1 were zero. The rest has to be enough for

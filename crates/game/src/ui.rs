@@ -1,6 +1,7 @@
 //! Camera switching and the marks of the ship view: direction marks (prograde, retrograde, target),
-//! Harbor 1 and body names. [`setup`] spawns them at `Startup`; [`cameras`] and [`markers`] run in
-//! the `Update` chain of `main`, markers last so that the HUD has reported its occupied areas.
+//! Harbor 1, the chosen port while docking, and body names. [`setup`] spawns them at `Startup`;
+//! [`cameras`] and [`markers`] run in the `Update` chain of `main`, markers last so that the HUD has
+//! reported its occupied areas.
 //!
 //! Exactly one camera is active at a time (the map counts its 3D and 2D camera as one view). Bevy's
 //! default UI camera would be the one with the highest `order` even when it is inactive, so every
@@ -51,6 +52,8 @@ pub enum Mark {
     Name(Body),
     /// The station Harbor 1.
     Harbor,
+    /// The chosen port while docking.
+    Dock,
 }
 
 /// Font size of the marks in logical pixels before zoom.
@@ -78,7 +81,7 @@ fn absolute() -> Node {
 
 /// Spawns all marks, hidden.
 pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) {
-    let marks = [Mark::Prograde, Mark::Retrograde, Mark::Target, Mark::Harbor];
+    let marks = [Mark::Prograde, Mark::Retrograde, Mark::Target, Mark::Harbor, Mark::Dock];
     for mark in marks.into_iter().chain(Body::ALL.map(Mark::Name)) {
         commands.spawn((
             Text::new(""),
@@ -181,7 +184,7 @@ fn show(
 
 /// Places all marks of the ship view, every frame. Hidden in the map, without board power and after
 /// a crash. Order of priority, each mark avoiding the areas already taken (HUD areas from
-/// `Occupied` first): target, prograde, retrograde, Harbor 1, body names.
+/// `Occupied` first): target, prograde, retrograde, the chosen port, Harbor 1, body names.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn markers(
     camera: Single<&Camera, With<ShipCamera>>,
@@ -254,6 +257,35 @@ pub fn markers(
                 *visibility = Visibility::Inherited;
             }
         }
+        blocked.extend(placed);
+    }
+
+    // The chosen port, before the station so that its name stays at the port.
+    if let Some((port, at)) = voyage.docking().map(|d| d.0).zip(voyage.dock_position()) {
+        let marker = project(to_scene(at - eye));
+        let label = format!("Dock {}", port + 1);
+        let rgb = instruments::TEAL.to_srgba();
+        let rgb = [rgb.red, rgb.green, rgb.blue];
+        let placed = if marker.on_screen {
+            let center = ndc_to_pixel(marker.ndc, size);
+            let ring = Rect { min: [center[0] - 4.0, center[1] - 4.0], size: [8.0, 8.0] };
+            let label = format!("+ {label}");
+            let placed = show(&mut marks, Mark::Dock, label, rgb, zoom, |extent| {
+                // The plus sits on the port itself.
+                let half = 0.5 * CHAR_WIDTH * f64::from(MARK_SIZE * zoom);
+                let wanted = [center[0] - half, center[1] - 0.5 * extent[1]];
+                Some(place_mark(wanted, extent, size, &blocked))
+            });
+            blocked.push(ring);
+            placed
+        } else {
+            let label = format!("{} {label}", edge_arrow(marker));
+            show(&mut marks, Mark::Dock, label, rgb, zoom, |extent| {
+                let [x, y] = ndc_to_pixel(marker.ndc, size);
+                let wanted = [x - 0.5 * extent[0], y - 0.5 * extent[1]];
+                Some(place_mark(wanted, extent, size, &blocked))
+            })
+        };
         blocked.extend(placed);
     }
 

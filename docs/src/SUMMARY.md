@@ -11,6 +11,7 @@
 
 - [Flying](guide/flying.md)
 - [Pointing the ship](guide/aiming.md)
+- [Docking at Harbor 1](guide/docking.md)
 - [The map](guide/map.md)
 - [Planning a flight](guide/planning.md)
 - [Menu, saves and settings](guide/menu-and-saves.md)
