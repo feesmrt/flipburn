@@ -32,8 +32,20 @@ drifting.
 
 After arrival the ship holds its orbit at the target.
 
+Before the autopilot arrives, the time warp falls step by step: each faster step
+is watched for about five seconds, and the last five seconds run at 1x. Once
+there you may speed up again. The flight itself does not depend on the warp.
+
+## Arriving at Mars
+
+A flight to Mars ends 3 km behind [Depot 2](docking.md), on the same orbit. The
+autopilot then holds that place with the thrusters, for next to no fuel, so
+docking mode (within 5 km) works however long you wait. After flying away by hand
+press `P`: the autopilot returns, or plans anew if you are far off.
+
 ## Fuel
 
 The ship has a tank of 250 t of fuel on a 500 t hull and a fictional fusion
 drive. That gives about 1,820 km/s of delta-v. Long or very fast trips can need
-more; the HUD warns you.
+more; the HUD warns you. A flight whose thrust needs more propellant than one
+tank holds never arrives: the engine stops and the ship drifts on.

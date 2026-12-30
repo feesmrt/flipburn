@@ -2,7 +2,7 @@
 
 use sim::{
     Body, Quat, State, Vec3, Vessel,
-    autopilot::Target,
+    autopilot::{Target, replan_moving},
     clock::TICKS_PER_SECOND,
     ship::Ship,
     station::{RING_PERIOD, Station},
@@ -116,4 +116,70 @@ fn drift_of_a_coasting_ship() {
     }
     assert!(worst[0] < 10.0, "{worst:?}");
     assert!(worst[1] < 100.0, "{worst:?}");
+}
+
+const MARS_R: f64 = 20_428e3;
+
+fn depot(epoch: f64) -> Station {
+    // Neither vector of unit length, and not quite at right angles.
+    let radial = Vec3::new(0.0, 5.0, 0.0);
+    Station::circular(Body::Mars, epoch, MARS_R, radial, Vec3::new(-2.0, 1.0, 0.0))
+}
+
+#[test]
+fn circles_the_body_it_is_given() {
+    let date = from_date(2035, 9, 10);
+    let station = depot(date);
+    let (mu, speed) = (Body::Mars.mu(), (Body::Mars.mu() / MARS_R).sqrt());
+    assert_eq!((station.body(), station.radius()), (Body::Mars, MARS_R));
+    assert_eq!(station.mean_motion(), (mu / MARS_R.powi(3)).sqrt());
+    for dt in [-1e5, 0.0, 1234.5, 3.2e7] {
+        // By the angle from +Y, counter-clockwise.
+        let a = speed / MARS_R * dt;
+        let (pos, vel) = station.relative(date + dt);
+        assert!((pos - Vec3::new(-a.sin(), a.cos(), 0.0) * MARS_R).length() < 0.01, "{dt}");
+        assert!((vel - Vec3::new(-a.cos(), -a.sin(), 0.0) * speed).length() < 1e-5, "{dt}");
+        let (state, mars) = (station.state(date + dt), Body::Mars.state(date + dt));
+        assert_eq!((state.pos, state.vel), (mars.pos + pos, mars.vel + vel));
+    }
+}
+
+#[test]
+fn alongside_is_a_place_on_the_same_orbit() {
+    let date = from_date(2035, 9, 10);
+    let station = depot(date);
+    let speed = (Body::Mars.mu() / MARS_R).sqrt();
+    for ahead in [3000.0, -3000.0, 0.0] {
+        for t in [date, date + 7e4] {
+            let target = station.alongside(t, ahead);
+            assert_eq!(target.body, Body::Mars);
+            // It is where the station is that much time later.
+            let (pos, vel) = station.relative(t + ahead / speed);
+            assert!((target.offset - pos).length() < 0.01, "{ahead}");
+            assert!((target.velocity - vel).length() < 1e-5, "{ahead}");
+        }
+    }
+}
+
+/// Near Mars the goal moves further while the ship is on the way than the ship has to go.
+#[test]
+fn the_autopilot_meets_a_moving_place() {
+    let date = from_date(2035, 9, 10);
+    let station = depot(date);
+    for (away, speed) in [(1e3, 0.0), (1e4, 100.0), (1e5, 0.0), (1e8, 2000.0)] {
+        let at = station.state(date);
+        let state = State {
+            t: date,
+            pos: at.pos + Vec3::new(0.0, 0.0, away),
+            vel: at.vel + Vec3::new(speed, 0.0, 0.0),
+        };
+        let ship = Vessel::new(state, Ship::default(), 0.3 * sim::G0);
+        let (plan, goal) = replan_moving(&ship, |t| station.alongside(t, -3000.0)).unwrap();
+        let end = plan.fly(|_| {});
+        let there = station.state(end.t);
+        let off = (end.pos - there.pos).length();
+        assert!((off - 3000.0).abs() < 20.0, "{away} {speed}: {off}");
+        assert!((end.vel - there.vel).length() < 0.3, "{away} {speed}");
+        assert!((goal.state(end.t).pos - end.pos).length() < 20.0, "{away} {speed}");
+    }
 }

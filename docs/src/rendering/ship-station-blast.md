@@ -7,9 +7,11 @@ The ship is `crates/game/assets/kestrel.glb` (see
 background and only then shows it. The exhaust plume and the 32 thruster puffs
 are meshes from `mission::model` and `mission::thrusters`.
 
-## Station
+## Stations
 
-`hafen1.glb` is placed by `station.rs` from `sim::station` (position, attitude,
+`station.rs` loads a model the first time the ship is within 5,000 km of its
+station (`mission::station::wants_model`), so a flight never pays for one it does
+not see. `hafen1.glb` and `depot2.glb` are placed by `station.rs` from `sim::station` (position, attitude,
 ring angle) and `mission::station` (size, ring centre, docks). Its ring is the
 node `hub.ring`. Sunlight has its own shadow cascades for a nearby station.
 

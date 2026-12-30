@@ -1,11 +1,17 @@
-# Docking at Harbor 1
+# Docking at a station
 
-Docking mode helps you fly the last kilometre to a dock of Harbor 1 with the
+Docking mode helps you fly the last kilometre to a dock of a station with the
 attitude thrusters. Arrive slowly and straight and the clamps catch the ship;
 docked, you can refuel.
 
-Press `Shift`+`4` within 5 km of the station. You start about 1 km from it, so
-this works right at the beginning of a flight. Press `Shift`+`4` again to leave;
+There are two stations:
+
+- **Harbor 1** circles Earth and has four docks.
+- **Depot 2** is a fuel depot around Mars: a long truss with tanks and two docks,
+  without a ring. A flight to Mars [ends 3 km behind it](planning.md#arriving-at-mars).
+
+Press `Shift`+`4` within 5 km of a station; the mode takes the nearest one. You
+start about 1 km from Harbor 1, so this works right at the beginning of a flight. Press `Shift`+`4` again to leave;
 the ship stays in manual control. The learning mode has no docking mode.
 
 In docking mode
@@ -60,6 +66,8 @@ The closing speed changes colour:
 In the 3D view, a mark such as `+ Dock 2` shows the chosen port, with an arrow at
 the edge of the screen when it is out of sight. The thruster flames are drawn
 stronger than the fine thrust is, so that you can see them.
+
+![Depot 2 at Mars](../images/depot-2.jpg)
 
 ## Contact
 

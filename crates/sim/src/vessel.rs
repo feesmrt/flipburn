@@ -14,6 +14,10 @@
 //! engine pushes along the nose only; small thrusters (RCS) push in any
 //! direction. Thrusters do not produce torque, and turning costs no propellant.
 //!
+//! A plan that ends beside a station ([`Vessel::keep_beside`]) leaves the
+//! autopilot holding that place; any other plan holds the orbit of its final
+//! state.
+//!
 //! In docking mode ([`Vessel::set_docking`], part of manual control) the main
 //! engine stays off, the thrusters are fine ([`DOCK_ACCEL`]) unless
 //! [`ManualInput::full`] is held, and the ship turns at most at [`DOCK_RATE`].
@@ -27,7 +31,7 @@
 //! time alone, and the tank can be filled.
 
 use crate::{
-    Assist, Body, State, Track, Vec3,
+    Assist, Body, State, Station, Track, Vec3,
     attitude::{self, Limits, NOSE, Quat, angle_between},
     autopilot::{PLAN_MARGIN, Plan, Target},
     clock::TICKS_PER_SECOND,
@@ -162,6 +166,16 @@ struct Route {
     target: Target,
     track: Track,
     end: f64,
+    keep: Option<Keeping>,
+}
+
+/// A place beside a station that the autopilot holds after the end of a plan.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Keeping {
+    /// The station flown beside.
+    pub station: Station,
+    /// Distance along the orbit in front of it in m, negative: behind.
+    pub ahead: f64,
 }
 
 /// Goal of [`Mode::Orbit`].
@@ -196,7 +210,8 @@ pub struct VesselSnapshot {
     pub rates: Vec3,
     /// Masses and drive.
     pub ship: Ship,
-    /// State on the target orbit, carried along after the end of the plan.
+    /// State on the target orbit, or at the place beside a station, after the
+    /// end of the plan.
     pub hold: Option<State>,
     /// Goal of the orbit mode.
     pub orbit: Option<Insertion>,
@@ -210,6 +225,8 @@ pub struct VesselSnapshot {
     pub assist: Option<Assist>,
     /// Plan and target being followed.
     pub route: Option<(Plan, Target)>,
+    /// The place beside a station held after that plan.
+    pub keeping: Option<Keeping>,
     /// The docking mode, if on.
     pub docking: Option<Docking>,
     /// Held by the clamps of the port in `docking`.
@@ -390,9 +407,10 @@ impl Vessel {
             input: *input,
             assist: *assist,
             route: route.as_ref().map(|r| {
-                let Route { plan, target, track: _, end: _ } = r;
+                let Route { plan, target, track: _, end: _, keep: _ } = r;
                 (*plan, *target)
             }),
+            keeping: route.as_ref().and_then(|r| r.keep),
             docking: *docking,
             docked,
             leaving,
@@ -408,7 +426,7 @@ impl Vessel {
         let route = match s.route {
             Some((plan, target)) => {
                 let track = Track::from_plan_bounded(&plan, attempts)?;
-                Some(Route { plan, target, track, end: plan.phases()[2].0 })
+                Some(Route { plan, target, track, end: plan.phases()[2].0, keep: s.keeping })
             }
             None => None,
         };
@@ -700,11 +718,20 @@ impl Vessel {
     pub fn engage(&mut self, plan: Plan, target: Target) {
         let track = Track::from_plan(&plan);
         let end = plan.phases()[2].0;
-        self.route = Some(Route { plan, target, track, end });
+        self.route = Some(Route { plan, target, track, end, keep: None });
         self.core.hold = None;
         self.mode = Mode::Autopilot;
         self.assist = None;
         self.end_docking();
+    }
+
+    /// After the end of the engaged plan the autopilot holds the place `ahead`
+    /// metres along the orbit in front of `station` (negative: behind it)
+    /// instead of a free orbit. Nothing without a plan.
+    pub fn keep_beside(&mut self, station: Station, ahead: f64) {
+        if let Some(route) = &mut self.route {
+            route.keep = Some(Keeping { station, ahead });
+        }
     }
 
     fn time(&self, ticks: u64) -> f64 {
@@ -787,9 +814,14 @@ impl Vessel {
         }
         core.bodies = bodies;
         self.check_orbit(core);
-        // After the end of the plan the reference is an orbit of its own: the
-        // final target state, carried along under gravity.
+        // After the end of the plan the reference is the place beside the
+        // station, or an orbit of its own: the final target state, carried
+        // along under gravity.
         if let Some(route) = self.route.as_ref().filter(|r| t >= r.end) {
+            if let Some(Keeping { station, ahead }) = route.keep {
+                core.hold = Some(station.alongside(t, ahead).state(t));
+                return;
+            }
             let (from, span) = match core.hold {
                 Some(hold) => (hold, t - hold.t),
                 None => (route.target.state(route.end), t - route.end),

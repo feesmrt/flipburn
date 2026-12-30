@@ -93,6 +93,8 @@ pub struct Flight {
     pub plan: Plan,
     /// The integrated trajectory of the plan.
     pub track: Track,
+    /// Where the plan ends; see [`Flight::target`].
+    pub(crate) target: Target,
     pub(crate) warnings: Vec<Warning>,
 }
 
@@ -132,7 +134,8 @@ impl Flight {
             return Err(PlanError::InvalidInput);
         }
         let warnings = find_warnings(&track);
-        Ok(Self { config, plan, track, warnings })
+        let target = orbit_target(config);
+        Ok(Self { config, plan, track, target, warnings })
     }
 
     /// The Sun below 0.2 AU, other bodies below 1.05 radii. Computed when planning.
@@ -140,11 +143,15 @@ impl Flight {
         self.warnings.clone()
     }
 
-    /// The state aimed for on the parking orbit.
+    /// The state aimed for on the parking orbit: the point that follows from the configuration,
+    /// after replanning possibly another one ([`Flight::aimed`]).
     pub fn target(&self) -> Target {
-        // `new` has already checked the destination.
-        let radius = parking_radius(self.config.destination).unwrap_or_default();
-        orbits(self.config, radius).1
+        self.target
+    }
+
+    /// The same flight with a plan that ends at `target`.
+    pub(crate) fn aimed(self, target: Target) -> Self {
+        Self { target, ..self }
     }
 
     /// The phase at time `t` (s since J2000).
@@ -174,6 +181,13 @@ impl Flight {
         flown.push(ship.pos);
         (flown, remaining)
     }
+}
+
+/// The point of the parking orbit that follows from the configuration.
+pub(crate) fn orbit_target(config: FlightConfig) -> Target {
+    // The destination has already been checked.
+    let radius = parking_radius(config.destination).unwrap_or_default();
+    orbits(config, radius).1
 }
 
 /// The start and every step divided into `subdivisions` pieces.

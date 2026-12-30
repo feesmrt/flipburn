@@ -126,7 +126,7 @@ pub struct Press {
 pub fn focus_position(voyage: &Voyage, focus: Option<Focus>) -> Option<sim::Vec3> {
     focus.map(|f| match f {
         Focus::Ship => voyage.render_state().0.pos,
-        Focus::Station => voyage.station().state(voyage.clock().time()).pos,
+        Focus::Station(site) => voyage.station(site).state(voyage.clock().time()).pos,
         Focus::Body(body) => body.position(voyage.clock().time()),
     })
 }
@@ -573,9 +573,9 @@ pub fn panels(
 
     let chosen = view.selected.and_then(|f| match f {
         Focus::Body(body) => Some((info::body(voyage, body, scan), body_color(body))),
-        Focus::Station => {
+        Focus::Station(site) => {
             let [r, g, b, _] = chart::HARBOR;
-            Some((info::harbor(voyage, scan), [r, g, b]))
+            Some((info::station(voyage, site, scan), [r, g, b]))
         }
         Focus::Ship => None,
     });

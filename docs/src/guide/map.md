@@ -8,7 +8,7 @@ keys work the same in both views.
 The map is three-dimensional. It shows:
 
 - a grid in the ecliptic with labelled distance rings,
-- the Sun, planets, the Moon and Harbor 1,
+- the Sun, planets, the Moon, Harbor 1 and Depot 2,
 - your route: thrust phase, flip and braking phase, with dates,
 - where the target will be when you arrive,
 - your own orbit with its lowest and highest point,
@@ -20,16 +20,17 @@ The map is three-dimensional. It shows:
 |---|---|
 | drag (left button) | rotate and tilt the view |
 | wheel | zoom |
-| click a body, the ship or Harbor 1 | focus it and open its panel |
+| click a body, the ship or a station | focus it and open its panel |
 | click empty space | close the panel |
 | `Tab` / `Shift`+`Tab` | focus the next / previous object |
 
-`Tab` goes through: Sun, ship, Harbor 1, Earth, Mars, Mercury, Venus, Moon,
-Jupiter, Saturn, Uranus, Neptune.
+`Tab` goes through: Sun, ship, Harbor 1, Earth, Depot 2, Mars, Mercury, Venus,
+Moon, Jupiter, Saturn, Uranus, Neptune.
 
-## Harbor 1 on the map
+## Stations on the map
 
-Near Earth the map shows the station as a point with its name and orbit. A click
+Near Earth the map shows Harbor 1, near Mars Depot 2, each as a point with its
+name and orbit. A click
 shows its distance and relative speed (in the learning mode only once the
 scanner works).
 

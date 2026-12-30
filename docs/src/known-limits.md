@@ -16,16 +16,20 @@
 - Replanning (`P` after flying by hand) does not check whether the fuel is
   enough. The HUD warns once the tank is too small for the rest of the plan.
 
-## Harbor 1
+## Stations
 
-- [Docking](guide/docking.md) is the only contact with the station: it happens
+- [Docking](guide/docking.md) is the only contact with a station: it happens
   in docking mode and at the chosen dock. The rest of the station has **no
   collision** yet; you fly straight through it.
+- The autopilot knows nothing of a station's body: on its way back to its place
+  behind Depot 2 it may fly through it.
+- A flight whose thrust needs more propellant than one tank holds never arrives.
+  Planning does not check this.
 - A bump pushes the ship back without turning it and does no damage.
-- Refuelling costs nothing, and it is the only action at the station.
+- Refuelling costs nothing, and it is the only action at a station.
 - Docking mode is not available in the learning mode.
-- It moves on a fixed circle around Earth, so a drifting ship slowly moves away
-  from it (less than 10 m in 10 minutes when you start at exactly its position
+- Stations move on fixed circles around their body, so a drifting ship slowly
+  moves away from them: at Depot 2 by 1 to 10 km in three days; at Harbor 1 (less than 10 m in 10 minutes when you start at exactly its position
   and speed).
 
 ## Learning mode

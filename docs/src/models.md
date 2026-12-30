@@ -8,7 +8,7 @@ are ordinary files. They are not embedded in the program.
 | File in `crates/game/assets` | Built by |
 |---|---|
 | `kestrel.glb` | `tools/ship` |
-| `hafen1.glb` | `tools/station` |
+| `hafen1.glb`, `depot2.glb` | `tools/station` |
 | `planets/*` | downloaded, see [`LIZENZ.md`](https://github.com/feesmrt/flipburn/blob/main/crates/game/assets/planets/LIZENZ.md) |
 
 Note that `git push`, even with `--dry-run`, uploads LFS files through the hook.
@@ -49,14 +49,15 @@ Thruster positions exist twice, in `tools/ship/thrusters.py` and in
 The paint glints only through the partial metalness in the texture's ORM map,
 because the material's reflectance is very small.
 
-## Station: Harbor 1
+## Stations: Harbor 1 and Depot 2
 
 Three stations come from one kit: `parts.py` (parts with standard connectors) and
-`stations.py` (part lists; a new station is a new entry). Depot 2 and Yard 3 exist
-only in Blender.
+`stations.py` (part lists; a new station is a new entry). Harbor 1 and Depot 2
+are in the game; Yard 3 exists only in Blender.
 
 ```sh
 blender -b --factory-startup -P tools/station/export.py              # hafen1.glb
+blender -b --factory-startup -P tools/station/export.py -- --station depot   # depot2.glb
 blender -b --factory-startup -P tools/station/check.py               # a few minutes
 blender -b --factory-startup -P tools/station/check.py -- --selftest # must find planted errors
 blender -b --factory-startup -P tools/station/shots.py -- --out pictures   # pictures of the .glb
@@ -65,16 +66,18 @@ blender -b --factory-startup -P tools/station/render.py -- --out pictures  # all
 ```
 
 `check.py` checks connectors, intersections, triangle counts, the Sun, docking
-with the real `kestrel.glb`, the turning ring and the finished `hafen1.glb`.
+with the real `kestrel.glb`, the turning ring and the finished `hafen1.glb` and
+`depot2.glb`.
 
-`export.py` writes `hafen1.glb` itself (`glb.py`), so the same sources give the
+`export.py` writes the `.glb` itself (`glb.py`), so the same sources give the
 same bytes. It also takes `--draft` (no textures, no ambient occlusion) and
 `--docks file.json`.
 
 | Item | Value |
 |---|---|
 | origin | centre of mass, assuming uniform area density |
-| nodes | `hub` (root), `hub.ring` (turns about X), `hub.dock_1` to `hub.dock_4` (+X approach axis, +Y direction of the ship's nose) |
+| nodes, Harbor 1 | `hub` (root), `hub.ring` (turns about X), `hub.dock_1` to `hub.dock_4` (+X approach axis, +Y direction of the ship's nose) |
+| nodes, Depot 2 | `depot` (root), `depot.dock_1`, `depot.dock_2`; no ring |
 | surfaces | three tiling texture sets (`textures.py`, `surfaces.py`) with cube projection; ambient occlusion in vertex colours |
 
 If the geometry changes, centre of mass, docks, ring and hull radius move: update

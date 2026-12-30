@@ -175,8 +175,8 @@ fn on_body(body: Body) -> String {
 fn destroyed_line(obstacle: Obstacle, velocity: f64, in_km: impl Fn(f64) -> String) -> String {
     let (on, hit, speed) = match obstacle {
         Obstacle::Body(body) => (on_body(body), the(body), in_km(velocity)),
-        Obstacle::Station { .. } => {
-            let name = station::name();
+        Obstacle::Station { station: at, .. } => {
+            let name = station::Site::of(&at).name();
             (format!("auf {name}"), name, station::speed_text(velocity))
         }
     };

@@ -12,9 +12,9 @@
 //! accelerates, flips and brakes, [`track`] keeps the planned path. [`vessel`]
 //! flies the ship in fixed control steps with the help of [`attitude`], [`aim`]
 //! and [`ship`], and [`impact`] finds where it strikes a body. [`station`] is
-//! the space station and [`docking`] the way to its ports, contact and the
-//! docked state. [`clock`] counts
-//! simulation time in whole ticks. The result of a flight depends on the
+//! a space station on its orbit and [`docking`] the way to its ports, contact
+//! and the docked state. [`clock`] counts simulation time in whole ticks. The
+//! result of a flight depends on the
 //! simulation time only, never on frame rate or time warp.
 //!
 //! Left out are relativity, atmospheric drag, landing, the flattening of the
@@ -49,7 +49,7 @@ pub use integrator::State;
 pub use station::Station;
 pub use track::Track;
 pub use vec3::Vec3;
-pub use vessel::{Helm, Insertion, ManualInput, Mode, Pilot, Vessel, VesselSnapshot};
+pub use vessel::{Helm, Insertion, Keeping, ManualInput, Mode, Pilot, Vessel, VesselSnapshot};
 
 /// Astronomical unit in m.
 pub const AU: f64 = 1.495_978_707e11;

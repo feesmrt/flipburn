@@ -1,6 +1,6 @@
 //! Changes of state made by the controls: the focus of the map, the destination and the thrust.
 
-use crate::DESTINATIONS;
+use crate::{DESTINATIONS, station::Site};
 use sim::Body;
 
 /// What the map stays centred on.
@@ -8,17 +8,18 @@ use sim::Body;
 pub enum Focus {
     /// The player's ship.
     Ship,
-    /// Harbor 1, the station orbiting the Earth.
-    Station,
+    /// A station.
+    Station(Site),
     /// A celestial body.
     Body(Body),
 }
 
-const CYCLE: [Focus; 12] = [
+const CYCLE: [Focus; 13] = [
     Focus::Body(Body::Sun),
     Focus::Ship,
-    Focus::Station,
+    Focus::Station(Site::Harbor1),
     Focus::Body(Body::Earth),
+    Focus::Station(Site::Depot2),
     Focus::Body(Body::Mars),
     Focus::Body(Body::Mercury),
     Focus::Body(Body::Venus),
@@ -64,8 +65,11 @@ mod tests {
     fn cycles() {
         assert_eq!(cycle_focus(None, false), Focus::Body(Body::Sun));
         assert_eq!(cycle_focus(Some(Focus::Body(Body::Sun)), false), Focus::Ship);
-        assert_eq!(cycle_focus(Some(Focus::Ship), false), Focus::Station);
-        assert_eq!(cycle_focus(Some(Focus::Station), false), Focus::Body(Body::Earth));
+        let (harbor, depot) = (Focus::Station(Site::Harbor1), Focus::Station(Site::Depot2));
+        assert_eq!(cycle_focus(Some(Focus::Ship), false), harbor);
+        assert_eq!(cycle_focus(Some(harbor), false), Focus::Body(Body::Earth));
+        assert_eq!(cycle_focus(Some(Focus::Body(Body::Earth)), false), depot);
+        assert_eq!(cycle_focus(Some(depot), false), Focus::Body(Body::Mars));
         assert_eq!(cycle_focus(Some(Focus::Body(Body::Sun)), true), Focus::Body(Body::Neptune));
         assert_eq!(cycle_focus(Some(Focus::Body(Body::Neptune)), false), Focus::Body(Body::Sun));
         assert_eq!(next_destination(Body::Mars), Body::Venus);

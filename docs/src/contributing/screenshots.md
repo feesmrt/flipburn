@@ -34,6 +34,7 @@ FLIPBURN_SCREENSHOT=$PWD/saturn.png FLIPBURN_PLACE=saturn FLIPBURN_RADII=6 \
 | `FLIPBURN_RADII`, `FLIPBURN_PHASE`, `FLIPBURN_LATITUDE` | distance in radii (4), Sun-body-viewer angle (30°), latitude (0°) |
 | `FLIPBURN_LOOK_SIDE`, `FLIPBURN_LOOK_UP` | look aside by degrees |
 | `FLIPBURN_HARBOR=x,y,z` | ship at this place near Harbor 1, metres in the station frame (x ring axis, z towards the Sun) |
+| `FLIPBURN_DEPOT=x,y,z` | the same near Depot 2 (x along the truss, the docks face −y). It stands at Mars, so add `FLIPBURN_ADVANCE` up to the arrival (about 284100 s for the start flight) and leave `FLIPBURN_THROTTLE` away |
 | `FLIPBURN_SKY=center\|anticenter\|nebula1`…`nebula4` | look at the sky in that direction |
 | `FLIPBURN_WITHOUT=ship,text` | hide ship and/or text |
 | `FLIPBURN_WINDOW=WxH` | window size (also for scripted runs) |
@@ -43,7 +44,7 @@ FLIPBURN_SCREENSHOT=$PWD/saturn.png FLIPBURN_PLACE=saturn FLIPBURN_RADII=6 \
 | Variable | Meaning |
 |---|---|
 | `FLIPBURN_VIEW=map` | the map |
-| `FLIPBURN_MAP_FOCUS`, `FLIPBURN_MAP_SELECT` | focused / clicked object: a body name, `ship` or `harbor` |
+| `FLIPBURN_MAP_FOCUS`, `FLIPBURN_MAP_SELECT` | focused / clicked object: a body name, `ship`, `harbor` or `depot` |
 | `FLIPBURN_MAP_DISTANCE` (m), `FLIPBURN_MAP_PITCH`, `FLIPBURN_MAP_YAW` (degrees) | map camera |
 | `FLIPBURN_HELP=1`…`6` | help open on that tab (4 is Docking outside the learning mode) |
 | `FLIPBURN_MENU=main\|save\|load\|settings\|restart` | pause menu open |
@@ -92,6 +93,10 @@ FLIPBURN_PROGRAMS=tmp/programs FLIPBURN_SAVES=tmp/saves \
 FLIPBURN_SETTINGS=tmp/settings.json \
   cargo run --release -p game
 ```
+
+Saved games are not loaded by themselves. To start from a state, save once in a
+run, replace `flight` in the file with one made by `Voyage::to_json`, and load it
+through the menu (`Escape`, then `click` on the rows).
 
 Always point the three folder variables somewhere else, so that a run never
 touches your own files.

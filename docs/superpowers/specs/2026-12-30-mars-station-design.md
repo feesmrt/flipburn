@@ -1,7 +1,8 @@
 # A station at Mars: design
 
-**Status: wanted by the user on 2026-12-30, starts after docking step 2. The details below are
-proposals.**
+**Status: built on 2026-12-30 (plan `../plans/2026-12-30-mars-station.md`). Added while building:
+the autopilot holds its place 3 km behind the station after the arrival, and the time warp falls
+to 1x just before it.**
 
 ## Goal
 A second station in orbit around Mars that looks different from Harbor 1, where the autopilot

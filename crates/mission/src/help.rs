@@ -41,7 +41,7 @@ pub enum Tab {
     Fly,
     /// The aiming aids.
     Aim,
-    /// Docking at Harbor 1; not in learning mode.
+    /// Docking at a station; not in learning mode.
     Dock,
     /// The map.
     Map,
@@ -760,8 +760,8 @@ impl Sheet {
         self.paragraph(
             &mut r,
             t!(
-                "Unter 5 km vor Hafen 1. Die Scheibe unten blickt aus der Luke, der Bug ist links.",
-                "Within 5 km of Harbor 1. The disc below looks out of the hatch, the nose is left."
+                "Unter 5 km vor Hafen 1 (Erde) oder Depot 2, dem Tanklager am Mars. Die Scheibe unten blickt aus der Luke, der Bug ist links.",
+                "Within 5 km of Harbor 1 (Earth) or Depot 2, the fuel depot at Mars. The disc below looks out of the hatch, the nose is left."
             ),
             Tone::Text,
         );
@@ -910,6 +910,22 @@ impl Sheet {
             t!(
                 "Während neu geplant wird, steht die Zeit. Klappt es nicht, bleibt der alte Flug.",
                 "Time stands still while replanning. If planning fails, the old flight remains."
+            ),
+            Tone::Dim,
+        );
+        self.paragraph(
+            &mut r,
+            t!(
+                "Ein Flug zum Mars endet 3 km hinter Depot 2, dort bleibt der Autopilot. Kurz vor der Ankunft läuft die Zeit 1x.",
+                "A flight to Mars ends 3 km behind Depot 2, where the autopilot stays. Just before arrival time runs at 1x."
+            ),
+            Tone::Dim,
+        );
+        self.paragraph(
+            &mut r,
+            t!(
+                "Braucht ein Flug mehr Treibstoff, als der Tank fasst, kommt er nie an.",
+                "A flight that needs more propellant than the tank holds never arrives."
             ),
             Tone::Dim,
         );

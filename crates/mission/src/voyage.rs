@@ -12,10 +12,11 @@ use crate::{
     Flight, FlightConfig, Planner,
     burn::{self, Burn, End, Engine},
     docking,
+    flight::{orbit_target, parking_radius},
     hud::PlanFailure,
     lens,
     scene::reference_body,
-    station::{self, DOCKS},
+    station::{self, BESIDE, Site},
     thrusters,
     trail::Trail,
 };
@@ -24,7 +25,7 @@ use sim::{
     AU, Aim, Assist, Body, G0, Helm, Impact, ManualInput, Mode, Obstacle, Pilot, Quat, SimClock,
     State, Station, Vec3, Vessel,
     attitude::NOSE,
-    autopilot::{Target, replan},
+    autopilot::{Target, replan, replan_moving},
     clock::TICKS_PER_SECOND,
     docking::{Docking, Fault, Relative, Touch},
     impact::find_impact,
@@ -52,6 +53,9 @@ pub(crate) const HINT_TIME: f64 = 3.0;
 /// While time warp is being braked, at least this many seconds of real time remain until the
 /// impact.
 const REACTION_TIME: f64 = 10.0;
+/// The last this many seconds before the autopilot arrives at the end of its plan run at 1x; every
+/// faster step before them is watched about as long.
+const ARRIVAL_TIME: f64 = 5.0;
 /// The preview reaches this many seconds of real time ahead, more than one frame and its age
 /// together.
 const LOOKAHEAD: f64 = 1.0;
@@ -252,7 +256,7 @@ impl Voyage {
     pub fn new(flight: Flight) -> Self {
         let start = flight.plan.start;
         let mut vessel = Vessel::new(start, Ship::default(), flight.config.g * G0);
-        vessel.engage(flight.plan, flight.target());
+        engage(&mut vessel, &flight, &flight);
         let mut clock = SimClock::new(start.t);
         clock.set_limit(Some(from_date(2050, 1, 1) - start.t));
         Self {
@@ -387,13 +391,19 @@ impl Voyage {
     pub fn flight(&self) -> &Flight {
         &self.flight
     }
-    /// Hafen 1 is tied to the start of the flight the journey began with: replanning and saves
-    /// change nothing about it.
-    pub fn station(&self) -> Station {
-        station_of(&self.origin)
+    /// The orbit of a station. It is tied to the flight the journey began with: replanning and
+    /// saves change nothing about it.
+    pub fn station(&self, site: Site) -> Station {
+        station_of(&self.origin, site)
     }
 
-    /// The chosen port (index into [`DOCKS`]) and the ship relative to it, while docking.
+    /// The station whose ports the ship flies to, while docking.
+    pub fn dock_site(&self) -> Option<Site> {
+        let docking = self.vessel.docking().filter(|_| self.crash.is_none())?;
+        Some(Site::of(&docking.station))
+    }
+
+    /// The chosen port (index into [`Site::ports`] of [`Voyage::dock_site`]) and the ship relative to it, while docking.
     pub fn docking(&self) -> Option<(usize, Relative)> {
         let docking = self.vessel.docking().filter(|_| self.crash.is_none())?;
         let (ship, attitude) = self.render_state();
@@ -445,12 +455,20 @@ impl Voyage {
         if self.systems.is_some() || self.attitude_failed() {
             return self.show_hint(OUTAGE_HINT);
         }
-        let station = self.station();
         let (ship, attitude) = self.render_state();
-        if docking::distance(&station, ship, attitude) > docking::RANGE {
+        // The nearest station, if one is near enough.
+        let near = Site::ALL
+            .map(|site| {
+                let station = self.station(site);
+                (docking::distance(&station, ship, attitude), site, station)
+            })
+            .into_iter()
+            .filter(|n| n.0 <= docking::RANGE)
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((_, site, station)) = near else {
             return self.show_hint(DOCKING_RANGE_HINT);
-        }
-        let port = DOCKS[docking::nearest(&station, ship, attitude)];
+        };
+        let port = site.ports()[docking::nearest(site, &station, ship, attitude)];
         self.enter_manual();
         while self.clock.warp() > docking::WARP {
             self.clock.slower();
@@ -514,8 +532,9 @@ impl Voyage {
         let Some(docking) = self.vessel.docking().filter(|_| free) else {
             return;
         };
-        let step = if back { DOCKS.len() - 1 } else { 1 };
-        let port = DOCKS[(port_index(docking) + step) % DOCKS.len()];
+        let ports = Site::of(&docking.station).ports();
+        let step = if back { ports.len() - 1 } else { 1 };
+        let port = ports[(port_index(docking) + step) % ports.len()];
         self.vessel.set_docking(Some(Docking { port, ..docking }));
     }
 
@@ -789,11 +808,29 @@ impl Voyage {
     }
 
     /// Highest time warp step that leaves [`REACTION_TIME`] until the impact, otherwise 1x.
+    /// Before the autopilot arrives a step falls as soon as less than [`ARRIVAL_TIME`] would be
+    /// left at the next lower one; once there the player may speed up again.
     fn brake_warp(&mut self) {
-        let Some((_, left)) = self.collision() else { return };
-        while self.clock.warp() > 1 && left / f64::from(self.clock.warp()) < REACTION_TIME {
-            self.clock.slower();
+        let impact = self.collision().map(|(_, left)| (left, REACTION_TIME));
+        // A step is a tenth of the next, hence the tenth.
+        for (left, spare) in [impact, self.arrival_in().map(|left| (left, ARRIVAL_TIME / 10.0))]
+            .into_iter()
+            .flatten()
+        {
+            while self.clock.warp() > 1 && left / f64::from(self.clock.warp()) < spare {
+                self.clock.slower();
+            }
         }
+    }
+
+    /// Time until the end of the plan the autopilot flies, in s.
+    fn arrival_in(&self) -> Option<f64> {
+        let flying = self.mode() == Mode::Autopilot
+            && self.crash.is_none()
+            && !self.is_replanning()
+            && self.vessel.ship().propellant > 0.0;
+        let end = self.vessel.plan().filter(|_| flying)?.phases()[2].0;
+        Some(end - self.clock.time()).filter(|&left| left > 0.0)
     }
 
     fn update_probe(&mut self) {
@@ -820,7 +857,7 @@ impl Voyage {
         }
         match self.replanning.poll() {
             Some(Ok(flight)) => {
-                self.vessel.engage(flight.plan, flight.target());
+                engage(&mut self.vessel, &flight, &self.origin);
                 self.plan_path = plan_path(&flight);
                 self.plan_hit = hit_on(&flight);
                 self.flight = flight;
@@ -1000,9 +1037,17 @@ impl Voyage {
     /// Replans from the current motion; time stands still meanwhile.
     pub(crate) fn start_replan(&mut self) {
         let (vessel, config) = (self.vessel.clone(), self.flight.config);
-        let target: Target = self.flight.target();
+        // At a station the autopilot aims beside it, where it will be at the arrival.
+        let station = Site::at(config.destination).map(|site| self.station(site));
+        let Some(station) = station else {
+            let target: Target = self.flight.target();
+            return self.replanning.spawn(config, move || {
+                replan(&vessel, &target).and_then(|plan| Flight::from_plan(config, plan))
+            });
+        };
         self.replanning.spawn(config, move || {
-            replan(&vessel, &target).and_then(|plan| Flight::from_plan(config, plan))
+            replan_moving(&vessel, |t| station.alongside(t, -BESIDE))
+                .and_then(|(plan, goal)| Ok(Flight::from_plan(config, plan)?.aimed(goal)))
         });
     }
 
@@ -1284,15 +1329,49 @@ impl Voyage {
     }
 }
 
-/// The station of a journey that began with `origin`.
-pub(crate) fn station_of(origin: &Flight) -> Station {
-    let plan = &origin.plan;
-    Station::new(plan.start, station::start_offset(plan.start.pos, plan.phases()[0].1))
+/// Puts the autopilot on the plan of `flight`. A flight to a body with a station ends beside it
+/// ([`BESIDE`] behind), and there the autopilot stays.
+fn engage(vessel: &mut Vessel, flight: &Flight, origin: &Flight) {
+    vessel.engage(flight.plan, flight.target());
+    if let Some(site) = Site::at(flight.config.destination) {
+        vessel.keep_beside(station_of(origin, site), -BESIDE);
+    }
 }
 
-/// Which of [`DOCKS`] the ship flies to.
+/// The station of a journey that began with `origin`.
+///
+/// Harbor 1 is beside the start of that flight. A station at its destination is [`BESIDE`] ahead of
+/// the place where it arrives at the planned time; otherwise it stands in a fixed direction at the
+/// start.
+pub(crate) fn station_of(origin: &Flight, site: Site) -> Station {
+    let plan = &origin.plan;
+    if site == Site::Harbor1 {
+        let offset = station::start_offset(plan.start.pos, plan.phases()[0].1);
+        return Station::new(plan.start, offset);
+    }
+    let body = site.body();
+    // Every station but Harbor 1 has the radius of the parking orbit at its body.
+    let radius = parking_radius(body).unwrap_or_default();
+    if origin.config.destination != body {
+        return Station::circular(
+            body,
+            plan.start.t,
+            radius,
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        );
+    }
+    let arrival = plan.phases()[2].0;
+    let aim = orbit_target(origin.config);
+    let there = Station::circular(body, arrival, radius, aim.offset, aim.velocity);
+    let ahead = there.alongside(arrival, BESIDE);
+    Station::circular(body, arrival, radius, ahead.offset, ahead.velocity)
+}
+
+/// Which of the ports of its station the ship flies to.
 pub(crate) fn port_index(docking: Docking) -> usize {
-    DOCKS.iter().position(|p| *p == docking.port).unwrap_or(0)
+    let ports = Site::of(&docking.station).ports();
+    ports.iter().position(|p| *p == docking.port).unwrap_or(0)
 }
 
 pub(crate) fn hit_on(flight: &Flight) -> Option<Impact> {
@@ -1637,7 +1716,12 @@ mod tests {
         let late = FlightConfig { date: from_date(2049, 12, 20), ..config() };
         let mut v = Voyage::new(Flight::new(late).unwrap());
         warp(&mut v, 100_000);
-        for _ in 0..50 {
+        let arrival = v.flight().track.end().t;
+        for _ in 0..1000 {
+            // The arrival slows the time; the player speeds up again.
+            if v.clock.time() >= arrival {
+                warp(&mut v, 100_000);
+            }
             v.advance(0.25);
         }
         assert!(v.at_end_of_data());
@@ -1951,7 +2035,9 @@ mod tests {
             v.advance(MAX_FRAME);
             assert_eq!(v.collision(), None);
         }
-        assert_eq!(v.clock.warp(), 100_000);
+        // Only the arrival has slowed the time.
+        assert!(v.vessel.arrived() && v.clock.warp() == 1);
+        warp(&mut v, 100_000);
         stage(&mut v, Body::Earth, Body::Earth.radius() + 400e3, 0.0, 1.0);
         for _ in 0..10 {
             v.advance(MAX_FRAME);
@@ -2498,7 +2584,7 @@ mod tests {
         let mut v = Voyage::new(Flight::new(config()).unwrap());
         v.toggle_docking();
         let mut s = v.vessel.snapshot();
-        change(&mut s, &v.station());
+        change(&mut s, &v.station(Site::Harbor1));
         v.vessel = Vessel::restore(s, u64::MAX).unwrap();
         v
     }
@@ -2553,7 +2639,7 @@ mod tests {
     fn behind_the_port_stays_finite_and_warns() {
         for behind in [3.0, 4000.0] {
             let v = docking_with(|s, station| {
-                let port = DOCKS[port_index(s.docking.unwrap())];
+                let port = Site::Harbor1.ports()[port_index(s.docking.unwrap())];
                 let t = s.epoch + s.ticks as f64 / TICKS_PER_SECOND as f64;
                 let place = port.position - port.axis * behind;
                 let hatch = s.attitude.rotate(sim::docking::HATCH.position);

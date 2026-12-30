@@ -8,7 +8,7 @@ use mission::{
         Closing, Display, RANGE, RowState, Service, WARP, choose, closing, display, nearest, panel,
     },
     hud, lens,
-    station::DOCKS,
+    station::Site,
     voyage::{
         ASIDE_HINT, CAUGHT_HINT, DOCKED_HINT, DOCKING_RANGE_HINT, DRIFT_HINT, FAST_HINT, HINT,
         LOCKED_HINT, OUTAGE_HINT, TILTED_HINT,
@@ -58,7 +58,8 @@ fn hint(v: &Voyage) -> Option<Text> {
 /// Distance from the hatch to the centre of the station.
 fn away(v: &Voyage) -> f64 {
     let (ship, attitude) = v.render_state();
-    (ship.pos + attitude.rotate(HATCH.position) - v.station().state(ship.t).pos).length()
+    (ship.pos + attitude.rotate(HATCH.position) - v.station(Site::Harbor1).state(ship.t).pos)
+        .length()
 }
 
 fn on(v: &Voyage) -> bool {
@@ -198,7 +199,7 @@ fn tab_goes_round_all_four_ports() {
     let mut v = docked_mode();
     let first = v.docking().unwrap().0;
     let (ship, attitude) = v.render_state();
-    assert_eq!(first, nearest(&v.station(), ship, attitude));
+    assert_eq!(first, nearest(Site::Harbor1, &v.station(Site::Harbor1), ship, attitude));
     v.aim(Aim::Target);
     for (back, step) in [(false, 1), (true, 3)] {
         for k in 1..=4 {
@@ -215,16 +216,16 @@ fn tab_goes_round_all_four_ports() {
 #[test]
 fn the_port_in_front_of_the_hatch_is_chosen() {
     let v = voyage();
-    let station = v.station();
+    let station = v.station(Site::Harbor1);
     let t = v.render_state().0.t;
     let at = station.state(t);
     let frame = station.attitude(t);
-    for (i, dock) in DOCKS.iter().enumerate() {
+    for (i, dock) in Site::Harbor1.ports().iter().enumerate() {
         // The hatch 20 m in front of this port.
         let attitude = frame;
         let hatch = frame.rotate(dock.position + dock.axis * 20.0);
         let pos = at.pos + hatch - attitude.rotate(HATCH.position);
-        assert_eq!(nearest(&station, State { pos, ..at }, attitude), i);
+        assert_eq!(nearest(Site::Harbor1, &station, State { pos, ..at }, attitude), i);
     }
 }
 
@@ -405,8 +406,10 @@ fn the_ring_matches_the_port_axis() {
     for _ in 0..3 {
         let (port, r) = v.docking().unwrap();
         let (ship, attitude) = v.render_state();
-        let station = v.station();
-        let into = attitude.inverse().rotate(station.attitude(ship.t).rotate(-DOCKS[port].axis));
+        let station = v.station(Site::Harbor1);
+        let into = attitude
+            .inverse()
+            .rotate(station.attitude(ship.t).rotate(-Site::Harbor1.ports()[port].axis));
         let angle = (-into.y).clamp(-1.0, 1.0).acos();
         let radius = lens::radius(angle);
         let flat = into.x.hypot(into.z);
@@ -492,13 +495,13 @@ const CLEAN: Approach =
 /// the saved game.
 fn arriving(a: Approach) -> Voyage {
     let v = docked_mode();
-    let station = v.station();
+    let station = v.station(Site::Harbor1);
     let t = v.render_state().0.t;
     let at = station.state(t);
     // The station: +X north, +Z towards the Sun.
     let y = (-at.pos).cross(Vec3::Z).normalize();
     let frame = |p: Vec3| Vec3::Z * p.x + y * p.y + Vec3::Z.cross(y) * p.z;
-    let dock = DOCKS[a.port];
+    let dock = Site::Harbor1.ports()[a.port];
     let (nose, axis) = (frame(dock.nose), frame(dock.axis));
     let docked = Quat::look_along(nose, nose.cross(axis));
     let q = docked * Quat::from_axis_angle(Vec3::new(1.0, 1.0, 0.0), a.tilt.to_radians());
@@ -904,5 +907,73 @@ fn contact_and_services_do_not_depend_on_the_frame_rate() {
     let once = fly(16);
     for ticks in [1, 4, 5, 8] {
         assert_eq!(fly(ticks), once, "{ticks}");
+    }
+}
+
+/// Docking mode on at Depot 2, just after the arrival of a flight, with `propellant` kg left.
+fn at_the_depot(propellant: f64) -> Value {
+    let mut v = voyage();
+    let end = v.flight().track.end().t;
+    for level in [100_000, 1_000, 10, 1] {
+        warp(&mut v, level);
+        while end + 60.0 - v.clock().time() > f64::from(level) * 0.25 {
+            v.advance(0.25);
+        }
+    }
+    v.toggle_docking();
+    assert_eq!(v.dock_site(), Some(Site::Depot2));
+    let mut json = v.to_json().unwrap();
+    json["vessel"]["propellant"] = json!(propellant);
+    json
+}
+
+#[test]
+fn the_pilot_docks_refuels_and_leaves_at_both_ports_of_the_depot() {
+    let start = at_the_depot(1e3);
+    for port in 0..Site::Depot2.ports().len() {
+        let mut v = Voyage::from_json(&start).unwrap();
+        while v.docking().unwrap().0 != port {
+            v.next_dock(false);
+        }
+        v.aim(Aim::Target);
+        let flight = fly_to_port(&mut v);
+        let mut time = 0.0;
+        while !v.docked() {
+            let closing = v.docking().unwrap().1.closing;
+            let y = if closing < 0.15 { -1.0 } else { 0.0 };
+            let push = Controls { translate: Vec3::new(0.0, y, 0.0), ..Default::default() };
+            hold_key(&mut v, push, 0.125);
+            time += 0.125;
+            assert!(time < 60.0 && v.crash().is_none(), "{port}: {:?}", v.docking());
+        }
+        println!("depot dock {}: {flight:.0} s to the port", port + 1);
+        assert_eq!(v.hint(), Some(CAUGHT_HINT), "{port}");
+        pass(&mut v, 4.0);
+        v.serve(0);
+        assert!(v.vessel().refuelling(), "{port}");
+
+        // Saved docked at the depot, refuelling: it goes on to the last bit.
+        let json = v.to_json().unwrap();
+        assert_eq!(json["vessel"]["docking"]["site"], "Depot2");
+        let mut copy = Voyage::from_json(&json).unwrap();
+        for voyage in [&mut v, &mut copy] {
+            pass(voyage, 60.0);
+        }
+        assert_eq!(v.to_json(), copy.to_json(), "{port}");
+        assert_eq!(v.vessel().ship().propellant, TANK);
+        // The clamps of another station do not hold it here.
+        let mut wrong = json.clone();
+        wrong["vessel"]["docking"].as_object_mut().unwrap().remove("site");
+        assert!(Voyage::from_json(&wrong).is_err(), "{port}");
+
+        v.toggle_docking();
+        assert!(!v.docked() && on(&v));
+        pass(&mut v, 120.0);
+        let r = v.docking().unwrap().1;
+        assert!((10.0..11.0).contains(&r.along) && r.closing.abs() < 1e-3, "{r:?}");
+        v.toggle_docking();
+        assert!(!on(&v));
+        v.autopilot();
+        assert!(v.is_replanning(), "{port}");
     }
 }

@@ -175,6 +175,12 @@ to date with every change), the next steps in `PLAN.md`.
   panel (`game/src/dock_panel.rs`) from `mission::docking::panel`.
   `instruments.rs` `Params` and `instruments.wgsl` change together. A new station
   action needs only a variant of `mission::docking::Service`.
+- Depot 2 around Mars (`mission::station::Site`): second station, two docks, no
+  ring, `depot2.glb` checked by `depot2_glb.rs`; models load within 5,000 km. A
+  flight to Mars ends 3 km behind it and the autopilot holds that place
+  (`sim::Keeping`); the time warp falls to 1x before every planned arrival. Tests
+  green, checked on screenshots and scripted runs; real mouse and keyboard still
+  to be judged.
 - Documentation: book in `docs/src`, English throughout.
 - Later: first-person view in the cockpit that switches to the ship view
   (`CameraMode::Cockpit` is prepared).

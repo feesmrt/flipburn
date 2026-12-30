@@ -6,7 +6,7 @@
 //! contact, pull-in and undocking are in [`crate::vessel`]; [`judge`] says what
 //! a contact leads to. Everything here is a function of the simulation time.
 
-use crate::{Body, Quat, State, Station, Vec3, attitude, clock::TICKS_PER_SECOND};
+use crate::{Quat, State, Station, Vec3, attitude, clock::TICKS_PER_SECOND};
 
 /// Acceleration of the fine thrusters while docking, in m/s².
 pub const DOCK_ACCEL: f64 = 0.05;
@@ -184,8 +184,8 @@ impl Docking {
     pub fn hatch(&self, ship: State, attitude: Quat) -> Vec3 {
         let t = ship.t;
         let (center, _) = self.station.relative(t);
-        let hatch =
-            (ship.pos - Body::Earth.state(t).pos) - center + attitude.rotate(HATCH.position);
+        let body = self.station.body().state(t).pos;
+        let hatch = (ship.pos - body) - center + attitude.rotate(HATCH.position);
         self.station.attitude(t).inverse().rotate(hatch) - self.port.position
     }
 
@@ -194,16 +194,15 @@ impl Docking {
     /// moves a port by less than 0.1 mm/s.
     pub fn relative(&self, ship: State, attitude: Quat, rates: Vec3) -> Relative {
         let t = ship.t;
-        // Geocentric: heliocentric metres are coarse.
-        let earth = Body::Earth.state(t);
+        // Relative to the body: heliocentric metres are coarse.
+        let home = self.station.body().state(t);
         let (center, velocity) = self.station.relative(t);
         let station = self.station.attitude(t);
         let port = center + station.rotate(self.port.position);
-        let hatch = (ship.pos - earth.pos) + attitude.rotate(HATCH.position);
+        let hatch = (ship.pos - home.pos) + attitude.rotate(HATCH.position);
         let to = port - hatch;
         let axis = station.rotate(self.port.axis);
-        let speed =
-            (ship.vel - earth.vel) - velocity + attitude.rotate(rates.cross(HATCH.position));
+        let speed = (ship.vel - home.vel) - velocity + attitude.rotate(rates.cross(HATCH.position));
         let closing = -speed.dot(axis);
         let body = attitude.inverse();
         let offset = body.rotate(to);

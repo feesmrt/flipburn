@@ -1,5 +1,5 @@
 //! Camera switching and the marks of the ship view: direction marks (prograde, retrograde, target),
-//! Harbor 1, the chosen port while docking, and body names. [`setup`] spawns them at `Startup`;
+//! the stations, the chosen port while docking, and body names. [`setup`] spawns them at `Startup`;
 //! [`cameras`] and [`markers`] run in the `Update` chain of `main`, markers last so that the HUD has
 //! reported its occupied areas.
 //!
@@ -27,7 +27,7 @@ use mission::{
         LARGE_DISC, Rect, ViewKind, edge_arrow, hidden, min_pixels, ndc_to_pixel, pixel_angle,
         place_mark, place_name,
     },
-    station,
+    station::{self, Site},
 };
 use sim::{Aim, Body};
 
@@ -50,8 +50,8 @@ pub enum Mark {
     Target,
     /// Name label of a body.
     Name(Body),
-    /// The station Harbor 1.
-    Harbor,
+    /// A station.
+    Station(Site),
     /// The chosen port while docking.
     Dock,
 }
@@ -81,8 +81,9 @@ fn absolute() -> Node {
 
 /// Spawns all marks, hidden.
 pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) {
-    let marks = [Mark::Prograde, Mark::Retrograde, Mark::Target, Mark::Harbor, Mark::Dock];
-    for mark in marks.into_iter().chain(Body::ALL.map(Mark::Name)) {
+    let marks = [Mark::Prograde, Mark::Retrograde, Mark::Target, Mark::Dock];
+    let others = Site::ALL.map(Mark::Station).into_iter().chain(Body::ALL.map(Mark::Name));
+    for mark in marks.into_iter().chain(others) {
         commands.spawn((
             Text::new(""),
             TextFont { font_size: FontSize::Px(MARK_SIZE), ..default() },
@@ -184,7 +185,7 @@ fn show(
 
 /// Places all marks of the ship view, every frame. Hidden in the map, without board power and after
 /// a crash. Order of priority, each mark avoiding the areas already taken (HUD areas from
-/// `Occupied` first): target, prograde, retrograde, the chosen port, Harbor 1, body names.
+/// `Occupied` first): target, prograde, retrograde, the chosen port, the stations, body names.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn markers(
     camera: Single<&Camera, With<ShipCamera>>,
@@ -290,27 +291,31 @@ pub fn markers(
     }
 
     let angle = pixel_angle(FOV_Y, size[1]);
-    let harbor = voyage.station().state(ship.t).pos;
-    let distance = (harbor - ship.pos).length();
-    if distance <= station::MARK_RANGE {
-        let to = harbor - eye;
+    let scan = outage.is_none_or(|mut o| o.state().session.is_done(System::Scanner));
+    for site in Site::ALL {
+        let there = voyage.station(site).state(ship.t).pos;
+        let distance = (there - ship.pos).length();
+        if distance > station::MARK_RANGE {
+            continue;
+        }
+        let to = there - eye;
         let marker = project(to_scene(to));
-        let scan = outage.is_none_or(|mut o| o.state().session.is_done(System::Scanner));
         let behind = Body::ALL.into_iter().any(|b| {
             station::behind(
                 eye - ship.pos,
-                harbor - ship.pos,
+                there - ship.pos,
                 b.position(ship.t) - ship.pos,
                 b.radius(),
             )
         });
-        let label = station::mark_label(distance, scan);
+        let label = station::mark_label(site, distance, scan);
         let [r, g, b, _] = HARBOR;
+        let mark = Mark::Station(site);
         let placed = if marker.on_screen && !behind {
             let center = ndc_to_pixel(marker.ndc, size);
-            let seen = (station::RADIUS / to.length()).min(1.0).asin() / angle;
+            let seen = (site.radius() / to.length()).min(1.0).asin() / angle;
             let radius = seen.max(4.0);
-            show(&mut marks, Mark::Harbor, label, [r, g, b], zoom, |extent| {
+            show(&mut marks, mark, label, [r, g, b], zoom, |extent| {
                 // Large on screen: above the outline, otherwise the mark would hide it.
                 if seen > 24.0 {
                     let above = [center[0] - 0.5 * extent[0], center[1] - seen - extent[1]];
@@ -324,7 +329,7 @@ pub fn markers(
             })
         } else if !marker.on_screen && distance <= station::ARROW_RANGE {
             let label = format!("{} {label}", edge_arrow(marker));
-            show(&mut marks, Mark::Harbor, label, [r, g, b], zoom, |extent| {
+            show(&mut marks, mark, label, [r, g, b], zoom, |extent| {
                 let [x, y] = ndc_to_pixel(marker.ndc, size);
                 let wanted = [x - 0.5 * extent[0], y - 0.5 * extent[1]];
                 Some(place_mark(wanted, extent, size, &blocked))

@@ -1,33 +1,106 @@
-//! Harbor 1 as the displays need it: name, dimensions of the model, mark, spin of the ring and
-//! place in the first picture. The orbit is computed by `sim::station`.
+//! The stations as the displays need them: which there are ([`Site`]) with name, ports and
+//! dimensions of the model, the mark, the spin of the ring and the place of Harbor 1 in the first
+//! picture. The orbits are computed by `sim::station`.
 //!
-//! Dimensions and docks are given in the body frame of the station in metres, with the ring axis
-//! along +X. `relative` and `eye` positions for drawing are in the axes of the 3D scene, measured
-//! from the ship.
+//! Dimensions and docks are given in the body frame of the station in metres (of Harbor 1 the ring
+//! axis lies along +X). `relative` and `eye` positions for drawing are in the axes of the 3D scene,
+//! measured from the ship.
 
 use crate::{
     hud,
     scene::{OrbitCamera, Placement, apparent, from_scene, to_scene},
 };
 use lang::t;
-use sim::{Vec3, docking::Port};
+use sim::{Body, Station, Vec3, docking::Port};
 
-/// The station's name in the current language.
-pub fn name() -> &'static str {
-    t!("Hafen 1", "Harbor 1")
+/// How far Depot 2 is ahead of the place where the autopilot arrives, along its orbit, in m.
+pub const BESIDE: f64 = 3e3;
+
+/// A station. There is one per body at most.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Site {
+    /// Harbor 1 around the Earth.
+    Harbor1,
+    /// Depot 2 around Mars.
+    Depot2,
 }
 
-/// Radius of the bounding sphere around the centre of mass in m, with the ring in any position.
-pub const RADIUS: f64 = 215.1;
-/// Centre of the habitat ring (body frame, m); it turns about the axis +X.
-pub const RING_CENTER: Vec3 = Vec3::new(27.916, -0.0054, -0.064);
+impl Site {
+    /// All of them.
+    pub const ALL: [Self; 2] = [Self::Harbor1, Self::Depot2];
 
-/// The ports 1 to 4 on the tower; everywhere the nose points along the ring axis.
-pub const DOCKS: [Port; 4] = [
+    /// The station's name in the current language.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Harbor1 => t!("Hafen 1", "Harbor 1"),
+            Self::Depot2 => t!("Depot 2", "Depot 2"),
+        }
+    }
+
+    /// The body it orbits.
+    pub fn body(self) -> Body {
+        match self {
+            Self::Harbor1 => Body::Earth,
+            Self::Depot2 => Body::Mars,
+        }
+    }
+
+    /// The station at this body.
+    pub fn at(body: Body) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.body() == body)
+    }
+
+    /// Which station an orbit belongs to.
+    pub fn of(station: &Station) -> Self {
+        Self::at(station.body()).unwrap_or(Self::Harbor1)
+    }
+
+    /// The docking ports, numbered from 1 in this order.
+    pub fn ports(self) -> &'static [Port] {
+        match self {
+            Self::Harbor1 => &HARBOR_DOCKS,
+            Self::Depot2 => &DEPOT_DOCKS,
+        }
+    }
+
+    /// Radius of the bounding sphere around the centre of mass in m, with the ring in any
+    /// position.
+    pub fn radius(self) -> f64 {
+        match self {
+            Self::Harbor1 => 215.1,
+            Self::Depot2 => 153.91,
+        }
+    }
+
+    /// Centre of the ring (body frame, m), which turns about the axis +X; `None`: there is none.
+    pub fn ring(self) -> Option<Vec3> {
+        match self {
+            Self::Harbor1 => Some(Vec3::new(27.916, -0.0054, -0.064)),
+            Self::Depot2 => None,
+        }
+    }
+
+    /// Name of the model file in the assets.
+    pub fn file(self) -> &'static str {
+        match self {
+            Self::Harbor1 => "hafen1.glb",
+            Self::Depot2 => "depot2.glb",
+        }
+    }
+}
+
+/// The ports 1 to 4 on the tower of Harbor 1; everywhere the nose points along the ring axis.
+const HARBOR_DOCKS: [Port; 4] = [
     dock(Vec3::new(139.916, 41.0476, -0.064), Vec3::new(0.0, 1.0, 0.0)),
     dock(Vec3::new(139.916, -0.0054, 40.989), Vec3::new(0.0, 0.0, 1.0)),
     dock(Vec3::new(139.916, -41.0583, -0.064), Vec3::new(0.0, -1.0, 0.0)),
     dock(Vec3::new(139.916, -0.0054, -41.117), Vec3::new(0.0, 0.0, -1.0)),
+];
+
+/// The ports 1 and 2 of Depot 2, side by side along the truss.
+const DEPOT_DOCKS: [Port; 2] = [
+    dock(Vec3::new(-16.9797, -45.5826, 0.0798), Vec3::new(0.0, -1.0, 0.0)),
+    dock(Vec3::new(101.0203, -45.5826, 0.0798), Vec3::new(0.0, -1.0, 0.0)),
 ];
 
 const fn dock(position: Vec3, axis: Vec3) -> Port {
@@ -52,6 +125,15 @@ pub fn start_offset(ship: Vec3, thrust: Vec3) -> Vec3 {
     let ahead = |v: Vec3| v.normalize().dot(thrust);
     let (left, right) = (place(-1.0), place(1.0));
     if ahead(left) < ahead(right) { left } else { right }
+}
+
+/// A station's model is loaded once the ship is this near, in m: long before it is larger than a
+/// few pixels, and minutes before the autopilot is there.
+const LOAD_RANGE: f64 = 5e6;
+
+/// Whether the model of a station `distance` m from the ship is needed.
+pub fn wants_model(distance: f64) -> bool {
+    distance <= LOAD_RANGE
 }
 
 /// Up to this distance the mark is in the picture, in m.
@@ -83,8 +165,9 @@ pub fn speed_text(metres_per_second: f64) -> String {
 }
 
 /// The caption of the mark; `scan`: the readings are unlocked.
-pub fn mark_label(distance: f64, scan: bool) -> String {
-    if scan { format!("{} · {}", name(), distance_text(distance)) } else { name().into() }
+pub fn mark_label(site: Site, distance: f64, scan: bool) -> String {
+    let name = site.name();
+    if scan { format!("{name} · {}", distance_text(distance)) } else { name.into() }
 }
 
 /// Where and how large the station appears. `relative` and `eye` in scene axes from the ship,
@@ -100,9 +183,10 @@ const SHADOW_PIXELS: f64 = 30.0;
 /// Further away its shadows do not count, in m to the bounding radius.
 const SHADOW_LIMIT: f64 = 3e3;
 
-/// Whether shadows on the station are worth it; `distance` from the eye to the centre.
-pub fn casts_shadows(distance: f64, pixel: f64) -> bool {
-    distance - RADIUS <= SHADOW_LIMIT && RADIUS >= SHADOW_PIXELS * pixel * distance
+/// Whether shadows on a station of bounding radius `radius` are worth it; `distance` from the eye
+/// to the centre.
+pub fn casts_shadows(distance: f64, radius: f64, pixel: f64) -> bool {
+    distance - radius <= SHADOW_LIMIT && radius >= SHADOW_PIXELS * pixel * distance
 }
 
 /// Whether the line from the eye to the station leads through a sphere.
@@ -149,14 +233,18 @@ mod tests {
 
     #[test]
     fn texts_in_both_languages() {
-        assert_eq!(mark_label(1000.0, true), "Hafen 1 · 1,0 km");
-        assert_eq!(mark_label(1000.0, false), "Hafen 1");
+        assert_eq!(mark_label(Site::Harbor1, 1000.0, true), "Hafen 1 · 1,0 km");
+        assert_eq!(mark_label(Site::Harbor1, 1000.0, false), "Hafen 1");
+        assert_eq!(mark_label(Site::Depot2, 1000.0, false), "Depot 2");
         assert_eq!(distance_text(812.4), "812 m");
         assert_eq!(distance_text(42_000e3), "42.000 km");
         assert_eq!(speed_text(0.058), "0,06 m/s");
         assert_eq!(speed_text(120.0), "120 m/s");
         assert_eq!(speed_text(3_075.0), "3,08 km/s");
-        lang::with(Lang::English, || assert_eq!(mark_label(2500.0, true), "Harbor 1 · 2.5 km"));
+        lang::with(Lang::English, || {
+            assert_eq!(mark_label(Site::Harbor1, 2500.0, true), "Harbor 1 · 2.5 km");
+            assert_eq!(mark_label(Site::Depot2, 2500.0, true), "Depot 2 · 2.5 km");
+        });
     }
 
     /// The thrust ray at the start must not lead through the station.
@@ -171,12 +259,15 @@ mod tests {
                 assert!((900.0..1200.0).contains(&offset.length()), "{}", offset.length());
                 let ahead = offset.dot(thrust).max(0.0);
                 let miss = (offset - thrust * ahead).length();
-                assert!(miss > RADIUS + crate::scene::SHIP_RADIUS, "{a} {tilt}: {miss}");
+                assert!(
+                    miss > Site::Harbor1.radius() + crate::scene::SHIP_RADIUS,
+                    "{a} {tilt}: {miss}"
+                );
                 // Entirely in the picture, also at 4:3, and clear of the ship.
                 let camera = OrbitCamera::sunlit(to_scene(-ship));
                 let v = camera.rotation().inverse().rotate(to_scene(offset) - camera.eye());
                 let (x, y) = (v.x / -v.z, v.y / -v.z);
-                let reach = RADIUS / -v.z;
+                let reach = Site::Harbor1.radius() / -v.z;
                 let top = 0.45_f64.tan();
                 assert!(x.abs() + reach < top * 4.0 / 3.0 && y + reach < top, "{x} {y}");
             }
@@ -200,9 +291,20 @@ mod tests {
 
     #[test]
     fn shadows_only_while_near() {
-        assert!(casts_shadows(10.0, 6.5e-4) && casts_shadows(1500.0, 6.5e-4));
-        assert!(!casts_shadows(RADIUS + SHADOW_LIMIT + 1.0, 6.5e-4));
-        assert!(!casts_shadows(2000.0, 0.01));
+        let r = Site::Harbor1.radius();
+        assert!(casts_shadows(10.0, r, 6.5e-4) && casts_shadows(1500.0, r, 6.5e-4));
+        assert!(!casts_shadows(r + SHADOW_LIMIT + 1.0, r, 6.5e-4));
+        assert!(!casts_shadows(2000.0, r, 0.01));
+    }
+
+    /// Loaded before it can be seen as more than a few pixels, at 4K and the narrowest view.
+    #[test]
+    fn the_model_is_loaded_in_time() {
+        assert!(wants_model(0.0) && wants_model(LOAD_RANGE) && !wants_model(LOAD_RANGE * 1.01));
+        for site in Site::ALL {
+            let pixels = 2.0 * site.radius() / LOAD_RANGE / (0.9 / 2160.0);
+            assert!(pixels < 1.0, "{site:?}: {pixels}");
+        }
     }
 
     #[test]

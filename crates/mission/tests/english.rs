@@ -6,6 +6,7 @@ use mission::{
     menu::{self, Menu, Page, Place, text},
     perf,
     settings::{Entry, Settings},
+    station::Site,
 };
 use sim::{Aim, Body, autopilot::PlanError, time::from_date};
 
@@ -100,14 +101,19 @@ fn shown(voyage: &Voyage) {
         .into_iter()
         .flatten()
         .chain([info::body(voyage, Body::Earth, true), info::body(voyage, Body::Moon, false)])
-        .chain([info::harbor(voyage, true), info::harbor(voyage, false)])
+        .chain(Site::ALL.into_iter().flat_map(|site| {
+            [info::station(voyage, site, true), info::station(voyage, site, false)]
+        }))
     {
         check(&panel.title);
         panel.rows.iter().for_each(|(a, b)| check(&format!("{a}: {b}")));
     }
     check(&info::footer(Some(Focus::Ship)));
-    check(&info::footer(Some(Focus::Station)));
-    check(&mission::station::mark_label(1234.0, true));
+    check(&info::footer(Some(Focus::Station(Site::Harbor1))));
+    check(&info::footer(Some(Focus::Station(Site::Depot2))));
+    for site in Site::ALL {
+        check(&mission::station::mark_label(site, 1234.0, true));
+    }
     check(&info::footer(None));
     let i = hud::instruments(voyage);
     check(

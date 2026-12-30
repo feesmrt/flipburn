@@ -86,6 +86,10 @@ impl std::fmt::Display for PlanError {
 }
 impl std::error::Error for PlanError {}
 
+/// Step attempts per phase for a trial plan of the search; a real flight needs
+/// a few thousand.
+const TRIAL_ATTEMPTS: u64 = 100_000;
+
 impl Plan {
     /// Total Δv of both burns in m/s.
     pub fn delta_v(&self) -> f64 {
@@ -145,10 +149,15 @@ impl Plan {
     }
 
     /// Flies the plan and returns the error at its end: position (m) and
-    /// velocity (m/s) minus the target.
-    fn miss(&self, target: &Target) -> [f64; 6] {
-        let end = self.fly(|_| {});
-        let goal = target.state(end.t);
+    /// velocity (m/s) minus the target. Infinite for a trial plan that cannot
+    /// be flown within [`TRIAL_ATTEMPTS`]: through the middle of a body the
+    /// steps shrink so far that it would take for ever.
+    fn miss(&self, goal: &impl Fn(f64) -> State) -> [f64; 6] {
+        let mut end = self.start;
+        if !self.fly_bounded(TRIAL_ATTEMPTS, |s| end = *s) {
+            return [f64::INFINITY; 6];
+        }
+        let goal = goal(end.t);
         let (p, v) = (end.pos - goal.pos, end.vel - goal.vel);
         [p.x, p.y, p.z, v.x, v.y, v.z]
     }
@@ -178,15 +187,26 @@ pub fn flip_and_burn(
     accel: f64,
     flip_time: f64,
 ) -> Result<Plan, PlanError> {
+    solve_for(start, &|t| target.state(t), accel, flip_time)
+}
+
+/// [`flip_and_burn`] to the state `goal` gives for the time of arrival, which
+/// may move on any path.
+fn solve_for(
+    start: State,
+    goal: &impl Fn(f64) -> State,
+    accel: f64,
+    flip_time: f64,
+) -> Result<Plan, PlanError> {
     if !(accel.is_finite() && accel > 0.0 && flip_time.is_finite() && flip_time >= 0.0) {
         return Err(PlanError::InvalidInput);
     }
     // Full Newton steps are usually faster; damped ones also succeed when an
     // intermediate path passes close to the target body.
-    let solve_from = |guess| refine(guess, target, false).or_else(|_| refine(guess, target, true));
-    bang_bang_guess(start, target, accel, flip_time)
+    let solve_from = |guess| refine(guess, goal, false).or_else(|_| refine(guess, goal, true));
+    bang_bang_guess(start, goal, accel, flip_time)
         .map_or(Err(PlanError::NoConvergence), solve_from)
-        .or_else(|_| solve_from(symmetric_guess(start, target, accel, flip_time)))
+        .or_else(|_| solve_from(symmetric_guess(start, goal, accel, flip_time)))
 }
 
 /// Share of the largest acceleration with which flights are replanned; the rest
@@ -206,6 +226,27 @@ const SETTLE_TIME: f64 = 15.0;
 /// The wait depends on the plan and the plan on the wait, so it is enlarged and
 /// replanned, at most four times.
 pub fn replan(vessel: &Vessel, target: &Target) -> Result<Plan, PlanError> {
+    replan_for(vessel, &|t| target.state(t))
+}
+
+/// Like [`replan`] for a goal that moves, such as a place beside a station:
+/// `goal` gives the target for an arrival time. Returns the plan and the target
+/// at the time it arrives.
+///
+/// The arrival time is solved together with the burns, the goal moving along
+/// while Newton's method searches. Planning to a fixed point, taking the goal
+/// at the arrival and planning again would not settle for short flights: there
+/// the goal moves further in the change of the flight time than the change of
+/// the goal that caused it.
+pub fn replan_moving(
+    vessel: &Vessel,
+    goal: impl Fn(f64) -> Target,
+) -> Result<(Plan, Target), PlanError> {
+    let plan = replan_for(vessel, &|t| goal(t).state(t))?;
+    Ok((plan, goal(plan.phases()[2].0)))
+}
+
+fn replan_for(vessel: &Vessel, goal: &impl Fn(f64) -> State) -> Result<Plan, PlanError> {
     let limits = vessel.limits();
     let now = vessel.state();
     let nose = vessel.attitude().rotate(NOSE);
@@ -218,7 +259,7 @@ pub fn replan(vessel: &Vessel, target: &Target) -> Result<Plan, PlanError> {
         let mut result = Err(PlanError::NoConvergence);
         for margin in FALLBACK_MARGINS {
             let accel = margin * vessel.max_accel();
-            result = result.or_else(|_| flip_and_burn(start, target, accel, REPLAN_FLIP_TIME));
+            result = result.or_else(|_| solve_for(start, goal, accel, REPLAN_FLIP_TIME));
             if result.is_ok() {
                 break;
             }
@@ -234,9 +275,9 @@ pub fn replan(vessel: &Vessel, target: &Target) -> Result<Plan, PlanError> {
 }
 
 /// Newton's method with a numerical Jacobian matrix.
-fn refine(mut plan: Plan, target: &Target, damped: bool) -> Result<Plan, PlanError> {
+fn refine(mut plan: Plan, goal: &impl Fn(f64) -> State, damped: bool) -> Result<Plan, PlanError> {
     for _ in 0..60 {
-        let miss = plan.miss(target);
+        let miss = plan.miss(goal);
         let (p, v) = split(miss);
         if !(p.is_finite() && v.is_finite()) {
             return Err(PlanError::NoConvergence);
@@ -250,7 +291,7 @@ fn refine(mut plan: Plan, target: &Target, damped: bool) -> Result<Plan, PlanErr
         const D: f64 = 1.0;
         let mut m = [[0.0; 7]; 6];
         for col in 0..6 {
-            let shifted = plan.nudge(col, D).miss(target);
+            let shifted = plan.nudge(col, D).miss(goal);
             for (row, line) in m.iter_mut().enumerate() {
                 line[col] = (shifted[row] - miss[row]) / D;
             }
@@ -270,7 +311,7 @@ fn refine(mut plan: Plan, target: &Target, damped: bool) -> Result<Plan, PlanErr
         let current = merit(miss);
         plan = loop {
             let trial = step.iter().enumerate().fold(plan, |q, (i, d)| q.nudge(i, d * damping));
-            if !damped || merit(trial.miss(target)) < current {
+            if !damped || merit(trial.miss(goal)) < current {
                 break trial;
             }
             damping *= 0.5;
@@ -299,10 +340,15 @@ fn split(m: [f64; 6]) -> (f64, f64) {
 /// t2` the position gives `b1 = (2d - Δv·t2) / (T + flip)` with `d = target(T)
 /// - p0 - v0·T`. Then `|Δv - b1| = a·t2` is quadratic in `t2`; the total time
 /// `T` is found by bisection.
-fn bang_bang_guess(start: State, target: &Target, accel: f64, flip_time: f64) -> Option<Plan> {
+fn bang_bang_guess(
+    start: State,
+    goal: &impl Fn(f64) -> State,
+    accel: f64,
+    flip_time: f64,
+) -> Option<Plan> {
     // Excess of burn and flip time over `total`, along with the boost phase.
     let eval = |total: f64| {
-        let goal = target.state(start.t + total);
+        let goal = goal(start.t + total);
         let dv = goal.vel - start.vel;
         let d = goal.pos - start.pos - start.vel * total;
         let k = total + flip_time;
@@ -338,13 +384,13 @@ fn bang_bang_guess(start: State, target: &Target, accel: f64, flip_time: f64) ->
 
 /// Substitute guess for starts almost at rest: fixed-point iteration on `t =
 /// 2·√(d(t)/a)`.
-fn symmetric_guess(start: State, target: &Target, accel: f64, flip_time: f64) -> Plan {
+fn symmetric_guess(start: State, goal: &impl Fn(f64) -> State, accel: f64, flip_time: f64) -> Plan {
     let mut burn = 0.0;
     let mut dir = Vec3::ZERO;
     let mut dv = Vec3::ZERO;
     for _ in 0..50 {
         let total = burn + flip_time;
-        let goal = target.state(start.t + total);
+        let goal = goal(start.t + total);
         dv = goal.vel - start.vel;
         let d = goal.pos - start.pos - (start.vel + goal.vel) * (0.5 * total);
         dir = d.normalize();

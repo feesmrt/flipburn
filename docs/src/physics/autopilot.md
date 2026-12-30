@@ -29,6 +29,18 @@ much slower than the attitude loop). The main engine fires only when the nose is
 within 5° of the wanted direction; thrusters (at most 0.05 m/s²) correct the
 rest.
 
+## Staying beside a station
+
+A plan that ends at a station (`Route::keep`, today only Depot 2) is not followed
+by a free orbit: after its end the reference stays `Station::alongside`, 3 km
+behind the station, and the feedback above holds the ship there. A free orbit
+would drift 1 to 10 km in three days under the Sun's pull. Measured over 30 days
+at Mars: at most 7 mm and 0.06 mm/s off, 15 g of propellant a day. Saves carry
+this as `route.beside`; a save without it flies as before.
+
+Before the end of a plan the time warp steps down (`Voyage::brake_warp`). That
+changes only how long the player watches, never the path.
+
 ## Replanning
 
 `replan` plans from the current motion. The new plan starts only when the ship

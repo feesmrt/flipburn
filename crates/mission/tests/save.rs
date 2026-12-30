@@ -1,6 +1,6 @@
 //! Saves: once loaded, the journey flies on bit for bit; broken files are only an error.
 
-use mission::{Controls, Flight, FlightConfig, Systems, Voyage, burn::Program};
+use mission::{Controls, Flight, FlightConfig, Systems, Voyage, burn::Program, station::Site};
 use serde_json::{Value, json};
 use sim::{Aim, Body, Helm, Mode, Pilot, Vec3, time::from_date};
 use std::{fmt::Write, sync::Arc, thread, time::Duration};
@@ -359,7 +359,10 @@ fn broken_files_are_only_an_error() {
             let mut gone = good.clone();
             if let Some(map) = gone.pointer_mut(parent).unwrap().as_object_mut() {
                 map.remove(key);
-                assert!(!survive(&gone), "without {path}");
+                // Only `beside` may be left out: saves from before the autopilot stayed at a
+                // station have none.
+                let optional = path == "/vessel/route/beside";
+                assert_eq!(survive(&gone), optional, "without {path}");
             }
             for bad in [json!(null), json!(-1), json!(1e308), json!("x"), json!([])] {
                 let mut broken = good.clone();
@@ -487,7 +490,7 @@ fn a_broken_docking_mode_is_an_error() {
 #[test]
 fn the_harbor_stays_where_the_journey_began() {
     let mut v = voyage();
-    let harbor = v.station();
+    let harbor = v.station(Site::Harbor1);
     let start = v.render_state().0;
     let off = (harbor.state(start.t).pos - start.pos).length();
     assert!((900.0..1200.0).contains(&off), "{off}");
@@ -499,10 +502,10 @@ fn the_harbor_stays_where_the_journey_began() {
     v.autopilot();
     wait(&mut v);
     assert!(v.flight().plan.start.t > start.t);
-    assert_eq!(v.station(), harbor);
-    assert_eq!(reload(&v).station(), harbor);
+    assert_eq!(v.station(Site::Harbor1), harbor);
+    assert_eq!(reload(&v).station(Site::Harbor1), harbor);
     v.restart();
-    assert_eq!(v.station(), harbor);
+    assert_eq!(v.station(Site::Harbor1), harbor);
     v.pending.date += 40.0 * 86_400.0;
     v.plan_new();
     while v.is_planning() {
@@ -510,6 +513,6 @@ fn the_harbor_stays_where_the_journey_began() {
         v.advance(0.0);
     }
     let start = v.render_state().0;
-    let off = (v.station().state(start.t).pos - start.pos).length();
-    assert!(v.station() != harbor && (900.0..1200.0).contains(&off), "{off}");
+    let off = (v.station(Site::Harbor1).state(start.t).pos - start.pos).length();
+    assert!(v.station(Site::Harbor1) != harbor && (900.0..1200.0).contains(&off), "{off}");
 }

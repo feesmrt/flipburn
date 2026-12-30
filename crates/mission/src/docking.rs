@@ -9,7 +9,7 @@
 
 use crate::{
     Voyage, hud, lens,
-    station::{self, DOCKS},
+    station::{self, Site},
 };
 use lang::t;
 use sim::{
@@ -43,20 +43,19 @@ pub fn distance(station: &Station, ship: State, attitude: Quat) -> f64 {
     (ship.pos + attitude.rotate(HATCH.position) - station.state(ship.t).pos).length()
 }
 
-/// The port (index into [`DOCKS`]) closest to the hatch. Ports whose front side the hatch is on
-/// come first.
-pub fn nearest(station: &Station, ship: State, attitude: Quat) -> usize {
-    let rank = |i: usize| {
-        let docking = Docking { station: *station, port: DOCKS[i], align: false };
+/// The port (index into [`Site::ports`]) of the station closest to the hatch. Ports whose front
+/// side the hatch is on come first.
+pub fn nearest(site: Site, station: &Station, ship: State, attitude: Quat) -> usize {
+    let rank = |port| {
+        let docking = Docking { station: *station, port, align: false };
         let r = docking.relative(ship, attitude, Vec3::ZERO);
         (r.along < 0.0, r.offset.length())
     };
-    let ranks: [(bool, f64); DOCKS.len()] = std::array::from_fn(rank);
-    let order = |a: &usize, b: &usize| {
-        let (a, b) = (ranks[*a], ranks[*b]);
-        a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
+    let ranks = site.ports().iter().map(|p| rank(*p));
+    let order = |a: &(usize, (bool, f64)), b: &(usize, (bool, f64))| {
+        a.1.0.cmp(&b.1.0).then(a.1.1.total_cmp(&b.1.1))
     };
-    (0..DOCKS.len()).min_by(order).unwrap_or(0)
+    ranks.enumerate().min_by(order).map_or(0, |(i, _)| i)
 }
 
 /// How the closing speed compares with what the thrusters can still brake.

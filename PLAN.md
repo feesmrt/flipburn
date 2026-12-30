@@ -101,8 +101,9 @@ The game teaches Rust: failed ship systems are restarted with your own code.
       `docs/superpowers/specs/2026-12-30-docking-design.md`, steps 1 (mode,
       braking, display) and 2 (contact, docking, undocking, refuelling) done,
       collision with the rest of the station is next
-- [ ] Second station, Depot 2 in Mars orbit: draft in
-      `docs/superpowers/specs/2026-12-30-mars-station-design.md`
+- [x] Second station, Depot 2 in Mars orbit (`mission::station::Site`): the
+      autopilot arrives and stays beside it, docking and refuelling as at Harbor 1;
+      real mouse and keyboard still to be judged
 - [ ] Unlimited flights between planets and stations: draft in
       `docs/superpowers/specs/2026-12-30-endless-flights-design.md`
 - [ ] Crew strain from high thrust, waste heat and radiators

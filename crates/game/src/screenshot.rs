@@ -28,13 +28,14 @@
 //!   `FLIPBURN_RADII` (distance from its centre in body radii, default 4), `FLIPBURN_PHASE` (angle
 //!   Sun-body-viewer, 30), `FLIPBURN_LATITUDE` (elevation above the ecliptic, 0),
 //!   `FLIPBURN_LOOK_SIDE` and `FLIPBURN_LOOK_UP` (look that many degrees aside).
-//! - `FLIPBURN_HARBOR=x,y,z`: stand near Harbor 1, in m in the station's body frame (x ring axis, z
-//!   towards the Sun); the camera looks past the ship at it, `FLIPBURN_LOOK_SIDE` and
-//!   `FLIPBURN_LOOK_UP` aside.
+//! - `FLIPBURN_HARBOR=x,y,z`, `FLIPBURN_DEPOT=x,y,z`: stand near Harbor 1 or Depot 2, in m in the
+//!   station's body frame (x ring axis or truss, z towards the Sun); the camera looks past the ship
+//!   at it, `FLIPBURN_LOOK_SIDE` and `FLIPBURN_LOOK_UP` aside. Depot 2 stands at Mars, so the date
+//!   should be near the arrival of a flight there.
 //! - `FLIPBURN_SKY=center|anticenter|nebula1` to `nebula4`: look at the sky towards the galactic
 //!   centre, the anticentre or a nebula, `FLIPBURN_LOOK_SIDE` and `FLIPBURN_LOOK_UP` aside.
 //! - `FLIPBURN_VIEW=map`: the map instead of the ship view, with
-//!   `FLIPBURN_MAP_FOCUS=<body|ship|harbor>`, `FLIPBURN_MAP_SELECT=<…>` (clicked object),
+//!   `FLIPBURN_MAP_FOCUS=<body|ship|harbor|depot>`, `FLIPBURN_MAP_SELECT=<…>` (clicked object),
 //!   `FLIPBURN_MAP_DISTANCE` (m), `FLIPBURN_MAP_PITCH` and `FLIPBURN_MAP_YAW` (degrees).
 //!   Body names are the English ones.
 //!
@@ -71,7 +72,7 @@ use crate::{
     planets::Maps,
     ship_model::{Model, ShipModel},
     ship_view::{Firing, Place, Plume, Puff, ShipCamera},
-    station::StationModel,
+    station::StationModels,
     ui::UiRoot,
 };
 use bevy::{
@@ -94,6 +95,7 @@ use mission::{
     scene::{self, quat_to_scene, to_scene},
     screen::ViewKind,
     sky::{SEED, Sky},
+    station::Site,
     thrusters,
 };
 use sim::{Body, Mode, Quat as DQuat, State, Vec3 as DVec3, time::parse_date, vessel::RCS_MANUAL};
@@ -189,20 +191,23 @@ fn place(game: &mut Game) -> Option<(State, Body)> {
     Some((State { t, pos, vel: body.state(t).vel + DVec3::Z }, body))
 }
 
-/// Place near the station from `FLIPBURN_HARBOR` and the direction from the station to it in scene
-/// axes.
-fn harbor_spot(game: &mut Game) -> Option<(State, DVec3)> {
-    let text = std::env::var("FLIPBURN_HARBOR").ok()?;
+/// Place near a station from `FLIPBURN_HARBOR` or `FLIPBURN_DEPOT` and the direction from the
+/// station to it in scene axes.
+fn station_spot(game: &mut Game) -> Option<(State, DVec3)> {
+    let spots = [("FLIPBURN_HARBOR", Site::Harbor1), ("FLIPBURN_DEPOT", Site::Depot2)];
+    let (name, site, text) = spots
+        .into_iter()
+        .find_map(|(name, site)| std::env::var(name).ok().map(|text| (name, site, text)))?;
     let v: Vec<f64> = text.split(',').filter_map(|x| x.trim().parse().ok()).collect();
     let [x, y, z] = v[..] else {
-        error!("FLIPBURN_HARBOR needs x,y,z");
+        error!("{name} needs x,y,z");
         return None;
     };
     let voyage = game.voyage();
     let t = voyage.render_state().0.t + 3600.0 * number("FLIPBURN_HOUR").unwrap_or(0.0);
-    let harbor = voyage.station();
-    let there = harbor.state(t);
-    let offset = harbor.attitude(t).rotate(DVec3::new(x, y, z));
+    let station = voyage.station(site);
+    let there = station.state(t);
+    let offset = station.attitude(t).rotate(DVec3::new(x, y, z));
     let state = State { pos: there.pos + offset, ..there };
     Some((state, to_scene(offset).normalize()))
 }
@@ -287,8 +292,11 @@ fn aside(toward: DVec3) -> DVec3 {
 fn chart_view(view: &mut View, game: &mut Game) {
     let focus = |name: &str| {
         let ship = name.eq_ignore_ascii_case("ship").then_some(Focus::Ship);
-        let ship = ship.or(name.eq_ignore_ascii_case("harbor").then_some(Focus::Station));
-        ship.or_else(|| body_named(name).map(Focus::Body))
+        let station = [("harbor", Site::Harbor1), ("depot", Site::Depot2)]
+            .into_iter()
+            .find(|s| name.eq_ignore_ascii_case(s.0))
+            .map(|s| Focus::Station(s.1));
+        ship.or(station).or_else(|| body_named(name).map(Focus::Body))
     };
     let mut pose = view.cam.pose;
     pose.distance = number("FLIPBURN_MAP_DISTANCE").unwrap_or(pose.distance);
@@ -349,7 +357,7 @@ pub fn setup(
             view.orbit.distance = scene::MAX_DISTANCE;
         }
     }
-    if let Some((state, away_from_it)) = harbor_spot(&mut game) {
+    if let Some((state, away_from_it)) = station_spot(&mut game) {
         commands.insert_resource(Place(state));
         ship = state;
         look = Some(aside(away_from_it));
@@ -445,7 +453,7 @@ pub fn take(
     mut commands: Commands,
     shot: Option<ResMut<Shot>>,
     model: Res<ShipModel>,
-    station: Option<Res<StationModel>>,
+    station: Option<Res<StationModels>>,
     maps: Res<Maps>,
     surroundings: Res<Surroundings>,
     time: Res<Time<Real>>,

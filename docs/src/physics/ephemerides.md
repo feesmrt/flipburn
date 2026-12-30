@@ -42,10 +42,11 @@ accelerated by the planets, an indirect term is added.
 group (values from Archinal et al. 2011 and 2018, compared with NAIF's
 `pck00011.tpc`).
 
-## Station
+## Stations
 
-`sim::station` puts Harbor 1 on a fixed circular orbit around Earth, a pure
-function of the time since the flight started. Its axis points to the ecliptic
-north, its solar wings to the Sun, and the ring turns twice a minute. A coasting
+`sim::station` puts a station on a fixed circular orbit around its body, a pure
+function of the time since the flight started: Harbor 1 around Earth and Depot 2
+around Mars (`mission::station::Site`). The axis points to the ecliptic north and
+the solar wings to the Sun; Harbor 1's ring turns twice a minute. A coasting
 ship also feels Sun and Moon, so it slowly drifts relative to the station
 (measured in `crates/sim/tests/station.rs`).

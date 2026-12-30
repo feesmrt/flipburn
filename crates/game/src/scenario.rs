@@ -68,6 +68,12 @@ pub fn setup(mut game: ResMut<Game>, mut window: Single<&mut Window>) {
             if voyage.clock().elapsed() >= off && voyage.throttle() > 0.0 {
                 voyage.set_throttle(0.0);
             }
+            // The arrival of the autopilot slows the time down to 1x; on again after it.
+            if voyage.clock().warp() == 1 {
+                for _ in 0..3 {
+                    voyage.faster();
+                }
+            }
             voyage.advance(0.25);
         }
         for _ in 0..8 {

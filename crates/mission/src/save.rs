@@ -12,9 +12,9 @@
 use crate::{
     Flight, FlightConfig, Planner, Systems, Voyage,
     burn::{Burn, End, Engine},
-    flight::{date_in_range, parking_radius},
+    flight::{date_in_range, orbit_target, parking_radius},
     hud::{Cause, PlanFailure},
-    station::DOCKS,
+    station::Site,
     trail::{TRAIL_POINTS, Trail},
     voyage::{
         ASIDE_HINT, AUTOPILOT_HINT, CAUGHT_HINT, DOCKED_HINT, DOCKING_RANGE_HINT, DRIFT_HINT,
@@ -26,7 +26,7 @@ use crate::{
 use lang::{Text, t};
 use serde_json::{Value, json};
 use sim::{
-    Aim, Assist, Body, ClockSnapshot, Insertion, ManualInput, Mode, Quat, SimClock, State, Station,
+    Aim, Assist, Body, ClockSnapshot, Insertion, Keeping, ManualInput, Mode, Quat, SimClock, State,
     Track, Vec3, Vessel, VesselSnapshot,
     autopilot::{Plan, Target},
     clock::TICKS_PER_SECOND,
@@ -156,7 +156,7 @@ impl Voyage {
         let pending = read_config(field(v, "pending")?)?;
         let flight = read_flight(field(v, "flight")?)?;
         let origin = read_flight(field(v, "origin")?)?;
-        let ship = read_vessel(field(v, "vessel")?, station_of(&origin))?;
+        let ship = read_vessel(field(v, "vessel")?, &origin)?;
         let clock = read_clock(field(v, "clock")?)?;
 
         // Clock and ship belong together: otherwise the next step would catch up endlessly.
@@ -293,8 +293,19 @@ fn plan(p: Plan) -> Value {
 
 /// Trajectory and warnings are computed from the plan.
 fn flown(f: &Flight) -> Value {
-    let Flight { config: c, plan: p, track: _, warnings: _ } = f;
-    json!({ "config": config(*c), "plan": plan(*p) })
+    let Flight { config: c, plan: p, track: _, target: goal, warnings: _ } = f;
+    let mut out = json!({ "config": config(*c), "plan": plan(*p) });
+    // Written only when it is not the one of the configuration.
+    let usual = orbit_target(*c);
+    if (goal.body, goal.offset, goal.velocity) != (usual.body, usual.offset, usual.velocity) {
+        out["target"] = target(*goal);
+    }
+    out
+}
+
+fn target(t: Target) -> Value {
+    let Target { body, offset, velocity } = t;
+    json!({ "body": name(body), "offset": vec3(offset), "velocity": vec3(velocity) })
 }
 
 fn name(x: impl std::fmt::Debug) -> String {
@@ -328,6 +339,7 @@ fn ship_state(s: VesselSnapshot) -> Value {
         input,
         assist,
         route,
+        keeping,
         docking,
         docked,
         leaving,
@@ -344,11 +356,14 @@ fn ship_state(s: VesselSnapshot) -> Value {
         let Assist { aim, body } = a;
         json!({ "aim": name(aim), "body": name(body) })
     });
-    let route = route.map(|(p, target)| {
-        let Target { body, offset, velocity } = target;
-        let target =
-            json!({ "body": name(body), "offset": vec3(offset), "velocity": vec3(velocity) });
-        json!({ "plan": plan(p), "target": target })
+    let route = route.map(|(p, goal)| {
+        let mut route = json!({ "plan": plan(p), "target": target(goal) });
+        // The station follows from the flight the journey began with. Written only when set, so
+        // that other saves stay as they were.
+        if let Some(Keeping { station: _, ahead }) = keeping {
+            route["beside"] = json!(ahead);
+        }
+        route
     });
     let mut out = json!({
         "epoch": epoch,
@@ -373,6 +388,10 @@ fn ship_state(s: VesselSnapshot) -> Value {
     // The station follows from the flight the journey began with.
     if let Some(d) = docking {
         out["docking"] = json!({ "port": port_index(d), "align": d.align });
+        let site = Site::of(&d.station);
+        if site != Site::Harbor1 {
+            out["docking"]["site"] = json!(name(site));
+        }
         // Written only when set, so that other saves stay as they were.
         if let Some(Docked { since, offset, turn }) = docked {
             out["docking"]["docked"] =
@@ -557,7 +576,23 @@ fn read_flight(v: &Value) -> Result<Flight, String> {
     }
     let plan = read_plan(field(v, "plan")?)?;
     let track = Track::from_plan_bounded(&plan, ATTEMPTS).ok_or_else(|| bad("plan"))?;
-    Flight::from_track(config, plan, track).map_err(|_| bad("plan"))
+    let flight = Flight::from_track(config, plan, track).map_err(|_| bad("plan"))?;
+    let Some(goal) = v.get("target") else {
+        return Ok(flight);
+    };
+    let goal = read_target(goal)?;
+    if goal.body != config.destination {
+        return Err(bad("target"));
+    }
+    Ok(flight.aimed(goal))
+}
+
+fn read_target(v: &Value) -> Result<Target, String> {
+    Ok(Target {
+        body: named(v, "body", &Body::ALL)?,
+        offset: vector(v, "offset", 1e13)?,
+        velocity: vector(v, "velocity", MAX_VEL)?,
+    })
 }
 
 fn read_controls(v: &Value) -> Result<ManualInput, String> {
@@ -570,7 +605,7 @@ fn read_controls(v: &Value) -> Result<ManualInput, String> {
     })
 }
 
-fn read_vessel(v: &Value, station: Station) -> Result<VesselSnapshot, String> {
+fn read_vessel(v: &Value, origin: &Flight) -> Result<VesselSnapshot, String> {
     let epoch = date(v, "epoch")?;
     let ticks = int(v, "ticks", MAX_TICKS)?;
     let t = epoch + ticks as f64 / f64::from(TICKS_PER_SECOND);
@@ -611,12 +646,7 @@ fn read_vessel(v: &Value, station: Station) -> Result<VesselSnapshot, String> {
         Ok(Assist { aim: named(a, "aim", &Aim::ALL)?, body: named(a, "body", &Body::ALL)? })
     };
     let route = |r: &Value| -> Result<(Plan, Target), String> {
-        let t = field(r, "target")?;
-        let target = Target {
-            body: named(t, "body", &Body::ALL)?,
-            offset: vector(t, "offset", 1e13)?,
-            velocity: vector(t, "velocity", MAX_VEL)?,
-        };
+        let target = read_target(field(r, "target")?)?;
         Ok((read_plan(field(r, "plan")?)?, target))
     };
     let mode = named(v, "mode", &MODES)?;
@@ -625,8 +655,13 @@ fn read_vessel(v: &Value, station: Station) -> Result<VesselSnapshot, String> {
         if mode != Mode::Manual {
             return Err(bad("docking"));
         }
-        let port = DOCKS[int(d, "port", DOCKS.len() as u64 - 1)? as usize];
-        Ok(Docking { station, port, align: boolean(d, "align")? })
+        let site = match d.get("site") {
+            Some(_) => named(d, "site", &Site::ALL)?,
+            None => Site::Harbor1,
+        };
+        let ports = site.ports();
+        let port = ports[int(d, "port", ports.len() as u64 - 1)? as usize];
+        Ok(Docking { station: station_of(origin, site), port, align: boolean(d, "align")? })
     };
     let mut snapshot = VesselSnapshot {
         epoch,
@@ -653,12 +688,20 @@ fn read_vessel(v: &Value, station: Station) -> Result<VesselSnapshot, String> {
         input: read_controls(field(v, "input")?)?,
         assist: optional(v, "assist")?.map(assist).transpose()?,
         route: optional(v, "route")?.map(route).transpose()?,
+        keeping: None,
         docking: v.get("docking").filter(|x| !x.is_null()).map(docking).transpose()?,
         docked: None,
         leaving: false,
         refuelling: false,
         failed: boolean(v, "failed")?,
     };
+    if let (Some((_, goal)), Some(r)) = (snapshot.route, v.get("route"))
+        && r.get("beside").is_some()
+    {
+        let site = Site::at(goal.body).ok_or_else(|| bad("beside"))?;
+        let ahead = num(r, "beside", -1e6, 1e6)?;
+        snapshot.keeping = Some(Keeping { station: station_of(origin, site), ahead });
+    }
     if let (Some(docking), Some(d)) = (snapshot.docking, v.get("docking")) {
         read_clamps(d, docking, &mut snapshot)?;
     }

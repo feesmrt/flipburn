@@ -13,7 +13,8 @@ or in [`docs/src`](docs/src/introduction.md).
 A prototype under development. It runs: flight with autopilot or by hand, 3D
 ship view and 3D map, planning flights to Mars, Venus, Mercury and Jupiter,
 saves, German and English, and a learning mode with five chapters in which you
-write the ship's systems in Rust. You can dock at Harbor 1 by hand and refuel.
+write the ship's systems in Rust. You can dock by hand and refuel at Harbor 1 around the
+Earth and at Depot 2, a fuel depot around Mars.
 Not there yet: collision with the rest of the station, an external interface, air
 drag and landing. See [Known limits](docs/src/known-limits.md).
 
@@ -56,7 +57,7 @@ cargo run --release -p cli -- --g 0.3 --csv track.csv
 | `W` `S` `A` `D` `Q` `E` | turn the ship |
 | `V` `C` `B` `X` | thrust more, less, full, off |
 | `5` to `9` | point the nose (prograde, retrograde, target ...) |
-| `Shift`+`4` | [docking mode](docs/src/guide/docking.md) near Harbor 1 |
+| `Shift`+`4` | [docking mode](docs/src/guide/docking.md) near Harbor 1 or Depot 2 |
 | `Z`, `←` `→`, `G` `F`, `Enter` | choose destination, date and thrust, then plan |
 
 The complete list is in [All keys](docs/src/guide/keys.md).

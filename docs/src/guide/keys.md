@@ -37,7 +37,7 @@ where you type with your own layout. `Z` and `Y` both work for the next target.
 | `M` | manual on / off |
 | `N` | drift |
 | `4` | orbit autopilot |
-| `Shift`+`4` | [docking mode](docking.md) near Harbor 1; docked: undock |
+| `Shift`+`4` | [docking mode](docking.md) near a station; docked: undock |
 | `5` … `9`, `Shift`+`7` … `9` | [pointing aids](aiming.md) |
 | `5` … `9` (docked) | [station actions](docking.md#docked); for now only `5`, refuel |
 | `W` `S` `A` `D` `Q` `E` | turn |

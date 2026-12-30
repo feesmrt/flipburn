@@ -3,6 +3,7 @@
 //! nonsense becomes the default, numbers are kept within their limits. Camera distances are in
 //! metres, angles in radians, map points heliocentric ecliptic.
 
+use crate::station::Site;
 use crate::{
     Focus,
     flight::date_in_range,
@@ -45,7 +46,9 @@ pub fn to_json(look: &Look, label: Label) -> Value {
     let Look { view, orbit, camera, map, focus } = *look;
     let focus = focus.map(|f| match f {
         Focus::Ship => "ship".to_string(),
-        Focus::Station => "station".to_string(),
+        // Harbor 1 keeps the name it had when it was the only one.
+        Focus::Station(Site::Harbor1) => "station".to_string(),
+        Focus::Station(Site::Depot2) => "depot".to_string(),
         Focus::Body(body) => format!("{body:?}"),
     });
     json!({
@@ -109,7 +112,10 @@ pub fn read(v: &Value, fallback: Look) -> Look {
     match &v["focus"] {
         Value::Null if v.get("focus").is_some() => look.focus = None,
         Value::String(name) if name == "ship" => look.focus = Some(Focus::Ship),
-        Value::String(name) if name == "station" => look.focus = Some(Focus::Station),
+        Value::String(name) if name == "station" => {
+            look.focus = Some(Focus::Station(Site::Harbor1));
+        }
+        Value::String(name) if name == "depot" => look.focus = Some(Focus::Station(Site::Depot2)),
         Value::String(name) => {
             if let Some(body) = Body::ALL.into_iter().find(|b| format!("{b:?}") == *name) {
                 look.focus = Some(Focus::Body(body));
@@ -153,7 +159,8 @@ mod tests {
         let json = to_json(&look, flight);
         assert_eq!(read(&json, fallback()), look);
         assert_eq!(label(&json), Some(flight));
-        for focus in [Some(Focus::Ship), Some(Focus::Station), Some(Focus::Body(Body::Mars))] {
+        let stations = Site::ALL.map(|s| Some(Focus::Station(s)));
+        for focus in [Some(Focus::Ship), stations[0], stations[1], Some(Focus::Body(Body::Mars))] {
             let look = Look { focus, ..look };
             assert_eq!(read(&to_json(&look, flight), fallback()).focus, focus);
         }

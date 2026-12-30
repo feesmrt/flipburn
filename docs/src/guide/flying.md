@@ -96,3 +96,9 @@ course. Its marker shows the distance. In [docking mode](docking.md) you can
 dock there and refuel.
 
 ![Harbor 1 seen from nearby](../images/harbor-1.jpg)
+
+## Depot 2
+
+Depot 2 is a fuel depot in the orbit around Mars where flights to Mars end. It
+shows as soon as you are there, and you [dock and refuel](docking.md) as at
+Harbor 1. A station is marked only within 100,000 km.

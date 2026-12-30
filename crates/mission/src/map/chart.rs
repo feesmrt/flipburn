@@ -15,7 +15,7 @@ use crate::{
     orbit::{self, period},
     scene::{reference_body, soi_radius},
     screen::{LARGE_DISC, Rect, place_name},
-    station,
+    station::Site,
 };
 use lang::t;
 use sim::{AU, Body, Mode, State, Vec3};
@@ -33,7 +33,7 @@ pub const SHIP: Color = [0.42, 1.0, 0.56, 1.0];
 /// The predicted coasting path.
 pub const PREDICTION: Color = [1.0, 0.88, 0.32, 1.0];
 const PLAN: Color = [0.64, 0.58, 0.96, 1.0];
-/// Hafen 1: orbit, dot and name.
+/// A station: orbit, dot and name.
 pub const HARBOR: Color = [0.98, 0.76, 0.42, 1.0];
 const RED: Color = [1.0, 0.30, 0.37, 1.0];
 
@@ -868,21 +868,22 @@ impl Painter<'_> {
         self.names.push((0, name));
     }
 
-    /// Hafen 1 with its orbit, as soon as one is close enough to the Earth. At the start its dot
-    /// and name lie almost on the ship; the ship takes precedence.
-    fn harbor(&mut self) {
+    /// A station with its orbit, as soon as one is close enough to its body. Near the ship (at
+    /// the start of a flight, at its end) its dot and name lie almost on the ship; the ship takes
+    /// precedence.
+    fn station(&mut self, site: Site) {
         let s = self.scale();
         let t = self.t;
-        let harbor = self.voyage.station();
-        let earth = Body::Earth.position(t);
-        if self.eye.radius(earth, harbor.radius()) < HARBOR_PIXELS * s {
+        let harbor = self.voyage.station(site);
+        let body = site.body().position(t);
+        if self.eye.radius(body, harbor.radius()) < HARBOR_PIXELS * s {
             return;
         }
-        let chosen = self.style.selected == Some(Focus::Station);
+        let chosen = self.style.selected == Some(Focus::Station(site));
         let (width, strength) = if chosen { (1.8, 0.85) } else { (1.0, 0.45) };
         let period = TAU / harbor.mean_motion();
         let knots: Vec<f64> = (0..=ORBIT_KNOTS).map(|i| i as f64 / ORBIT_KNOTS as f64).collect();
-        let at = |u: f64| earth + harbor.relative(t - u * period).0;
+        let at = |u: f64| body + harbor.relative(t - u * period).0;
         self.line(&knots, at, width, |_| faded(HARBOR, strength));
 
         let p = at(0.0);
@@ -903,18 +904,18 @@ impl Painter<'_> {
             .project(self.ship.pos)
             .is_none_or(|ship| (ship[0] - x).hypot(ship[1] - y) >= HARBOR_APART * s);
         if apart {
-            let target = Target { focus: Focus::Station, center: px, radius: 14.0 * s };
+            let target = Target { focus: Focus::Station(site), center: px, radius: 14.0 * s };
             self.chart.targets.push(target);
         }
         if chosen {
             self.brackets(px, 9.0 * s);
         }
         let name = Name {
-            text: station::name().into(),
+            text: site.name().into(),
             center: px,
             radius: 13.0 * s,
             color: tint,
-            focus: Some(Focus::Station),
+            focus: Some(Focus::Station(site)),
             font: 13.0 * s,
             below: false,
         };
@@ -1000,7 +1001,9 @@ pub fn draw(voyage: &Voyage, eye: &Eye, style: &Style) -> Chart {
     painter.conic();
     painter.bodies();
     painter.impact();
-    painter.harbor();
+    for site in Site::ALL {
+        painter.station(site);
+    }
     painter.ship();
     painter.place();
     painter.chart
@@ -1031,7 +1034,7 @@ mod tests {
         let mut cam = MapCam::new(Pose { distance, ..Pose::default() }, Some(focus));
         cam.settle(Some(match focus {
             Focus::Ship => voyage.render_state().0.pos,
-            Focus::Station => voyage.station().state(t).pos,
+            Focus::Station(site) => voyage.station(site).state(t).pos,
             Focus::Body(b) => b.position(t),
         }));
         let style = Style { scale: 1.0, selected: Some(focus), ..Style::default() };
@@ -1235,26 +1238,45 @@ mod tests {
     }
 
     #[test]
+    fn the_depot_shows_near_mars_only() {
+        let voyage = voyage();
+        let depot = Focus::Station(Site::Depot2);
+        let find = |chart: &Chart| chart.labels.iter().any(|l| l.focus == Some(depot));
+        for far in [
+            look(&voyage, Focus::Body(Body::Sun), 3.6 * AU),
+            look(&voyage, Focus::Body(Body::Earth), 1.5e8),
+        ] {
+            assert!(!find(&far) && !far.targets.iter().any(|t| t.focus == depot));
+        }
+        let near = look(&voyage, Focus::Body(Body::Mars), 1e8);
+        let label = near.labels.iter().find(|l| l.focus == Some(depot)).unwrap();
+        assert_eq!(label.text, "Depot 2");
+        let middle = [0, 1].map(|i| label.area.min[i] + 0.5 * label.area.size[i]);
+        assert_eq!(near.hit(middle), Some(depot));
+    }
+
+    #[test]
     fn the_harbor_shows_near_the_earth_and_never_hides_the_ship() {
         let voyage = voyage();
         let find =
             |chart: &Chart, focus| chart.labels.iter().find(|l| l.focus == Some(focus)).cloned();
         // Far out nothing of the orbit can be seen.
         let far = look(&voyage, Focus::Body(Body::Sun), 3.6 * AU);
-        assert!(find(&far, Focus::Station).is_none());
+        let at_earth = Focus::Station(Site::Harbor1);
+        assert!(find(&far, at_earth).is_none());
         for distance in [1.5e8, 3e7, 1e5] {
             let chart = look(&voyage, Focus::Ship, distance);
-            let harbor = find(&chart, Focus::Station).unwrap();
+            let harbor = find(&chart, at_earth).unwrap();
             let ship = find(&chart, Focus::Ship).unwrap();
             assert_eq!(harbor.text, "Hafen 1");
             assert!(!harbor.area.overlaps(&ship.area), "{distance}");
             let middle = [0, 1].map(|i| harbor.area.min[i] + 0.5 * harbor.area.size[i]);
-            assert_eq!(chart.hit(middle), Some(Focus::Station));
+            assert_eq!(chart.hit(middle), Some(at_earth));
             let at = chart.targets.iter().find(|t| t.focus == Focus::Ship).unwrap().center;
             assert_eq!(chart.hit(at), Some(Focus::Ship), "{distance}");
         }
         // Close up the two lie apart, the dot itself can be clicked.
-        let near = look(&voyage, Focus::Station, 1e5);
-        assert!(near.targets.iter().any(|t| t.focus == Focus::Station));
+        let near = look(&voyage, at_earth, 1e5);
+        assert!(near.targets.iter().any(|t| t.focus == at_earth));
     }
 }

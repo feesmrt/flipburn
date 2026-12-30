@@ -229,7 +229,7 @@ pub fn min_distance(focus: Option<Focus>) -> f64 {
         // Any closer to the Sun the picture would be nothing but white.
         Some(Focus::Body(Body::Sun)) => SUN_CLOSEST * Body::Sun.radius(),
         Some(Focus::Body(body)) => (CLOSEST * body.radius()).max(MIN_DISTANCE),
-        Some(Focus::Ship | Focus::Station) => MIN_DISTANCE,
+        Some(Focus::Ship | Focus::Station(_)) => MIN_DISTANCE,
         None => 1e7,
     }
 }
