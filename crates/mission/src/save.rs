@@ -14,13 +14,14 @@ use crate::{
     burn::{Burn, End, Engine},
     flight::{date_in_range, orbit_target, parking_radius},
     hud::{Cause, PlanFailure},
+    leg::{Checkpoint, Legs, Refusal, STAGES},
     station::Site,
     trail::{TRAIL_POINTS, Trail},
     voyage::{
         ASIDE_HINT, AUTOPILOT_HINT, CAUGHT_HINT, DOCKED_HINT, DOCKING_RANGE_HINT, DRIFT_HINT,
-        ENGINE_HINT, FAST_HINT, HAND_HINT, HINT, HINT_TIME, HOT_HINT, LEVER, LOCKED_HINT,
-        OUTAGE_HINT, PROBE_CHUNK, READINGS, Reading, SUN_HINT, TILTED_HINT, TRAIL_TICKS, hit_on,
-        plan_path, port_index, station_of,
+        ENGINE_HINT, FAST_HINT, FRESH_HINT, HAND_HINT, HINT, HINT_TIME, HOT_HINT, LEVER,
+        LOCKED_HINT, OUTAGE_HINT, PROBE_CHUNK, READINGS, RESTART_HINT, Reading, SUN_HINT,
+        TILTED_HINT, TRAIL_TICKS, hit_on, plan_path, port_index, station_of,
     },
 };
 use lang::{Text, t};
@@ -55,7 +56,7 @@ const MAX_VEL: f64 = 1e8;
 const MAX_ACCEL: f64 = 1e3;
 
 // Saved as index: new hints go to the end.
-const HINTS: [Text; 15] = [
+const HINTS: [Text; 17] = [
     HINT,
     SUN_HINT,
     OUTAGE_HINT,
@@ -71,6 +72,8 @@ const HINTS: [Text; 15] = [
     ASIDE_HINT,
     DRIFT_HINT,
     TILTED_HINT,
+    RESTART_HINT,
+    FRESH_HINT,
 ];
 const MODES: [Mode; 4] = [Mode::Coast, Mode::Manual, Mode::Autopilot, Mode::Orbit];
 const ENDS: [End; 3] = [End::Done, End::Abort, End::Overheat];
@@ -115,16 +118,19 @@ impl Voyage {
             engine,
             program: _,
             long_burn,
+            legs,
         } = self;
         if crash.is_some() || vessel.impact().is_some() {
             return None;
         }
+        // Preview, guard and checkpoint are not saved; the date only shows its line.
+        let Legs { pending: leg, refusal: refused, flown: progress, .. } = legs;
         // Of the prediction the start is enough, the rest computes the same.
         let coast = prediction_age.and_then(|age| {
             let start = prediction.first()?;
             Some(json!({ "age": age, "start": state(*start), "end": prediction_end }))
         });
-        Some(json!({
+        let mut out = json!({
             "pending": config(*pending),
             "error": error.map(failure),
             "flight": flown(flight),
@@ -148,7 +154,18 @@ impl Voyage {
             "lever_dir": lever_dir,
             "engine": engine_state(engine),
             "long_burn": long_burn,
-        }))
+        });
+        // Written only when set, so that other saves stay as they were.
+        if let Some(leg) = leg {
+            out["leg"] = json!({ "config": config(leg.config), "stage": name(leg.stage) });
+        }
+        if let Some(refused) = refused {
+            out["refusal"] = refusal(*refused);
+        }
+        if *progress {
+            out["flown"] = json!(true);
+        }
+        Some(out)
     }
 
     /// The saved voyage, without programs.
@@ -255,9 +272,42 @@ impl Voyage {
             engine: read_engine(field(v, "engine")?)?,
             program: None,
             long_burn: boolean(v, "long_burn")?,
+            legs: Legs {
+                refusal: v.get("refusal").map(read_refusal).transpose()?,
+                flown: v.get("flown").map(|x| flag(x, "flown")).transpose()?.unwrap_or(false),
+                date: pending.date,
+                ..Legs::default()
+            },
         };
         if boolean(v, "replanning")? {
             voyage.start_replan();
+        }
+        let departing = voyage.vessel.departing();
+        match v.get("leg") {
+            Some(leg) => {
+                let config = read_config(field(leg, "config")?)?;
+                let stage = named(leg, "stage", &STAGES)?;
+                let fits = match stage {
+                    crate::leg::Stage::Check => voyage.vessel.secured(),
+                    crate::leg::Stage::Departing => departing,
+                    crate::leg::Stage::Planning => !departing,
+                };
+                if !fits {
+                    return Err(bad("leg"));
+                }
+                voyage.ask(config, stage);
+            }
+            None if departing => return Err(bad("leg")),
+            None => {}
+        }
+        // A loaded state is one to return to.
+        if !voyage.learning() {
+            let docked = voyage.vessel.docked();
+            voyage.legs.checkpoint = Some(Checkpoint {
+                dock: docked.is_some(),
+                since: docked.map(|d| d.since),
+                save: v.clone(),
+            });
         }
         Ok(voyage)
     }
@@ -344,6 +394,7 @@ fn ship_state(s: VesselSnapshot) -> Value {
         docked,
         leaving,
         refuelling,
+        departing,
         failed,
     } = s;
     let Quat { w, x, y, z } = attitude;
@@ -402,6 +453,9 @@ fn ship_state(s: VesselSnapshot) -> Value {
         }
         if refuelling {
             out["docking"]["refuelling"] = json!(true);
+        }
+        if departing {
+            out["docking"]["departing"] = json!(true);
         }
     }
     out
@@ -473,7 +527,36 @@ fn failure(f: PlanFailure) -> Value {
     json!({ "cause": name(cause), "replanning": replanning })
 }
 
+fn refusal(r: Refusal) -> Value {
+    let kind = |kind: &str| json!({ "kind": kind });
+    match r {
+        Refusal::Fuel(g) => json!({ "kind": "fuel", "g": g }),
+        Refusal::Through(body) => json!({ "kind": "through", "body": name(body) }),
+        Refusal::Here(site) => json!({ "kind": "here", "site": name(site) }),
+        Refusal::ArrivalDate => kind("arrival"),
+        Refusal::FromEarth => kind("from_earth"),
+        Refusal::NoWay => kind("no_way"),
+        Refusal::Aborted => kind("aborted"),
+    }
+}
+
 // Reading
+
+fn read_refusal(v: &Value) -> Result<Refusal, String> {
+    Ok(match field(v, "kind")?.as_str() {
+        Some("fuel") => Refusal::Fuel(match optional(v, "g")? {
+            Some(_) => Some(num(v, "g", 0.05, 1.0)?),
+            None => None,
+        }),
+        Some("through") => Refusal::Through(named(v, "body", &Body::ALL)?),
+        Some("here") => Refusal::Here(named(v, "site", &Site::ALL)?),
+        Some("arrival") => Refusal::ArrivalDate,
+        Some("from_earth") => Refusal::FromEarth,
+        Some("no_way") => Refusal::NoWay,
+        Some("aborted") => Refusal::Aborted,
+        _ => return Err(bad("refusal")),
+    })
+}
 
 fn bad(key: &str) -> String {
     t!(format!("Spielstand: {key} ungültig"), format!("Save: {key} is invalid"))
@@ -693,6 +776,7 @@ fn read_vessel(v: &Value, origin: &Flight) -> Result<VesselSnapshot, String> {
         docked: None,
         leaving: false,
         refuelling: false,
+        departing: false,
         failed: boolean(v, "failed")?,
     };
     if let (Some((_, goal)), Some(r)) = (snapshot.route, v.get("route"))
@@ -713,6 +797,10 @@ fn read_clamps(d: &Value, docking: Docking, s: &mut VesselSnapshot) -> Result<()
     let set = |key| d.get(key).map(|x| flag(x, key)).transpose().map(|x| x.unwrap_or(false));
     s.leaving = set("leaving")?;
     s.refuelling = set("refuelling")?;
+    s.departing = set("departing")?;
+    if s.departing && d.get("docked").is_some() {
+        return Err(bad("departing"));
+    }
     if let Some(x) = d.get("docked") {
         let docked = Docked {
             since: int(x, "since", s.ticks)?,

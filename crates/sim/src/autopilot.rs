@@ -203,7 +203,10 @@ fn solve_for(
     }
     // Full Newton steps are usually faster; damped ones also succeed when an
     // intermediate path passes close to the target body.
-    let solve_from = |guess| refine(guess, goal, false).or_else(|_| refine(guess, goal, true));
+    let solve_from = |guess| {
+        refine(guess, goal, false, FULL_STEPS, f64::INFINITY)
+            .or_else(|_| refine(guess, goal, true, FULL_STEPS, f64::INFINITY))
+    };
     bang_bang_guess(start, goal, accel, flip_time)
         .map_or(Err(PlanError::NoConvergence), solve_from)
         .or_else(|_| solve_from(symmetric_guess(start, goal, accel, flip_time)))
@@ -214,7 +217,7 @@ fn solve_for(
 pub const PLAN_MARGIN: f64 = 0.95;
 /// Fallbacks of [`replan`]: if the direction of approach goes through the
 /// target body, gentler acceleration often turns it past.
-const FALLBACK_MARGINS: [f64; 3] = [PLAN_MARGIN, 0.8, 0.6];
+pub const FALLBACK_MARGINS: [f64; 3] = [PLAN_MARGIN, 0.8, 0.6];
 /// Flip time of new plans in s.
 pub const REPLAN_FLIP_TIME: f64 = 120.0;
 /// Time to settle after a turn in s.
@@ -246,20 +249,172 @@ pub fn replan_moving(
     Ok((plan, goal(plan.phases()[2].0)))
 }
 
+/// [`replan_moving`] with one share `margin` of the largest acceleration and no
+/// fallback to gentler ones, for a caller that checks each plan itself. The ship
+/// coasts for at least `wait` s first, which lets it come round a body that is
+/// in the way.
+pub fn replan_moving_at(
+    vessel: &Vessel,
+    goal: impl Fn(f64) -> Target,
+    margin: f64,
+    wait: f64,
+) -> Result<(Plan, Target), PlanError> {
+    let plan = replan_with(vessel, &|t| goal(t).state(t), &[margin], Search::Full, wait)?;
+    Ok((plan, goal(plan.phases()[2].0)))
+}
+
+/// Like [`replan_moving_at`], but Newton's method starts from the guess of
+/// [`estimate`] only and gives up early. That guess is close to the solution
+/// also where the guess without gravity is not, so this is tried first: a plan
+/// is found in a fraction of the time, and failures cost little.
+pub fn replan_moving_near(
+    vessel: &Vessel,
+    goal: impl Fn(f64) -> Target,
+    margin: f64,
+    wait: f64,
+) -> Result<(Plan, Target), PlanError> {
+    let plan = replan_with(vessel, &|t| goal(t).state(t), &[margin], Search::Near, wait)?;
+    Ok((plan, goal(plan.phases()[2].0)))
+}
+
+/// How [`replan_with`] searches.
+#[derive(Clone, Copy)]
+enum Search {
+    /// From the guesses without gravity, as [`flip_and_burn`].
+    Full,
+    /// From the guess of [`estimate`].
+    Near,
+}
+
+/// Newton steps of [`replan_moving_near`]; from its guess a handful suffice.
+const NEAR_STEPS: u32 = 16;
+/// How far a trial change of the search from there moves the arrival at most, in
+/// m. A change of 1 m/s moves it by 1,700 km after 20 days. That is no small
+/// step beside a planet: the slopes come out wrong and the search creeps or
+/// runs away. Much below 1 km the rounding of the flight shows instead.
+const NEAR_REACH: f64 = 1e4;
+/// Newton steps of the other searches.
+const FULL_STEPS: u32 = 60;
+
+/// Pieces per burn of the rough flight in [`estimate`].
+const ESTIMATE_PIECES: u32 = 24;
+/// Corrections of the guess in [`estimate`].
+const ESTIMATE_ROUNDS: u32 = 4;
+
+/// Flight time in s and Δv in m/s of a flight from `start` to the state `goal`
+/// gives for the arrival, without solving for the exact plan: fast enough to
+/// show while the player chooses. Both are infinite if there is no such flight.
+///
+/// The guess without gravity is flown roughly under gravity, and what it misses
+/// by is taken off the goal for the next guess.
+pub fn estimate(
+    start: State,
+    goal: impl Fn(f64) -> State,
+    accel: f64,
+    flip_time: f64,
+) -> (f64, f64) {
+    corrected_guess(start, &goal, accel, flip_time)
+        .map_or((f64::INFINITY, f64::INFINITY), |p| (p.duration(), p.delta_v()))
+}
+
+/// The guess without gravity, corrected by rough flights under gravity.
+fn corrected_guess(
+    start: State,
+    goal: &impl Fn(f64) -> State,
+    accel: f64,
+    flip_time: f64,
+) -> Option<Plan> {
+    if !(accel.is_finite() && accel > 0.0 && flip_time.is_finite() && flip_time >= 0.0) {
+        return None;
+    }
+    let (mut pos, mut vel) = (Vec3::ZERO, Vec3::ZERO);
+    let mut result = None;
+    for _ in 0..ESTIMATE_ROUNDS {
+        let shifted = |t| {
+            let g: State = goal(t);
+            State { t, pos: g.pos - pos, vel: g.vel - vel }
+        };
+        let Some(plan) = bang_bang_guess(start, &shifted, accel, flip_time) else { break };
+        if !(plan.delta_v().is_finite() && plan.duration().is_finite()) {
+            break;
+        }
+        result = Some(plan);
+        let end = fly_roughly(&plan);
+        let wanted = goal(end.t);
+        let (p, v) = (end.pos - wanted.pos, end.vel - wanted.vel);
+        // Through the middle of a body the rough flight is of no use.
+        if !(p.length().is_finite() && v.length() <= plan.delta_v()) {
+            break;
+        }
+        (pos, vel) = (pos + p, vel + v);
+    }
+    result
+}
+
+/// The plan flown with a few fixed steps per phase, short at both ends of a
+/// phase, where the ship may be close to a body.
+fn fly_roughly(plan: &Plan) -> State {
+    let mut s = plan.start;
+    for (end, thrust) in plan.phases() {
+        let (from, span) = (s.t, end - s.t);
+        for k in 1..=ESTIMATE_PIECES {
+            let u = f64::from(k) / f64::from(ESTIMATE_PIECES);
+            let to = from + span * (0.5 - 0.5 * (std::f64::consts::PI * u).cos());
+            s = runge_kutta(s, to - s.t, |t, p| gravity(t, p) + thrust);
+        }
+    }
+    s
+}
+
+/// One classical Runge-Kutta step of `h` s.
+fn runge_kutta(s: State, h: f64, acc: impl Fn(f64, Vec3) -> Vec3) -> State {
+    let half = 0.5 * h;
+    let a1 = acc(s.t, s.pos);
+    let v2 = s.vel + a1 * half;
+    let a2 = acc(s.t + half, s.pos + s.vel * half);
+    let v3 = s.vel + a2 * half;
+    let a3 = acc(s.t + half, s.pos + v2 * half);
+    let v4 = s.vel + a3 * h;
+    let a4 = acc(s.t + h, s.pos + v3 * h);
+    State {
+        t: s.t + h,
+        pos: s.pos + (s.vel + (v2 + v3) * 2.0 + v4) * (h / 6.0),
+        vel: s.vel + (a1 + (a2 + a3) * 2.0 + a4) * (h / 6.0),
+    }
+}
+
 fn replan_for(vessel: &Vessel, goal: &impl Fn(f64) -> State) -> Result<Plan, PlanError> {
+    replan_with(vessel, goal, &FALLBACK_MARGINS, Search::Full, 0.0)
+        .or_else(|_| replan_with(vessel, goal, &FALLBACK_MARGINS, Search::Near, 0.0))
+}
+
+/// The first of `margins` for which a plan is found, after `wait` s and the time to turn.
+fn replan_with(
+    vessel: &Vessel,
+    goal: &impl Fn(f64) -> State,
+    margins: &[f64],
+    search: Search,
+    wait: f64,
+) -> Result<Plan, PlanError> {
     let limits = vessel.limits();
     let now = vessel.state();
     let nose = vessel.attitude().rotate(NOSE);
     // Stop the current rotation and take back what it turned meanwhile.
     let stop = 2.0 * vessel.rates().length() / limits.accel;
-    let mut delay = stop + SETTLE_TIME;
+    let mut delay = stop + SETTLE_TIME + wait;
     let mut round = 0;
     loop {
         let start = dopri5(now, now.t + delay, Tolerance::default(), gravity, |_| {});
         let mut result = Err(PlanError::NoConvergence);
-        for margin in FALLBACK_MARGINS {
+        for margin in margins {
             let accel = margin * vessel.max_accel();
-            result = result.or_else(|_| solve_for(start, goal, accel, REPLAN_FLIP_TIME));
+            let flip = REPLAN_FLIP_TIME;
+            result = result.or_else(|_| match search {
+                Search::Full => solve_for(start, goal, accel, flip),
+                Search::Near => corrected_guess(start, goal, accel, flip)
+                    .ok_or(PlanError::NoConvergence)
+                    .and_then(|guess| refine(guess, goal, false, NEAR_STEPS, NEAR_REACH)),
+            });
             if result.is_ok() {
                 break;
             }
@@ -274,9 +429,16 @@ fn replan_for(vessel: &Vessel, goal: &impl Fn(f64) -> State) -> Result<Plan, Pla
     }
 }
 
-/// Newton's method with a numerical Jacobian matrix.
-fn refine(mut plan: Plan, goal: &impl Fn(f64) -> State, damped: bool) -> Result<Plan, PlanError> {
-    for _ in 0..60 {
+/// Newton's method with a numerical Jacobian matrix, whose trial changes move
+/// the arrival by at most about `reach` m.
+fn refine(
+    mut plan: Plan,
+    goal: &impl Fn(f64) -> State,
+    damped: bool,
+    steps: u32,
+    reach: f64,
+) -> Result<Plan, PlanError> {
+    for _ in 0..steps {
         let miss = plan.miss(goal);
         let (p, v) = split(miss);
         if !(p.is_finite() && v.is_finite()) {
@@ -286,14 +448,14 @@ fn refine(mut plan: Plan, goal: &impl Fn(f64) -> State, damped: bool) -> Result<
         if p < 10.0 && v < 0.01 {
             return Ok(plan);
         }
-        // Finite differences: change each unknown by 1 m/s and fly the plan
-        // again.
-        const D: f64 = 1.0;
+        // Finite differences: change each unknown by at most 1 m/s and fly the
+        // plan again.
+        let d = (reach / plan.duration()).min(1.0);
         let mut m = [[0.0; 7]; 6];
         for col in 0..6 {
-            let shifted = plan.nudge(col, D).miss(goal);
+            let shifted = plan.nudge(col, d).miss(goal);
             for (row, line) in m.iter_mut().enumerate() {
-                line[col] = (shifted[row] - miss[row]) / D;
+                line[col] = (shifted[row] - miss[row]) / d;
             }
         }
         for row in 0..6 {
@@ -421,4 +583,36 @@ fn solve(mut m: [[f64; 7]; 6]) -> Option<[f64; 6]> {
         x[r] = (m[r][6] - sum) / m[r][r];
     }
     Some(x)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{G0, time::from_date};
+
+    /// Departures from the orbit around Jupiter, three weeks and more at low thrust: with trial
+    /// changes of 1 m/s only 5 of these 24 were found.
+    #[test]
+    fn long_flights_from_jupiter_are_found() {
+        let x = Vec3::new(1.0, 0.0, 0.0);
+        for k in 0..6 {
+            let t = from_date(2028, 2, 1) + f64::from(k) * 2.63 * 365.25 * 86_400.0;
+            let start = Target::circular_orbit(Body::Jupiter, 1_882_700e3, x, Vec3::Z).state(t);
+            for (body, r) in [(Body::Venus, 40_000e3), (Body::Mercury, 20_000e3)] {
+                let side = (body.state(t).pos - start.pos).cross(Vec3::Z);
+                let target = Target::circular_orbit(body, r, side, Vec3::Z);
+                let goal = |t| target.state(t);
+                for g in [0.05, 0.1] {
+                    let label = format!("{body:?}, {k}, {g}");
+                    let guess =
+                        corrected_guess(start, &goal, PLAN_MARGIN * g * G0, 120.0).expect(&label);
+                    let plan = refine(guess, &goal, false, NEAR_STEPS, NEAR_REACH).expect(&label);
+                    // Flown again, the plan really ends there.
+                    let end = plan.fly(|_| {});
+                    let off = (end.pos - target.state(end.t).pos).length();
+                    assert!(off < 10.0, "{label}: {off} m");
+                }
+            }
+        }
+    }
 }

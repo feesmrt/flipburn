@@ -73,7 +73,8 @@ mod tests {
         assert_eq!(cycle_focus(Some(Focus::Body(Body::Sun)), true), Focus::Body(Body::Neptune));
         assert_eq!(cycle_focus(Some(Focus::Body(Body::Neptune)), false), Focus::Body(Body::Sun));
         assert_eq!(next_destination(Body::Mars), Body::Venus);
-        assert_eq!(next_destination(Body::Jupiter), Body::Mars);
+        assert_eq!(next_destination(Body::Jupiter), Body::Earth);
+        assert_eq!(next_destination(Body::Earth), Body::Mars);
     }
 
     #[test]

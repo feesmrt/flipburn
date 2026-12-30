@@ -29,6 +29,12 @@
 //! throws the ship back, a crash ends the flight, and a catch hands the ship to
 //! the clamps: until [`Vessel::undock`] its place and attitude follow from the
 //! time alone, and the tank can be filled.
+//!
+//! A departure ([`Vessel::depart`]) is part of docking mode: the ship undocks,
+//! holds the docked attitude and moves straight out along the port axis until it
+//! rests [`DEPART_DISTANCE`] in front of the port. There the ship stops
+//! advancing ([`Vessel::departed`]) until [`Vessel::end_departure`], so that
+//! what follows starts at that control step whatever the frames are.
 
 use crate::{
     Assist, Body, State, Station, Track, Vec3,
@@ -36,8 +42,8 @@ use crate::{
     autopilot::{PLAN_MARGIN, Plan, Target},
     clock::TICKS_PER_SECOND,
     docking::{
-        CONTACT_RADIUS, DOCK_ACCEL, DOCK_RATE, Docked, Docking, HATCH, PULL_IN, REFUEL_RATE, Touch,
-        UNDOCK_DISTANCE, UNDOCK_SPEED, judge,
+        CONTACT_RADIUS, DEPART_DISTANCE, DEPART_SPEED, DOCK_ACCEL, DOCK_RATE, Docked, Docking,
+        HATCH, PULL_IN, REFUEL_RATE, Touch, UNDOCK_DISTANCE, UNDOCK_SPEED, judge,
     },
     ephemeris::{gravity, gravity_from, positions},
     impact::{self, Impact, Obstacle},
@@ -63,6 +69,15 @@ const BOUNCE: f64 = 0.4;
 const BOUNCE_LEAST: f64 = 0.1;
 /// Distance in front of the port to which a bump sets the hatch, in m.
 const BOUNCE_GAP: f64 = 1e-3;
+
+/// Braking that a departure plans with near its end, in m/s²; below the full
+/// thrusters, so that there is room to correct.
+const DEPART_BRAKE: f64 = 0.2;
+/// Speed per distance left at the very end of a departure, and per distance off
+/// the port axis, in 1/s.
+const DEPART_GAIN: f64 = 0.1;
+/// A departure ends this close to its place in m and this slow in m/s.
+const DEPART_DONE: (f64, f64) = (0.5, 0.02);
 
 /// Position and velocity feedback: natural frequency 0.02 rad/s, critically
 /// damped. Much slower than the attitude control.
@@ -235,6 +250,8 @@ pub struct VesselSnapshot {
     pub leaving: bool,
     /// Propellant is flowing into the tank.
     pub refuelling: bool,
+    /// A departure from the port is under way.
+    pub departing: bool,
     /// The built-in attitude control has failed.
     pub failed: bool,
 }
@@ -268,6 +285,9 @@ struct Core {
     docked: Option<Docked>,
     leaving: bool,
     refuelling: bool,
+    departing: bool,
+    /// The departure has ended: the ship waits for [`Vessel::end_departure`].
+    departed: bool,
     /// The last contact with the port and its tick.
     touch: Option<(u64, Touch)>,
     /// The pilot's axis of rotation in the body frame, across the nose.
@@ -339,6 +359,8 @@ impl Vessel {
             docked: None,
             leaving: false,
             refuelling: false,
+            departing: false,
+            departed: false,
             touch: None,
             axis: None,
         };
@@ -388,7 +410,9 @@ impl Vessel {
             docked,
             leaving,
             refuelling,
-            touch: _, // only for the message at the time
+            departing,
+            departed: _, // handled at once by whoever asked for the departure
+            touch: _,    // only for the message at the time
             axis,
         } = *core;
         VesselSnapshot {
@@ -415,6 +439,7 @@ impl Vessel {
             docked,
             leaving,
             refuelling,
+            departing,
             failed: *failed,
         }
     }
@@ -446,6 +471,8 @@ impl Vessel {
             docked: s.docked.filter(|_| s.docking.is_some()),
             leaving: s.leaving,
             refuelling: s.refuelling,
+            departing: s.departing && s.docking.is_some(),
+            departed: false,
             touch: None,
             axis: s.axis,
         };
@@ -488,6 +515,13 @@ impl Vessel {
     /// Largest acceleration of the main engine in m/s².
     pub fn max_accel(&self) -> f64 {
         self.max_accel
+    }
+    /// Changes the largest acceleration of the main engine (m/s², positive), from
+    /// the next control step on. A plan already engaged keeps its own.
+    pub fn set_max_accel(&mut self, max_accel: f64) {
+        if max_accel.is_finite() && max_accel > 0.0 {
+            self.max_accel = max_accel;
+        }
     }
     /// Acceleration (m/s²) with which plans for this ship should compute.
     pub fn plan_accel(&self) -> f64 {
@@ -601,11 +635,40 @@ impl Vessel {
         self.core.leaving = true;
     }
 
+    /// Undocks a secured ship ([`Vessel::undock`]) and lets it fly by itself
+    /// straight out, see the module docs. Turning or pushing by hand, another
+    /// port or another mode end it.
+    pub fn depart(&mut self) {
+        if !self.secured() {
+            return;
+        }
+        self.undock();
+        self.core.departing = true;
+    }
+
+    /// A departure is under way.
+    pub fn departing(&self) -> bool {
+        self.core.departing
+    }
+
+    /// The departure has reached its end; the ship does not advance until
+    /// [`Vessel::end_departure`].
+    pub fn departed(&self) -> bool {
+        self.core.departed
+    }
+
+    /// Ends a departure, finished or not; docking mode stays on.
+    pub fn end_departure(&mut self) {
+        self.core.departing = false;
+        self.core.departed = false;
+    }
+
     /// Opens the clamps without a push.
     fn release(&mut self) {
         self.core.docked = None;
         self.core.leaving = false;
         self.core.refuelling = false;
+        self.end_departure();
     }
 
     fn end_docking(&mut self) {
@@ -684,11 +747,15 @@ impl Vessel {
         self.mode = Mode::Manual;
         self.assist = None;
         self.docking = docking;
+        self.end_departure();
     }
     /// Takes effect from the next control step. Turning by hand switches the
     /// pointing assist and the alignment with the dock off.
     pub fn set_input(&mut self, input: ManualInput) {
         self.input = input;
+        if input.rotate != Vec3::ZERO || input.translate != Vec3::ZERO {
+            self.end_departure();
+        }
         if input.rotate != Vec3::ZERO {
             self.assist = None;
             self.stop_aligning();
@@ -754,7 +821,7 @@ impl Vessel {
     pub fn render_state(&self, ticks: u64) -> (State, Quat) {
         let mut core = self.core;
         self.run(&mut core, ticks);
-        if core.impact.is_none() && core.ticks < ticks {
+        if core.impact.is_none() && !core.departed && core.ticks < ticks {
             let part = ticks - core.ticks;
             self.step(&mut core, self.step_ticks(), part);
         }
@@ -766,10 +833,10 @@ impl Vessel {
     /// depend on how the time is divided.
     fn run(&self, core: &mut Core, ticks: u64) {
         let step = self.step_ticks();
-        while core.impact.is_none() && core.ticks.saturating_add(step) <= ticks {
+        while core.impact.is_none() && !core.departed && core.ticks.saturating_add(step) <= ticks {
             self.step(core, step, step);
         }
-        if core.impact.is_none() && core.ticks < ticks {
+        if core.impact.is_none() && !core.departed && core.ticks < ticks {
             let mut next = *core;
             self.step(&mut next, step, step);
             if next.impact.is_some_and(|i| i.t <= self.time(ticks)) {
@@ -894,8 +961,58 @@ impl Vessel {
                 core.rates = Vec3::ZERO;
             } else if let Some(docking) = self.docking {
                 self.meet_port(core, docking, (s, before), bodies);
+                self.check_departure(core, docking);
             }
         }
+    }
+
+    /// Whether a departure has come to rest at its end.
+    fn check_departure(&self, core: &mut Core, docking: Docking) {
+        if !core.departing {
+            return;
+        }
+        let t = core.state.t;
+        let along = docking.hatch(core.state, core.attitude).dot(docking.port.axis);
+        let speed = (core.state.vel - docking.velocity(t)).length();
+        if (DEPART_DISTANCE - along).abs() < DEPART_DONE.0 && speed < DEPART_DONE.1 {
+            core.departing = false;
+            core.departed = true;
+        }
+    }
+
+    /// Control of a departure: the docked attitude, and the thrusters follow a
+    /// speed away from the port that depends on the distance, on the port axis.
+    fn leave(&self, docking: Docking, core: &Core, h: f64) -> Command {
+        let t = core.state.t;
+        let limits = Limits { rate: DOCK_RATE, ..self.limits };
+        let wanted = attitude::steer_to(core.attitude, core.rates, docking.attitude(t), limits, h);
+        let rates = attitude::slew(core.rates, clamp_length(wanted, DOCK_RATE), limits.accel * h);
+
+        let axis = docking.port.axis;
+        let hatch = docking.hatch(core.state, core.attitude);
+        let along = hatch.dot(axis);
+        let left = DEPART_DISTANCE - along;
+        let speed = if along < UNDOCK_DISTANCE {
+            UNDOCK_SPEED
+        } else {
+            (2.0 * DEPART_BRAKE * left.abs())
+                .sqrt()
+                .min(DEPART_GAIN * left.abs())
+                .min(DEPART_SPEED)
+                .copysign(left)
+        };
+        let aside = clamp_length((hatch - axis * along) * DEPART_GAIN, UNDOCK_SPEED);
+        let station = docking.station.attitude(t + h);
+        let goal = docking.velocity(t + h) + station.rotate(axis * speed - aside);
+        let need = (goal - core.state.vel) * (1.0 / h) - core.gravity;
+        let middle = attitude::integrate(
+            core.attitude,
+            core.rates,
+            core.rates + (rates - core.rates) * 0.5,
+            0.5 * h,
+        );
+        let rcs_body = clamp_length(middle.inverse().rotate(need), RCS_MANUAL);
+        Command { rates, action: Action::Direct { main: 0.0, rcs_body }, axis: None }
     }
 
     /// Whether the hatch met the plane of the port from the front in the step
@@ -1020,6 +1137,7 @@ impl Vessel {
         match self.mode {
             Mode::Coast => coast,
             Mode::Manual => match self.docking {
+                Some(docking) if core.departing => self.leave(docking, core, h),
                 Some(docking) => self.dock(docking, core, h),
                 None => self.manual(core, h),
             },

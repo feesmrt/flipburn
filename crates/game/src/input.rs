@@ -28,7 +28,9 @@ use sim::{Aim, Vec3 as DVec3, time::DAY};
 ///   station.
 /// - Comma start or abort the engine program, H attitude hold, X throttle 0, B full throttle.
 /// - G / F raise / lower the planned acceleration, Right / Left move the departure date by 1 day
-///   (Shift: 30), Z (or Y) next destination, Enter plan the new flight, R restart the flight.
+///   (Shift: 30), Z (or Y) next destination, Enter fly on from here to it, Shift+Enter a fresh
+///   journey from the Earth on that date, R start over (after a crash back to the last dock). Once
+///   there is progress, R and Shift+Enter ask for a second press.
 pub fn keys(
     keys: Res<ButtonInput<KeyCode>>,
     mut game: ResMut<Game>,
@@ -135,10 +137,14 @@ pub fn keys(
         voyage.pending.destination = next_destination(voyage.pending.destination);
     }
     if keys.just_pressed(KeyCode::Enter) {
-        voyage.plan_new();
+        if shift {
+            voyage.press_fresh();
+        } else {
+            voyage.depart();
+        }
     }
     if keys.just_pressed(KeyCode::KeyR) {
-        voyage.restart();
+        voyage.press_restart();
     }
 }
 

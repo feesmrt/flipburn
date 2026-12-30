@@ -1,4 +1,5 @@
-//! A flight planned by the autopilot from the Earth to a planet: its configuration, plan, track,
+//! A flight planned by the autopilot from the Earth to a planet, or one further leg of a journey
+//! ([`crate::leg`]): its configuration, plan, track,
 //! warnings and phases. Positions are heliocentric in the ecliptic frame (m), times are seconds
 //! since J2000. The plan itself comes from [`sim::autopilot`]; landing is left out, a flight ends
 //! on a circular parking orbit.
@@ -14,13 +15,17 @@ use sim::{
 pub const START_RADIUS: f64 = 42_164e3;
 /// Duration of the flip manoeuvre in s.
 pub const FLIP_TIME: f64 = 120.0;
-/// Destinations for which the autopilot always found a trajectory at 0.3 g in the date scan (261
-/// launch dates, every 3 days from 2035).
-pub const DESTINATIONS: [Body; 4] = [Body::Mars, Body::Venus, Body::Mercury, Body::Jupiter];
+/// Where one can fly, in the order of the choice. For the planets the autopilot always found a
+/// trajectory at 0.3 g in the date scan (261 launch dates, every 3 days from 2035). The Earth is
+/// only a destination of a further leg, never of a fresh journey, which starts there.
+pub const DESTINATIONS: [Body; 5] =
+    [Body::Earth, Body::Mars, Body::Venus, Body::Mercury, Body::Jupiter];
 
 /// Radius of the parking orbit at the destination in m. `None` if the body is no destination.
 pub fn parking_radius(body: Body) -> Option<f64> {
     match body {
+        // Harbor 1 orbits here, and the flight ends beside it.
+        Body::Earth => Some(START_RADIUS),
         Body::Mars => Some(20_428e3),
         // Newton's method misses lower orbits on many dates.
         Body::Venus => Some(40_000e3),
@@ -43,7 +48,7 @@ pub struct FlightConfig {
     pub date: f64,
     /// Thrust in multiples of [`G0`].
     pub g: f64,
-    /// Planet to fly to, one of [`DESTINATIONS`].
+    /// Planet to fly to, one of [`DESTINATIONS`]; with a station the flight ends beside it.
     pub destination: Body,
 }
 
@@ -108,10 +113,10 @@ impl Flight {
     /// Plans with the share `margin` of `config.g`.
     ///
     /// `InvalidInput` also if launch or arrival lie outside [`date_in_range`] or the body is no
-    /// destination.
+    /// destination of a flight from the Earth.
     pub fn with_margin(config: FlightConfig, margin: f64) -> Result<Self, PlanError> {
         let radius = parking_radius(config.destination).ok_or(PlanError::InvalidInput)?;
-        if !date_in_range(config.date) {
+        if !date_in_range(config.date) || config.destination == Body::Earth {
             return Err(PlanError::InvalidInput);
         }
         let (start, target) = orbits(config, radius);
@@ -230,7 +235,11 @@ fn find_warnings(track: &Track) -> Vec<Warning> {
 /// lead through one of the planets.
 fn orbits(config: FlightConfig, radius: f64) -> (State, Target) {
     let FlightConfig { date, destination, .. } = config;
-    let side = (destination.position(date) - Body::Earth.position(date)).cross(Vec3::Z);
+    let mut side = (destination.position(date) - Body::Earth.position(date)).cross(Vec3::Z);
+    // For the Earth itself any side will do.
+    if destination == Body::Earth {
+        side = Vec3::new(1.0, 0.0, 0.0);
+    }
     let start = Target::circular_orbit(Body::Earth, START_RADIUS, side, Vec3::Z).state(date);
     (start, Target::circular_orbit(destination, radius, side, Vec3::Z))
 }
@@ -246,7 +255,7 @@ mod tests {
 
     #[test]
     fn all_destinations_arrive() {
-        for body in DESTINATIONS {
+        for body in DESTINATIONS.into_iter().filter(|&b| b != Body::Earth) {
             let f = Flight::new(config(from_date(2035, 9, 10), body)).unwrap();
             let goal = f.target().state(f.track.end().t);
             assert!((f.track.end().pos - goal.pos).length() < 10.0, "{body:?}");

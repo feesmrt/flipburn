@@ -7,8 +7,12 @@
 //! kinds ([`Cause`]) instead of strings.
 
 use crate::{
-    FlightConfig, Voyage, Warning, docking, flight::date_in_range, lens, orbit,
-    scene::reference_body, station,
+    FlightConfig, Voyage, Warning, docking,
+    flight::date_in_range,
+    leg::{self, Outlook},
+    lens, orbit,
+    scene::reference_body,
+    station,
 };
 use lang::t;
 use sim::{
@@ -183,8 +187,61 @@ fn destroyed_line(obstacle: Obstacle, velocity: f64, in_km: impl Fn(f64) -> Stri
     t!(format!("Zerstört: Aufschlag {on} mit {speed}"), format!("Destroyed: hit {hit} at {speed}"))
 }
 
-fn crash_keys() -> &'static str {
-    t!("R: Neustart    Enter: neuer Flug", "R: restart    Enter: new flight")
+fn crash_keys(voyage: &Voyage) -> &'static str {
+    match voyage.return_point() {
+        Some(true) => t!(
+            "R: zurück zum letzten Dock    Enter: neuer Flug",
+            "R: back to the last dock    Enter: new flight"
+        ),
+        Some(false) => t!(
+            "R: zurück zum geladenen Stand    Enter: neuer Flug",
+            "R: back to the loaded save    Enter: new flight"
+        ),
+        None => t!("R: Neustart    Enter: neuer Flug", "R: restart    Enter: new flight"),
+    }
+}
+
+/// Time of travel: "2 T 14 h", "5 h 20 min" or "40 min".
+fn travel(seconds: f64) -> String {
+    let minutes = (seconds / 60.0).round() as u64;
+    let (days, hours, minutes) = (minutes / 1440, minutes / 60 % 24, minutes % 60);
+    match (days, hours) {
+        (0, 0) => format!("{minutes} min"),
+        (0, _) => format!("{hours} h {minutes} min"),
+        _ => t!(format!("{days} T {hours} h"), format!("{days} d {hours} h")),
+    }
+}
+
+/// The line about the next leg and whether the tank is too small for it.
+fn leg_line(voyage: &Voyage) -> (String, bool) {
+    let leg = voyage.next_leg();
+    let (goal, g) = (leg::destination_name(leg.destination), grouped(leg.g, 2));
+    let head = format!("Enter: {goal} · {g} g");
+    let tail = match leg.outlook {
+        Outlook::Here => t!("du bist da", "you are there").into(),
+        Outlook::Unknown => t!("keine Flugbahn", "no trajectory").into(),
+        Outlook::Ready | Outlook::Short => {
+            let fuel = grouped(leg.propellant / 1e3, 0);
+            let short = if leg.outlook == Outlook::Short {
+                t!(" · Tank zu klein", " · tank too small")
+            } else {
+                ""
+            };
+            format!("{} · {fuel} t{short}", travel(leg.seconds))
+        }
+    };
+    (format!("{head} · {tail}"), leg.outlook == Outlook::Short)
+}
+
+/// The fresh journey as chosen.
+fn fresh_line(voyage: &Voyage) -> String {
+    let pending = voyage.pending;
+    let (start, g) = (date(pending.date), grouped(pending.g, 2));
+    let goal = body_name(pending.destination);
+    t!(
+        format!("Neuer Flug: {start} · {g} g · {goal}"),
+        format!("New flight: {start} · {g} g · {goal}")
+    )
 }
 
 /// Number with a fixed number of digits, German with a comma.
@@ -249,6 +306,9 @@ fn mode_name(voyage: &Voyage) -> &'static str {
     }
     if voyage.docked() {
         return t!("Angedockt", "Docked");
+    }
+    if voyage.departing() {
+        return t!("Abflug", "Departure");
     }
     if voyage.docking().is_some() {
         return t!("Andocken", "Docking");
@@ -337,7 +397,7 @@ fn status(voyage: &Voyage, out: &mut String) {
     if let Some(crash) = voyage.crash() {
         let km = |v: f64| format!("{} km/s", decimal(v / 1e3, 1));
         line(&destroyed_line(crash.obstacle, crash.velocity.length(), km));
-        line(crash_keys());
+        line(crash_keys(voyage));
     } else {
         orbit_lines(voyage, &mut line);
         if voyage.orbit_doomed() {
@@ -372,12 +432,17 @@ fn status(voyage: &Voyage, out: &mut String) {
         line(hint.get());
     }
     line("");
-    let (start, g) = (map_date(pending.date), map_number(pending.g, 2));
-    let goal = body_name(pending.destination);
-    line(&t!(
-        format!("Neuer Flug: Start {start}, {g} g, Ziel {goal}"),
-        format!("New flight: start {start}, {g} g, target {goal}")
-    ));
+    if !voyage.learning() {
+        line(&leg_line(voyage).0);
+    }
+    if voyage.learning() || voyage.date_shown() {
+        let (start, g) = (map_date(pending.date), map_number(pending.g, 2));
+        let goal = body_name(pending.destination);
+        line(&t!(
+            format!("Neuer Flug: Start {start}, {g} g, Ziel {goal}"),
+            format!("New flight: start {start}, {g} g, target {goal}")
+        ));
+    }
     if voyage.is_planning() {
         line(planning_text());
     }
@@ -601,13 +666,16 @@ pub struct Instruments {
     pub destroyed: Option<[String; 2]>,
     /// Notes that are no warnings, such as replanning or arrival.
     pub hints: Vec<String>,
-    /// The line about the next flight; empty while the attitude control has failed.
+    /// The line about the next leg, for a while after its date has changed about the fresh
+    /// journey; empty while the attitude control has failed.
     pub next_flight: String,
+    /// The tank is too small for that leg: to be shown in red.
+    pub next_flight_short: bool,
 }
 
 /// The instruments for the current state of the voyage.
 pub fn instruments(voyage: &Voyage) -> Instruments {
-    let (clock, vessel, pending) = (voyage.clock(), voyage.vessel(), voyage.pending);
+    let (clock, vessel) = (voyage.clock(), voyage.vessel());
     let (ship, _) = voyage.render_state();
     let destination = voyage.flight().config.destination;
     let goal = destination.state(ship.t);
@@ -629,6 +697,14 @@ pub fn instruments(voyage: &Voyage) -> Instruments {
         format!("relative to {}", the(reference))
     );
     let crash = voyage.crash();
+    // With failed attitude control the line only gets in the way.
+    let (next_flight, next_flight_short) = if voyage.attitude_failed() {
+        (String::new(), false)
+    } else if voyage.learning() || voyage.date_shown() {
+        (fresh_line(voyage), false)
+    } else {
+        leg_line(voyage)
+    };
     Instruments {
         date: date(clock.time()),
         warp: format!("{}×", grouped(f64::from(clock.warp()), 0)),
@@ -676,20 +752,13 @@ pub fn instruments(voyage: &Voyage) -> Instruments {
         },
         hold: voyage.hold(),
         alerts: alerts(voyage),
-        destroyed: crash
-            .map(|c| [destroyed_line(c.obstacle, c.velocity.length(), speed), crash_keys().into()]),
+        destroyed: crash.map(|c| {
+            let line = destroyed_line(c.obstacle, c.velocity.length(), speed);
+            [line, crash_keys(voyage).into()]
+        }),
         hints: hints(voyage),
-        // With failed attitude control the line only gets in the way.
-        next_flight: if voyage.attitude_failed() {
-            String::new()
-        } else {
-            let (start, g) = (date(pending.date), grouped(pending.g, 2));
-            let goal = body_name(pending.destination);
-            t!(
-                format!("Neuer Flug: {start} · {g} g · {goal}"),
-                format!("New flight: {start} · {g} g · {goal}")
-            )
-        },
+        next_flight,
+        next_flight_short,
     }
 }
 
@@ -854,7 +923,8 @@ mod tests {
         let orbit = i.orbit.unwrap();
         assert_eq!((orbit.altitude.as_str(), orbit.period.as_str()), ("35.793 km", "23,9 h"));
         assert!(i.alerts.is_empty() && i.destroyed.is_none() && i.hints.is_empty());
-        assert_eq!(i.next_flight, "Neuer Flug: 10.09.2035 · 0,30 g · Mars");
+        assert_eq!(i.next_flight, "Enter: Depot 2 (Mars) · 0,30 g · 3 T 6 h · 121 t");
+        assert!(!i.next_flight_short);
 
         voyage.coast();
         voyage.aim(Aim::Retrograde);

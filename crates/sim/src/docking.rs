@@ -34,6 +34,12 @@ pub const PULL_IN: u64 = 4 * TICKS_PER_SECOND as u64;
 pub const UNDOCK_SPEED: f64 = 0.2;
 /// After undocking the ship moves away until the hatch is this far out, in m.
 pub const UNDOCK_DISTANCE: f64 = 10.0;
+/// A departure comes to rest with the hatch this far in front of the port, in m.
+pub const DEPART_DISTANCE: f64 = 1000.0;
+/// Fastest speed of a departure away from the port, in m/s.
+pub const DEPART_SPEED: f64 = 10.0;
+/// Δv of the thrusters that a departure takes, rounded up, in m/s.
+pub const DEPART_DELTA_V: f64 = 25.0;
 /// Propellant flowing into the tank while refuelling, in kg/s.
 pub const REFUEL_RATE: f64 = 5e3;
 

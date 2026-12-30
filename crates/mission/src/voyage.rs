@@ -14,6 +14,7 @@ use crate::{
     docking,
     flight::{orbit_target, parking_radius},
     hud::PlanFailure,
+    leg::{Legs, Refusal},
     lens,
     scene::reference_body,
     station::{self, BESIDE, Site},
@@ -65,6 +66,16 @@ pub(crate) const PROBE_CHUNK: u64 = 40_000;
 /// At most this many readings are kept if nobody collects them.
 pub(crate) const READINGS: usize = 4096;
 
+/// A second press within this many seconds of real time confirms starting over.
+pub const CONFIRM_TIME: f64 = 3.0;
+/// Hint: R again starts the journey over.
+pub const RESTART_HINT: Text =
+    Text::new("Noch einmal R: Reise von vorn beginnen", "Press R again to start the journey over");
+/// Hint: Shift+Enter again starts a fresh journey.
+pub const FRESH_HINT: Text = Text::new(
+    "Noch einmal Umschalt+Enter: neue Reise von der Erde",
+    "Press Shift+Enter again for a fresh journey from Earth",
+);
 /// Hint: the ship is not flown by hand yet.
 pub const HINT: Text = Text::new("Zum Steuern erst M drücken", "Press M to take the controls");
 /// Hint: there is no orbit around the Sun.
@@ -240,7 +251,7 @@ pub struct Voyage {
     pub(crate) lever: Option<f64>,
     /// Direction of V and C pressed last.
     pub(crate) lever_dir: f64,
-    /// Counts restarts and new flights.
+    /// Counts restarts, new flights and returns to a checkpoint.
     pub(crate) journey: u64,
     /// The last contact that has been reported.
     pub(crate) seen_touch: Option<(u64, Touch)>,
@@ -249,12 +260,15 @@ pub struct Voyage {
     pub(crate) program: Option<Arc<dyn burn::Program>>,
     /// The next ignition gets the far target.
     pub(crate) long_burn: bool,
+    /// The next leg, the guard against starting over and the state to return to.
+    pub(crate) legs: Legs,
 }
 
 impl Voyage {
     /// The ship is at the start of the plan, the autopilot flies.
     pub fn new(flight: Flight) -> Self {
         let start = flight.plan.start;
+        let flight_date = flight.config.date;
         let mut vessel = Vessel::new(start, Ship::default(), flight.config.g * G0);
         engage(&mut vessel, &flight, &flight);
         let mut clock = SimClock::new(start.t);
@@ -294,6 +308,7 @@ impl Voyage {
             engine: Engine::default(),
             program: None,
             long_burn: false,
+            legs: Legs { date: flight_date, ..Legs::default() },
         }
     }
 
@@ -302,6 +317,7 @@ impl Voyage {
     /// radial in at -120°. Restart and new flight restore this start.
     pub fn start_outage(&mut self) {
         self.outage = true;
+        self.legs.checkpoint = None;
         self.set_attitude_failure(true);
         let ship = self.vessel.state();
         let toward = |aim: Aim| aim.direction(ship, Body::Earth);
@@ -446,6 +462,11 @@ impl Voyage {
         if self.crash.is_some() {
             return;
         }
+        // A departure ends where it is; docking mode stays on.
+        let leaving = self.legs.pending.is_some() && self.vessel.docking().is_some();
+        if leaving {
+            return self.drop_leg();
+        }
         if self.docked() {
             return self.undock();
         }
@@ -509,6 +530,7 @@ impl Voyage {
         self.seen_touch = touch;
         match touch.map(|t| t.1) {
             Some(Touch::Docked) => {
+                self.legs.flown = true;
                 self.input.rotate = Vec3::ZERO;
                 self.input.translate = Vec3::ZERO;
                 self.input.full = false;
@@ -528,7 +550,7 @@ impl Voyage {
 
     /// Chooses the next port, or the one before; nothing outside of docking mode or while docked.
     pub fn next_dock(&mut self, back: bool) {
-        let free = self.crash.is_none() && self.vessel.docked().is_none();
+        let free = self.crash.is_none() && self.vessel.docked().is_none() && !self.departing();
         let Some(docking) = self.vessel.docking().filter(|_| free) else {
             return;
         };
@@ -558,9 +580,10 @@ impl Voyage {
     pub fn hold(&self) -> bool {
         self.input.hold
     }
-    /// The last planning error in the current language.
+    /// The last planning error or refused leg in the current language.
     pub fn error(&self) -> Option<String> {
-        self.error.map(PlanFailure::text)
+        let refused = self.legs.refusal.map(crate::leg::Refusal::text);
+        refused.or_else(|| self.error.map(PlanFailure::text))
     }
     /// The hint to show at the moment, if any.
     pub fn hint(&self) -> Option<Text> {
@@ -600,9 +623,9 @@ impl Voyage {
     pub fn is_planning(&self) -> bool {
         self.new_flight.is_planning()
     }
-    /// Replanning of the running flight; time stands still.
+    /// Replanning of the running flight or planning of a leg; time stands still.
     pub fn is_replanning(&self) -> bool {
-        self.replanning.is_planning()
+        self.replanning.is_planning() || self.planning_leg()
     }
     /// Whether the clock has reached the end of the orbital data (2050).
     pub fn at_end_of_data(&self) -> bool {
@@ -692,6 +715,7 @@ impl Voyage {
         let dt = if real_dt.is_finite() { real_dt.clamp(0.0, MAX_FRAME) } else { 0.0 };
         self.hint = (self.hint - dt).max(0.0);
         self.poll();
+        self.tend_legs(dt);
         if let Some(crash) = &mut self.crash {
             crash.since += dt;
             return;
@@ -702,9 +726,13 @@ impl Voyage {
         self.brake_warp();
         if !self.is_replanning() {
             self.clock.advance(dt);
+            let arrived = self.vessel.arrived();
             self.fly();
+            self.legs.flown |= !arrived && self.vessel.arrived();
+            self.finish_departure();
             self.note_touch();
             self.check_crash(dt);
+            self.keep_checkpoint();
         }
         self.activity = self.vessel.activity();
     }
@@ -715,7 +743,7 @@ impl Voyage {
         // does not depend on them anyway.
         while self.next_trail <= target {
             self.advance_vessel(self.next_trail);
-            if self.vessel.impact().is_some() {
+            if self.vessel.impact().is_some() || self.vessel.departed() {
                 break;
             }
             self.trail.push(self.vessel.state().pos);
@@ -771,7 +799,7 @@ impl Voyage {
         let since = over / f64::from(TICKS_PER_SECOND * self.clock.warp());
         self.clock.stop_at(contact);
         self.vessel.advance_to(contact);
-        self.replanning.cancel();
+        self.cancel_planning();
         self.probe = None;
         self.end_burn();
         self.crash = Some(Crash {
@@ -851,24 +879,41 @@ impl Voyage {
 
     fn poll(&mut self) {
         match self.new_flight.poll() {
-            Some(Ok(flight)) => *self = Self { pending: self.pending, ..self.take_over(flight) },
-            Some(Err(error)) => self.error = Some(error),
+            Some(Ok(flight)) => self.begin(flight),
+            Some(Err(error)) => {
+                self.legs.refusal = None;
+                self.error = Some(error);
+            }
             None => {}
         }
         match self.replanning.poll() {
-            Some(Ok(flight)) => {
-                engage(&mut self.vessel, &flight, &self.origin);
-                self.plan_path = plan_path(&flight);
-                self.plan_hit = hit_on(&flight);
-                self.flight = flight;
-                self.disturbed = false;
-                self.left_plan = false;
-                self.prediction_age = None;
-            }
+            Some(Ok(flight)) => self.engage(flight),
             // The ship stays without engine, the clock keeps running.
             Some(Err(error)) => self.error = Some(PlanFailure { replanning: true, ..error }),
             None => {}
         }
+        self.poll_leg();
+    }
+
+    /// Puts the ship on the plan of `flight`.
+    pub(crate) fn engage(&mut self, flight: Flight) {
+        engage(&mut self.vessel, &flight, &self.origin);
+        self.plan_path = plan_path(&flight);
+        self.plan_hit = hit_on(&flight);
+        self.flight = flight;
+        self.disturbed = false;
+        self.left_plan = false;
+        self.prediction_age = None;
+        self.probe = None;
+    }
+
+    /// Replaces the journey by a fresh one with `flight`; the choice of the next stays.
+    fn begin(&mut self, flight: Flight) {
+        let pending = self.pending;
+        let mut next = self.take_over(flight);
+        next.pending = pending;
+        next.legs.date = pending.date;
+        *self = next;
     }
 
     /// A fresh journey with `flight`; time warp and pause stay.
@@ -894,17 +939,26 @@ impl Voyage {
         next
     }
 
-    /// Plans the flight from [`Voyage::pending`].
+    /// Plans a fresh journey from [`Voyage::pending`], which starts at the Earth with a full tank.
     pub fn plan_new(&mut self) {
         self.error = None;
+        self.legs.refusal = None;
+        if self.pending.destination == Body::Earth {
+            self.legs.refusal = Some(Refusal::FromEarth);
+            return;
+        }
         self.new_flight.request(self.pending);
     }
 
-    /// The same flight from the start, with a full tank.
+    /// The journey from its start again, with a full tank.
     pub fn restart(&mut self) {
         let new_flight = std::mem::take(&mut self.new_flight);
         let origin = self.origin.clone();
-        *self = Self { pending: self.pending, new_flight, ..self.take_over(origin) };
+        let mut next = self.take_over(origin);
+        next.pending = self.pending;
+        next.legs.date = self.pending.date;
+        next.new_flight = new_flight;
+        *self = next;
     }
 
     /// Pauses or resumes; nothing after an impact.
@@ -917,7 +971,7 @@ impl Voyage {
     /// [`docking::WARP`] while docking.
     pub fn faster(&mut self) {
         let limit = match self.mode() {
-            _ if self.docked() => MANUAL_WARP,
+            _ if self.docked() || self.departing() => MANUAL_WARP,
             _ if self.vessel.docking().is_some() => docking::WARP,
             Mode::Manual => MANUAL_WARP,
             _ => u32::MAX,
@@ -940,6 +994,11 @@ impl Voyage {
         if self.crash.is_some() || self.held() {
             return;
         }
+        // A departure ends, and the ship is the player's.
+        if self.departing() {
+            self.drop_leg();
+            return self.vessel.set_docking(None);
+        }
         if self.mode() == Mode::Manual {
             self.coast();
         } else if self.systems.is_some_and(|s| !s.manual()) {
@@ -950,7 +1009,7 @@ impl Voyage {
     }
 
     fn enter_manual(&mut self) {
-        self.replanning.cancel();
+        self.cancel_planning();
         if self.vessel.state().t < self.flight.plan.start.t {
             self.disturbed = true;
         }
@@ -978,7 +1037,7 @@ impl Voyage {
     /// manual control with throttle 0; autopilot and orbit are never left on the side. While
     /// docking, the target aids line the ship up with the port instead.
     pub fn aim(&mut self, aim: Aim) {
-        if self.crash.is_some() || self.docked() {
+        if self.crash.is_some() || self.docked() || self.departing() {
             return;
         }
         if let Some(docking) = self.vessel.docking().filter(|_| aim.is_target()) {
@@ -1008,8 +1067,14 @@ impl Voyage {
         if self.crash.is_some() || self.held() {
             return;
         }
-        self.replanning.cancel();
+        self.cancel_planning();
         self.set_mode(Mode::Coast);
+    }
+
+    /// Drops a replanning and a leg that does not fly yet.
+    fn cancel_planning(&mut self) {
+        self.replanning.cancel();
+        self.drop_leg();
     }
 
     /// Flies on with the plan if it still fits, otherwise replans.
@@ -1024,6 +1089,7 @@ impl Voyage {
             return self.show_hint(self.autopilot_hint());
         }
         self.error = None;
+        self.legs.refusal = None;
         let early = self.disturbed && self.vessel.state().t < self.flight.plan.start.t;
         let stale = early || self.left_plan;
         if self.vessel.plan().is_some() && !self.vessel.needs_replan() && !stale {
@@ -1042,7 +1108,9 @@ impl Voyage {
         let Some(station) = station else {
             let target: Target = self.flight.target();
             return self.replanning.spawn(config, move || {
-                replan(&vessel, &target).and_then(|plan| Flight::from_plan(config, plan))
+                // After a leg the target is not the one of the configuration.
+                replan(&vessel, &target)
+                    .and_then(|plan| Ok(Flight::from_plan(config, plan)?.aimed(target)))
             });
         };
         self.replanning.spawn(config, move || {
@@ -1069,8 +1137,9 @@ impl Voyage {
             self.show_hint(SUN_HINT);
             return;
         }
-        self.replanning.cancel();
+        self.cancel_planning();
         self.error = None;
+        self.legs.refusal = None;
         self.left_plan = true;
         self.prediction_age = None;
         // Check on a copy beforehand: is the thrust enough?
@@ -1083,12 +1152,13 @@ impl Voyage {
         if self.systems.is_some() { AUTOPILOT_HINT } else { OUTAGE_HINT }
     }
 
-    fn show_hint(&mut self, text: Text) {
+    pub(crate) fn show_hint(&mut self, text: Text) {
         self.hint = HINT_TIME;
         self.hint_text = text;
     }
 
     fn set_mode(&mut self, mode: Mode) {
+        self.drop_leg();
         if mode != Mode::Manual && self.engine.burning().is_some() {
             self.end_burn();
             self.input.throttle = 0.0;
@@ -1181,6 +1251,10 @@ impl Voyage {
         }
         if let Some(systems) = self.systems {
             return self.control_by_program(systems, controls, dt);
+        }
+        // Turning or pushing takes a departing ship over.
+        if self.departing() && (controls.rotate != Vec3::ZERO || controls.translate != Vec3::ZERO) {
+            self.drop_leg();
         }
         if self.mode() != Mode::Manual {
             // The autopilot is never left on the side.
