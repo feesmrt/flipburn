@@ -98,13 +98,22 @@ The game teaches Rust: failed ship systems are restarted with your own code.
 - [x] Harbor 1 (Hafen 1) in Earth orbit, in ship view and map (`sim::station`,
       `mission::station`); look in motion still to be judged
 - [ ] Docking at a station and collision with it: draft in
-      `docs/superpowers/specs/2026-12-30-docking-design.md`, waiting for approval
+      `docs/superpowers/specs/2026-12-30-docking-design.md`, steps 1 (mode,
+      braking, display) and 2 (contact, docking, undocking, refuelling) done,
+      collision with the rest of the station is next
+- [ ] Second station, Depot 2 in Mars orbit: draft in
+      `docs/superpowers/specs/2026-12-30-mars-station-design.md`
+- [ ] Unlimited flights between planets and stations: draft in
+      `docs/superpowers/specs/2026-12-30-endless-flights-design.md`
 - [ ] Crew strain from high thrust, waste heat and radiators
 - [ ] Sensors with light-travel time
 
 After that, decide: trade, combat or missions as the focus.
 
 ## Backlog (user's ideas, for later)
+- **Own docking program (optional):** Write a program in Rust that docks the ship,
+  for those who no longer want to do it by hand. Never required: docking by hand
+  stays, and no chapter depends on it. A first step towards the own autopilot.
 - **Own autopilot without limits:** Write a complete program of any complexity
   that, for example, flies to Mars alone, docks at a station, loads goods, flies
   back to Earth, docks and unloads. Needs stations, docking, goods and programs
