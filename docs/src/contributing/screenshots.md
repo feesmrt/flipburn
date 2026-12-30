@@ -36,8 +36,9 @@ FLIPBURN_SCREENSHOT=$PWD/saturn.png FLIPBURN_PLACE=saturn FLIPBURN_RADII=6 \
 | `FLIPBURN_HARBOR=x,y,z` | ship at this place near Harbor 1, metres in the station frame (x ring axis, z towards the Sun) |
 | `FLIPBURN_DEPOT=x,y,z` | the same near Depot 2 (x along the truss, the docks face −y). It stands at Mars, so add `FLIPBURN_ADVANCE` up to the arrival (about 284100 s for the start flight) and leave `FLIPBURN_THROTTLE` away |
 | `FLIPBURN_SKY=center\|anticenter\|nebula1`…`nebula4` | look at the sky in that direction |
-| `FLIPBURN_WITHOUT=ship,text` | hide ship and/or text |
+| `FLIPBURN_WITHOUT=ship,text,rings` | hide ship, text and/or the docking rings |
 | `FLIPBURN_WINDOW=WxH` | window size (also for scripted runs) |
+| `FLIPBURN_LOAD=0`…`5` | start from the save in that place (also for scripted runs); its view, such as the hatch camera, replaces the camera variables |
 
 ### Map, menu, help, flight state
 
@@ -96,7 +97,7 @@ FLIPBURN_SETTINGS=tmp/settings.json \
 
 Saved games are not loaded by themselves. To start from a state, save once in a
 run, replace `flight` in the file with one made by `Voyage::to_json`, and load it
-through the menu (`Escape`, then `click` on the rows).
+with `FLIPBURN_LOAD`.
 
 Always point the three folder variables somewhere else, so that a run never
 touches your own files.

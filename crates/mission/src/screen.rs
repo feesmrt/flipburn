@@ -38,6 +38,34 @@ pub fn zoom_steps(delta: f64, pixels: bool) -> f64 {
     if pixels { delta / 90.0 } else { delta }
 }
 
+/// A press that moves further than this, in logical pixels, is a drag and not a click.
+pub const DRAG: f64 = 5.0;
+
+/// A held left button that may still turn out to be a click.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Click {
+    start: [f64; 2],
+    dragged: bool,
+}
+
+impl Click {
+    /// Pressed at `at`.
+    pub fn at(at: [f64; 2]) -> Self {
+        Self { start: at, dragged: false }
+    }
+
+    /// The cursor is at `at` while the button is held.
+    pub fn moved(&mut self, at: [f64; 2]) {
+        self.dragged |= (at[0] - self.start[0]).hypot(at[1] - self.start[1]) > DRAG;
+    }
+
+    /// Where the click was, when the button is released at `at`; `None`: it was a drag.
+    pub fn released(mut self, at: [f64; 2]) -> Option<[f64; 2]> {
+        self.moved(at);
+        (!self.dragged).then_some(at)
+    }
+}
+
 /// Distance of the marks from the edge of the window in logical pixels.
 const MARGIN: f64 = 8.0;
 /// Distance between a mark that gives way and the obstacle.

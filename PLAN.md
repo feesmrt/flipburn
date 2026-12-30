@@ -100,7 +100,12 @@ The game teaches Rust: failed ship systems are restarted with your own code.
 - [ ] Docking at a station and collision with it: draft in
       `docs/superpowers/specs/2026-12-30-docking-design.md`, steps 1 (mode,
       braking, display) and 2 (contact, docking, undocking, refuelling) done,
+      of step 4 the hatch camera and the rings (the floodlights are missing);
       collision with the rest of the station is next
+- [x] Everything refers to the dock while docking (mark, prograde and retrograde,
+      top right), and near a station the speeds refer to it
+      (`docs/superpowers/plans/2026-12-30-docking-view.md`); real mouse and
+      keyboard and understandability still to be judged
 - [x] Second station, Depot 2 in Mars orbit (`mission::station::Site`): the
       autopilot arrives and stays beside it, docking and refuelling as at Harbor 1;
       real mouse and keyboard still to be judged

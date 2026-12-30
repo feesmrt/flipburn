@@ -38,15 +38,13 @@ use mission::{
         chart::{self, Chart, Style, body_color},
         info::{self, Choice},
     },
-    screen::{Rect, ViewKind, zoom_steps},
+    screen::{DRAG, Rect, ViewKind, zoom_steps},
 };
 
 /// Render layer of the 3D camera of the map. Layer 1 belongs to the explosion cloud (`blast`).
 pub const SCENE_LAYER: usize = 2;
 /// Render layer of the 2D camera with the lines.
 const LINE_LAYER: usize = 3;
-/// Mouse travel in pixels from which a press counts as a drag instead of a click.
-const DRAG: f32 = 5.0;
 /// Brightness of the sky relative to the ship view.
 const SKY_DIM: f32 = 0.35;
 /// Name labels created in advance.
@@ -313,7 +311,7 @@ pub fn mouse(
     }
     let Some(mut press) = view.press else { return };
     if let Some(at) = cursor {
-        press.dragging |= (at - press.start).length() > DRAG;
+        press.dragging |= f64::from((at - press.start).length()) > DRAG;
         if press.dragging {
             let d = at - press.last;
             view.cam.drag(sensitivity * f64::from(d.x), sensitivity * f64::from(d.y));

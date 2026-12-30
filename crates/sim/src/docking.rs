@@ -165,8 +165,13 @@ pub struct Relative {
     pub aside: Vec3,
     /// Speed of the hatch towards the port along the port axis, m/s.
     pub closing: f64,
+    /// The port axis, away from the station, ship frame.
+    pub axis: Vec3,
     /// Speed of the hatch across the port axis, m/s.
     pub drift: f64,
+    /// Velocity of the ship's centre relative to the station, ship frame, m/s:
+    /// without the swing of the hatch from turning.
+    pub velocity: Vec3,
     /// Rotation vector to the docked attitude, ship frame, rad, length at most
     /// π.
     pub turn: Vec3,
@@ -220,7 +225,8 @@ impl Docking {
         let hatch = (ship.pos - home.pos) + attitude.rotate(HATCH.position);
         let to = port - hatch;
         let axis = station.rotate(self.port.axis);
-        let speed = (ship.vel - home.vel) - velocity + attitude.rotate(rates.cross(HATCH.position));
+        let centre = (ship.vel - home.vel) - velocity;
+        let speed = centre + attitude.rotate(rates.cross(HATCH.position));
         let closing = -speed.dot(axis);
         let body = attitude.inverse();
         let offset = body.rotate(to);
@@ -229,7 +235,9 @@ impl Docking {
             along: -to.dot(axis),
             aside: body.rotate(to - axis * to.dot(axis)),
             closing,
+            axis: body.rotate(axis),
             drift: (speed + axis * closing).length(),
+            velocity: body.rotate(centre),
             turn: attitude::rotation_to(attitude, self.attitude(t)),
         }
     }

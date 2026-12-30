@@ -404,8 +404,14 @@ fn ship_state(s: VesselSnapshot) -> Value {
         json!({ "body": name(body), "normal": vec3(normal), "radius": radius })
     });
     let assist = assist.map(|a| {
-        let Assist { aim, body } = a;
-        json!({ "aim": name(aim), "body": name(body) })
+        let Assist { aim, body, station } = a;
+        let mut assist = json!({ "aim": name(aim), "body": name(body) });
+        // Which station follows from the body. Written only when set, so that other saves stay as
+        // they were.
+        if station.is_some() {
+            assist["station"] = json!(true);
+        }
+        assist
     });
     let route = route.map(|(p, goal)| {
         let mut route = json!({ "plan": plan(p), "target": target(goal) });
@@ -726,7 +732,14 @@ fn read_vessel(v: &Value, origin: &Flight) -> Result<VesselSnapshot, String> {
         Ok(Insertion { body, normal, radius })
     };
     let assist = |a: &Value| -> Result<Assist, String> {
-        Ok(Assist { aim: named(a, "aim", &Aim::ALL)?, body: named(a, "body", &Body::ALL)? })
+        let body = named(a, "body", &Body::ALL)?;
+        let station = match a.get("station") {
+            Some(x) if flag(x, "station")? => {
+                Some(station_of(origin, Site::at(body).ok_or_else(|| bad("station"))?))
+            }
+            _ => None,
+        };
+        Ok(Assist { aim: named(a, "aim", &Aim::ALL)?, body, station })
     };
     let route = |r: &Value| -> Result<(Plan, Target), String> {
         let target = read_target(field(r, "target")?)?;

@@ -7,7 +7,9 @@
 //! closed) and then [`update`] run in the `Update` chain of `main`, before `ui::markers`, which
 //! reads the areas [`update`] puts into `Occupied`.
 
-use crate::{Game, ScreenState, menu::Options, perf::PerfPanel, ship_view::ShipCamera, ui::UiRoot};
+use crate::{
+    Game, ScreenState, ShipView, menu::Options, perf::PerfPanel, ship_view::ShipCamera, ui::UiRoot,
+};
 use bevy::{
     asset::embedded_asset,
     prelude::*,
@@ -18,10 +20,11 @@ use bevy::{
 };
 use lang::{Text as Both, t};
 use mission::{
-    docking::{self, Closing},
+    docking::{self, Closing, view},
     hud::{self, Instruments, Severity},
     layout, lens,
     menu::text as menu_text,
+    scene::CameraMode,
     screen::{Rect, ViewKind},
 };
 use sim::{Aim, Mode};
@@ -106,7 +109,7 @@ fn kind(aim: Aim) -> f32 {
 /// unused), `rings` = radii of the 10°, 30°, 90° rings and rim, `marks` = position, symbol
 /// (negative: invisible) and opacity (2: active). Only for the docking display: `cross` =
 /// position, tolerance radius, 1 if good; `ring` = position, radius, 1 if good; `notch` =
-/// direction, unused.
+/// direction, unused; `heading` = position, symbol (negative: none), unused.
 #[derive(Clone, Copy, Default, ShaderType)]
 pub struct Params {
     head: Vec4,
@@ -116,6 +119,7 @@ pub struct Params {
     cross: Vec4,
     ring: Vec4,
     notch: Vec4,
+    heading: Vec4,
 }
 
 /// UI material of the HUD shapes.
@@ -298,6 +302,12 @@ pub struct AssistText(usize);
 /// Key number on a button.
 #[derive(Component)]
 pub struct AssistKey;
+/// Button of the hatch camera, shown beside DOCK while docking.
+#[derive(Component)]
+pub struct HatchButton;
+/// Name on that button.
+#[derive(Component)]
+pub struct HatchText;
 
 /// Absolutely positioned node.
 fn absolute() -> Node {
@@ -429,6 +439,30 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
         }
     }
 
+    // The hatch camera's button with its name and the key 1.
+    let node = Node { border: UiRect::all(Val::Px(1.0)), ..absolute() };
+    let button = commands
+        .spawn((Button, node, BackgroundColor(GROUND), BorderColor::all(Color::NONE)))
+        .insert((HatchButton, ChildOf(root)))
+        .id();
+    for (key, size) in [(false, 10.5), (true, 8.5)] {
+        let mut entity = commands.spawn((
+            Text::new(if key { "1" } else { "" }),
+            TextFont::default(),
+            LetterSpacing::default(),
+            TextColor(DIM),
+            TextLayout::no_wrap(),
+            absolute(),
+            Style { size, spacing: 0.4, gap: 0.0 },
+            ChildOf(button),
+        ));
+        if key {
+            entity.insert(AssistKey);
+        } else {
+            entity.insert(HatchText);
+        }
+    }
+
     // Messages stack above the lens.
     let stack =
         Node { width: Val::Percent(100.0), row_gap: Val::Px(6.0), ..column(AlignItems::Center) };
@@ -461,8 +495,13 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
 pub fn click(
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Query<(&Interaction, &AssistButton), Changed<Interaction>>,
+    hatch: Query<&Interaction, (With<HatchButton>, Changed<Interaction>)>,
     mut game: ResMut<Game>,
+    mut ship: ResMut<ShipView>,
 ) {
+    if hatch.iter().any(|&i| i == Interaction::Pressed) && game.voyage().approach().is_some() {
+        ship.mode = view::toggle_hatch(ship.mode);
+    }
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     for (interaction, &AssistButton(index)) in &buttons {
         if *interaction == Interaction::Pressed {
@@ -618,12 +657,13 @@ pub fn update(
     mut game: ResMut<Game>,
     camera: Single<&Camera, With<ShipCamera>>,
     perf: Single<(&ComputedNode, &Visibility), (With<PerfPanel>, Without<Root>)>,
-    (mut occupied, covered, power, options, inset): (
+    (mut occupied, covered, power, options, inset, ship): (
         ResMut<Occupied>,
         Res<Covered>,
         Res<Power>,
         Res<Options>,
         Res<MapInset>,
+        Res<ShipView>,
     ),
     mut materials: ResMut<Assets<Instrument>>,
     mut root: Single<&mut Visibility, With<Root>>,
@@ -651,11 +691,11 @@ pub fn update(
             Option<&mut BackgroundColor>,
             Option<&mut BorderColor>,
             Option<&MaterialNode<Instrument>>,
-            (Has<Detail>, Option<&Interaction>, Has<MenuHint>),
+            (Has<Detail>, Option<&Interaction>, Has<MenuHint>, Has<HatchButton>),
         ),
         Without<Style>,
     >,
-    assist_texts: Query<(Option<&AssistText>, Option<&AssistKey>)>,
+    assist_texts: Query<(Option<&AssistText>, Option<&AssistKey>, Has<HatchText>)>,
     entities: Query<Entity, With<Style>>,
     pills: Query<&Pill>,
 ) {
@@ -679,6 +719,9 @@ pub fn update(
     let locked = voyage.systems().is_some_and(|s| !s.aim);
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     let dock = i.docking.as_ref();
+    // On the way in only 7 aims, and the hatch camera has its button beside it.
+    let approach = voyage.approach().is_some();
+    let in_hatch = ship.mode == CameraMode::Hatch;
     // While docking Shift means full force and the target aid lines the ship up with the port.
     let shown_aim = |index: usize| {
         let (aim, opposite, names) = ASSISTS[index];
@@ -710,6 +753,7 @@ pub fn update(
         docking::panel(voyage).filter(|_| !chart && power.on).map(|p| l.dock_panel(p.rows.len()));
     occupied.0 = match &docked {
         Some(d) => l.blocked_docked(below, pill_texts.len(), d),
+        None if approach => l.blocked_docking(below, pill_texts.len()),
         None => l.blocked(below, pill_texts.len()),
     };
     occupied.0.extend(panel);
@@ -771,8 +815,24 @@ pub fn update(
         own,
     ) in &mut parts
     {
-        let (is_detail, interaction, hint) = own;
-        if is_detail {
+        let (is_detail, interaction, hint, hatch) = own;
+        if hatch {
+            let r = l.button(layout::HATCH_BUTTON);
+            place(&mut node, r.min, Some(r.size));
+            let mut new = node.clone();
+            new.border_radius = BorderRadius::all(Val::Px((4.0 * s) as f32));
+            new.display = if approach { lit } else { Display::None };
+            node.set_if_neq(new);
+            let hover = interaction.is_some_and(|&i| i != Interaction::None);
+            if let Some(mut bg) = bg {
+                bg.0 =
+                    if in_hatch { TEAL.mix(&Color::BLACK, 0.72).with_alpha(0.94) } else { GROUND };
+            }
+            if let Some(mut border) = border {
+                let edge = if hover { 0.5 } else { 0.16 };
+                *border = BorderColor::all(if in_hatch { TEAL } else { ICE.with_alpha(edge) });
+            }
+        } else if is_detail {
             let mut new = node.clone();
             new.display = detail;
             node.set_if_neq(new);
@@ -851,13 +911,18 @@ pub fn update(
                     .extend(DOCK_RING as f32)
                     .extend(flag(d.ring_good));
                 params.notch = Vec4::new(d.notch[0] as f32, -d.notch[1] as f32, 0.0, 0.0);
+                params.heading = d.heading.map_or(Vec4::new(0.0, 0.0, -1.0, 0.0), |h| {
+                    let symbol = kind(if h.retrograde { Aim::Retrograde } else { Aim::Prograde });
+                    at(h.pos).extend(symbol).extend(0.0)
+                });
             }
         } else if let Some(&AssistButton(index)) = button {
             let r = l.button(index);
             place(&mut node, r.min, Some(r.size));
             let mut new = node.clone();
             new.border_radius = BorderRadius::all(Val::Px((4.0 * s) as f32));
-            new.display = lit;
+            new.display =
+                if approach && index != layout::DOCK_BUTTON { Display::None } else { lit };
             node.set_if_neq(new);
             let (aim, _) = shown_aim(index);
             let on = lit_aim(aim);
@@ -985,13 +1050,25 @@ pub fn update(
                 );
                 margin = 0.0;
             }
-        } else if let Ok((assist, key)) = assist_texts.get(entity) {
+        } else if let Ok((assist, key, hatch)) = assist_texts.get(entity) {
             let alpha = match (locked, free) {
                 (true, _) => 0.3,
                 (false, true) => 1.0,
                 (false, false) => 0.4,
             };
-            if let Some(&AssistText(index)) = assist {
+            if hatch {
+                let name = dock.map_or("", |d| d.hatch);
+                if text.0 != name {
+                    text.0 = name.into();
+                }
+                tint.set_if_neq(TextColor(if in_hatch { ICE } else { DIM }));
+                // Centred: 0.6 of the font size per character.
+                let chars = name.chars().count() as f64;
+                let width = chars * (0.6 * f64::from(size) + f64::from(style.spacing) * s);
+                let x = 0.5 * (layout::BUTTON[0] * s - width);
+                let y = 0.5 * (layout::BUTTON[1] * s - 1.2 * f64::from(size)) - 1.0;
+                place(&mut node, [x, y], None);
+            } else if let Some(&AssistText(index)) = assist {
                 let (aim, name) = shown_aim(index);
                 if text.0 != name {
                     text.0 = name.into();

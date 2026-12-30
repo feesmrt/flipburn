@@ -609,7 +609,7 @@ pub struct Gauge {
 /// The destination panel.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TargetInfo {
-    /// Name of the destination.
+    /// Name of the destination, while docking of the chosen dock.
     pub name: &'static str,
     /// Distance to its centre, with unit.
     pub distance: String,
@@ -725,16 +725,27 @@ pub fn instruments(voyage: &Voyage) -> Instruments {
         let whole = x * 100.0;
         gauge(t!(format!("{whole:.0} %"), format!("{whole:.0}%")), x)
     };
-    let speed_label = t!(
-        {
-            let at = match reference {
-                Body::Sun | Body::Venus | Body::Earth => "zur",
-                _ => "zum",
-            };
-            format!("relativ {at} {}", body_name(reference))
-        },
-        format!("relative to {}", the(reference))
-    );
+    // Near a station its speed counts, not that of the planet.
+    let near = voyage.speed_station();
+    let station_speed = near.map(|site| {
+        station::speed_text((ship.vel - voyage.station(site).state(ship.t).vel).length())
+    });
+    let speed_label = match near {
+        Some(site) => {
+            let name = site.name();
+            t!(format!("relativ zu {name}"), format!("relative to {name}"))
+        }
+        None => t!(
+            {
+                let at = match reference {
+                    Body::Sun | Body::Venus | Body::Earth => "zur",
+                    _ => "zum",
+                };
+                format!("relativ {at} {}", body_name(reference))
+            },
+            format!("relative to {}", the(reference))
+        ),
+    };
     let crash = voyage.crash();
     // With failed attitude control the line only gets in the way.
     let (next_flight, next_flight_short) = if voyage.attitude_failed() {
@@ -755,12 +766,32 @@ pub fn instruments(voyage: &Voyage) -> Instruments {
                 None => voyage.flight().phase(clock.time()).label(),
             }
         }),
-        target: TargetInfo {
-            name: body_name(destination),
-            distance: distance((ship.pos - goal.pos).length()),
-            speed: speed((ship.vel - goal.vel).length()),
+        target: match voyage.approach() {
+            // While docking everything refers to the chosen dock.
+            Some((port, r)) => TargetInfo {
+                name: docking::view::dock_name(port),
+                distance: docking::metres(r.offset.length()),
+                speed: station::speed_text(r.velocity.length()),
+            },
+            // Near its station the destination means the station.
+            None => match voyage.target_station() {
+                Some(site) => {
+                    let there = voyage.station(site).state(ship.t);
+                    TargetInfo {
+                        name: site.name(),
+                        distance: station::distance_text((ship.pos - there.pos).length()),
+                        speed: station::speed_text((ship.vel - there.vel).length()),
+                    }
+                }
+                None => TargetInfo {
+                    name: body_name(destination),
+                    distance: distance((ship.pos - goal.pos).length()),
+                    speed: speed((ship.vel - goal.vel).length()),
+                },
+            },
         },
-        speed: speed((ship.vel - reference.state(ship.t).vel).length()),
+        speed: station_speed
+            .unwrap_or_else(|| speed((ship.vel - reference.state(ship.t).vel).length())),
         speed_label,
         throttle: percent(voyage.throttle()),
         engine: percent(voyage.exhaust()),
@@ -809,7 +840,7 @@ fn assist_info(voyage: &Voyage) -> Option<AssistInfo> {
     let assist = voyage.assist()?;
     let (ship, attitude) = voyage.render_state();
     let name = aim_name(assist.aim);
-    let Some(dir) = assist.aim.direction(ship, assist.body) else {
+    let Some(dir) = assist.direction(ship) else {
         let angle = t!(format!("{name}: keine Richtung"), format!("{name}: no direction"));
         return Some(AssistInfo { aim: assist.aim, angle, remaining: None });
     };
@@ -968,7 +999,8 @@ mod tests {
         assert_eq!((i.delta_v.text.as_str(), i.delta_v.share), ("1.823 km/s", 1.0));
         assert_eq!(
             (i.propellant.text.as_str(), i.speed_label.as_str()),
-            ("250 t", "relativ zur Erde")
+            // The flight starts beside Harbor 1.
+            ("250 t", "relativ zu Hafen 1")
         );
         let orbit = i.orbit.unwrap();
         assert_eq!((orbit.altitude.as_str(), orbit.period.as_str()), ("35.793 km", "23,9 h"));

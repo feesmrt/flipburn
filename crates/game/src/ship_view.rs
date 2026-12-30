@@ -25,7 +25,9 @@ use bevy::{
     prelude::*,
 };
 use mission::{
-    blast, light,
+    blast,
+    docking::view as dock_view,
+    light,
     model::{self, MeshData},
     scene::{self, CameraMode, quat_to_scene, to_scene},
     screen::pixel_angle,
@@ -47,6 +49,10 @@ const SEED: u64 = 1;
 /// Illuminance at 1 AU in lux. At Bevy's default exposure white stays below burning out and matt
 /// black stays dark.
 const SUNLIGHT: f64 = 7_500.0;
+/// Near plane of the ship camera in m,
+const NEAR: f32 = 0.5;
+/// and while it looks out of the hatch.
+const HATCH_NEAR: f32 = 0.05;
 /// Fill light in cd/m², colourless: just enough that the outline does not vanish.
 const AMBIENT: f32 = 6.0;
 /// Only from this brightness (after exposure) does light spread: glow, windows, plume, Sun and
@@ -181,7 +187,7 @@ pub fn setup(
         Camera3d::default(),
         Projection::Perspective(PerspectiveProjection {
             fov: FOV_Y as f32,
-            near: 0.5,
+            near: NEAR,
             // Depth reaches infinitely far (reversed z), `far` only limits culling.
             far: 1e9,
             ..default()
@@ -279,14 +285,20 @@ fn linear([r, g, b]: [f32; 3]) -> Color {
 /// ground), adds pull-back and shake of an explosion, and stores [`Frame`].
 pub fn camera(
     mut game: ResMut<Game>,
-    view: Res<ShipView>,
+    mut view: ResMut<ShipView>,
     place: Option<Res<Place>>,
     explosion: Option<Res<Blast>>,
     mut frame: ResMut<Frame>,
-    mut camera: Single<&mut Transform, With<ShipCamera>>,
+    camera: Single<(&mut Transform, &mut Projection), With<ShipCamera>>,
     // Camera distance at the moment of impact.
     mut start: Local<Option<f64>>,
 ) {
+    // Docked, crashed, out of docking mode: back outside.
+    let mode = dock_view::allowed(view.mode, game.voyage());
+    if mode != view.mode {
+        view.mode = mode;
+    }
+    let (mut camera, mut projection) = camera.into_inner();
     let (mut ship, attitude) = game.voyage().render_state();
     if let Some(place) = place {
         ship = place.0;
@@ -304,7 +316,19 @@ pub fn camera(
         }
         None => *start = None,
     }
-    let mut pose = view.mode.pose(&orbit, attitude);
+    let mut pose = match (view.mode, game.voyage().approach()) {
+        (CameraMode::Hatch, Some((_, r))) => {
+            scene::hatch_pose(attitude, dock_view::hatch_eye(r.along))
+        }
+        (mode, _) => mode.pose(&orbit, attitude),
+    };
+    // At the hatch the port comes closer than the usual near plane.
+    let near = if view.mode == CameraMode::Hatch { HATCH_NEAR } else { NEAR };
+    if let Projection::Perspective(lens) = projection.as_mut()
+        && lens.near != near
+    {
+        lens.near = near;
+    }
     if view.mode == CameraMode::Orbit {
         let body = scene::nearest_body(ship.pos, ship.t);
         let center = to_scene(body.position(ship.t) - ship.pos);

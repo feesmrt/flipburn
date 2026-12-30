@@ -39,7 +39,7 @@ fn settle(source: &str, yaw: f64) -> (f64, f64, Option<f64>, f64) {
     v.set_attitude_failure(true);
     v.set_pilot(Some(program(source)));
     v.set_mode(Mode::Manual);
-    v.set_assist(Some(Assist { aim: Aim::Prograde, body: Body::Earth }));
+    v.set_assist(Some(Assist { aim: Aim::Prograde, body: Body::Earth, station: None }));
     let first = v.steering().unwrap().0;
     let mut check = third();
     let (mut settled, mut done, mut beyond) = (0.0, None, 0.0_f64);

@@ -53,7 +53,11 @@ pub fn to_json(look: &Look, label: Label) -> Value {
     });
     json!({
         "view": if view == ViewKind::Map { "map" } else { "ship" },
-        "camera": if camera == CameraMode::Cockpit { "cockpit" } else { "orbit" },
+        "camera": match camera {
+            CameraMode::Orbit => "orbit",
+            CameraMode::Cockpit => "cockpit",
+            CameraMode::Hatch => "hatch",
+        },
         "yaw": orbit.yaw,
         "pitch": orbit.pitch,
         "distance": orbit.distance,
@@ -85,6 +89,7 @@ pub fn read(v: &Value, fallback: Look) -> Look {
     match v["camera"].as_str() {
         Some("cockpit") => look.camera = CameraMode::Cockpit,
         Some("orbit") => look.camera = CameraMode::Orbit,
+        Some("hatch") => look.camera = CameraMode::Hatch,
         _ => {}
     }
     look.orbit.yaw = number(&v["yaw"]).unwrap_or(look.orbit.yaw);
@@ -163,6 +168,10 @@ mod tests {
         for focus in [Some(Focus::Ship), stations[0], stations[1], Some(Focus::Body(Body::Mars))] {
             let look = Look { focus, ..look };
             assert_eq!(read(&to_json(&look, flight), fallback()).focus, focus);
+        }
+        for camera in [CameraMode::Orbit, CameraMode::Cockpit, CameraMode::Hatch] {
+            let look = Look { camera, ..look };
+            assert_eq!(read(&to_json(&look, flight), fallback()), look);
         }
     }
 

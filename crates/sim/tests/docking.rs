@@ -267,7 +267,7 @@ fn the_stick_ends_the_alignment() {
     assert!(!v.docking().unwrap().align);
 
     let mut v = ship(Vec3::ZERO, true);
-    v.set_assist(Some(Assist { aim: Aim::Prograde, body: Body::Earth }));
+    v.set_assist(Some(Assist { aim: Aim::Prograde, body: Body::Earth, station: None }));
     assert!(!v.docking().unwrap().align);
 }
 
@@ -373,7 +373,7 @@ fn other_modes_end_it() {
     let mut v = ship(Vec3::ZERO, false);
     v.set_docking(None);
     assert_eq!(v.mode(), Mode::Manual);
-    v.set_assist(Some(Assist { aim: Aim::Prograde, body: Body::Earth }));
+    v.set_assist(Some(Assist { aim: Aim::Prograde, body: Body::Earth, station: None }));
     v.set_docking(Some(docking(false)));
     assert_eq!((v.mode(), v.assist()), (Mode::Manual, None));
     v.set_mode(Mode::Manual);

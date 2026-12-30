@@ -32,7 +32,7 @@ fn assisted(state: State, aim: Aim, body: Body, input: ManualInput) -> Vessel {
     let mut v = Vessel::new(state, Ship::default(), MAX_ACCEL);
     v.set_mode(Mode::Manual);
     v.set_input(input);
-    v.set_assist(Some(Assist { aim, body }));
+    v.set_assist(Some(Assist { aim, body, station: None }));
     v
 }
 

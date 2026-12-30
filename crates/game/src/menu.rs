@@ -616,6 +616,20 @@ fn open_for_picture(mut menu: ResMut<Menu>) {
     };
 }
 
+/// For the picture helper and scripted runs: `FLIPBURN_LOAD=<place>` loads that save (0 is the
+/// automatic one) right at the start, with its view.
+fn load_at_start(world: &mut World) {
+    let developer = ["FLIPBURN_SCREENSHOT", "FLIPBURN_PLAY"];
+    let Some(place) = std::env::var("FLIPBURN_LOAD").ok().and_then(|p| p.parse::<u8>().ok()) else {
+        return;
+    };
+    if developer.iter().any(|v| std::env::var_os(v).is_some())
+        && let Err(e) = saving::load(world, place)
+    {
+        error!("{e}");
+    }
+}
+
 /// The whole pause menu including drawing.
 pub struct MenuPlugin;
 
@@ -625,7 +639,8 @@ impl Plugin for MenuPlugin {
         add(app, Store { folder, auto: !picture() }, Options::from_env());
         // Only after `Startup`: another system there would change the order in which HUD and marks
         // lie on top of each other.
-        let pictures = (open_for_picture, help_for_picture).chain().after(screenshot::setup);
+        let pictures =
+            (load_at_start, open_for_picture, help_for_picture).chain().after(screenshot::setup);
         app.add_systems(PostStartup, (draw::setup, help::setup, pictures)).add_systems(
             Update,
             (

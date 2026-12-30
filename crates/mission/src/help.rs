@@ -727,6 +727,15 @@ impl Sheet {
             self.text(r, what.get(), BODY, tone, false);
             c.y += 27.0;
         }
+        c.y += 6.0;
+        self.paragraph(
+            &mut c,
+            t!(
+                "Prograd und Retrograd meinen deine Bahn um den Körper, auch neben einer Station. Taste 7 zielt nahe der Station am Flugziel auf die Station.",
+                "Prograde and retrograde mean your orbit around the body, also beside a station. Near the station at your destination, key 7 aims at the station."
+            ),
+            Tone::Dim,
+        );
     }
 
     fn dock(&mut self) {
@@ -736,8 +745,7 @@ impl Sheet {
         r.keys = 0.0;
         self.heading(&mut l, t!("Tasten", "Keys"));
         for (keys, text) in [
-            (vec![I::Shift, I::Digit(4)], t!("Andockmodus an / aus", "docking mode on / off")),
-            (vec![I::Shift, I::Digit(4)], t!("angedockt: ablegen", "docked: undock")),
+            (vec![I::Shift, I::Digit(4)], t!("Andocken an/aus, ablegen", "docking on/off, undock")),
             (vec![I::Digit(5)], t!("angedockt: auftanken", "docked: refuel")),
             (vec![I::Digit(7)], t!("Schiff zum Dock drehen", "turn the ship to the dock")),
             (
@@ -753,7 +761,8 @@ impl Sheet {
                 vec![I::Shift],
                 t!("halten: volle Kraft, schneller drehen", "hold: full force, faster turns"),
             ),
-            (vec![I::Tab], t!("nächstes Dock", "next dock")),
+            (vec![I::Digit(1)], t!("Blick aus der Luke an / aus", "view from the hatch on / off")),
+            (vec![I::Tab], t!("nächstes Dock (oder anklicken)", "next dock (or click it)")),
             (vec![I::Shift, I::Tab], t!("voriges Dock", "previous dock")),
             (vec![I::Letter('H')], t!("Bremsen an / aus", "braking on / off")),
             (vec![I::Enter], t!("angedockt: weiterfliegen", "docked: fly on")),
@@ -788,8 +797,8 @@ impl Sheet {
         self.paragraph(
             &mut r,
             t!(
-                "3. Mit L langsam näher. Ohne Taste bremst das Schiff von selbst.",
-                "3. Come closer slowly with L. Without a key the ship brakes by itself."
+                "3. Mit L näher, ohne Taste wird gebremst. Prograd auf dem Dock: Kurs stimmt.",
+                "3. L: closer, no key: braking. Prograde on the dock: your course is good."
             ),
             Tone::Text,
         );

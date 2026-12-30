@@ -5,7 +5,9 @@
 //!
 //! Keys are read by their physical position (key code), not by the character they produce.
 
-use crate::{Game, ScreenState, ShipView, View, menu::Options};
+use crate::{
+    Game, ScreenState, ShipView, View, instruments::Occupied, menu::Options, ui::PortMarks,
+};
 use bevy::{
     input::mouse::{AccumulatedMouseScroll, MouseScrollUnit},
     prelude::*,
@@ -13,15 +15,17 @@ use bevy::{
 use mission::{
     Controls,
     control::{cycle_focus, next_destination, step_g},
+    docking::view,
     flight::date_in_range,
-    screen::{ViewKind, zoom_steps},
+    scene::CameraMode,
+    screen::{Click, ViewKind, zoom_steps},
 };
 use sim::{Aim, Vec3 as DVec3, time::DAY};
 
 /// One-shot keys, every frame:
 ///
-/// - 1 ship view, 2 map, T toggle; Tab cycle the map focus (Shift: backwards), in the ship view
-///   while docking the next port instead.
+/// - 1 ship view (there while docking: hatch camera on / off), 2 map, T toggle; Tab cycle the map
+///   focus (Shift: backwards), in the ship view while docking the next port instead.
 /// - Space pause, Up / Down faster / slower time.
 /// - M manual control, P autopilot, N coast, 4 orbit autopilot, Shift+4 docking mode.
 /// - 5 to 9 pointing aids (Shift on 7 to 9: opposite direction); docked, the services of the
@@ -36,8 +40,12 @@ pub fn keys(
     mut game: ResMut<Game>,
     mut view: ResMut<View>,
     mut screen: ResMut<ScreenState>,
+    mut ship: ResMut<ShipView>,
 ) {
     if keys.just_pressed(KeyCode::Digit1) {
+        if screen.0.view == ViewKind::Ship && game.voyage().approach().is_some() {
+            ship.mode = view::toggle_hatch(ship.mode);
+        }
         screen.0.view = ViewKind::Ship;
     }
     if keys.just_pressed(KeyCode::Digit2) {
@@ -172,8 +180,9 @@ pub fn steering(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut game: ResM
     game.voyage().control(controls, time.delta_secs_f64());
 }
 
-/// Camera of the ship view: scroll zooms, left drag orbits. Does nothing in the map, which has its
-/// own input (`map::mouse`).
+/// Camera of the ship view: scroll zooms, left drag orbits, neither in the hatch view. A click on
+/// the mark of a port chooses it. Does nothing in the map, which has its own input (`map::mouse`).
+#[allow(clippy::too_many_arguments)]
 pub fn mouse(
     buttons: Res<ButtonInput<MouseButton>>,
     scroll: Res<AccumulatedMouseScroll>,
@@ -181,18 +190,44 @@ pub fn mouse(
     mut ship: ResMut<ShipView>,
     (screen, options): (Res<ScreenState>, Res<Options>),
     knobs: Query<&Interaction>,
+    (ports, occupied): (Res<PortMarks>, Res<Occupied>),
+    mut game: ResMut<Game>,
     mut on_knob: Local<bool>,
+    mut click: Local<Option<Click>>,
 ) {
     if screen.0.view != ViewKind::Ship {
         ship.drag = None;
+        *click = None;
         return;
     }
     let cursor = window.cursor_position();
-    let sensitivity = options.mouse();
+    let at = cursor.map(|p| [f64::from(p.x), f64::from(p.y)]);
     // A click on the HUD does not drag the camera: remember where the press started.
     if buttons.just_pressed(MouseButton::Left) {
         *on_knob = knobs.iter().any(|i| *i != Interaction::None);
+        let hidden = |p: [f64; 2]| {
+            let inside = |i: usize, r: &mission::screen::Rect| {
+                (r.min[i]..r.min[i] + r.size[i]).contains(&p[i])
+            };
+            occupied.0.iter().any(|r| inside(0, r) && inside(1, r))
+        };
+        *click = at.filter(|&p| !*on_knob && !hidden(p)).map(Click::at);
     }
+    if buttons.pressed(MouseButton::Left) {
+        if let (Some(click), Some(at)) = (click.as_mut(), at) {
+            click.moved(at);
+        }
+    } else if let Some(press) = click.take()
+        && let Some(port) =
+            at.and_then(|at| press.released(at)).and_then(|p| view::pick(&ports.0, p))
+    {
+        game.voyage().choose_dock(port);
+    }
+    if ship.mode == CameraMode::Hatch {
+        ship.drag = None;
+        return;
+    }
+    let sensitivity = options.mouse();
     let held = cursor.filter(|_| buttons.pressed(MouseButton::Left) && !*on_knob);
     let pixels = matches!(scroll.unit, MouseScrollUnit::Pixel);
     ship.orbit.zoom(sensitivity * zoom_steps(f64::from(scroll.delta.y), pixels));

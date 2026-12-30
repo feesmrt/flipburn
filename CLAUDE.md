@@ -191,6 +191,12 @@ to date with every change), the next steps in `PLAN.md`.
   there", row in the docked panel; tests green, checked on screenshots and a
   scripted journey. Real mouse, keyboard and understandability still to be judged.
   The learning mode keeps its former `Enter`.
+- Docking view (`mission::docking::view`, `game/src/corridor.rs`): while docking,
+  target mark, prograde/retrograde (3D points and disc), rings and the hatch
+  camera (`1`) refer to the chosen dock, and a click on a port chooses it. Near a
+  station the left speed, the target readout and aid 7 refer to it
+  (`Voyage::speed_station`, `target_station`). Tests green, checked on screenshots
+  and a scripted run; real mouse, keyboard and understandability still to be judged.
 - Documentation: book in `docs/src`, English throughout.
 - Later: first-person view in the cockpit that switches to the ship view
   (`CameraMode::Cockpit` is prepared).

@@ -25,6 +25,10 @@ Notes:
 - If you are drifting, pressing an aid switches to manual control with zero
   thrust. The autopilot and the orbit autopilot are never left by accident.
 - Prograde, normal and radial are relative to the body in whose sphere of
-  influence you were when you switched the aid on.
+  influence you were when you switched the aid on: they describe your orbit, also
+  beside a station, where the speeds on the display are
+  [relative to the station](docking.md#speeds-near-a-station).
+- Within 100,000 km of the station at your flight's destination, *Target* and
+  *Antitarget* mean the station instead of the planet.
 - A direction can be undefined, for example prograde when you hardly move
   relative to that body. Then the ship just stops turning.

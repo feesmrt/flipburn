@@ -14,17 +14,32 @@ Press `Shift`+`4` within 5 km of a station; the mode takes the nearest one. You
 start about 1 km from Harbor 1, so this works right at the beginning of a flight. Press `Shift`+`4` again to leave;
 the ship stays in manual control. The learning mode has no docking mode.
 
-In docking mode
+## Speeds near a station
 
-- the main engine is locked,
+Near a station the display counts from the station, also outside docking mode:
+
+- The big speed on the left is *relative to Harbor 1* (or Depot 2) within 5 km of
+  it, and within 100 km if its planet is the destination of your flight or the
+  one chosen with `Z`. Altitude and orbit on the right stay those around the
+  planet.
+- Within 100,000 km of the station at your flight's destination, the readout at
+  the top right and the target mark mean the station, and so does
+  [aid `7`](aiming.md).
+
+The learning mode shows the planet throughout.
+
+## In docking mode
+
+In docking mode is locked,
 - the thrusters are fine (0.05 m/s²), and `Shift` held gives full force (0.5 m/s²),
 - the ship turns more slowly close to the dock: as fast as ever beyond 50 m, 1° per
   second within 5 m. `Shift` held allows 3° per second there when you turn by hand,
 - **without a thruster key the ship brakes by itself** and comes to rest next to
   the dock; `H` switches this off and on,
-- time runs at most 10 times faster.
+- time runs at most 10 times faster,
+- everything you see refers to the chosen dock.
 
-![The docking display on the way to a dock](../images/docking.jpg)
+![The rings lead to the dock, seen from outside](../images/docking.jpg)
 
 ## Keys
 
@@ -35,13 +50,38 @@ In docking mode
 | `I` `K` `U` `O` | move sideways and up or down |
 | `L` `J` | closer / away, once the ship is lined up |
 | `Shift` (held) | full force, also for braking, and faster turns by hand |
+| `1` | view out of the hatch on / off (ship view) |
 | `Tab` / `Shift`+`Tab` | next / previous dock (ship view) |
+| click on a dock's mark | choose that dock |
 | `W` `S` `A` `D` `Q` `E` | turn by hand |
 | `H` | braking and rotation damping off / on |
 | `5` (docked) | start or stop refuelling |
 | `Shift`+`4` (docked) | undock |
 
-## The display
+## What you see
+
+- **The dock:** coral brackets on the chosen port, with its distance. Out of
+  sight, an arrow at the edge shows where to turn. The other ports of the station
+  carry small numbers; click one to fly there instead.
+- **Top right:** the dock, its distance from your hatch and your speed relative
+  to the station.
+- **Prograde and retrograde:** where you are drifting. They are points as far
+  from your hatch as the dock is, so *prograde on the dock* means: carry on like
+  this and you meet it. Below 0.02 m/s there are none.
+- **Rings:** they stand in front of the port along its approach line, at 5, 10,
+  20 … 320 m. Fly through them. They turn teal while your hatch is inside this
+  funnel.
+
+### The view out of the hatch
+
+![Looking out of the hatch at Harbor 1](../images/hatch.jpg)
+
+Press `1` (or the button *HATCH* beside *DOCK*) to look out of the hatch, with the
+nose to the left, just like the disc below. Press `1` again to go back outside.
+This also happens by itself when you dock. Dragging and the mouse wheel do nothing
+in this view.
+
+## The docking display
 
 The course lens below turns into a view **out of the hatch**, the door on the
 right-hand side of the ship. The nose of the ship is on the **left** of the disc.
@@ -53,6 +93,10 @@ right-hand side of the ship. The nose of the ship is on the **left** of the disc
 - **Ring:** where the hatch has to look. When it is in the middle, the hatch
   faces the dock. The notch on the ring shows where the nose has to point; it
   belongs on the left. Both turn teal within 5°.
+- **Prograde / retrograde:** where your hatch crosses the plane of the port if
+  nothing changes. On the cross means you hit the port. Moving away you see
+  retrograde: where the way back passes. Without any closing speed, prograde sits
+  at the rim towards your drift.
 - **Left:** speed towards the dock (closing), sideways offset and angle.
 - **Right:** distance, sideways speed and propellant.
 
@@ -64,8 +108,7 @@ The closing speed changes colour:
 | amber | only full force still can, or in the last 10 m you are faster than 0.3 m/s | hold `Shift` without any other key |
 | red | you will hit the dock even with full force | hold `Shift` and steer past it with `I` `K` `U` `O` |
 
-In the 3D view, a mark such as `+ Dock 2` shows the chosen port, with an arrow at
-the edge of the screen when it is out of sight. The thruster flames are drawn
+Of the pointing aids only `7` works while docking. The thruster flames are drawn
 stronger than the fine thrust is, so that you can see them.
 
 ![Depot 2 at Mars](../images/depot-2.jpg)
@@ -128,6 +171,7 @@ flight anew.
 1. At the start of a flight press `Shift`+`4`. The top left now says *Docking*.
 2. Press `7`. The ship turns until the ring is in the middle. With `↑` the time
    runs faster; `↓` slows it down again.
+   Press `1` if you like to look out of the hatch.
 3. Look at the cross and press the key whose letter is lit. Hold `Shift` as well
    for the long way, and let go early: the ship brakes by itself.
 4. When the cross is in the middle, hold `L` to come closer. Let go and the ship

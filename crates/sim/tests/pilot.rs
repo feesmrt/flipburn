@@ -41,7 +41,7 @@ fn vessel(law: Option<Law>, yaw: f64) -> Vessel {
 }
 
 fn aim(v: &mut Vessel, aim: Aim) {
-    v.set_assist(Some(Assist { aim, body: Body::Earth }));
+    v.set_assist(Some(Assist { aim, body: Body::Earth, station: None }));
 }
 
 fn off_target(v: &Vessel) -> f64 {

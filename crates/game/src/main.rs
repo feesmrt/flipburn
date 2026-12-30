@@ -12,7 +12,7 @@
 //! - `PostStartup`: `scenario::setup` then `screenshot::setup` (developer pictures only).
 //! - `Update`, one chain: input and clock (`input::keys`, `input::steering`, `input::mouse`,
 //!   `map::mouse`, `input::advance`), camera switch (`ui::cameras`), ship view (camera, ship,
-//!   plume, puffs, planets, sky, lights, station), map (camera, panels, planets, sky, lines), HUD
+//!   plume, puffs, planets, sky, lights, station, the rings of `corridor`), map (camera, panels, planets, sky, lines), HUD
 //!   (`instruments::click`, `instruments::update`, the docked panel beside them) and `ui::markers`.
 //!   The chain fixes the order so that everything drawn in a frame shows the same instant.
 //! - Also in `Update`: `blast::systems` after the engine lamps; `blast::crash` and
@@ -32,6 +32,7 @@
 //! save and restarting replace them as a set (`menu`).
 
 mod blast;
+mod corridor;
 mod dock_panel;
 mod environment;
 mod glb;
@@ -175,6 +176,7 @@ fn main() {
         instruments::InstrumentPlugin,
         screenshot::PacePlugin,
         environment::FilterPlugin,
+        corridor::CorridorPlugin,
     ));
     app.insert_resource(ClearColor(Color::BLACK))
         .insert_resource(Game(Mutex::new(voyage)))
@@ -184,6 +186,7 @@ fn main() {
         .insert_resource(ScreenState::default())
         .init_resource::<perf::Perf>()
         .insert_resource(ship_view::Frame::default())
+        .init_resource::<ui::PortMarks>()
         .init_resource::<station::StationShadow>()
         .insert_resource(ship_view::ambient())
         .insert_resource(ship_view::shadow_map())
@@ -224,6 +227,7 @@ fn main() {
                 ship_view::shine,
                 ship_view::engine,
                 station::place,
+                corridor::draw,
                 (map::camera, map::panels, planets::update_map, map::sky, map::draw).chain(),
                 (
                     instruments::click.run_if(menu::closed),

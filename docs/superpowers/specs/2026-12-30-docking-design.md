@@ -1,8 +1,10 @@
 # Docking at Harbor 1: design
 
 **Status: steps 1 and 2 of the order below are built
-(`docs/superpowers/plans/2026-12-30-docking-step-1.md` and `-step-2.md`), steps 3 and 4
-are not started.**
+(`docs/superpowers/plans/2026-12-30-docking-step-1.md` and `-step-2.md`). Of step 4 the
+hatch camera and the corridor of rings are built, together with marks that refer to the
+dock (`docs/superpowers/plans/2026-12-30-docking-view.md`); the floodlights are not.
+Step 3 is not started.**
 
 ## Goal
 Fly the last kilometre to Harbor 1 by hand and dock, with the attitude thrusters

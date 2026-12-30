@@ -5,7 +5,7 @@
 //! All directions are unit vectors in world coordinates (heliocentric ecliptic
 //! J2000), and all but the target ones are relative to a reference body.
 
-use crate::{Body, State, Vec3};
+use crate::{Body, State, Station, Vec3};
 
 /// Below this relative speed (m/s) the velocity has no usable direction.
 const MIN_SPEED: f64 = 1.0;
@@ -89,13 +89,29 @@ impl Aim {
 }
 
 /// A switched-on pointing assist.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Assist {
     /// The direction to hold.
     pub aim: Aim,
     /// Reference body, for the target directions the target; remembered when
     /// the assist is switched on.
     pub body: Body,
+    /// For the target directions: a station at `body` that is aimed at instead
+    /// of its centre.
+    pub station: Option<Station>,
+}
+
+impl Assist {
+    /// The direction to hold for a ship in the state `ship`, see
+    /// [`Aim::direction`].
+    pub fn direction(&self, ship: State) -> Option<Vec3> {
+        let Some(station) = self.station.filter(|_| self.aim.is_target()) else {
+            return self.aim.direction(ship, self.body);
+        };
+        let to = (station.state(ship.t).pos - ship.pos).normalize();
+        let to = if self.aim == Aim::Target { to } else { -to };
+        (to != Vec3::ZERO).then_some(to)
+    }
 }
 
 #[cfg(test)]

@@ -21,6 +21,8 @@ struct Params {
     ring: vec4<f32>,
     // Direction of the notch on the ring, unused.
     notch: vec4<f32>,
+    // Mark of the motion: position, symbol (0 prograde, 1 retrograde, < 0: none), unused.
+    heading: vec4<f32>,
 };
 
 @group(1) @binding(0) var<uniform> u: Params;
@@ -227,7 +229,8 @@ fn lens(p: vec2<f32>) {
 }
 
 // The docking display, seen out of the hatch: the hatch in the middle with the circle within which
-// the cross is good, the cross of the approach axis and the ring of the angle with its notch.
+// the cross is good, the cross of the approach axis, the ring of the angle with its notch and
+// prograde or retrograde of the motion towards the dock.
 fn docking(p: vec2<f32>) {
     disc(p);
     let q = abs(p);
@@ -264,6 +267,11 @@ fn docking(p: vec2<f32>) {
     over(ground(), cover(cross - 3.0) * 0.85);
     over(color, line(cross, 2.6));
     over(color, cover(length(c) - 1.5));
+
+    // On top: it is larger than the cross, so on it both remain visible.
+    if u.heading.z >= 0.0 {
+        symbol(p - u.heading.xy, i32(u.heading.z), 11.0, 1.0);
+    }
 
     gauges(p);
 }

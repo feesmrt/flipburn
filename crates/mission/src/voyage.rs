@@ -100,6 +100,9 @@ pub const DOCKING_RANGE_HINT: Text =
 /// Hint: the main engine stays off while docking.
 pub const LOCKED_HINT: Text =
     Text::new("Haupttriebwerk im Andockmodus gesperrt", "Main engine locked in docking mode");
+/// Hint: of the pointing aids only the one to the dock works while docking.
+pub const SEVEN_HINT: Text =
+    Text::new("Im Andockmodus richtet nur 7 aus", "In docking mode only 7 lines up");
 /// Hint: the clamps hold, so nothing flies.
 pub const DOCKED_HINT: Text =
     Text::new("Angedockt: ablegen mit Umschalt+4", "Docked: undock with Shift+4");
@@ -427,6 +430,12 @@ impl Voyage {
         Some((port_index(docking), relative))
     }
 
+    /// Like [`Voyage::docking`], but only on the way in: `None` once docked. This is when
+    /// everything the pilot sees refers to the chosen dock.
+    pub fn approach(&self) -> Option<(usize, Relative)> {
+        self.docking().filter(|_| !self.docked())
+    }
+
     /// Heliocentric position of the chosen port in the displayed instant, while docking.
     pub fn dock_position(&self) -> Option<Vec3> {
         let docking = self.vessel.docking().filter(|_| self.crash.is_none())?;
@@ -550,14 +559,22 @@ impl Voyage {
 
     /// Chooses the next port, or the one before; nothing outside of docking mode or while docked.
     pub fn next_dock(&mut self, back: bool) {
+        let Some(docking) = self.vessel.docking() else { return };
+        let count = Site::of(&docking.station).ports().len();
+        let step = if back { count - 1 } else { 1 };
+        self.choose_dock((port_index(docking) + step) % count);
+    }
+
+    /// Chooses the port with this index in [`Site::ports`] of the station; nothing outside of
+    /// docking mode, while docked or for an index without a port.
+    pub fn choose_dock(&mut self, index: usize) {
         let free = self.crash.is_none() && self.vessel.docked().is_none() && !self.departing();
         let Some(docking) = self.vessel.docking().filter(|_| free) else {
             return;
         };
-        let ports = Site::of(&docking.station).ports();
-        let step = if back { ports.len() - 1 } else { 1 };
-        let port = ports[(port_index(docking) + step) % ports.len()];
-        self.vessel.set_docking(Some(Docking { port, ..docking }));
+        if let Some(&port) = Site::of(&docking.station).ports().get(index) {
+            self.vessel.set_docking(Some(Docking { port, ..docking }));
+        }
     }
 
     /// The ship.
@@ -604,11 +621,49 @@ impl Voyage {
         let kept = self.assist().filter(|a| !a.aim.is_target()).map(|a| a.body);
         kept.unwrap_or_else(|| reference_body(ship.pos, ship.t))
     }
+    /// The station that stands for the destination: the one at the flight's destination within
+    /// [`station::MARK_RANGE`]. Target readout, target marks and target aids mean it then. None
+    /// in the learning mode.
+    pub fn target_station(&self) -> Option<Site> {
+        let site = Site::at(self.flight.config.destination)?;
+        self.station_within(site, station::MARK_RANGE)
+    }
+
+    /// The station whose speed the display shows: one within [`docking::RANGE`], or within
+    /// [`station::ARROW_RANGE`] at the destination of the flight or the chosen next one. None in
+    /// the learning mode.
+    pub fn speed_station(&self) -> Option<Site> {
+        let goals = [self.flight.config.destination, self.pending.destination];
+        Site::ALL.into_iter().find(|&site| {
+            let range =
+                if goals.contains(&site.body()) { station::ARROW_RANGE } else { docking::RANGE };
+            self.station_within(site, range).is_some()
+        })
+    }
+
+    /// `site` if the hatch is at most `range` m from its centre, in free flight.
+    fn station_within(&self, site: Site, range: f64) -> Option<Site> {
+        if self.learning() || self.crash.is_some() {
+            return None;
+        }
+        let (ship, attitude) = self.render_state();
+        let away = docking::distance(&self.station(site), ship, attitude);
+        (away <= range).then_some(site)
+    }
+
     /// The marks of the course lens in drawing order.
     pub fn marks(&self) -> [lens::Marker; 8] {
         let (ship, attitude) = self.render_state();
         let target = self.flight.config.destination;
-        lens::marks(ship, attitude, self.reference(), target, self.assist().map(|a| a.aim))
+        // An aid that is on keeps what it was switched on for.
+        let kept = self.assist().filter(|a| a.aim.is_target());
+        let station = match kept {
+            Some(a) => a.station,
+            None => self.target_station().map(|s| self.station(s)),
+        };
+        let beacon = station.map(|s| Assist { aim: Aim::Target, body: target, station: Some(s) });
+        let aim = self.assist().map(|a| a.aim);
+        lens::marks(ship, attitude, self.reference(), target, aim, beacon)
     }
     /// Body and time left in s if the ship, flown as it is now, hits something.
     pub fn collision(&self) -> Option<(Body, f64)> {
@@ -1035,12 +1090,16 @@ impl Voyage {
 
     /// Switches an aiming aid on or, with the same direction, off. From coasting this changes to
     /// manual control with throttle 0; autopilot and orbit are never left on the side. While
-    /// docking, the target aids line the ship up with the port instead.
+    /// docking, the target aids line the ship up with the port instead and the others only give a
+    /// hint.
     pub fn aim(&mut self, aim: Aim) {
         if self.crash.is_some() || self.docked() || self.departing() {
             return;
         }
-        if let Some(docking) = self.vessel.docking().filter(|_| aim.is_target()) {
+        if let Some(docking) = self.vessel.docking() {
+            if !aim.is_target() {
+                return self.show_hint(SEVEN_HINT);
+            }
             let align = !docking.align;
             return self.vessel.set_docking(Some(Docking { align, ..docking }));
         }
@@ -1059,7 +1118,9 @@ impl Voyage {
             reference_body(ship.pos, ship.t)
         };
         let off = self.vessel.assist().is_some_and(|a| a.aim == aim);
-        self.vessel.set_assist((!off).then_some(Assist { aim, body }));
+        // Near the destination's station the target aids mean the station, as the marks do.
+        let station = self.target_station().filter(|_| aim.is_target()).map(|s| self.station(s));
+        self.vessel.set_assist((!off).then_some(Assist { aim, body, station }));
     }
 
     /// All engines off.
@@ -1693,7 +1754,7 @@ mod tests {
         assert_eq!((v.mode(), v.assist()), (Mode::Orbit, None));
         v.coast();
         v.aim(Aim::Prograde);
-        let on = Some(Assist { aim: Aim::Prograde, body: Body::Earth });
+        let on = Some(Assist { aim: Aim::Prograde, body: Body::Earth, station: None });
         assert_eq!((v.mode(), v.assist(), v.throttle()), (Mode::Manual, on, 0.0));
         v.set_throttle(0.5);
         v.control(Controls { translate: Vec3::Z, ..Default::default() }, 0.0);

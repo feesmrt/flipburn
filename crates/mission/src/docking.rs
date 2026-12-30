@@ -1,7 +1,8 @@
 //! The rules of the docking mode: how close it has to be, how fast time may run and which port is
 //! chosen first, and what the docking display shows ([`display`]). Docked, the player picks from
 //! the services of the station ([`Service`], [`panel`]). The control law, contact and clamps are in
-//! `sim`, switching and the locks in [`crate::voyage`].
+//! `sim`, switching and the locks in [`crate::voyage`]. What the 3D view shows of the chosen dock
+//! (marks, hatch camera, rings) is in [`view`].
 //!
 //! The disc of the display looks out of the hatch (-Y of the body frame) with +Z at the top, so
 //! the nose is on the left. Its coordinates are those of [`crate::lens`]: x to the right, y up,
@@ -22,6 +23,10 @@ use sim::{
     vessel::RCS_MANUAL,
 };
 use std::cmp::Ordering;
+
+pub mod view;
+
+pub use view::Heading;
 
 /// Docking mode can be switched on up to this distance from the hatch to the centre of the
 /// station, in m.
@@ -151,6 +156,8 @@ pub struct Display {
     pub notch: [f64; 2],
     /// The angle error is good enough.
     pub ring_good: bool,
+    /// Where the hatch passes the plane of the port if nothing changes; `None` at rest.
+    pub heading: Option<Heading>,
     /// The thruster keys I (left), K (right), U (up), O (down) that bring the ship to the cross.
     pub keys: [bool; 4],
     /// Closing speed, negative while moving away.
@@ -181,10 +188,12 @@ pub struct Display {
     pub approach: String,
     /// Label of aid button 7.
     pub button: &'static str,
+    /// Label of the button of the hatch camera.
+    pub hatch: &'static str,
 }
 
 /// Metres with one decimal near by, further out as [`station::distance_text`].
-fn metres(value: f64) -> String {
+pub(crate) fn metres(value: f64) -> String {
     if value < 99.95 {
         format!("{} m", hud::decimal(value, 1))
     } else {
@@ -219,6 +228,7 @@ pub fn display(port: usize, r: &Relative, propellant: f64, aligning: bool) -> Di
         ring: ring(r.turn),
         notch: notch(r.turn),
         ring_good,
+        heading: view::heading(r),
         keys: keys(r.aside),
         closing: if away { format!("-{speed}") } else { speed },
         closing_kind: closing(r),
@@ -238,6 +248,7 @@ pub fn display(port: usize, r: &Relative, propellant: f64, aligning: bool) -> Di
         propellant: t!(format!("Treibstoff {tons} t"), format!("Propellant {tons} t")),
         approach: approach.into(),
         button: "DOCK",
+        hatch: t!("LUKE", "HATCH"),
     }
 }
 

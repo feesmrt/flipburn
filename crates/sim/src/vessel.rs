@@ -597,7 +597,7 @@ impl Vessel {
             && self.input.rotate == Vec3::ZERO
             && core.impact.is_none();
         let assist = self.assist.filter(|_| active)?;
-        let dir = assist.aim.direction(core.state, assist.body)?;
+        let dir = assist.direction(core.state)?;
         let d = core.attitude.inverse().rotate(dir);
         let (_, angle, rate) = sensors(core, d);
         Some((angle, rate))
@@ -1245,7 +1245,7 @@ impl Vessel {
     /// [`attitude::steer`] controls in the co-rotating frame.
     fn follow(&self, assist: Assist, core: &Core, thrust: Vec3, h: f64) -> Vec3 {
         let now = core.state;
-        let Some(dir) = assist.aim.direction(now, assist.body) else {
+        let Some(dir) = assist.direction(now) else {
             return attitude::steer(core.attitude, core.rates, Vec3::ZERO, self.limits, h);
         };
         let drift = self.drift(assist, core, thrust, dir, h);
@@ -1266,7 +1266,7 @@ impl Vessel {
             pos: now.pos + now.vel * h + accel * (0.5 * h * h),
             vel: now.vel + accel * h,
         };
-        assist.aim.direction(next, assist.body).map_or(Vec3::ZERO, |to| {
+        assist.direction(next).map_or(Vec3::ZERO, |to| {
             let angle = angle_between(dir, to);
             // A jump, for instance when passing through zero speed, is not a
             // rotation.
@@ -1290,7 +1290,7 @@ impl Vessel {
         h: f64,
     ) -> Command {
         let idle = |action, axis| Command { rates: core.rates, action, axis };
-        let Some(dir) = assist.aim.direction(core.state, assist.body) else {
+        let Some(dir) = assist.direction(core.state) else {
             return idle(action, None);
         };
         let d = core.attitude.inverse().rotate(dir).normalize();

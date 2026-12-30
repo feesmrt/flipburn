@@ -11,7 +11,7 @@ use mission::{
     station::Site,
     voyage::{
         ASIDE_HINT, CAUGHT_HINT, DOCKED_HINT, DOCKING_RANGE_HINT, DRIFT_HINT, FAST_HINT, HINT,
-        LOCKED_HINT, OUTAGE_HINT, TILTED_HINT,
+        LOCKED_HINT, OUTAGE_HINT, SEVEN_HINT, TILTED_HINT,
     },
 };
 use serde_json::{Value, json};
@@ -186,10 +186,10 @@ fn the_target_aid_lines_the_ship_up() {
     v.aim(Aim::AntiTarget);
     assert!(!v.dock_aligned());
     v.aim(Aim::Target);
+    // Only 7 works here: the other aids leave everything as it is and say so.
     v.aim(Aim::Prograde);
-    assert!(!v.dock_aligned() && v.assist().is_some() && on(&v));
-    v.aim(Aim::Target);
-    assert!(v.dock_aligned() && v.assist().is_none());
+    assert!(v.dock_aligned() && v.assist().is_none() && on(&v));
+    assert_eq!(hint(&v), Some(SEVEN_HINT));
     v.control(Controls { rotate: Vec3::Z, ..Controls::default() }, 0.1);
     assert!(!v.dock_aligned());
 }

@@ -12,10 +12,12 @@ where you type with your own layout. `Z` and `Y` both work for the next target.
 | `F3` (free flight also `3`) | performance display |
 | `Shift`+`3` / `Shift`+`F3` | VSync off / on, while the display is open (learning mode: `Shift`+`F3`) |
 | `1` / `2` / `T` | ship view / map / switch |
+| `1` (ship view while docking) | view out of the hatch on / off |
 | `Space` | pause |
 | `↑` / `↓` | time warp |
 | mouse wheel | zoom |
 | drag | rotate the camera |
+| click on a dock's mark (ship view while docking) | choose that dock |
 | click (map) | select body, ship or station |
 | `Tab` / `Shift`+`Tab` | map focus forward / back (ship view while docking: next / previous dock) |
 
@@ -42,7 +44,7 @@ learning mode `Enter` starts a fresh journey on the chosen date.
 | `N` | drift |
 | `4` | orbit autopilot |
 | `Shift`+`4` | [docking mode](docking.md) near a station; docked: undock |
-| `5` … `9`, `Shift`+`7` … `9` | [pointing aids](aiming.md) |
+| `5` … `9`, `Shift`+`7` … `9` | [pointing aids](aiming.md); while docking only `7` |
 | `5` … `9` (docked) | [station actions](docking.md#docked); for now only `5`, refuel |
 | `W` `S` `A` `D` `Q` `E` | turn |
 | `H` | stop spinning on / off |

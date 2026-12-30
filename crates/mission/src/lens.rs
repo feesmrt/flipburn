@@ -7,7 +7,7 @@
 //! to `game`.
 
 use sim::{
-    Aim, Body, Quat, State, Vec3,
+    Aim, Assist, Body, Quat, State, Vec3,
     attitude::{NOSE, angle_between},
 };
 use std::f64::consts::PI;
@@ -80,20 +80,26 @@ const ORDER: [Aim; 8] = [
     Aim::Target,
 ];
 
-/// All marks in drawing order. `reference` is the reference body, `target` the destination.
+/// All marks in drawing order. `reference` is the reference body, `target` the destination;
+/// `beacon` is what the target marks point at instead of it (a station).
 pub fn marks(
     ship: State,
     attitude: Quat,
     reference: Body,
     target: Body,
     active: Option<Aim>,
+    beacon: Option<Assist>,
 ) -> [Marker; 8] {
     let mut order = ORDER;
     order.sort_by_key(|&a| Some(a) == active);
     let mut marks = order.map(|aim| {
         let body = if aim.is_target() { target } else { reference };
         let on = Some(aim) == active;
-        let direction = aim.direction(ship, body).filter(|_| on || aim != Aim::AntiTarget);
+        let direction = match beacon.filter(|_| aim.is_target()) {
+            Some(beacon) => Assist { aim, ..beacon }.direction(ship),
+            None => aim.direction(ship, body),
+        };
+        let direction = direction.filter(|_| on || aim != Aim::AntiTarget);
         let dir = direction.unwrap_or_default();
         Marker {
             aim,
@@ -178,7 +184,7 @@ mod tests {
         };
         let q = Quat::look_along(ship.vel - earth.vel, Vec3::Z);
         let get = |m: &[Marker; 8], aim| *m.iter().find(|x| x.aim == aim).unwrap();
-        let m = marks(ship, q, Body::Earth, Body::Mars, None);
+        let m = marks(ship, q, Body::Earth, Body::Mars, None, None);
         assert_eq!(m.map(|x| x.aim), ORDER);
         // Near the middle the scale is steep, rounding remainders count there.
         let [x, y] = get(&m, Aim::Prograde).pos;
@@ -186,15 +192,15 @@ mod tests {
         assert!(close(get(&m, Aim::Retrograde).pos, [0.0, -1.0]));
         assert!(!get(&m, Aim::AntiTarget).visible && get(&m, Aim::Target).visible);
         assert!(m.iter().all(|x| !x.active) && !get(&m, Aim::Retrograde).covered);
-        let m = marks(ship, q, Body::Earth, Body::Mars, Some(Aim::AntiTarget));
+        let m = marks(ship, q, Body::Earth, Body::Mars, Some(Aim::AntiTarget), None);
         assert!(m[7].aim == Aim::AntiTarget && m[7].active && m[7].visible);
         // Target and prograde coincide: the target lies on top.
         let toward = State { vel: earth.vel + (Body::Mars.position(t) - ship.pos) * 1e-7, ..ship };
-        let m = marks(toward, q, Body::Earth, Body::Mars, None);
+        let m = marks(toward, q, Body::Earth, Body::Mars, None, None);
         assert!(get(&m, Aim::Prograde).covered && !get(&m, Aim::Target).covered);
         // Without relative speed the target and the vertical directions remain.
         let rest = State { vel: earth.vel, ..ship };
-        let m = marks(rest, q, Body::Earth, Body::Mars, None);
+        let m = marks(rest, q, Body::Earth, Body::Mars, None, None);
         let shown: Vec<_> = m.iter().filter(|x| x.visible).map(|x| x.aim).collect();
         assert_eq!(shown, [Aim::RadialIn, Aim::RadialOut, Aim::Target]);
     }

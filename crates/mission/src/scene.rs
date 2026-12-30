@@ -9,8 +9,8 @@
 //! and up is +Z. Screen positions are normalised device coordinates (x right, y up, -1 to 1).
 
 use crate::galaxy::{self, Frame};
-use sim::{AU, Aim, Body, Quat, State, Vec3};
-use std::f64::consts::{FRAC_PI_2, TAU};
+use sim::{AU, Aim, Body, Quat, State, Vec3, docking::HATCH};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 /// Ecliptic -> scene: (x, y, z) -> (x, z, -y).
 pub fn to_scene(v: Vec3) -> Vec3 {
@@ -46,6 +46,10 @@ const ZOOM_STEP: f64 = 1.2;
 
 /// Seat in the body frame of the ship in m: near the nose, a little above the axis.
 pub const COCKPIT: Vec3 = Vec3::new(40.0, 0.0, 3.0);
+
+/// The eye of the hatch camera is this far outside [`HATCH`], in m; less right in front of a port
+/// ([`crate::docking::view::hatch_eye`]).
+pub const HATCH_EYE: f64 = 0.5;
 
 /// Angle between the Sun and the first view about the vertical axis.
 const SUNLIT_YAW: f64 = -0.9;
@@ -120,6 +124,9 @@ pub enum CameraMode {
     Orbit,
     /// In the seat at [`COCKPIT`], looking along the nose.
     Cockpit,
+    /// Just outside the hatch, looking out of it: nose to the left, +Z of the ship up, as in the
+    /// docking display. Only while docking ([`crate::docking::view`]).
+    Hatch,
 }
 
 impl CameraMode {
@@ -134,8 +141,19 @@ impl CameraMode {
                 let ship = quat_to_scene(ship_attitude);
                 (ship.rotate(to_scene(COCKPIT)), ship * ahead)
             }
+            Self::Hatch => hatch_pose(ship_attitude, HATCH_EYE),
         }
     }
+}
+
+/// Position and rotation of the hatch camera with the eye `out` m outside [`HATCH`].
+pub fn hatch_pose(ship_attitude: Quat, out: f64) -> (Vec3, Quat) {
+    // Turns the view -Z onto the hatch axis -Y of the body frame, which is +Z of the scene; up
+    // stays +Y.
+    let turned = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), PI);
+    let ship = quat_to_scene(ship_attitude);
+    let eye = HATCH.position + HATCH.axis * out;
+    (ship.rotate(to_scene(eye)), ship * turned)
 }
 
 /// No corner of the ship lies further from the origin.

@@ -14,6 +14,8 @@
 //! - `FLIPBURN_WINDOW=WxH`, `FLIPBURN_AIM=5..9`, `FLIPBURN_ORBIT=1`, `FLIPBURN_ADVANCE=<s>`,
 //!   `FLIPBURN_CUTOFF=<s>`: flight state and window size, see [`scenario`](crate::scenario).
 //! - `FLIPBURN_LANGUAGE=<code>`: language of the game, overriding the settings (see `menu`).
+//! - `FLIPBURN_LOAD=<place>`: start from the save in that place (see `menu`); its view then
+//!   replaces the camera variables below.
 //!
 //! Camera and place (angles in degrees):
 //!
@@ -53,7 +55,7 @@
 //!   see `menu`.
 //! - `FLIPBURN_THRUSTERS=x,y,z,rx,ry,rz`: thruster command for push and turn in the body frame,
 //!   each -1 to 1.
-//! - `FLIPBURN_WITHOUT=ship,text`: hide the ship or the writing.
+//! - `FLIPBURN_WITHOUT=ship,text,rings`: hide the ship, the writing or the docking rings.
 //! - `FLIPBURN_EXPLOSION=<s>`: the explosion this many seconds after contact, frozen; while
 //!   measuring, time runs on from there. With `FLIPBURN_PLACE` that body's surface is used
 //!   (`FLIPBURN_RADII=1`), and then `FLIPBURN_ELEVATION` is the camera's elevation above the
@@ -65,6 +67,7 @@
 use crate::{
     Game, ScreenState, ShipView, View,
     blast::Blast,
+    corridor::Corridor,
     environment::Surroundings,
     map::{self, MapCamera, MapScene},
     menu::Options,
@@ -430,16 +433,20 @@ pub fn setup(
     commands.insert_resource(Shot { path, target, size, frame: 0, measure, times: Vec::new() });
 }
 
-/// Hides ship and/or UI for the picture (`FLIPBURN_WITHOUT`).
+/// Hides ship, UI and/or docking rings for the picture (`FLIPBURN_WITHOUT`).
 #[allow(clippy::type_complexity)]
 pub fn hide(
     shot: Option<Res<Shot>>,
     mut ship: Query<&mut Visibility, Or<(With<Model>, With<Plume>, With<Puff>)>>,
     mut text: Query<&mut Node, With<UiRoot>>,
+    mut gizmos: ResMut<GizmoConfigStore>,
 ) {
     let (Some(_), Ok(without)) = (shot, std::env::var("FLIPBURN_WITHOUT")) else { return };
     if without.contains("ship") {
         ship.iter_mut().for_each(|mut v| *v = Visibility::Hidden);
+    }
+    if without.contains("rings") {
+        gizmos.config_mut::<Corridor>().0.enabled = false;
     }
     if without.contains("text") {
         text.iter_mut().for_each(|mut n| n.display = Display::None);
