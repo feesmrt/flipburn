@@ -197,6 +197,14 @@ to date with every change), the next steps in `PLAN.md`.
   station the left speed, the target readout and aid 7 refer to it
   (`Voyage::speed_station`, `target_station`). Tests green, checked on screenshots
   and a scripted run; real mouse, keyboard and understandability still to be judged.
+- Docking controls (`mission::docking::keys`, `scene::DockCamera`,
+  `game/src/arrows.rs`): in docking mode I K J L are up, down, left, right and O/U
+  closer/back, the outside camera hangs on the ship (nose left, +Z up) and six
+  arrows show the keys (`.` or the button beside HATCH switches them, saved as
+  `arrows` in the settings). `docking::keys` is the only source of what a key
+  does; input, rim letters, arrows and texts use it. Tests green, checked on
+  screenshots and a scripted run; real mouse, keyboard and understandability
+  still to be judged.
 - Documentation: book in `docs/src`, English throughout.
 - Later: first-person view in the cockpit that switches to the ship view
   (`CameraMode::Cockpit` is prepared).

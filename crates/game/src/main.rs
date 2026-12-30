@@ -12,7 +12,7 @@
 //! - `PostStartup`: `scenario::setup` then `screenshot::setup` (developer pictures only).
 //! - `Update`, one chain: input and clock (`input::keys`, `input::steering`, `input::mouse`,
 //!   `map::mouse`, `input::advance`), camera switch (`ui::cameras`), ship view (camera, ship,
-//!   plume, puffs, planets, sky, lights, station, the rings of `corridor`), map (camera, panels, planets, sky, lines), HUD
+//!   plume, puffs, planets, sky, lights, station, the rings of `corridor`, the arrows of `arrows`), map (camera, panels, planets, sky, lines), HUD
 //!   (`instruments::click`, `instruments::update`, the docked panel beside them) and `ui::markers`.
 //!   The chain fixes the order so that everything drawn in a frame shows the same instant.
 //! - Also in `Update`: `blast::systems` after the engine lamps; `blast::crash` and
@@ -31,6 +31,7 @@
 //! The resources `Game`, `View`, `ShipView` and `ScreenState` are defined here because loading a
 //! save and restarting replace them as a set (`menu`).
 
+mod arrows;
 mod blast;
 mod corridor;
 mod dock_panel;
@@ -59,7 +60,7 @@ use mission::{
     Flight, FlightConfig, Focus, Voyage,
     look::Look,
     map::{MapCam, Pose},
-    scene::{CameraMode, OrbitCamera, to_scene},
+    scene::{CameraMode, DockCamera, OrbitCamera, to_scene},
     screen::{Screen, ViewKind},
 };
 use sim::{Body, time::from_date};
@@ -106,6 +107,8 @@ pub struct ShipView {
     pub orbit: OrbitCamera,
     /// How the camera is attached to the ship.
     pub mode: CameraMode,
+    /// The outside camera of docking mode and the swing to it.
+    pub dock: DockCamera,
     /// Cursor position of the previous frame in logical pixels while dragging the view.
     pub drag: Option<Vec2>,
 }
@@ -177,6 +180,7 @@ fn main() {
         screenshot::PacePlugin,
         environment::FilterPlugin,
         corridor::CorridorPlugin,
+        arrows::ArrowsPlugin,
     ));
     app.insert_resource(ClearColor(Color::BLACK))
         .insert_resource(Game(Mutex::new(voyage)))
@@ -227,7 +231,7 @@ fn main() {
                 ship_view::shine,
                 ship_view::engine,
                 station::place,
-                corridor::draw,
+                (corridor::draw, arrows::draw).chain(),
                 (map::camera, map::panels, planets::update_map, map::sky, map::draw).chain(),
                 (
                     instruments::click.run_if(menu::closed),

@@ -5,7 +5,9 @@ use lang::{Lang, Text};
 use mission::{
     Controls, Flight, FlightConfig, Systems, Voyage,
     docking::{
-        Closing, Display, RANGE, RowState, Service, WARP, choose, closing, display, nearest, panel,
+        Closing, Display, RANGE, RowState, Service, WARP, choose, closing, display,
+        keys::{Held, ThrusterKey},
+        nearest, panel,
     },
     hud, lens,
     station::Site,
@@ -358,24 +360,24 @@ fn lined_up(keys: Controls, seconds: f64) -> Display {
     display(0, &v.docking().unwrap().1, 250e3, true)
 }
 
-/// The keys on the rim: I left, K right, U top, O bottom. Each moves the cross away from its side,
+/// The keys on the rim: J left, L right, I top, K bottom. Each moves the cross away from its side,
 /// that is towards the middle when the cross is there.
 #[test]
 fn the_cross_answers_to_the_key_on_its_side() {
     let still = lined_up(Controls::default(), 8.0);
-    let push = |x: f64, z: f64| {
-        let translate = Vec3::new(x, 0.0, z);
-        lined_up(Controls { translate, full: true, ..Controls::default() }, 8.0).cross
+    let push = |key: ThrusterKey| {
+        let thrusters = Held::of(|k| k == key);
+        lined_up(Controls { thrusters, full: true, ..Controls::default() }, 8.0).cross
     };
-    assert!(push(1.0, 0.0)[0] > still.cross[0], "I moves it to the right");
-    assert!(push(-1.0, 0.0)[0] < still.cross[0], "K moves it to the left");
-    assert!(push(0.0, 1.0)[1] < still.cross[1], "U moves it down");
-    assert!(push(0.0, -1.0)[1] > still.cross[1], "O moves it up");
+    assert!(push(ThrusterKey::J)[0] > still.cross[0], "J moves it to the right");
+    assert!(push(ThrusterKey::L)[0] < still.cross[0], "L moves it to the left");
+    assert!(push(ThrusterKey::I)[1] < still.cross[1], "I moves it down");
+    assert!(push(ThrusterKey::K)[1] > still.cross[1], "K moves it up");
     // The lit keys are those on the side of the cross.
     let [x, y] = still.cross;
-    let [i, k, u, o] = still.keys;
-    assert!(!(i && x > 0.0) && !(k && x < 0.0) && !(u && y < 0.0) && !(o && y > 0.0));
-    assert!(i || k || u || o);
+    let [j, l, i, k] = still.keys;
+    assert!(!(j && x > 0.0) && !(l && x < 0.0) && !(i && y < 0.0) && !(k && y > 0.0));
+    assert!(j || l || i || k);
 }
 
 /// From lined up: which way the ring and its notch go with each turning key. The book says: move
@@ -438,7 +440,7 @@ fn the_speed_colour_follows_the_braking_distance() {
     assert_eq!(at(10.1, 0.31), Closing::Safe);
     let lined = |along: f64| Relative { along, turn: Vec3::ZERO, ..base };
     assert_eq!(display(0, &lined(9.9), 0.0, false).approach, "höchstens 0,3 m/s");
-    assert_eq!(display(0, &lined(10.1), 0.0, false).approach, "L: näher · J: zurück");
+    assert_eq!(display(0, &lined(10.1), 0.0, false).approach, "O: näher · U: zurück");
     lang::with(Lang::English, || {
         assert_eq!(display(0, &lined(9.9), 0.0, false).approach, "at most 0.3 m/s");
     });

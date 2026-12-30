@@ -11,6 +11,7 @@
 
 use crate::{
     Game, ScreenState, ShipView,
+    arrows::Letters,
     instruments::{self, Instrument, Occupied, Power},
     map::{MapCamera, MapScene},
     menu::Options,
@@ -21,7 +22,10 @@ use bevy::{prelude::*, text::FontSize};
 use bord::System;
 use lang::t;
 use mission::{
-    docking::view,
+    docking::{
+        keys::{KEYS, ThrusterKey},
+        view,
+    },
     hud,
     map::chart::HARBOR,
     scene::{self, CameraMode, from_scene, project_marker, to_scene},
@@ -58,6 +62,8 @@ pub enum Mark {
     Dock,
     /// Another port of that station, by index.
     Port(usize),
+    /// The letter at the tip of a thruster key's arrow.
+    Key(ThrusterKey),
 }
 
 /// Screen positions of the port marks of the last frame, index and point in logical pixels; a click
@@ -69,6 +75,8 @@ pub struct PortMarks(pub Vec<(usize, [f64; 2])>);
 const MARK_SIZE: f32 = 14.0;
 /// Font size of the marks of the other ports relative to that.
 const PORT_ZOOM: f32 = 0.85;
+/// Room left and right of a key letter in its box, in logical pixels.
+const LETTER_PAD: f32 = 4.0;
 /// Logical px that the label of the chosen port takes to its right.
 const PORT_LABEL: f64 = 160.0;
 /// Edge length of the brackets on the chosen port, around the prograde symbol.
@@ -110,6 +118,23 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
             Visibility::Hidden,
             TextShadow { offset: Vec2::splat(1.0), color: Color::BLACK },
             mark,
+            UiRoot,
+            BELOW_HUD,
+        ));
+    }
+    // The key letters stand on a dark box: the hull behind them may be white.
+    for key in KEYS {
+        let mut node = absolute();
+        node.padding = UiRect::horizontal(Val::Px(LETTER_PAD));
+        node.border_radius = BorderRadius::all(Val::Px(LETTER_PAD));
+        commands.spawn((
+            Text::new(""),
+            TextFont { font_size: FontSize::Px(MARK_SIZE), ..default() },
+            TextColor(Color::WHITE),
+            node,
+            BackgroundColor(instruments::GROUND.with_alpha(0.75)),
+            Visibility::Hidden,
+            Mark::Key(key),
             UiRoot,
             BELOW_HUD,
         ));
@@ -233,7 +258,8 @@ fn show(
 
 /// Places all marks of the ship view, every frame. Hidden in the map, without board power and after
 /// a crash. Order of priority, each mark avoiding the areas already taken (HUD areas from
-/// `Occupied` first): target, prograde, retrograde, the chosen port, the stations, body names.
+/// `Occupied` first): the letters of the arrows, target, prograde, retrograde, the chosen port, the
+/// stations, body names.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn markers(
     camera: Single<&Camera, With<ShipCamera>>,
@@ -245,6 +271,7 @@ pub fn markers(
     outage: Option<ResMut<Outage>>,
     mut icons: Icons,
     (ship_view, mut ports): (Res<ShipView>, ResMut<PortMarks>),
+    letters: Res<Letters>,
 ) {
     ports.0.clear();
     for (.., mut visibility) in &mut marks {
@@ -273,6 +300,22 @@ pub fn markers(
 
     // Keep the HUD clear.
     let mut blocked = occupied.0.clone();
+
+    // The letters stay at the tips of their arrows, so they come first.
+    for letter in &letters.0 {
+        if hidden_by_hud(letter.at, &occupied.0) {
+            continue;
+        }
+        let rgb = letter.color.to_srgba();
+        let rgb = [rgb.red, rgb.green, rgb.blue];
+        let name = letter.key.letter().to_string();
+        let mark = Mark::Key(letter.key);
+        let placed = show(&mut marks, mark, name, rgb, zoom, |extent| {
+            let pad = f64::from(LETTER_PAD);
+            Some([letter.at[0] - 0.5 * extent[0] - pad, letter.at[1] - 0.5 * extent[1]])
+        });
+        blocked.extend(placed);
+    }
 
     // On the way into a dock everything refers to it.
     let approach = voyage.approach();

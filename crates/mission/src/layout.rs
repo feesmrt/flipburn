@@ -27,6 +27,8 @@ pub const BUTTONS: usize = 5;
 pub const DOCK_BUTTON: usize = 2;
 /// Place of the hatch camera's button while docking: beside it.
 pub const HATCH_BUTTON: usize = 3;
+/// Place of the button of the arrows at the ship while docking: beside that.
+pub const ARROWS_BUTTON: usize = 4;
 /// Margin to the window.
 pub const MARGIN: f64 = 12.0;
 /// Height of one line above the lens.
@@ -669,11 +671,11 @@ impl Layout {
     }
 
     /// Like [`Layout::blocked`] on the way into a dock, where of the aiming bar only DOCK and the
-    /// hatch camera's button are shown.
+    /// buttons of the hatch camera and of the arrows are shown.
     pub fn blocked_docking(&self, below: f64, alerts: usize) -> Vec<Rect> {
         let mut out = self.blocked(below, alerts);
         let hidden: Vec<Rect> = (0..BUTTONS)
-            .filter(|&i| i != DOCK_BUTTON && i != HATCH_BUTTON)
+            .filter(|i| ![DOCK_BUTTON, HATCH_BUTTON, ARROWS_BUTTON].contains(i))
             .map(|i| self.button(i))
             .collect();
         out.retain(|r| !hidden.contains(r));

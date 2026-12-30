@@ -41,16 +41,38 @@ In docking mode is locked,
 
 ![The rings lead to the dock, seen from outside](../images/docking.jpg)
 
+## Which way is which
+
+Everything agrees on the directions, as seen **out of the hatch** (the door on the
+right-hand side of the ship): the nose is on the left, the top of the ship is up.
+
+- **The outside camera** hangs on the ship while docking: behind it, raised and a
+  little to the side, looking towards the dock. It swings there when you switch
+  the mode on and back when you leave it. Drag and the mouse wheel work as usual;
+  each time you enter the mode it starts from the same place.
+- **Six arrows** at the ship show where each thruster key pushes. A bright arrow
+  leads towards the dock, a teal one is the key you hold. An arrow that points
+  almost straight at you or away is hidden. Docked there are none. `.` (or the
+  button *ARROWS* beside *HATCH*) switches them off and on; the game remembers
+  it.
+- **The keys** act like arrow keys: `I` `J` `K` `L` for up, left, down and right,
+  `O` closer to the dock and `U` back.
+
+Outside docking mode the thruster keys keep their
+[usual directions](flying.md).
+
 ## Keys
 
 | Key | Effect |
 |---|---|
 | `Shift`+`4` | docking mode on / off |
 | `7` | turn the ship to fit the dock (again: stop) |
-| `I` `K` `U` `O` | move sideways and up or down |
-| `L` `J` | closer / away, once the ship is lined up |
+| `I` / `K` | move up / down |
+| `J` / `L` | move left (towards the nose) / right |
+| `O` / `U` | closer to the dock / back, once the ship is lined up |
 | `Shift` (held) | full force, also for braking, and faster turns by hand |
 | `1` | view out of the hatch on / off (ship view) |
+| `.` | arrows at the ship on / off (outside view) |
 | `Tab` / `Shift`+`Tab` | next / previous dock (ship view) |
 | click on a dock's mark | choose that dock |
 | `W` `S` `A` `D` `Q` `E` | turn by hand |
@@ -83,8 +105,8 @@ in this view.
 
 ## The docking display
 
-The course lens below turns into a view **out of the hatch**, the door on the
-right-hand side of the ship. The nose of the ship is on the **left** of the disc.
+The course lens below turns into a view **out of the hatch**. The nose of the
+ship is on the **left** of the disc.
 
 - **Cross:** where the dock's approach line is. The letter at the rim next to it
   lights up: that is the key to press. Fly towards the cross until it sits in the
@@ -106,7 +128,7 @@ The closing speed changes colour:
 |---|---|---|
 | white | the fine thrusters can stop you in time | carry on |
 | amber | only full force still can, or in the last 10 m you are faster than 0.3 m/s | hold `Shift` without any other key |
-| red | you will hit the dock even with full force | hold `Shift` and steer past it with `I` `K` `U` `O` |
+| red | you will hit the dock even with full force | hold `Shift` and steer past it with `I` `J` `K` `L` |
 
 Of the pointing aids only `7` works while docking. The thruster flames are drawn
 stronger than the fine thrust is, so that you can see them.
@@ -129,7 +151,7 @@ After a bump a message says what was wrong:
 
 | Message | Do this |
 |---|---|
-| *Too fast: at most 0.3 m/s* | come in slower, with short taps on `L` |
+| *Too fast: at most 0.3 m/s* | come in slower, with short taps on `O` |
 | *Too far off: cross to the middle* | back off and centre the cross |
 | *Sliding sideways: brake first* | let go of the keys until the ship is still |
 | *Tilted: line up with 7* | press `7` and wait for the ring |
@@ -172,11 +194,12 @@ flight anew.
 2. Press `7`. The ship turns until the ring is in the middle. With `↑` the time
    runs faster; `↓` slows it down again.
    Press `1` if you like to look out of the hatch.
-3. Look at the cross and press the key whose letter is lit. Hold `Shift` as well
+3. Look at the cross and press the key whose letter is lit, at the rim of the
+   disc or at its bright arrow. Hold `Shift` as well
    for the long way, and let go early: the ship brakes by itself.
-4. When the cross is in the middle, hold `L` to come closer. Let go and the ship
+4. When the cross is in the middle, hold `O` to come closer. Let go and the ship
    stops. From 1 m/s it needs 10 m to stop, from 2 m/s already 40 m.
-5. In the last 10 m stay below 0.3 m/s: use short taps on `L`, and correct the
+5. In the last 10 m stay below 0.3 m/s: use short taps on `O`, and correct the
    cross now and then. The closing speed is white while it is safe.
 6. The panel appears: you are docked. Press `5` to refuel.
 7. Choose a destination with `Z` and press `Enter`: the ship leaves the dock and

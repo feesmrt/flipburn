@@ -11,8 +11,9 @@ use bord::saves::SlotState;
 use mission::{
     help::{Click, Tab},
     map::MapCam,
+    scene::CameraMode,
     screen::ViewKind,
-    settings::Entry,
+    settings::{Entry, Settings},
 };
 use serde_json::{Value, json};
 use std::{fs, path::Path, sync::Mutex, thread};
@@ -780,4 +781,44 @@ fn a_forced_language_is_only_saved_once_the_player_switches() {
     options.change(|s| s.step(Entry::Language, true));
     options.change(|s| s.step(Entry::Language, true));
     assert_eq!(saved().language, lang::Lang::English, "chosen by the player");
+}
+
+#[test]
+fn the_point_switches_the_arrows_while_docking() {
+    let mut s = Play::new("arrows", false);
+    let point = |s: &mut Play| s.tap(KeyCode::Period, Key::Character(".".into()));
+    let arrows = |s: &Play| s.app.world().resource::<Options>().settings.arrows;
+    let file = |s: &Play| Settings::load(&s.dir.0.join("einstellungen.json")).arrows;
+    // Outside docking mode the key does nothing.
+    point(&mut s);
+    assert!(arrows(&s));
+
+    s.down(KeyCode::ShiftLeft, Key::Shift);
+    s.tap(KeyCode::Digit4, Key::Character("4".into()));
+    s.up(KeyCode::ShiftLeft, Key::Shift);
+    let flight = |s: &mut Play| {
+        let mut game = s.app.world_mut().resource_mut::<Game>();
+        let translate = game.voyage().vessel().input().translate;
+        assert!(game.voyage().approach().is_some());
+        let view = s.app.world().resource::<ShipView>();
+        (translate, view.orbit, view.mode, view.dock)
+    };
+    let before = flight(&mut s);
+    point(&mut s);
+    assert!(!arrows(&s) && !file(&s));
+    assert_eq!(flight(&mut s), before);
+    point(&mut s);
+    assert!(arrows(&s) && file(&s));
+
+    // Not behind the menu, in the map or in the hatch view.
+    s.esc();
+    point(&mut s);
+    s.esc();
+    s.tap(KeyCode::Digit2, Key::Character("2".into()));
+    point(&mut s);
+    s.tap(KeyCode::Digit1, Key::Character("1".into()));
+    s.tap(KeyCode::Digit1, Key::Character("1".into()));
+    assert_eq!(s.app.world().resource::<ShipView>().mode, CameraMode::Hatch);
+    point(&mut s);
+    assert!(arrows(&s) && file(&s));
 }

@@ -116,6 +116,107 @@ impl OrbitCamera {
     }
 }
 
+/// Time the camera takes to swing to the docking view and back, in s of real time.
+pub const SWING_TIME: f64 = 0.8;
+
+/// Where the camera of the docking view starts: to the side of the hatch axis, raised, in m.
+pub const DOCK_VIEW: OrbitCamera =
+    OrbitCamera { yaw: 28.0 * PI / 180.0, pitch: 38.0 * PI / 180.0, distance: 150.0 };
+
+/// Turns the view -Z of a camera in the frame of the ship model onto the hatch axis -Y of the
+/// body frame, which is +Z of the scene; up stays +Y.
+fn out_of_hatch() -> Quat {
+    Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), PI)
+}
+
+/// The camera `orbit` circling the ship in the frame of the ship: at yaw and pitch 0 it looks at
+/// the ship along the hatch axis, so that the nose is on the left and +Z of the ship is up.
+pub fn ship_orbit_pose(orbit: &OrbitCamera, ship_attitude: Quat) -> (Vec3, Quat) {
+    let frame = quat_to_scene(ship_attitude) * out_of_hatch();
+    (frame.rotate(orbit.eye()), frame * orbit.rotation())
+}
+
+/// Between two rotations on the shortest way, `share` from 0 to 1.
+fn slerp(a: Quat, b: Quat, share: f64) -> Quat {
+    let turn = b * a.inverse();
+    let sign = if turn.w < 0.0 { -1.0 } else { 1.0 };
+    let axis = Vec3::new(turn.x, turn.y, turn.z) * sign;
+    let sine = axis.length();
+    if sine < 1e-12 {
+        return a;
+    }
+    let angle = 2.0 * sine.atan2(turn.w * sign);
+    Quat::from_axis_angle(axis * (1.0 / sine), angle * share) * a
+}
+
+/// Between two camera poses that look at the ship, `share` from 0 to 1. The camera turns around
+/// the ship and its distance changes evenly, so it keeps looking at the ship and never passes
+/// through it.
+pub fn blend(from: (Vec3, Quat), to: (Vec3, Quat), share: f64) -> (Vec3, Quat) {
+    if share <= 0.0 {
+        return from;
+    }
+    if share >= 1.0 {
+        return to;
+    }
+    let (a, b) = (from.0.length(), to.0.length());
+    let distance = a * (b / a.max(1e-9)).powf(share);
+    let rotation = slerp(from.1, to.1, share);
+    (rotation.rotate(Vec3::new(0.0, 0.0, distance)), rotation)
+}
+
+/// The outside camera of docking mode, which hangs on the frame of the ship, and the swing between
+/// it and the free [`OrbitCamera`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DockCamera {
+    /// Mouse drag and wheel move this one in docking mode, relative to the ship.
+    pub orbit: OrbitCamera,
+    /// Docking mode as last seen; `None` before the first frame.
+    on: Option<bool>,
+    /// 0 free camera, 1 docking view.
+    progress: f64,
+}
+
+impl Default for DockCamera {
+    fn default() -> Self {
+        Self { orbit: DOCK_VIEW, on: None, progress: 0.0 }
+    }
+}
+
+impl DockCamera {
+    /// Once per frame: `on` in docking mode, `real_dt` in s. The first call and `jump` go there at
+    /// once. Each entry into the mode starts from [`DOCK_VIEW`].
+    pub fn step(&mut self, on: bool, jump: bool, real_dt: f64) {
+        let end = f64::from(u8::from(on));
+        if on && self.on != Some(true) && self.progress == 0.0 {
+            self.orbit = DOCK_VIEW;
+        }
+        if jump || self.on.is_none() {
+            self.progress = end;
+        } else if real_dt > 0.0 && real_dt.is_finite() {
+            let step = real_dt / SWING_TIME;
+            self.progress =
+                if on { (self.progress + step).min(1.0) } else { (self.progress - step).max(0.0) };
+        }
+        self.on = Some(on);
+    }
+
+    /// Whether drag and wheel belong to [`DockCamera::orbit`].
+    pub fn active(&self) -> bool {
+        self.on == Some(true)
+    }
+
+    /// The pose of this frame from the pose `free` of the free camera.
+    pub fn pose(&self, free: (Vec3, Quat), ship_attitude: Quat) -> (Vec3, Quat) {
+        if self.progress <= 0.0 {
+            return free;
+        }
+        // Starts and ends gently.
+        let share = self.progress * self.progress * (3.0 - 2.0 * self.progress);
+        blend(free, ship_orbit_pose(&self.orbit, ship_attitude), share)
+    }
+}
+
 /// Which camera looks at the ship.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CameraMode {
@@ -148,9 +249,7 @@ impl CameraMode {
 
 /// Position and rotation of the hatch camera with the eye `out` m outside [`HATCH`].
 pub fn hatch_pose(ship_attitude: Quat, out: f64) -> (Vec3, Quat) {
-    // Turns the view -Z onto the hatch axis -Y of the body frame, which is +Z of the scene; up
-    // stays +Y.
-    let turned = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), PI);
+    let turned = out_of_hatch();
     let ship = quat_to_scene(ship_attitude);
     let eye = HATCH.position + HATCH.axis * out;
     (ship.rotate(to_scene(eye)), ship * turned)
@@ -753,6 +852,103 @@ mod tests {
             let ratio = brighter(m + 1.0) / brighter(m);
             assert!((2.6..3.8).contains(&ratio), "{m}: {ratio}");
         }
+    }
+
+    fn attitudes() -> [Quat; 4] {
+        [
+            Quat::identity(),
+            Quat::look_along(Vec3::new(0.2, -0.5, 0.7), Z),
+            Quat::from_axis_angle(Vec3::new(1.0, 1.0, -1.0), 2.5),
+            Quat::from_axis_angle(X, PI),
+        ]
+    }
+
+    /// The nose is on the left and +Z of the ship up, whatever the attitude.
+    #[test]
+    fn docking_view_has_the_nose_on_the_left() {
+        for attitude in attitudes() {
+            let pose = ship_orbit_pose(&DOCK_VIEW, attitude);
+            assert!(close(pose.1.rotate(-Z), -pose.0.normalize()));
+            let seen = |body: Vec3| {
+                let p = to_scene(attitude.rotate(body)) - pose.0;
+                project_marker(p, pose, 0.9, 16.0 / 9.0).ndc
+            };
+            let middle = seen(Vec3::ZERO);
+            assert!(middle[0].abs() < 1e-9 && middle[1].abs() < 1e-9);
+            let nose = seen(X * 20.0);
+            assert!(nose[0] < -0.1 && nose[1].abs() < 0.1, "{nose:?}");
+            let up = seen(Z * 20.0);
+            assert!(up[1] > 0.1 && up[0].abs() < 0.05, "{up:?}");
+            // Behind the ship as seen from the hatch, and above it.
+            let eye = attitude.inverse().rotate(from_scene(pose.0));
+            assert!(eye.y > 0.0 && eye.z > 0.0, "{eye:?}");
+            // "Closer" does not lie on "up".
+            let closer = seen(Vec3::new(0.0, -20.0, 0.0));
+            assert!(closer[1] > 0.0 && closer[0].abs() > 0.05, "{closer:?}");
+        }
+    }
+
+    #[test]
+    fn blend_goes_around_the_ship() {
+        let free = OrbitCamera { yaw: 4.0, pitch: -1.2, distance: 900.0 };
+        let free = (free.eye(), free.rotation());
+        for attitude in attitudes() {
+            let dock = ship_orbit_pose(&DOCK_VIEW, attitude);
+            assert_eq!(blend(free, dock, 0.0), free);
+            assert_eq!(blend(free, dock, 1.0), dock);
+            for i in 0..=100 {
+                let (eye, q) = blend(free, dock, f64::from(i) / 100.0);
+                assert!((150.0 - 1e-9..=900.0 + 1e-9).contains(&eye.length()), "{eye:?}");
+                assert!(close(q.rotate(-Z), -eye.normalize()));
+            }
+            // No jump at either end.
+            for (share, pose) in [(1e-9, free), (1.0 - 1e-9, dock)] {
+                let near = blend(free, dock, share);
+                assert!((near.0 - pose.0).length() < 1e-3);
+                assert!((near.1.rotate(Y) - pose.1.rotate(Y)).length() < 1e-6);
+            }
+        }
+        // Exactly opposite: still around the ship.
+        let there = OrbitCamera { yaw: 0.0, pitch: 0.0, distance: 100.0 };
+        let back = OrbitCamera { yaw: PI, ..there };
+        let half = blend((there.eye(), there.rotation()), (back.eye(), back.rotation()), 0.5);
+        assert!((half.0.length() - 100.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn swing_takes_its_time_at_any_frame_rate() {
+        let free = OrbitCamera::default();
+        let free = (free.eye(), free.rotation());
+        let attitude = attitudes()[2];
+        let at = |frames: u32, seconds: f64| {
+            let mut camera = DockCamera::default();
+            camera.step(false, false, 0.0);
+            for _ in 0..frames {
+                camera.step(true, false, seconds / f64::from(frames));
+            }
+            camera.pose(free, attitude)
+        };
+        for seconds in [0.2, 0.4, 0.7] {
+            let (a, b) = (at(3, seconds), at(144, seconds));
+            assert!((a.0 - b.0).length() < 1e-6, "{seconds}");
+        }
+        let dock = ship_orbit_pose(&DOCK_VIEW, attitude);
+        assert_eq!(at(10, SWING_TIME * 1.001), dock);
+        assert_ne!(at(10, SWING_TIME * 0.9), dock);
+
+        // A voyage that starts in docking mode is there at once, and so is a jump back.
+        let mut camera = DockCamera::default();
+        camera.step(true, false, 0.0);
+        assert_eq!(camera.pose(free, attitude), dock);
+        camera.orbit.drag(50.0, 20.0);
+        camera.step(true, false, 0.1);
+        assert!(camera.active() && camera.orbit != DOCK_VIEW);
+        camera.step(false, true, 0.1);
+        assert!(!camera.active());
+        assert_eq!(camera.pose(free, attitude), free);
+        // The next entry starts from the default again.
+        camera.step(true, false, 0.1);
+        assert_eq!(camera.orbit, DOCK_VIEW);
     }
 
     #[test]

@@ -58,6 +58,10 @@ FLIPBURN_SCREENSHOT=$PWD/saturn.png FLIPBURN_PLACE=saturn FLIPBURN_RADII=6 \
 | `FLIPBURN_EXPLOSION=<s>` | the explosion this many seconds after contact |
 | `FLIPBURN_MEASURE=<frames>` | also measure frame times without VSync, then exit |
 
+A save in docking mode shows the camera that hangs on the ship;
+`FLIPBURN_AZIMUTH`, `FLIPBURN_ELEVATION` and `FLIPBURN_DISTANCE` only move the
+free camera.
+
 For pictures of the ship, always set `FLIPBURN_THROTTLE`; otherwise the autopilot
 turns the ship between runs and pictures cannot be compared.
 

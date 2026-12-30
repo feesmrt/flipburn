@@ -11,7 +11,7 @@
 use crate::{
     Flight, FlightConfig, Planner,
     burn::{self, Burn, End, Engine},
-    docking,
+    docking::{self, keys},
     flight::{orbit_target, parking_radius},
     hud::PlanFailure,
     leg::{Legs, Refusal},
@@ -196,8 +196,11 @@ pub struct Controls {
     /// About the body axes: x roll, y pitch, z yaw, each -1 to 1. With +Z towards ecliptic north,
     /// positive z turns counter-clockwise on the map.
     pub rotate: Vec3,
-    /// Control thrusters: x forward, y left, z up.
+    /// Control thrusters as a push: x forward, y left, z up. For programs and tests; the keys of
+    /// the player come in [`Controls::thrusters`].
     pub translate: Vec3,
+    /// The held thruster keys. What they push depends on the docking mode ([`docking::keys`]).
+    pub thrusters: keys::Held,
     /// -1 less, 1 more thrust.
     pub throttle: f64,
     /// The yaw keys (A, D) separately; only needed during a system outage, where a program
@@ -1299,6 +1302,12 @@ impl Voyage {
             return;
         }
         let dt = if real_dt.is_finite() { real_dt.clamp(0.0, MAX_FRAME) } else { 0.0 };
+        let mapped = keys::translate(controls.thrusters, self.vessel.docking().is_some());
+        let controls = Controls {
+            translate: controls.translate + mapped,
+            thrusters: keys::Held::default(),
+            ..controls
+        };
         if self.docked() {
             let flying = controls.rotate != Vec3::ZERO
                 || controls.translate != Vec3::ZERO

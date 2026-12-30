@@ -15,7 +15,10 @@ use bevy::{
 use mission::{
     Controls,
     control::{cycle_focus, next_destination, step_g},
-    docking::view,
+    docking::{
+        keys::{self as thruster_keys, Held, ThrusterKey},
+        view,
+    },
     flight::date_in_range,
     scene::CameraMode,
     screen::{Click, ViewKind, zoom_steps},
@@ -30,6 +33,8 @@ use sim::{Aim, Vec3 as DVec3, time::DAY};
 /// - M manual control, P autopilot, N coast, 4 orbit autopilot, Shift+4 docking mode.
 /// - 5 to 9 pointing aids (Shift on 7 to 9: opposite direction); docked, the services of the
 ///   station.
+/// - Period, in the ship view while docking: arrows at the ship on / off (remembered in the
+///   settings).
 /// - Comma start or abort the engine program, H attitude hold, X throttle 0, B full throttle.
 /// - G / F raise / lower the planned acceleration, Right / Left move the departure date by 1 day
 ///   (Shift: 30), Z (or Y) next destination, Enter fly on from here to it, Shift+Enter a fresh
@@ -41,6 +46,7 @@ pub fn keys(
     mut view: ResMut<View>,
     mut screen: ResMut<ScreenState>,
     mut ship: ResMut<ShipView>,
+    mut options: ResMut<Options>,
 ) {
     if keys.just_pressed(KeyCode::Digit1) {
         if screen.0.view == ViewKind::Ship && game.voyage().approach().is_some() {
@@ -113,6 +119,12 @@ pub fn keys(
             voyage.aim(if shift { opposite } else { aim });
         }
     }
+    if keys.just_pressed(KeyCode::Period)
+        && screen.0.view == ViewKind::Ship
+        && thruster_keys::switchable(voyage, ship.mode)
+    {
+        options.change(|s| s.arrows = !s.arrows);
+    }
     // Engine program; all letters are taken. It only has an effect in the learning mode.
     if keys.just_pressed(KeyCode::Comma) {
         voyage.ignite();
@@ -156,8 +168,22 @@ pub fn keys(
     }
 }
 
+/// The thruster keys that are down.
+pub fn thrusters(keys: &ButtonInput<KeyCode>) -> Held {
+    Held::of(|key| {
+        keys.pressed(match key {
+            ThrusterKey::I => KeyCode::KeyI,
+            ThrusterKey::J => KeyCode::KeyJ,
+            ThrusterKey::K => KeyCode::KeyK,
+            ThrusterKey::L => KeyCode::KeyL,
+            ThrusterKey::U => KeyCode::KeyU,
+            ThrusterKey::O => KeyCode::KeyO,
+        })
+    })
+}
+
 /// Held keys of manual control, handed to the voyage every frame: Q/E roll, S/W pitch, D/A yaw,
-/// K/I, L/J, O/U thrusters back/forward, right/left, down/up, C/V less/more throttle.
+/// I J K L U O thrusters (`mission::docking::keys`), C/V less/more throttle.
 pub fn steering(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut game: ResMut<Game>) {
     let axis =
         |plus, minus| f64::from(i8::from(keys.pressed(plus)) - i8::from(keys.pressed(minus)));
@@ -167,11 +193,8 @@ pub fn steering(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut game: ResM
             axis(KeyCode::KeyW, KeyCode::KeyS),
             axis(KeyCode::KeyA, KeyCode::KeyD),
         ),
-        translate: DVec3::new(
-            axis(KeyCode::KeyI, KeyCode::KeyK),
-            axis(KeyCode::KeyJ, KeyCode::KeyL),
-            axis(KeyCode::KeyU, KeyCode::KeyO),
-        ),
+        translate: DVec3::ZERO,
+        thrusters: thrusters(&keys),
         throttle: axis(KeyCode::KeyV, KeyCode::KeyC),
         left: keys.pressed(KeyCode::KeyA),
         right: keys.pressed(KeyCode::KeyD),
@@ -230,12 +253,14 @@ pub fn mouse(
     let sensitivity = options.mouse();
     let held = cursor.filter(|_| buttons.pressed(MouseButton::Left) && !*on_knob);
     let pixels = matches!(scroll.unit, MouseScrollUnit::Pixel);
-    ship.orbit.zoom(sensitivity * zoom_steps(f64::from(scroll.delta.y), pixels));
-    if let (Some(from), Some(to)) = (ship.drag, held) {
-        let d = to - from;
-        ship.orbit.drag(sensitivity * f64::from(d.x), sensitivity * f64::from(d.y));
-    }
+    let drag = ship.drag.zip(held).map(|(from, to)| to - from);
     ship.drag = held;
+    // While docking the camera that hangs on the ship takes the input.
+    let orbit = if ship.dock.active() { &mut ship.dock.orbit } else { &mut ship.orbit };
+    orbit.zoom(sensitivity * zoom_steps(f64::from(scroll.delta.y), pixels));
+    if let Some(d) = drag {
+        orbit.drag(sensitivity * f64::from(d.x), sensitivity * f64::from(d.y));
+    }
 }
 
 /// Advances the voyage by the real frame time; the voyage applies time warp and pause and steps in

@@ -13,6 +13,7 @@ where you type with your own layout. `Z` and `Y` both work for the next target.
 | `Shift`+`3` / `Shift`+`F3` | VSync off / on, while the display is open (learning mode: `Shift`+`F3`) |
 | `1` / `2` / `T` | ship view / map / switch |
 | `1` (ship view while docking) | view out of the hatch on / off |
+| `.` (ship view while docking) | [arrows at the ship](docking.md#which-way-is-which) on / off |
 | `Space` | pause |
 | `↑` / `↓` | time warp |
 | mouse wheel | zoom |
@@ -49,7 +50,7 @@ learning mode `Enter` starts a fresh journey on the chosen date.
 | `W` `S` `A` `D` `Q` `E` | turn |
 | `H` | stop spinning on / off |
 | `V` `C` `B` `X` | throttle up, down, full, off |
-| `I` `K` `J` `L` `U` `O` | thrusters |
+| `I` `K` `J` `L` `U` `O` | thrusters; while docking [like arrow keys](docking.md#which-way-is-which) |
 
 ## Learning mode only
 

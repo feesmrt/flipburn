@@ -283,6 +283,7 @@ fn linear([r, g, b]: [f32; 3]) -> Color {
 
 /// Takes the state to draw from the voyage, poses the camera (orbit or other mode, kept above the
 /// ground), adds pull-back and shake of an explosion, and stores [`Frame`].
+#[allow(clippy::too_many_arguments)]
 pub fn camera(
     mut game: ResMut<Game>,
     mut view: ResMut<ShipView>,
@@ -290,8 +291,11 @@ pub fn camera(
     explosion: Option<Res<Blast>>,
     mut frame: ResMut<Frame>,
     camera: Single<(&mut Transform, &mut Projection), With<ShipCamera>>,
+    time: Res<Time<Real>>,
     // Camera distance at the moment of impact.
     mut start: Local<Option<f64>>,
+    // The journey shown, to see a new one.
+    mut journey: Local<u64>,
 ) {
     // Docked, crashed, out of docking mode: back outside.
     let mode = dock_view::allowed(view.mode, game.voyage());
@@ -316,10 +320,16 @@ pub fn camera(
         }
         None => *start = None,
     }
-    let mut pose = match (view.mode, game.voyage().approach()) {
+    // A crash and a new journey go there at once, so an explosion is seen by the free camera.
+    let voyage = game.voyage();
+    let jump = voyage.crash().is_some() || voyage.journey() != *journey;
+    *journey = voyage.journey();
+    view.dock.step(voyage.dock_site().is_some(), jump, time.delta_secs_f64());
+    let mut pose = match (view.mode, voyage.approach()) {
         (CameraMode::Hatch, Some((_, r))) => {
             scene::hatch_pose(attitude, dock_view::hatch_eye(r.along))
         }
+        (CameraMode::Orbit, _) => view.dock.pose(view.mode.pose(&orbit, attitude), attitude),
         (mode, _) => mode.pose(&orbit, attitude),
     };
     // At the hatch the port comes closer than the usual near plane.

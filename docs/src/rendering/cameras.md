@@ -24,6 +24,20 @@ position.
 The camera circles the ship in the inertial frame between 60 m and 20 km.
 `CameraMode::Cockpit` is prepared for a later first-person view.
 
+While docking, `scene::DockCamera` replaces the free camera by one that circles
+the ship in the frame of the ship (`scene::ship_orbit_pose`): behind it as seen
+from the hatch, so that the nose is on the left and the top up. It swings there
+and back within 0.8 s of real time (`scene::blend` turns around the ship, so it
+never passes through it) and jumps after loading, a crash or a restart. Drag and
+wheel then move its own `OrbitCamera`; the free one stays as it was.
+
+## Arrows while docking
+
+`mission::docking::keys` holds what the six thruster keys do, which of them lead
+to the dock and where their arrows are drawn. `game/src/arrows.rs` draws them as
+gizmo lines in front of everything (`depth_bias`), with a dark edge in a second
+gizmo group; `ui::markers` places the letters.
+
 ## The map
 
 `mission::map` computes camera, projection, lines and labels in `f64`

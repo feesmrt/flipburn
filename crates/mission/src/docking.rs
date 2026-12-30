@@ -2,7 +2,7 @@
 //! chosen first, and what the docking display shows ([`display`]). Docked, the player picks from
 //! the services of the station ([`Service`], [`panel`]). The control law, contact and clamps are in
 //! `sim`, switching and the locks in [`crate::voyage`]. What the 3D view shows of the chosen dock
-//! (marks, hatch camera, rings) is in [`view`].
+//! (marks, hatch camera, rings) is in [`view`], what the thruster keys do in [`keys`].
 //!
 //! The disc of the display looks out of the hatch (-Y of the body frame) with +Z at the top, so
 //! the nose is on the left. Its coordinates are those of [`crate::lens`]: x to the right, y up,
@@ -24,6 +24,7 @@ use sim::{
 };
 use std::cmp::Ordering;
 
+pub mod keys;
 pub mod view;
 
 pub use view::Heading;
@@ -40,11 +41,6 @@ const FINAL: f64 = 10.0;
 const CROSS_RIM: f64 = 500.0;
 /// The hatch counts as behind the port when it is this far behind it, in m.
 const BEHIND: f64 = 1.0;
-/// A thruster key lights up when the offset along its direction exceeds this, in m,
-const KEY_ASIDE: f64 = 0.35;
-/// and this share of the whole offset in the disc: the main direction first.
-const KEY_SHARE: f64 = 0.25;
-
 /// Distance from the hatch of the ship to the centre of the station in m.
 pub fn distance(station: &Station, ship: State, attitude: Quat) -> f64 {
     (ship.pos + attitude.rotate(HATCH.position) - station.state(ship.t).pos).length()
@@ -109,12 +105,6 @@ pub fn cross(aside: Vec3) -> [f64; 2] {
     in_disc(aside, radius)
 }
 
-/// Which of the keys I, K, U, O point towards the cross.
-fn keys(aside: Vec3) -> [bool; 4] {
-    let least = KEY_ASIDE.max(KEY_SHARE * aside.x.hypot(aside.z));
-    [aside.x, -aside.x, aside.z, -aside.z].map(|v| v > least)
-}
-
 /// `v` turned by the rotation vector `turn`.
 fn turned(turn: Vec3, v: Vec3) -> Vec3 {
     let angle = turn.length();
@@ -158,7 +148,7 @@ pub struct Display {
     pub ring_good: bool,
     /// Where the hatch passes the plane of the port if nothing changes; `None` at rest.
     pub heading: Option<Heading>,
-    /// The thruster keys I (left), K (right), U (up), O (down) that bring the ship to the cross.
+    /// Which of the keys on the rim ([`keys::RIM`]) bring the ship to the cross.
     pub keys: [bool; 4],
     /// Closing speed, negative while moving away.
     pub closing: String,
@@ -190,6 +180,8 @@ pub struct Display {
     pub button: &'static str,
     /// Label of the button of the hatch camera.
     pub hatch: &'static str,
+    /// Label of the button that switches the arrows at the ship.
+    pub arrows: &'static str,
 }
 
 /// Metres with one decimal near by, further out as [`station::distance_text`].
@@ -212,14 +204,15 @@ pub fn display(port: usize, r: &Relative, propellant: f64, aligning: bool) -> Di
     let degrees = hud::decimal(degrees, usize::from(degrees < 99.95));
     let number = port + 1;
     let tons = hud::grouped(propellant / 1e3, 0);
-    let approach = if behind(r) {
-        ""
+    let approach: String = if behind(r) {
+        "".into()
     } else if ring_good && r.along <= FINAL {
-        t!("höchstens 0,3 m/s", "at most 0.3 m/s")
+        t!("höchstens 0,3 m/s", "at most 0.3 m/s").into()
     } else if ring_good {
-        t!("L: näher · J: zurück", "L: closer · J: back")
+        let (near, far) = (keys::ThrusterKey::O.letter(), keys::ThrusterKey::U.letter());
+        t!(format!("{near}: näher · {far}: zurück"), format!("{near}: closer · {far}: back"))
     } else {
-        t!("erst 7: ausrichten", "first 7: line up")
+        t!("erst 7: ausrichten", "first 7: line up").into()
     };
     Display {
         cross: cross(r.aside),
@@ -229,7 +222,7 @@ pub fn display(port: usize, r: &Relative, propellant: f64, aligning: bool) -> Di
         notch: notch(r.turn),
         ring_good,
         heading: view::heading(r),
-        keys: keys(r.aside),
+        keys: keys::RIM.map(|k| keys::lit(k, r)),
         closing: if away { format!("-{speed}") } else { speed },
         closing_kind: closing(r),
         closing_name: t!("ANNÄHERUNG", "CLOSING").into(),
@@ -246,9 +239,10 @@ pub fn display(port: usize, r: &Relative, propellant: f64, aligning: bool) -> Di
         drift: station::speed_text(r.drift),
         drift_name: t!("SEITLICH", "SIDEWAYS").into(),
         propellant: t!(format!("Treibstoff {tons} t"), format!("Propellant {tons} t")),
-        approach: approach.into(),
+        approach,
         button: "DOCK",
         hatch: t!("LUKE", "HATCH"),
+        arrows: t!("PFEILE", "ARROWS"),
     }
 }
 

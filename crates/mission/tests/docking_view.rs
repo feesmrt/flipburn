@@ -4,7 +4,7 @@
 use lang::Lang;
 use mission::{
     Controls, Flight, FlightConfig, Voyage,
-    docking::{self, view},
+    docking::{self, keys, view},
     hud,
     scene::{CameraMode, OrbitCamera, from_scene, project_marker, to_scene},
     screen::Click,
@@ -258,7 +258,7 @@ fn what_is_on_the_side_of_a_key_appears_there() {
     let (_, attitude) = v.render_state();
     let station = v.station(Site::Harbor1);
     let t = v.render_state().0.t;
-    // Move the ship so that the port is to the side of one key: I, K, U, O.
+    // Move the ship so that the port is to the side of one key on the rim: J, L, I, K.
     for (key, offset) in [(0, NOSE), (1, -NOSE), (2, Vec3::Z), (3, -Vec3::Z)] {
         let aside = station.attitude(t).inverse().rotate(attitude.rotate(offset * -8.0));
         let moved = At { aside, ..START }.moving(Vec3::ZERO);
@@ -403,4 +403,42 @@ fn the_readout_is_the_dock_on_the_way_in() {
     lang::with(Lang::English, || assert_eq!(hud::instruments(&v).docking.unwrap().hatch, "HATCH"));
     v.toggle_docking();
     assert_eq!(hud::instruments(&v).target.name, "Mars");
+}
+
+/// The same key pushes differently in docking mode; the body vector reaches the ship.
+#[test]
+fn the_voyage_maps_the_thruster_keys() {
+    let held = |key: keys::ThrusterKey| Controls {
+        thrusters: keys::Held::of(|k| k == key),
+        ..Controls::default()
+    };
+    let pushed = |v: &mut Voyage, key| {
+        v.control(held(key), 0.0);
+        v.vessel().input().translate
+    };
+    let mut v = voyage();
+    v.toggle_manual();
+    assert_eq!(pushed(&mut v, keys::ThrusterKey::J), Vec3::new(0.0, 1.0, 0.0));
+    assert_eq!(pushed(&mut v, keys::ThrusterKey::O), Vec3::new(0.0, 0.0, -1.0));
+    v.toggle_docking();
+    assert_eq!(pushed(&mut v, keys::ThrusterKey::J), Vec3::new(1.0, 0.0, 0.0));
+    assert_eq!(pushed(&mut v, keys::ThrusterKey::O), Vec3::new(0.0, -1.0, 0.0));
+    v.toggle_docking();
+    assert_eq!(pushed(&mut v, keys::ThrusterKey::I), Vec3::new(1.0, 0.0, 0.0));
+}
+
+/// The arrows exist only on the way in.
+#[test]
+fn arrows_only_on_the_way_in() {
+    let none = keys::Held::default();
+    assert!(keys::arrows(&voyage(), none).is_none());
+    let v = START.moving(Vec3::ZERO);
+    let held = keys::Held::of(|k| k == keys::ThrusterKey::I);
+    let arrows = keys::arrows(&v, held).unwrap();
+    for a in arrows {
+        assert_eq!(a.direction, a.key.direction(true));
+        assert_eq!(a.held, a.key == keys::ThrusterKey::I);
+        // Lined up in the middle: only closer.
+        assert_eq!(a.lit, a.key == keys::ThrusterKey::O, "{:?}", a.key);
+    }
 }

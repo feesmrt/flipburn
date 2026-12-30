@@ -8,6 +8,7 @@
 
 use crate::{
     Systems,
+    docking::keys::ThrusterKey,
     menu::wrap,
     screen::{Rect, ViewKind},
 };
@@ -739,6 +740,9 @@ impl Sheet {
     }
 
     fn dock(&mut self) {
+        let both = |a: ThrusterKey, b: ThrusterKey| {
+            vec![Input::Letter(a.letter()), Input::Letter(b.letter())]
+        };
         use Input as I;
         use Need::Nothing as free;
         let [mut l, mut r] = Self::columns(124.0);
@@ -749,21 +753,18 @@ impl Sheet {
             (vec![I::Digit(5)], t!("angedockt: auftanken", "docked: refuel")),
             (vec![I::Digit(7)], t!("Schiff zum Dock drehen", "turn the ship to the dock")),
             (
-                vec![I::Letter('I'), I::Letter('K')],
-                t!("Kreuz ist links / rechts", "cross is left / right"),
+                both(ThrusterKey::J, ThrusterKey::L),
+                t!("nach links / rechts", "to the left / right"),
             ),
-            (
-                vec![I::Letter('U'), I::Letter('O')],
-                t!("Kreuz ist oben / unten", "cross is up / down"),
-            ),
-            (vec![I::Letter('L'), I::Letter('J')], t!("näher / weiter weg", "closer / away")),
+            (both(ThrusterKey::I, ThrusterKey::K), t!("nach oben / unten", "up / down")),
+            (both(ThrusterKey::O, ThrusterKey::U), t!("näher / weiter weg", "closer / away")),
             (
                 vec![I::Shift],
                 t!("halten: volle Kraft, schneller drehen", "hold: full force, faster turns"),
             ),
             (vec![I::Digit(1)], t!("Blick aus der Luke an / aus", "view from the hatch on / off")),
-            (vec![I::Tab], t!("nächstes Dock (oder anklicken)", "next dock (or click it)")),
-            (vec![I::Shift, I::Tab], t!("voriges Dock", "previous dock")),
+            (vec![I::Period], t!("Pfeile am Schiff an / aus", "arrows at the ship on / off")),
+            (vec![I::Tab], t!("nächstes Dock; Shift: voriges", "next dock; Shift: previous")),
             (vec![I::Letter('H')], t!("Bremsen an / aus", "braking on / off")),
             (vec![I::Enter], t!("angedockt: weiterfliegen", "docked: fly on")),
         ] {
@@ -773,8 +774,8 @@ impl Sheet {
         self.paragraph(
             &mut r,
             t!(
-                "Unter 5 km vor Hafen 1 (Erde) oder Depot 2, dem Tanklager am Mars. Die Scheibe unten blickt aus der Luke, der Bug ist links.",
-                "Within 5 km of Harbor 1 (Earth) or Depot 2, the fuel depot at Mars. The disc below looks out of the hatch, the nose is left."
+                "Unter 5 km vor Hafen 1 (Erde) oder Depot 2 (Mars). Die Scheibe blickt aus der Luke, der Bug ist links, außen ebenso.",
+                "Within 5 km of Harbor 1 (Earth) or Depot 2 (Mars). The disc looks out of the hatch, nose left, and so does the outside view."
             ),
             Tone::Text,
         );
@@ -789,16 +790,16 @@ impl Sheet {
         self.paragraph(
             &mut r,
             t!(
-                "2. Zum Kreuz fliegen: die Taste am Rand, bei der es steht.",
-                "2. Fly towards the cross: the key on the rim next to it."
+                "2. Zum Kreuz fliegen: die helle Taste am Rand oder am Pfeil.",
+                "2. Fly to the cross: the lit key on the rim or on its arrow."
             ),
             Tone::Text,
         );
         self.paragraph(
             &mut r,
             t!(
-                "3. Mit L näher, ohne Taste wird gebremst. Prograd auf dem Dock: Kurs stimmt.",
-                "3. L: closer, no key: braking. Prograde on the dock: your course is good."
+                "3. Mit O näher, ohne Taste wird gebremst. Prograd auf dem Dock: Kurs stimmt.",
+                "3. O: closer, no key: braking. Prograde on the dock: your course is good."
             ),
             Tone::Text,
         );

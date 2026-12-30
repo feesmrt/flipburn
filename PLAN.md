@@ -106,6 +106,9 @@ The game teaches Rust: failed ship systems are restarted with your own code.
       top right), and near a station the speeds refer to it
       (`docs/superpowers/plans/2026-12-30-docking-view.md`); real mouse and
       keyboard and understandability still to be judged
+- [x] Which way is which while docking: keys like arrow keys, camera on the ship,
+      arrows at the ship (`docs/superpowers/specs/2026-12-31-docking-controls-design.md`);
+      real mouse, keyboard and understandability still to be judged
 - [x] Second station, Depot 2 in Mars orbit (`mission::station::Site`): the
       autopilot arrives and stays beside it, docking and refuelling as at Harbor 1;
       real mouse and keyboard still to be judged

@@ -67,6 +67,10 @@ The keys refer to the position on a US keyboard.
 | `J` / `L` | thrusters left / right |
 | `U` / `O` | thrusters up / down |
 
+While [docking](docking.md#which-way-is-which) these six keys push differently:
+`I` `J` `K` `L` up, left, down and right as seen out of the hatch, `O` closer and
+`U` back.
+
 All directions are relative to the ship. So if the ship lies in the ecliptic
 with its top to the north, `A` turns it counter-clockwise on the map.
 

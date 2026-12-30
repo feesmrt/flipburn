@@ -127,7 +127,7 @@ fn install(world: &mut World, voyage: Voyage, look: Look) {
     *world.resource_mut::<Game>().voyage() = voyage;
     *world.resource_mut::<View>() = View::new(cam);
     *world.resource_mut::<ShipView>() =
-        ShipView { orbit: look.orbit, mode: look.camera, drag: None };
+        ShipView { orbit: look.orbit, mode: look.camera, ..default() };
     let mut screen = world.resource_mut::<ScreenState>();
     screen.0.view = look.view;
     world.remove_resource::<Blast>();

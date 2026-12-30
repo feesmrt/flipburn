@@ -20,7 +20,7 @@ use bevy::{
 };
 use lang::{Text as Both, t};
 use mission::{
-    docking::{self, Closing, view},
+    docking::{self, Closing, keys, view},
     hud::{self, Instruments, Severity},
     layout, lens,
     menu::text as menu_text,
@@ -78,9 +78,6 @@ const DOCK_DISC: f64 = 72.0;
 const DOCK_RING_REACH: f32 = 52.0;
 /// Radius of the ring of the angle error in design points.
 const DOCK_RING: f64 = 20.0;
-/// The thruster keys on the rim of the docking display and their places in units of the radius.
-const DOCK_KEYS: [(&str, [f64; 2]); 4] =
-    [("I", [-1.0, 0.0]), ("K", [1.0, 0.0]), ("U", [0.0, -1.0]), ("O", [0.0, 1.0])];
 /// Distance of the key letters from the middle in design points.
 const DOCK_KEY_AT: f64 = 88.0;
 /// Seconds after the impact when the report appears; until then the picture belongs to the
@@ -251,7 +248,7 @@ pub enum Field {
     Period,
     /// Degree label of the lens ring with this index.
     Ring(usize),
-    /// Thruster key with this index in `DOCK_KEYS`, on the rim of the docking display.
+    /// Thruster key with this index in `keys::RIM`, on the rim of the docking display.
     Key(usize),
     /// Line 0 or 1 of the crash report.
     Destroyed(usize),
@@ -302,12 +299,28 @@ pub struct AssistText(usize);
 /// Key number on a button.
 #[derive(Component)]
 pub struct AssistKey;
-/// Button of the hatch camera, shown beside DOCK while docking.
+/// A button shown beside DOCK while docking.
+#[derive(Component, Clone, Copy, PartialEq)]
+pub enum Switch {
+    /// The hatch camera.
+    Hatch,
+    /// The arrows at the ship.
+    Arrows,
+}
+
+impl Switch {
+    /// Its place in the aiming bar and its key.
+    fn place(self) -> (usize, &'static str) {
+        match self {
+            Self::Hatch => (layout::HATCH_BUTTON, "1"),
+            Self::Arrows => (layout::ARROWS_BUTTON, "."),
+        }
+    }
+}
+
+/// Name on such a button.
 #[derive(Component)]
-pub struct HatchButton;
-/// Name on that button.
-#[derive(Component)]
-pub struct HatchText;
+pub struct SwitchText(Switch);
 
 /// Absolutely positioned node.
 fn absolute() -> Node {
@@ -357,7 +370,7 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
         commands.spawn((text(L::Ring(i), 8.5, 0.0, 0.0, DIM), ChildOf(root))).insert(absolute());
     }
 
-    for (i, _) in DOCK_KEYS.iter().enumerate() {
+    for (i, _) in keys::RIM.iter().enumerate() {
         commands.spawn((text(L::Key(i), 13.0, 0.0, 0.0, DIM), ChildOf(root))).insert(absolute());
     }
 
@@ -439,27 +452,29 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
         }
     }
 
-    // The hatch camera's button with its name and the key 1.
-    let node = Node { border: UiRect::all(Val::Px(1.0)), ..absolute() };
-    let button = commands
-        .spawn((Button, node, BackgroundColor(GROUND), BorderColor::all(Color::NONE)))
-        .insert((HatchButton, ChildOf(root)))
-        .id();
-    for (key, size) in [(false, 10.5), (true, 8.5)] {
-        let mut entity = commands.spawn((
-            Text::new(if key { "1" } else { "" }),
-            TextFont::default(),
-            LetterSpacing::default(),
-            TextColor(DIM),
-            TextLayout::no_wrap(),
-            absolute(),
-            Style { size, spacing: 0.4, gap: 0.0 },
-            ChildOf(button),
-        ));
-        if key {
-            entity.insert(AssistKey);
-        } else {
-            entity.insert(HatchText);
+    // The buttons of the hatch camera and of the arrows, each with its name and key.
+    for switch in [Switch::Hatch, Switch::Arrows] {
+        let node = Node { border: UiRect::all(Val::Px(1.0)), ..absolute() };
+        let button = commands
+            .spawn((Button, node, BackgroundColor(GROUND), BorderColor::all(Color::NONE)))
+            .insert((switch, ChildOf(root)))
+            .id();
+        for (key, size) in [(false, 10.5), (true, 8.5)] {
+            let mut entity = commands.spawn((
+                Text::new(if key { switch.place().1 } else { "" }),
+                TextFont::default(),
+                LetterSpacing::default(),
+                TextColor(DIM),
+                TextLayout::no_wrap(),
+                absolute(),
+                Style { size, spacing: 0.4, gap: 0.0 },
+                ChildOf(button),
+            ));
+            if key {
+                entity.insert(AssistKey);
+            } else {
+                entity.insert(SwitchText(switch));
+            }
         }
     }
 
@@ -495,12 +510,21 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
 pub fn click(
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Query<(&Interaction, &AssistButton), Changed<Interaction>>,
-    hatch: Query<&Interaction, (With<HatchButton>, Changed<Interaction>)>,
+    switches: Query<(&Interaction, &Switch), Changed<Interaction>>,
     mut game: ResMut<Game>,
     mut ship: ResMut<ShipView>,
+    mut options: ResMut<Options>,
 ) {
-    if hatch.iter().any(|&i| i == Interaction::Pressed) && game.voyage().approach().is_some() {
-        ship.mode = view::toggle_hatch(ship.mode);
+    for (_, &switch) in switches.iter().filter(|s| *s.0 == Interaction::Pressed) {
+        match switch {
+            Switch::Hatch if game.voyage().approach().is_some() => {
+                ship.mode = view::toggle_hatch(ship.mode);
+            }
+            Switch::Arrows if keys::switchable(game.voyage(), ship.mode) => {
+                options.change(|s| s.arrows = !s.arrows);
+            }
+            Switch::Hatch | Switch::Arrows => {}
+        }
     }
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     for (interaction, &AssistButton(index)) in &buttons {
@@ -540,7 +564,7 @@ fn docking_content(label: Field, d: &docking::Display) -> Option<(String, Option
         L::Period => (&d.approach, None),
         L::Key(n) => {
             let color = if d.keys[n] { ICE } else { DIM.with_alpha(0.4) };
-            return Some((DOCK_KEYS[n].0.into(), Some(color)));
+            return Some((keys::RIM[n].letter().into(), Some(color)));
         }
         _ => return None,
     };
@@ -691,11 +715,11 @@ pub fn update(
             Option<&mut BackgroundColor>,
             Option<&mut BorderColor>,
             Option<&MaterialNode<Instrument>>,
-            (Has<Detail>, Option<&Interaction>, Has<MenuHint>, Has<HatchButton>),
+            (Has<Detail>, Option<&Interaction>, Has<MenuHint>, Option<&Switch>),
         ),
         Without<Style>,
     >,
-    assist_texts: Query<(Option<&AssistText>, Option<&AssistKey>, Has<HatchText>)>,
+    assist_texts: Query<(Option<&AssistText>, Option<&AssistKey>, Option<&SwitchText>)>,
     entities: Query<Entity, With<Style>>,
     pills: Query<&Pill>,
 ) {
@@ -722,6 +746,12 @@ pub fn update(
     // On the way in only 7 aims, and the hatch camera has its button beside it.
     let approach = voyage.approach().is_some();
     let in_hatch = ship.mode == CameraMode::Hatch;
+    // In the hatch view there are no arrows, so their button is not lit there.
+    let arrows = options.settings.arrows && !in_hatch;
+    let switched_on = |switch| match switch {
+        Switch::Hatch => in_hatch,
+        Switch::Arrows => arrows,
+    };
     // While docking Shift means full force and the target aid lines the ship up with the port.
     let shown_aim = |index: usize| {
         let (aim, opposite, names) = ASSISTS[index];
@@ -815,22 +845,22 @@ pub fn update(
         own,
     ) in &mut parts
     {
-        let (is_detail, interaction, hint, hatch) = own;
-        if hatch {
-            let r = l.button(layout::HATCH_BUTTON);
+        let (is_detail, interaction, hint, switch) = own;
+        if let Some(&switch) = switch {
+            let r = l.button(switch.place().0);
             place(&mut node, r.min, Some(r.size));
             let mut new = node.clone();
             new.border_radius = BorderRadius::all(Val::Px((4.0 * s) as f32));
             new.display = if approach { lit } else { Display::None };
             node.set_if_neq(new);
             let hover = interaction.is_some_and(|&i| i != Interaction::None);
+            let on = switched_on(switch);
             if let Some(mut bg) = bg {
-                bg.0 =
-                    if in_hatch { TEAL.mix(&Color::BLACK, 0.72).with_alpha(0.94) } else { GROUND };
+                bg.0 = if on { TEAL.mix(&Color::BLACK, 0.72).with_alpha(0.94) } else { GROUND };
             }
             if let Some(mut border) = border {
                 let edge = if hover { 0.5 } else { 0.16 };
-                *border = BorderColor::all(if in_hatch { TEAL } else { ICE.with_alpha(edge) });
+                *border = BorderColor::all(if on { TEAL } else { ICE.with_alpha(edge) });
             }
         } else if is_detail {
             let mut new = node.clone();
@@ -1037,7 +1067,9 @@ pub fn update(
                 margin = 0.0;
             }
             if let Field::Key(n) = label {
-                let [x, y] = DOCK_KEYS[n].1.map(|v| v * DOCK_KEY_AT);
+                // On the side of the disc it pushes to: nose left, +Z up.
+                let way = keys::RIM[n].direction(true);
+                let [x, y] = [-way.x, -way.z].map(|v| v * DOCK_KEY_AT);
                 let mut new = node.clone();
                 new.display = if dock.is_some() { lit } else { Display::None };
                 node.set_if_neq(new);
@@ -1050,18 +1082,21 @@ pub fn update(
                 );
                 margin = 0.0;
             }
-        } else if let Ok((assist, key, hatch)) = assist_texts.get(entity) {
+        } else if let Ok((assist, key, switch)) = assist_texts.get(entity) {
             let alpha = match (locked, free) {
                 (true, _) => 0.3,
                 (false, true) => 1.0,
                 (false, false) => 0.4,
             };
-            if hatch {
-                let name = dock.map_or("", |d| d.hatch);
+            if let Some(&SwitchText(switch)) = switch {
+                let name = dock.map_or("", |d| match switch {
+                    Switch::Hatch => d.hatch,
+                    Switch::Arrows => d.arrows,
+                });
                 if text.0 != name {
                     text.0 = name.into();
                 }
-                tint.set_if_neq(TextColor(if in_hatch { ICE } else { DIM }));
+                tint.set_if_neq(TextColor(if switched_on(switch) { ICE } else { DIM }));
                 // Centred: 0.6 of the font size per character.
                 let chars = name.chars().count() as f64;
                 let width = chars * (0.6 * f64::from(size) + f64::from(style.spacing) * s);

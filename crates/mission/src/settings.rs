@@ -37,6 +37,8 @@ pub struct Settings {
     pub mouse: u16,
     /// Show the performance panel.
     pub performance: bool,
+    /// Show the arrows at the ship while docking; the key `.` switches them.
+    pub arrows: bool,
 }
 
 /// Looks like having no settings.
@@ -52,6 +54,7 @@ impl Default for Settings {
             code_scale: 100,
             mouse: 100,
             performance: false,
+            arrows: true,
         }
     }
 }
@@ -182,6 +185,7 @@ impl Settings {
             code_scale: percent("code_scale", default.code_scale, CODE_SCALE),
             mouse: percent("mouse", default.mouse, MOUSE),
             performance: flag("performance", default.performance),
+            arrows: flag("arrows", default.arrows),
         }
     }
 
@@ -197,6 +201,7 @@ impl Settings {
             "code_scale": self.code_scale,
             "mouse": self.mouse,
             "performance": self.performance,
+            "arrows": self.arrows,
         });
         // A link stays a link.
         let target = fs::canonicalize(path).unwrap_or_else(|_| path.into());
@@ -250,6 +255,7 @@ mod tests {
             code_scale: 160,
             mouse: 75,
             performance: true,
+            arrows: false,
         };
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path), settings);
@@ -273,6 +279,15 @@ mod tests {
         let loaded = Settings::load(&path);
         assert_eq!((loaded.ui_scale, loaded.code_scale, loaded.mouse), (80, 160, 111));
         assert_eq!(loaded.antialiasing, 4);
+    }
+
+    #[test]
+    fn a_file_from_before_the_arrows_has_them_on() {
+        let dir = Folder::new("old");
+        let path = dir.0.join("e.json");
+        fs::write(&path, r#"{"language":"en","performance":true}"#).unwrap();
+        let loaded = Settings::load(&path);
+        assert!(loaded.arrows && loaded.performance);
     }
 
     #[test]
