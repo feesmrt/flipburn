@@ -1,7 +1,7 @@
 """Pictures of the exported .glb (re-imported, not the build scene).
 
 Run: blender -b --factory-startup -P tools/station/shots.py -- --out DIR
-        [--glb FILE] [--views ...] [--size 1920x1080] [--samples 64]
+        [--station hub|depot] [--glb FILE] [--views ...] [--size 1920x1080] [--samples 64]
 """
 import argparse
 import math
@@ -14,11 +14,10 @@ from mathutils import Matrix, Vector
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import export
 import render
 import ship
 
-TARGET = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "crates", "game",
-                                       "assets", "hafen1.glb"))
 SUN = render.SUN
 
 
@@ -41,11 +40,23 @@ def views(dock):
     }
 
 
+def depot_views(dock):
+    """The same for Depot 2: two sides of the whole station and the approach to port 1."""
+    hub_like = views(dock)
+    return {
+        "overview": ((190, -250, 120), (10, 0, 0), 40, SUN, True),
+        "other_side": ((-230, 190, 90), (10, 0, 0), 40, (-0.5, 0.45, 0.74), True),
+        "dock150": hub_like["dock150"],
+        "dock40": hub_like["dock40"],
+    }
+
+
 def main():
     """Command line entry point."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
-    ap.add_argument("--glb", default=TARGET)
+    ap.add_argument("--station", choices=sorted(export.TARGETS), default="hub")
+    ap.add_argument("--glb")
     ap.add_argument("--views")
     ap.add_argument("--size", default="1920x1080")
     ap.add_argument("--samples", type=int, default=64)
@@ -61,15 +72,16 @@ def main():
     render.ship_render.add_sun(scene, "earthshine", (-0.2, -0.3, -1), 0.9, (0.45, 0.6, 1.0), 40)
     render.earth(scene)
     cam = render.camera(scene)
-    bpy.ops.import_scene.gltf(filepath=os.path.abspath(args.glb))
+    bpy.ops.import_scene.gltf(filepath=os.path.abspath(args.glb or export.TARGETS[args.station]))
     bpy.context.view_layer.update()
-    dock = {k: bpy.data.objects[f"hub.dock_{k}"].matrix_world.copy() for k in range(1, 5)}
+    dock = {k: bpy.data.objects[f"{args.station}.dock_{k}"].matrix_world.copy() for k in range(1, 5)
+            if f"{args.station}.dock_{k}" in bpy.data.objects}
     craft = ship.load()
     for o in craft:
         for c in list(o.users_collection):
             c.objects.unlink(o)
     placed = ship.place(craft, ship.docked(dock[2]))
-    table = views(dock)
+    table = (views if args.station == "hub" else depot_views)(dock)
     for name in args.views.split(",") if args.views else table:
         eye, target, angle, toward, with_ship = table[name]
         for o in placed:

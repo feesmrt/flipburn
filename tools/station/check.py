@@ -1,4 +1,4 @@
-"""Checks the stations and the finished hafen1.glb. Exits with code 1 on a violation.
+"""Checks the stations and the finished hafen1.glb and depot2.glb. Exits with code 1 on a violation.
 
 Connections, penetration, sun on wings and radiators, clearance for docked and
 approaching ships, sweep of the rotating ring; for the .glb also node names,
@@ -388,45 +388,51 @@ MAX_BYTES = 40_000_000
 class Exported:
     """The re-imported .glb in the form the docking checks expect."""
 
-    def __init__(self, path, tamper=None):
+    def __init__(self, path, name="hub", tamper=None):
         build.clear()
         with open(path, "rb") as f:
             data = f.read()
         self.bytes = len(data)
-        self.doc = json.loads(data[20:20 + struct.unpack("<I", data[12:16])[0]])
+        length = struct.unpack("<I", data[12:16])[0]
+        self.doc = json.loads(data[20:20 + length])
+        self.blob = data[28 + length:]
         bpy.ops.import_scene.gltf(filepath=os.path.abspath(path))
         if tamper:
             tamper()
         bpy.context.view_layer.update()
         objects = bpy.data.objects
-        self.root, ring = objects.get("hub"), objects.get("hub.ring")
-        self.docks = [(f"dock_{k}", objects[f"hub.dock_{k}"].matrix_world.copy(), "glb") for k in range(1, 5)
-                      if f"hub.dock_{k}" in objects]
+        self.name = name
+        self.root, ring = objects.get(name), objects.get(f"{name}.ring")
+        self.docks = [(f"dock_{k}", objects[f"{name}.dock_{k}"].matrix_world.copy(), "glb") for k in range(1, 5)
+                      if f"{name}.dock_{k}" in objects]
         self.meshes = [o for o in objects if o.type == "MESH"]
         self.turning = [o for o in self.meshes if ring and o.parent == ring]
         self.ring = "ring" if ring else None
         self.parts = {"ring": (None, ring.matrix_world.copy() if ring else Matrix(), [])}
 
 
-def check_names(st):
-    """Node names and hierarchy the game relies on."""
+def check_names(st, ports, ringed):
+    """Node names and hierarchy the game relies on: `ports` docking ports, a ring node only if `ringed`."""
     errors = []
     nodes = st.doc["nodes"]
     index = {n["name"]: i for i, n in enumerate(nodes)}
-    wanted = ["hub", "hub.ring"] + [f"hub.dock_{k}" for k in range(1, 5)]
+    root, ring = st.name, f"{st.name}.ring"
+    wanted = [root] + ([ring] if ringed else []) + [f"{root}.dock_{k}" for k in range(1, ports + 1)]
     errors += [f"node {name} missing" for name in wanted if name not in index or name not in bpy.data.objects]
     if errors:
         return errors
-    if st.doc["scenes"][0]["nodes"] != [index["hub"]]:
-        errors.append("hub is not the only root")
-    if set(nodes[index["hub"]]) & {"translation", "rotation", "scale", "matrix"}:
-        errors.append("hub is translated or rotated")
-    errors += [f"{n} is not a child of hub" for n in wanted[1:]
-               if index[n] not in nodes[index["hub"]].get("children", [])]
-    if set(nodes[index["hub.ring"]]) & {"rotation", "scale", "matrix"}:
-        errors.append("hub.ring is rotated: the rotation axis would not be +X")
+    if st.doc["scenes"][0]["nodes"] != [index[root]]:
+        errors.append(f"{root} is not the only root")
+    if set(nodes[index[root]]) & {"translation", "rotation", "scale", "matrix"}:
+        errors.append(f"{root} is translated or rotated")
+    errors += [f"{n} is not a child of {root}" for n in wanted[1:]
+               if index[n] not in nodes[index[root]].get("children", [])]
+    if not ringed:
+        return errors + ([f"{ring} on a station without a ring"] if ring in index else [])
+    if set(nodes[index[ring]]) & {"rotation", "scale", "matrix"}:
+        errors.append(f"{ring} is rotated: the rotation axis would not be +X")
     if not st.turning:
-        errors.append("hub.ring has no meshes")
+        errors.append(f"{ring} has no meshes")
     return errors
 
 
@@ -445,15 +451,36 @@ def check_limits(st):
     return errors, triangles
 
 
+def file_triangles(st, mesh):
+    """Corners (n x 3 x 3, Blender axes) of all triangles of a mesh, read from the file."""
+    def values(number):
+        """The array behind an accessor of this file's own writer (tightly packed)."""
+        a = st.doc["accessors"][number]
+        view = st.doc["bufferViews"][a["bufferView"]]
+        kind = {export.glb.FLOAT: np.float32, export.glb.USHORT: np.uint16, export.glb.UINT: np.uint32}
+        width = {"SCALAR": 1, "VEC3": 3}[a["type"]]
+        return np.frombuffer(st.blob, kind[a["componentType"]], a["count"] * width,
+                             view["byteOffset"]).reshape(-1, width)
+
+    corners = [values(p["attributes"]["POSITION"])[values(p["indices"]).ravel()]
+               for p in st.doc["meshes"][mesh]["primitives"]]
+    return np.concatenate(corners).reshape(-1, 3, 3).astype(float) @ export.C
+
+
 def check_centroid(st):
-    """The origin is the area weighted centroid. Returns (errors, offset in metres)."""
+    """The origin is the area weighted centroid. Returns (errors, offset in metres).
+
+    Triangles come from the file, not from the imported meshes: the importer drops
+    coincident triangles (lattice struts of the kit), which the game draws."""
     total, moment = 0.0, np.zeros(3)
-    for o in st.meshes:
-        points, tris = triangles_of([o])
-        a, b, c = points[tris[:, 0]], points[tris[:, 1]], points[tris[:, 2]]
-        area = np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2
+    for node in st.doc["nodes"]:
+        if "mesh" not in node:
+            continue
+        m = np.array(bpy.data.objects[node["name"]].matrix_world)
+        p = file_triangles(st, node["mesh"]) @ m[:3, :3].T + m[:3, 3]
+        area = np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1) / 2
         total += area.sum()
-        moment += ((a + b + c) / 3 * area[:, None]).sum(axis=0)
+        moment += (p.mean(axis=1) * area[:, None]).sum(axis=0)
     off = float(np.linalg.norm(moment / total))
     return ([] if off < 0.05 else [f"centroid {off:.2f} m off the origin"]), off
 
@@ -472,20 +499,21 @@ def check_docks(st, expected):
     return errors
 
 
-def expected_docks():
-    """Docking frames the .glb must have, computed from the build scene."""
-    st = build.build(["hub"])["hub"]
+def expected_docks(name="hub"):
+    """Docking frames the .glb must have, and whether it has a ring, from the build scene."""
+    st = build.build([name])[name]
     shift = Matrix.Translation(-Vector(export.centroid(export.units(st))))
-    return [shift @ matrix for _, matrix, _ in st.docks]
+    return [shift @ matrix for _, matrix, _ in st.docks], bool(st.ring)
 
 
-def check_glb(path, craft, expected, tamper=None):
+def check_glb(path, craft, expected, name="hub", tamper=None):
     """All checks on the exported file; `tamper` alters the imported scene for the self test."""
-    st = Exported(path, tamper)
-    result = {"names": check_names(st)}
+    docks, ringed = expected
+    st = Exported(path, name, tamper)
+    result = {"names": check_names(st, len(docks), ringed)}
     result["limits"], triangles = check_limits(st)
     result["centroid"], off = check_centroid(st)
-    result["docks"] = check_docks(st, expected)
+    result["docks"] = check_docks(st, docks)
     bodies = {"rest": Body([o for o in st.meshes if o not in st.turning])}
     points = [samples(b.points, b.tris) for b in bodies.values()]
     if st.turning:
@@ -517,11 +545,13 @@ def run():
     for name, st in build.build().items():
         craft = craft or load_craft()
         ok &= show(name, *check(st, craft))
-    if os.path.exists(export.TARGET):
-        ok &= show("hafen1.glb", *check_glb(export.TARGET, craft, expected_docks()))
-    else:
-        print(f"== hafen1.glb\n   FAILED {export.TARGET} is missing")
-        ok = False
+    for name, target in export.TARGETS.items():
+        title = os.path.basename(target)
+        if os.path.exists(target):
+            ok &= show(title, *check_glb(target, craft, expected_docks(name), name))
+        else:
+            print(f"== {title}\n   FAILED {target} is missing")
+            ok = False
     print("RESULT", "OK" if ok else "FAILED")
     return ok
 
@@ -612,7 +642,7 @@ def selftest_glb(craft):
     ]
     expected, missed = expected_docks(), 0
     for label, tamper, kind, text in cases:
-        result, _ = check_glb(export.TARGET, craft, expected, tamper)
+        result, _ = check_glb(export.TARGETS["hub"], craft, expected, tamper=tamper)
         found = [e for e in result[kind] if text in e]
         print(f"COUNTER TEST {label}: {'found: ' + found[0] if found else 'NOT FOUND'}", flush=True)
         missed += not found

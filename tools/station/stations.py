@@ -52,8 +52,8 @@ def depot():
              (150.0, "+y", "S"), (182.0, "+y", "S"), (140.0, "-y", "S")]
     return [
         ("spine", truss(210, 9.0, spine), {}),
-        ("arm_a", dock_arm(32), on("spine.-y0", "+x")),
-        ("arm_b", dock_arm(32), on("spine.-y1", "+x")),
+        ("arm_a", dock_arm(32, 1), on("spine.-y0", "+x")),
+        ("arm_b", dock_arm(32, 2), on("spine.-y1", "+x")),
         ("stern", tank_cluster(7.0, 30.0, 2, 2, "L"), on("spine.root", "+z")),
         *[(f"tank_y{i}", tank_cluster(5.0, 26.0, 2, 2), on(f"spine.+y{i}", "+x")) for i in (2, 3, 4)],
         *[(f"tank_z{i}", tank_cluster(5.0, 22.0, 1, 2), on(f"spine.-z{i}", "+x")) for i in (5, 6)],

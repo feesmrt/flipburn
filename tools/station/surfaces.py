@@ -29,8 +29,10 @@ EXTRA = {
 }
 
 
-def base(name):
-    """(colour, metalness, roughness) of a material."""
+def base(name, paint):
+    """(colour, metalness, roughness) of a material; `paint` is the colour of the station."""
+    if name == "Paint":
+        return (paint, *EXTRA[name][1:])
     if name in EXTRA:
         return EXTRA[name]
     if name in GLOWING:
@@ -40,11 +42,11 @@ def base(name):
             p.inputs["Roughness"].default_value)
 
 
-def materials(out, names, draft):
-    """Create the materials in the .glb; returns name -> (index, tile in m or None)."""
+def materials(out, names, draft, paint):
+    """Create the materials in the .glb, `paint` in the station's colour; returns name -> (index, tile in m or None)."""
     result, sets = {}, {}
     for name in names:
-        color, metal, rough = base(name)
+        color, metal, rough = base(name, paint)
         key, tile = (None, None) if draft else MAPPING.get(name, (None, None))
         if key:
             build, metal_mean = SETS[key]
