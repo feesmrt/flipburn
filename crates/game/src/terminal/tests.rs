@@ -6,7 +6,7 @@ use crate::{
     Game, ShipView, View, input as control_of, keymap::tests::print_count, outage::Outage,
 };
 use bevy::input::{InputPlugin, mouse::MouseButtonInput};
-use mission::{Flight, FlightConfig, Voyage, map::MapCam};
+use mission::{Destination, Flight, FlightConfig, Voyage, map::MapCam};
 use sim::{Body, Mode, time::from_date};
 use std::{
     fs,
@@ -26,7 +26,11 @@ impl Play {
         let folder =
             std::env::temp_dir().join(format!("flipburn-terminal-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
-        let config = FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination: Body::Mars };
+        let config = FlightConfig {
+            date: from_date(2035, 9, 10),
+            g: 0.3,
+            destination: Destination::usual(Body::Mars),
+        };
         let mut voyage = Voyage::new(Flight::new(config).unwrap());
         voyage.start_outage();
         let mut app = App::new();

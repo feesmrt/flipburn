@@ -190,6 +190,21 @@ pub fn flip_and_burn(
     solve_for(start, &|t| target.state(t), accel, flip_time)
 }
 
+/// [`flip_and_burn`] with the search of [`replan_moving_near`], from the guess
+/// of [`estimate`]. Near a planet, where gravity is strong, it finds flights that
+/// the guesses without gravity miss.
+pub fn flip_and_burn_near(
+    start: State,
+    target: &Target,
+    accel: f64,
+    flip_time: f64,
+) -> Result<Plan, PlanError> {
+    let goal = |t| target.state(t);
+    corrected_guess(start, &goal, accel, flip_time)
+        .ok_or(PlanError::NoConvergence)
+        .and_then(|guess| refine(guess, &goal, false, NEAR_STEPS, NEAR_REACH))
+}
+
 /// [`flip_and_burn`] to the state `goal` gives for the time of arrival, which
 /// may move on any path.
 fn solve_for(

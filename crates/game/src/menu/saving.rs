@@ -13,7 +13,7 @@ use bord::{
     saves::{self, Mode, SaveGame, Slot, SlotState},
 };
 use mission::{
-    Voyage, hud,
+    Destination, Voyage, hud,
     look::{self, Look},
     map::MapCam,
     menu::{PLACES, Place, text, worth_keeping},
@@ -197,10 +197,15 @@ fn describe(game: &SaveGame, now: u64) -> String {
         let open = System::ALL.into_iter().find(|s| learning.progress[s.number()].contains(&false));
         parts.push(text::chapter(open.map(|s| s.number() + 1)));
     }
+    // The learning mode knows the planet only.
+    let learning = game.learning.is_some();
+    let goal = |d: Destination| {
+        if learning { hud::body_name(d.body()).to_string() } else { d.name() }
+    };
     match game.flight {
         Some(_) => parts.extend(
             look::label(&game.view)
-                .map(|l| text::flight_label(&hud::date(l.date), hud::body_name(l.destination))),
+                .map(|l| text::flight_label(&hud::date(l.date), &goal(l.destination))),
         ),
         None => parts.push(text::WITHOUT_FLIGHT.get().into()),
     }

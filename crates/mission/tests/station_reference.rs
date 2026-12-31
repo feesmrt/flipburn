@@ -3,7 +3,7 @@
 
 use lang::Lang;
 use mission::{
-    Flight, FlightConfig, Voyage, docking, hud,
+    Destination, Flight, FlightConfig, Voyage, docking, hud,
     station::Site,
     voyage::{DOCK_REFERENCE_HINT, NO_STATION_HINT, REST_HARBOR_HINT, Reference, Systems},
 };
@@ -11,7 +11,11 @@ use serde_json::{Value, json};
 use sim::{Aim, Body, Choice, Vec3, attitude::NOSE, docking::HATCH, time::from_date};
 
 fn voyage(destination: Body) -> Voyage {
-    let config = FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination };
+    let config = FlightConfig {
+        date: from_date(2035, 9, 10),
+        g: 0.3,
+        destination: Destination::usual(destination),
+    };
     Voyage::new(Flight::new(config).unwrap())
 }
 

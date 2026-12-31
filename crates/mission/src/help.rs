@@ -920,6 +920,14 @@ impl Sheet {
         let thrust = t!("mehr / weniger Schub", "more / less thrust");
         self.row(&mut l, &[I::Letter('G'), I::Letter('F')], thrust, free);
         self.row(&mut l, &[I::Enter], t!("losfliegen", "set off"), free);
+        self.paragraph(
+            &mut l,
+            t!(
+                "Ziel ist eine Station oder ein Planet selbst, mit eigener, tieferer Umlaufbahn.",
+                "The target is a station, or a planet itself, with an orbit of its own further down."
+            ),
+            Tone::Dim,
+        );
         self.heading(&mut l, t!("Tank zu klein?", "Tank too small?"));
         self.paragraph(
             &mut l,
@@ -1005,8 +1013,8 @@ impl Sheet {
         self.paragraph(
             &mut r,
             t!(
-                "Ein Flug zum Mars endet 3 km hinter Depot 2, dort bleibt der Autopilot. Kurz vor der Ankunft läuft die Zeit 1x.",
-                "A flight to Mars ends 3 km behind Depot 2, where the autopilot stays. Just before arrival time runs at 1x."
+                "Ein Flug zu einer Station endet 3 km hinter ihr, dort bleibt der Autopilot. Kurz vor der Ankunft läuft die Zeit 1x.",
+                "A flight to a station ends 3 km behind it, where the autopilot stays. Just before arrival time runs at 1x."
             ),
             Tone::Dim,
         );

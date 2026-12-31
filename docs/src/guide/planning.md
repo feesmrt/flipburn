@@ -1,7 +1,8 @@
 # Planning a flight
 
 A flight uses *flip and burn*: accelerate towards the target, turn the ship
-around, then brake with the same thrust until you arrive in an orbit there.
+around, then brake with the same thrust until you arrive beside a station or in an
+orbit there.
 
 The game is one long journey with one ship, one clock and one tank. From wherever
 you are, `Enter` flies on: from Harbor 1 to Mars, from there back, then to Venus,
@@ -15,13 +16,22 @@ time and propellant. It is counted from now and follows your ship.
 
 | Key | Choice |
 |---|---|
-| `Z` or `Y` | next destination: Harbor 1 (Earth), Depot 2 (Mars), Venus, Mercury, Jupiter |
+| `Z` or `Y` | next destination: Harbor 1 (Earth), Earth, Depot 2 (Mars), Mars, Venus, Mercury, Jupiter |
 | `G` / `F` | more / less thrust, in steps of 0.05 g (from 0.05 g to 1 g) |
 | `Enter` | fly on from here |
 
-A station and its planet are one destination: the flight ends 3 km beside the
-station. You can also choose on the [map](map.md): click a station or a planet
-and press **Fly there**.
+A station and its planet are two destinations. You can also choose on the
+[map](map.md): click a station or a planet and press **Fly there**.
+
+| Destination | The flight ends |
+|---|---|
+| Harbor 1 (Earth), Depot 2 (Mars) | 3 km beside the station, on its orbit |
+| Earth, Mars | on an orbit of its own far below the station (radius 20,000 km and 12,000 km), where the planet fills much of the view |
+| Venus, Mercury, Jupiter | on a parking orbit around the planet |
+
+Between a planet's orbit and its station a flight takes one to three hours and a
+few tonnes of propellant. You are *already there* at a planet while you are on
+its parking orbit, within 5 % of its radius.
 
 While the flight is planned, time stands still. Usually that takes well under a
 second; the hardest cases take a few seconds. Then the ship gets the chosen
@@ -59,9 +69,9 @@ While you change the date, the line at the top left shows it for a few seconds.
 |---|---|
 | `←` / `→` | start date one day earlier / later |
 | `Shift`+`←` / `→` | 30 days earlier / later |
-| `Shift`+`Enter` | fresh journey from Earth (not to Harbor 1, where it starts) |
+| `Shift`+`Enter` | fresh journey from Earth (not to Harbor 1, where it starts, nor to Earth) |
 
-The game starts with a flight on 10 September 2035 to Mars at 0.3 g. While a
+The game starts with a flight on 10 September 2035 to Depot 2 at Mars at 0.3 g. While a
 fresh journey is being planned, the current one keeps running.
 
 ## Starting over
@@ -84,12 +94,17 @@ Before the autopilot arrives, the time warp falls step by step: each faster step
 is watched for about five seconds, and the last five seconds run at 1x. Once
 there you may speed up again. The flight itself does not depend on the warp.
 
-## Arriving at Mars
+## Arriving
 
-A flight to Mars ends 3 km behind [Depot 2](docking.md), on the same orbit. The
-autopilot then holds that place with the thrusters, for next to no fuel, so
-docking mode (within 5 km) works however long you wait. After flying away by hand
-press `P`: the autopilot returns, or plans anew if you are far off.
+A flight to [Depot 2](docking.md) or Harbor 1 ends 3 km behind the station, on
+the same orbit. The autopilot then holds that place with the thrusters, for next
+to no fuel, so docking mode (within 5 km) works however long you wait. After
+flying away by hand press `P`: the autopilot returns, or plans anew if you are far
+off.
+
+A flight to a planet ends on its parking orbit, which the autopilot holds. A
+station at that planet then counts only within 5 km of it, as everywhere else: the
+speed, the target readout and aid `7` mean the planet.
 
 ## Fuel
 

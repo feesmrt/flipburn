@@ -7,6 +7,7 @@
 //! measured from the ship.
 
 use crate::{
+    flight::START_RADIUS,
     hud,
     scene::{OrbitCamera, Placement, apparent, from_scene, to_scene},
 };
@@ -42,6 +43,15 @@ impl Site {
         match self {
             Self::Harbor1 => Body::Earth,
             Self::Depot2 => Body::Mars,
+        }
+    }
+
+    /// Radius of its orbit around the body in m.
+    pub fn orbit_radius(self) -> f64 {
+        match self {
+            // Geostationary, where the first flight starts.
+            Self::Harbor1 => START_RADIUS,
+            Self::Depot2 => 20_428e3,
         }
     }
 

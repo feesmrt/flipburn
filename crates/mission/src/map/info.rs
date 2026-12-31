@@ -3,10 +3,7 @@
 
 use super::chart::{bound, en_route};
 use crate::{
-    DESTINATIONS, Focus, Voyage, hud,
-    leg::{self, Outlook},
-    orbit, station,
-    station::Site,
+    DESTINATIONS, Destination, Focus, Voyage, hud, leg::Outlook, orbit, station, station::Site,
 };
 use lang::t;
 use sim::{Body, C};
@@ -41,10 +38,10 @@ pub fn flight(voyage: &Voyage, lesson: bool) -> Option<Panel> {
     if lesson || voyage.crash().is_some() || voyage.vessel().arrived() || now >= end {
         return None;
     }
-    let goal = leg::destination_name(flight.config.destination).to_uppercase();
+    let goal = flight.config.destination.towards().to_uppercase();
     let flying = en_route(voyage);
     let title = if flying {
-        t!(format!("FLUG NACH {goal}"), format!("FLIGHT TO {goal}"))
+        t!(format!("FLUG {goal}"), format!("FLIGHT {goal}"))
     } else {
         t!("PLAN · AUTOPILOT AUS", "PLAN · AUTOPILOT OFF").into()
     };
@@ -113,14 +110,14 @@ pub fn station(voyage: &Voyage, site: Site, scan: bool) -> Panel {
     Panel { title: site.name().to_uppercase(), rows }
 }
 
-/// The destination a clicked object stands for; a station and its planet are one.
-pub fn destination_of(focus: Focus) -> Option<Body> {
-    let body = match focus {
+/// The destination a clicked object stands for: the station itself, or the planet itself.
+pub fn destination_of(focus: Focus) -> Option<Destination> {
+    let destination = match focus {
         Focus::Ship => return None,
-        Focus::Station(site) => site.body(),
-        Focus::Body(body) => body,
+        Focus::Station(site) => Destination::Station(site),
+        Focus::Body(body) => Destination::Planet(body),
     };
-    DESTINATIONS.contains(&body).then_some(body)
+    DESTINATIONS.contains(&destination).then_some(destination)
 }
 
 /// The button "Fliegen" ("fly there").
@@ -137,8 +134,8 @@ pub enum Choice {
 
 impl Choice {
     /// The words on the button for this destination, in the current language.
-    pub fn label(self, destination: Body) -> String {
-        let name = leg::destination_name(destination);
+    pub fn label(self, destination: Destination) -> String {
+        let name = destination.name();
         match self {
             Self::Here => t!("Du bist da", "You are there").into(),
             _ => t!(format!("Fliegen: {name}"), format!("Fly there: {name}")),
@@ -152,7 +149,7 @@ pub fn choice(voyage: &Voyage, focus: Focus, lesson: bool) -> Choice {
     let busy = voyage.pending_leg().is_some() || voyage.is_replanning();
     if lesson || voyage.learning() || voyage.crash().is_some() || busy {
         Choice::Hidden
-    } else if voyage.there(destination).is_some() {
+    } else if voyage.there(destination) {
         Choice::Here
     } else {
         Choice::Fly
@@ -193,7 +190,11 @@ mod tests {
     use sim::time::from_date;
 
     fn voyage() -> Voyage {
-        let config = FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination: Body::Mars };
+        let config = FlightConfig {
+            date: from_date(2035, 9, 10),
+            g: 0.3,
+            destination: Destination::usual(Body::Mars),
+        };
         Voyage::new(Flight::new(config).unwrap())
     }
 
@@ -234,27 +235,35 @@ mod tests {
         assert_eq!(choice(&voyage, Focus::Station(Site::Depot2), false), Choice::Fly);
         let depot = station(&voyage, Site::Depot2, true);
         assert_eq!(depot.rows[2], row("Flug (0,30 g)", "3 T 6 h · 121 t"));
-        assert_eq!(body(&voyage, Body::Mars, true).rows[3], depot.rows[2]);
+        // The planet itself is a destination of its own.
+        assert_eq!(body(&voyage, Body::Mars, true).rows[3].0, depot.rows[2].0);
+        assert_eq!(choice(&voyage, Focus::Body(Body::Earth), false), Choice::Fly);
     }
 
-    /// A station and its planet stand for the same destination.
+    /// A station and its planet are two destinations.
     #[test]
     fn the_fly_button() {
         let mut voyage = voyage();
         let at = |v: &Voyage, b| choice(v, Focus::Body(b), false);
         assert_eq!(at(&voyage, Body::Mars), Choice::Fly);
         assert_eq!(at(&voyage, Body::Venus), Choice::Fly);
-        assert_eq!(at(&voyage, Body::Earth), Choice::Here);
+        // Beside Harbor 1 the ship is not on the Earth's parking orbit.
+        assert_eq!(at(&voyage, Body::Earth), Choice::Fly);
         assert_eq!(at(&voyage, Body::Saturn), Choice::Hidden);
         assert_eq!(choice(&voyage, Focus::Ship, false), Choice::Hidden);
         assert_eq!(choice(&voyage, Focus::Body(Body::Venus), true), Choice::Hidden);
-        assert_eq!(destination_of(Focus::Station(Site::Depot2)), Some(Body::Mars));
-        assert_eq!(Choice::Fly.label(Body::Mars), "Fliegen: Depot 2 (Mars)");
+        let (depot, mars) = (Destination::Station(Site::Depot2), Destination::Planet(Body::Mars));
+        assert_eq!(destination_of(Focus::Station(Site::Depot2)), Some(depot));
+        assert_eq!(destination_of(Focus::Body(Body::Mars)), Some(mars));
+        assert_eq!(Choice::Fly.label(depot), "Fliegen: Depot 2 (Mars)");
+        assert_eq!(Choice::Fly.label(mars), "Fliegen: Mars");
         lang::with(lang::Lang::English, || {
-            assert_eq!(Choice::Fly.label(Body::Earth), "Fly there: Harbor 1 (Earth)");
+            let harbor = Destination::Station(Site::Harbor1);
+            assert_eq!(Choice::Fly.label(harbor), "Fly there: Harbor 1 (Earth)");
         });
-        voyage.fly_there(Body::Venus);
-        assert_eq!(voyage.pending.destination, Body::Venus);
+        let venus = Destination::Planet(Body::Venus);
+        voyage.fly_there(venus);
+        assert_eq!(voyage.pending.destination, venus);
         assert!(voyage.is_replanning());
         // Nothing to offer while the leg is being planned.
         assert_eq!(at(&voyage, Body::Mars), Choice::Hidden);

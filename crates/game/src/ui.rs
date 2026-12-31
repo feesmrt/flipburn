@@ -291,7 +291,8 @@ pub fn markers(
     if voyage.crash().is_some() {
         return;
     }
-    let destination = voyage.flight().config.destination;
+    let chosen = voyage.flight().config.destination;
+    let destination = chosen.body();
     // The same directions as in the course lens of the HUD.
     let directions = voyage.marks();
     let (ship, pose) = (frame.ship, frame.pose);

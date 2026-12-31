@@ -8,7 +8,7 @@ There are two stations:
 
 - **Harbor 1** circles Earth and has four docks.
 - **Depot 2** is a fuel depot around Mars: a long truss with tanks and two docks,
-  without a ring. A flight to Mars [ends 3 km behind it](planning.md#arriving-at-mars).
+  without a ring. A flight to Depot 2 [ends 3 km behind it](planning.md#arriving).
 
 Press `Shift`+`4` within 5 km of a station; the mode takes the nearest one. You
 start about 1 km from Harbor 1, so this works right at the beginning of a flight. Press `Shift`+`4` again to leave;
@@ -19,8 +19,8 @@ the ship stays in manual control. The learning mode has no docking mode.
 Near a station the display counts from the station, also outside docking mode:
 
 - The big speed on the left is *relative to Harbor 1* (or Depot 2) within 5 km of
-  it, and within 100 km if its planet is the destination of your flight or the
-  one chosen with `Z`. Altitude and orbit on the right stay those around the
+  it, and within 100 km if it is the destination of your flight or the one chosen
+  with `Z`. Altitude and orbit on the right stay those around the
   planet.
 - Prograde and retrograde follow that speed, so `6` with thrust stops you beside
   the station. `,` switches between station and orbit, see

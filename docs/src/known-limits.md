@@ -8,6 +8,9 @@
   the ship.
 - The autopilot does not steer around anything. The game warns when a path
   passes close to the Sun (below 0.2 AU) or to another body (below 1.05 radii).
+- A flight to the Earth itself (20,000 km) or Mars itself (12,000 km) from far
+  away fails more often at 0.05 g than one to the station, as gravity there is
+  stronger than the thrust can brake against; raise the thrust.
 - With low thrust the planner fails more often. The default is 0.3 g. A scan of
   261 start dates (every third day, 2035 to 2037) found a path for all of them
   at 0.3 g and 0.15 g, and for 255 at 0.1 g. At 0.05 g planning fails more often
@@ -18,7 +21,8 @@
 - A further leg is refused if the way found leads through a body; there is no
   route around it. A first flight and a fresh journey are checked neither for
   propellant nor for collisions.
-- Planning a leg usually takes well under a second and hard cases about 6 s
+- Planning a leg usually takes well under a second and hard cases about 6 s,
+  between Jupiter and Mars itself up to half a minute
   (measured on 18 cores; with fewer it takes longer). A ship that is about to
   hit a body close by can take up to half a minute. Time stands still meanwhile.
 - A journey ends with the orbit data in 2050. Venus, Mercury and Jupiter have no

@@ -159,7 +159,11 @@ fn long_words_and_sentences_wrap() {
 
 #[test]
 fn a_flight_is_worth_keeping_once_something_happened() {
-    let config = FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination: Body::Mars };
+    let config = FlightConfig {
+        date: from_date(2035, 9, 10),
+        g: 0.3,
+        destination: crate::Destination::usual(Body::Mars),
+    };
     let fresh = || Voyage::new(Flight::new(config).unwrap());
     let mut v = fresh();
     for _ in 0..200 {

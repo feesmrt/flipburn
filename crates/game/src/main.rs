@@ -57,11 +57,12 @@ mod ui;
 
 use bevy::prelude::*;
 use mission::{
-    Flight, FlightConfig, Focus, Voyage,
+    Destination, Flight, FlightConfig, Focus, Voyage,
     look::Look,
     map::{MapCam, Pose},
     scene::{CameraMode, DockCamera, OrbitCamera, to_scene},
     screen::{Screen, ViewKind},
+    station::Site,
 };
 use sim::{Body, time::from_date};
 use std::sync::{Mutex, PoisonError};
@@ -119,7 +120,11 @@ pub struct ScreenState(pub Screen);
 
 /// The flight planned at program start: departure on 2035-09-10 to Mars at 0.3 g.
 fn start_config() -> FlightConfig {
-    FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination: Body::Mars }
+    FlightConfig {
+        date: from_date(2035, 9, 10),
+        g: 0.3,
+        destination: Destination::Station(Site::Depot2),
+    }
 }
 
 /// The voyage as it begins at program start, also used by restart. With `outage` the ship starts

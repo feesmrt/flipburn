@@ -2,9 +2,8 @@
 //! its saves. The places are checked against the circle of Kepler computed here.
 
 use mission::{
-    Flight, FlightConfig, Voyage,
+    Destination, Flight, FlightConfig, Voyage,
     docking::RANGE,
-    flight::parking_radius,
     station::{BESIDE, Site},
 };
 use serde_json::{Value, json};
@@ -17,7 +16,7 @@ use std::{f64::consts::TAU, thread, time::Duration};
 const DAY: f64 = 86_400.0;
 
 fn voyage(date: f64, g: f64) -> Voyage {
-    let config = FlightConfig { date, g, destination: Body::Mars };
+    let config = FlightConfig { date, g, destination: Destination::usual(Body::Mars) };
     Voyage::new(Flight::new(config).unwrap())
 }
 
@@ -89,7 +88,7 @@ fn arrive(v: &mut Voyage, label: &str) {
 fn circles_mars_beside_the_end_of_the_flight() {
     let v = usual();
     let depot = v.station(Site::Depot2);
-    let radius = parking_radius(Body::Mars).unwrap();
+    let radius = Site::Depot2.orbit_radius();
     assert_eq!((depot.body(), depot.radius()), (Body::Mars, radius));
     let speed = (Body::Mars.mu() / radius).sqrt();
     let period = TAU * radius / speed;
@@ -112,11 +111,15 @@ fn circles_mars_beside_the_end_of_the_flight() {
 
 #[test]
 fn a_flight_elsewhere_leaves_it_standing() {
-    let config = FlightConfig { date: from_date(2036, 2, 1), g: 0.3, destination: Body::Venus };
+    let config = FlightConfig {
+        date: from_date(2036, 2, 1),
+        g: 0.3,
+        destination: Destination::usual(Body::Venus),
+    };
     let v = Voyage::new(Flight::new(config).unwrap());
     let depot = v.station(Site::Depot2);
     let pos = depot.relative(v.flight().plan.start.t).0;
-    let radius = parking_radius(Body::Mars).unwrap();
+    let radius = Site::Depot2.orbit_radius();
     assert!((pos - Vec3::new(radius, 0.0, 0.0)).length() < 1e-3, "{pos:?}");
 }
 

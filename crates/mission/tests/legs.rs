@@ -4,11 +4,11 @@
 
 use lang::Lang;
 use mission::{
-    Controls, DESTINATIONS, Flight, FlightConfig, Systems, Voyage,
+    Controls, DESTINATIONS, Destination, Flight, FlightConfig, Systems, Voyage, closest,
     docking::RowState,
     flight::parking_radius,
     hud,
-    leg::{Outlook, Refusal, destination_name},
+    leg::{Outlook, Refusal},
     station::{BESIDE, Site},
     voyage::{CAUGHT_HINT, FRESH_HINT, RESTART_HINT},
 };
@@ -23,13 +23,20 @@ use sim::{
 use std::{thread, time::Duration};
 
 const DAY: f64 = 86_400.0;
+const HARBOR: Destination = Destination::Station(Site::Harbor1);
+const DEPOT: Destination = Destination::Station(Site::Depot2);
+const EARTH: Destination = Destination::Planet(Body::Earth);
+const MARS: Destination = Destination::Planet(Body::Mars);
+const VENUS: Destination = Destination::Planet(Body::Venus);
+const MERCURY: Destination = Destination::Planet(Body::Mercury);
+const JUPITER: Destination = Destination::Planet(Body::Jupiter);
 
-fn voyage_at(date: f64, g: f64, destination: Body) -> Voyage {
+fn voyage_at(date: f64, g: f64, destination: Destination) -> Voyage {
     Voyage::new(Flight::new(FlightConfig { date, g, destination }).unwrap())
 }
 
 fn usual() -> Voyage {
-    voyage_at(from_date(2035, 9, 10), 0.3, Body::Mars)
+    voyage_at(from_date(2035, 9, 10), 0.3, DEPOT)
 }
 
 fn warp(v: &mut Voyage, level: u32) {
@@ -88,13 +95,13 @@ fn changed(v: &Voyage, change: impl FnOnce(&mut Value)) -> Voyage {
     Voyage::from_json(&json).unwrap()
 }
 
-/// A voyage begun on `date` whose ship is at `body`: beside its station, or on the parking orbit.
-fn at(date: f64, body: Body) -> Voyage {
-    let v = voyage_at(date, 0.3, Body::Mars);
+/// A voyage begun on `date` whose ship is at `place`: beside the station, or on the parking orbit.
+fn at(date: f64, place: Destination) -> Voyage {
+    let v = voyage_at(date, 0.3, DEPOT);
     let t = v.clock().time();
-    let state = match Site::at(body) {
-        Some(site) => v.station(site).alongside(t, -BESIDE).state(t),
-        None => {
+    let state = match place {
+        Destination::Station(site) => v.station(site).alongside(t, -BESIDE).state(t),
+        Destination::Planet(body) => {
             let radius = parking_radius(body).unwrap();
             let x = Vec3::new(1.0, 0.0, 0.0);
             Target::circular_orbit(body, radius, x, Vec3::Z).state(t)
@@ -140,16 +147,18 @@ struct Report {
     margin: f64,
     /// Distance to the station at the end, m.
     beside: Option<f64>,
+    /// Smallest height above the destination's surface on the way, m.
+    lowest: f64,
 }
 
-/// Asks for the leg to `body`, taking the suggested thrust if 0.3 g takes too much.
-fn set_out(v: &mut Voyage, body: Body) -> Result<mission::leg::NextLeg, Refusal> {
-    set_out_with(v, body, 0.3)
+/// Asks for the leg to `to`, taking the suggested thrust if 0.3 g takes too much.
+fn set_out(v: &mut Voyage, to: Destination) -> Result<mission::leg::NextLeg, Refusal> {
+    set_out_with(v, to, 0.3)
 }
 
 /// [`set_out`] with the thrust `g` first.
-fn set_out_with(v: &mut Voyage, body: Body, g: f64) -> Result<mission::leg::NextLeg, Refusal> {
-    v.pending.destination = body;
+fn set_out_with(v: &mut Voyage, to: Destination, g: f64) -> Result<mission::leg::NextLeg, Refusal> {
+    v.pending.destination = to;
     v.pending.g = g;
     for _ in 0..2 {
         let estimate = v.next_leg();
@@ -164,23 +173,49 @@ fn set_out_with(v: &mut Voyage, body: Body, g: f64) -> Result<mission::leg::Next
     Err(v.refusal().unwrap())
 }
 
+/// The ship is on the circular parking orbit of `body`, computed from the raw state and the
+/// ephemeris: radius, speed, no motion towards or away from the planet, and its plane.
+fn parked(v: &Voyage, body: Body, label: &str) {
+    let ship = v.render_state().0;
+    let centre = body.state(ship.t);
+    let (r, u) = (ship.pos - centre.pos, ship.vel - centre.vel);
+    let radius = parking_radius(body).unwrap();
+    let speed = (body.mu() / radius).sqrt();
+    assert!((r.length() / radius - 1.0).abs() < 0.01, "{label}: radius {} m", r.length());
+    assert!((u.length() / speed - 1.0).abs() < 0.01, "{label}: {} of {speed} m/s", u.length());
+    let climb = r.normalize().dot(u.normalize());
+    assert!(climb.abs() < 0.01, "{label}: climbing {climb}");
+    let normal = r.cross(u).normalize();
+    assert!(normal.z > 0.999, "{label}: plane {normal:?}");
+}
+
 /// Flies the leg just planned to its end and checks the arrival.
-fn arrive(v: &mut Voyage, body: Body, estimate: &mission::leg::NextLeg, label: &str) -> Report {
+fn arrive(
+    v: &mut Voyage,
+    to: Destination,
+    estimate: &mission::leg::NextLeg,
+    label: &str,
+) -> Report {
     let plan = v.flight().plan;
     let tank = v.vessel().ship().propellant;
     let start = v.clock().time();
     assert_eq!(v.mode(), Mode::Autopilot, "{label}");
     assert_eq!(v.vessel().max_accel(), estimate.g * G0, "{label}");
-    assert_eq!(v.flight().config.destination, body, "{label}");
+    assert_eq!(v.flight().config.destination, to, "{label}");
     assert!(plan.accel <= 0.95 * estimate.g * G0 + 1e-9, "{label}");
     let end = v.flight().track.end().t;
+    let lowest = closest(v.flight().track.states(), to.body()) - to.body().radius();
+    assert!(lowest > 0.0, "{label}: {lowest} m");
     fly_to(v, end + 60.0);
     assert!(v.vessel().arrived(), "{label}");
     let used = tank - v.vessel().ship().propellant;
     let planned = burnt(tank, plan.delta_v());
     assert!((used - planned).abs() < 0.01 * planned + 100.0, "{label}: {used} {planned}");
     let ship = v.render_state().0;
-    let beside = Site::at(body).map(|site| {
+    if let Destination::Planet(body) = to {
+        parked(v, body, label);
+    }
+    let beside = to.site().map(|site| {
         let station = v.station(site).state(ship.t);
         let (d, s) = ((ship.pos - station.pos).length(), (ship.vel - station.vel).length());
         assert!((2e3..4e3).contains(&d) && s < 1.0, "{label}: {d} m, {s} m/s");
@@ -195,6 +230,7 @@ fn arrive(v: &mut Voyage, body: Body, estimate: &mission::leg::NextLeg, label: &
         fuel_off: estimated_dv / plan.delta_v() - 1.0,
         margin: plan.accel / (estimate.g * G0),
         beside,
+        lowest,
     }
 }
 
@@ -203,7 +239,7 @@ fn date(k: usize) -> f64 {
     from_date(2028, 2, 1) + k as f64 * 2.63 * 365.25 * DAY
 }
 
-fn pairs() -> Vec<(Body, Body)> {
+fn pairs() -> Vec<(Destination, Destination)> {
     DESTINATIONS
         .into_iter()
         .flat_map(|a| DESTINATIONS.into_iter().filter(move |&b| b != a).map(move |b| (a, b)))
@@ -211,7 +247,7 @@ fn pairs() -> Vec<(Body, Body)> {
 }
 
 /// Flies the pair from the date; `None` with the reason if it is refused.
-fn pair(from: Body, to: Body, k: usize) -> Result<Report, Refusal> {
+fn pair(from: Destination, to: Destination, k: usize) -> Result<Report, Refusal> {
     let mut v = at(date(k), from);
     let label = format!("{from:?} to {to:?}, date {k}");
     let estimate = set_out(&mut v, to)?;
@@ -234,13 +270,13 @@ fn pair(from: Body, to: Body, k: usize) -> Result<Report, Refusal> {
 }
 
 /// Pairs and dates for which the planner finds no way, as the full sweep shows: none.
-const NO_WAY: [(Body, Body, usize); 0] = [];
+const NO_WAY: [(Destination, Destination, usize); 0] = [];
 
 /// Every pair once, the dates taking turns, past those without a way.
 #[test]
 fn every_pair_of_destinations_is_flown() {
     let pairs = pairs();
-    assert_eq!(pairs.len(), 20);
+    assert_eq!(pairs.len(), 42);
     for (i, (from, to)) in pairs.into_iter().enumerate() {
         let k = (i..i + 6).map(|k| k % 6).find(|&k| !NO_WAY.contains(&(from, to, k))).unwrap();
         pair(from, to, k).unwrap_or_else(|r| panic!("{from:?} to {to:?}: {r:?}"));
@@ -253,22 +289,25 @@ fn every_pair_of_destinations_is_flown() {
 fn every_pair_on_every_date() {
     let (mut time_off, mut fuel_off, mut near, mut far) = (0.0_f64, 0.0_f64, f64::MAX, 0.0_f64);
     let (mut failures, mut refused) = (Vec::new(), Vec::new());
-    println!("from    to      date  g     days    t    estimate: time   fuel");
+    println!("from             to               date  g     days    t    estimate: time   fuel");
+    let mut low = f64::MAX;
     for (from, to) in pairs() {
         for k in 0..6 {
             match pair(from, to, k) {
                 Ok(r) => {
                     println!(
-                        "{:7} {:7} {k}  {:.2}  {:6.2}  {:5.1}  {:+.3}% {:+.3}% {:.2}",
-                        format!("{from:?}"),
-                        format!("{to:?}"),
+                        "{:16} {:16} {k}  {:.2}  {:6.2}  {:5.1}  {:+.3}% {:+.3}% {:.2} {:.0} km",
+                        from.name(),
+                        to.name(),
                         r.g,
                         r.seconds / DAY,
                         r.propellant / 1e3,
                         100.0 * r.time_off,
                         100.0 * r.fuel_off,
-                        r.margin
+                        r.margin,
+                        r.lowest / 1e3
                     );
+                    low = low.min(r.lowest);
                     if r.margin > 0.949 {
                         time_off = time_off.max(r.time_off.abs());
                         fuel_off = fuel_off.max(r.fuel_off.abs());
@@ -290,6 +329,7 @@ fn every_pair_on_every_date() {
         100.0 * fuel_off
     );
     println!("beside a station: {near:.1} to {far:.1} m");
+    println!("lowest above the destination: {:.0} km", low / 1e3);
     println!("failures: {failures:#?}");
     // A date that newly fails is a regression; one that now works leaves the list.
     assert_eq!(refused, NO_WAY);
@@ -389,25 +429,24 @@ fn leave(v: &mut Voyage) {
 /// Ten legs from the docks, with a full tank from each, over weeks of one clock.
 #[test]
 fn a_journey_of_ten_legs() {
-    use Body::{Earth, Mars, Venus};
     let mut v = usual();
     dock(&mut v);
     let mut sum = 0.0;
     // There and back to a planet without a station has to fit into one tank: with less thrust.
     let legs = [
-        (Mars, 0.3),
-        (Earth, 0.3),
-        (Venus, 0.1),
-        (Earth, 0.1),
-        (Mars, 0.3),
-        (Earth, 0.3),
-        (Mars, 0.2),
-        (Venus, 0.1),
-        (Mars, 0.1),
-        (Earth, 0.3),
+        (DEPOT, 0.3),
+        (HARBOR, 0.3),
+        (VENUS, 0.1),
+        (HARBOR, 0.1),
+        (DEPOT, 0.3),
+        (HARBOR, 0.3),
+        (DEPOT, 0.2),
+        (VENUS, 0.1),
+        (DEPOT, 0.1),
+        (HARBOR, 0.3),
     ];
-    for (i, (body, g)) in legs.into_iter().enumerate() {
-        let label = format!("leg {} to {body:?}", i + 1);
+    for (i, (to, g)) in legs.into_iter().enumerate() {
+        let label = format!("leg {} to {to:?}", i + 1);
         if v.docked() {
             let filled = refuel(&mut v);
             println!("{label}: filled in {filled:.1} s");
@@ -415,7 +454,7 @@ fn a_journey_of_ten_legs() {
         let journey = v.journey();
         let (before, tank) = (v.clock().time(), v.vessel().ship().propellant);
         let docked = v.docked();
-        let estimate = set_out_with(&mut v, body, g).unwrap_or_else(|r| panic!("{label}: {r:?}"));
+        let estimate = set_out_with(&mut v, to, g).unwrap_or_else(|r| panic!("{label}: {r:?}"));
         if docked {
             assert!(v.departing(), "{label}");
             leave(&mut v);
@@ -433,7 +472,7 @@ fn a_journey_of_ten_legs() {
         let lasts = plan.boost.length() / plan.accel + 120.0 + plan.brake.length() / plan.accel;
         let end = plan.start.t + lasts;
         assert!((v.flight().track.end().t - end).abs() < 1e-3, "{label}");
-        let r = arrive(&mut v, body, &estimate, &label);
+        let r = arrive(&mut v, to, &estimate, &label);
         assert!((v.clock().time() - end - 60.0).abs() < 1.0, "{label}");
         sum += r.seconds;
         println!(
@@ -445,7 +484,7 @@ fn a_journey_of_ten_legs() {
         );
         assert_eq!(v.journey(), journey, "{label}: one journey");
         assert!(v.trail().len() <= mission::trail::TRAIL_POINTS);
-        if Site::at(body).is_some() {
+        if to.site().is_some() {
             dock(&mut v);
         }
     }
@@ -459,7 +498,7 @@ fn docked_at_harbor() -> Value {
     let mut v = usual();
     dock(&mut v);
     refuel(&mut v);
-    v.pending.destination = Body::Mars;
+    v.pending.destination = DEPOT;
     v.to_json().unwrap()
 }
 
@@ -474,7 +513,7 @@ fn the_departure_clears_the_station() {
         }
         dock_port(&mut v, port);
         refuel(&mut v);
-        v.pending.destination = if site == Site::Harbor1 { Body::Mars } else { Body::Earth };
+        v.pending.destination = if site == Site::Harbor1 { DEPOT } else { HARBOR };
         v.depart();
         wait(&mut v);
         assert!(v.departing(), "{:?}", v.refusal());
@@ -661,8 +700,8 @@ fn saves_in_every_phase_of_a_leg() {
     warp(&mut v, 10_000);
     same(&mut v, 60, "on the leg");
     // A leg from the parking orbit, saved while it is planned.
-    let mut v = at(date(1), Body::Venus);
-    v.pending.destination = Body::Mercury;
+    let mut v = at(date(1), VENUS);
+    v.pending.destination = MERCURY;
     v.depart();
     assert_eq!(v.to_json().unwrap()["leg"]["stage"], "Planning");
     let mut copy = reload(&v);
@@ -713,23 +752,50 @@ fn refused(v: &mut Voyage, german: &str, english: &str) -> Refusal {
 #[test]
 fn already_there() {
     let mut v = usual();
-    v.pending.destination = Body::Earth;
+    v.pending.destination = HARBOR;
     assert_eq!(v.next_leg().outlook, Outlook::Here);
     refused(&mut v, "Schon da: Hafen 1 (Erde)", "Already there: Harbor 1 (Earth)");
     // Docked there all the same.
     let mut v = Voyage::from_json(&docked_at_harbor()).unwrap();
-    v.pending.destination = Body::Earth;
+    v.pending.destination = HARBOR;
     refused(&mut v, "Schon da: Hafen 1 (Erde)", "Already there: Harbor 1 (Earth)");
     assert!(v.docked());
-    let mut v = at(date(0), Body::Mars);
-    v.pending.destination = Body::Mars;
+    let mut v = at(date(0), DEPOT);
+    v.pending.destination = DEPOT;
     refused(&mut v, "Schon da: Depot 2 (Mars)", "Already there: Depot 2 (Mars)");
+    // The parking orbit of a planet, within a twentieth of its radius.
+    for (body, german, english) in [
+        (Body::Earth, "Schon da: Erde", "Already there: Earth"),
+        (Body::Mars, "Schon da: Mars", "Already there: Mars"),
+        (Body::Venus, "Schon da: Venus", "Already there: Venus"),
+    ] {
+        let mut v = at(date(0), Destination::Planet(body));
+        v.pending.destination = Destination::Planet(body);
+        assert_eq!(v.next_leg().outlook, Outlook::Here);
+        refused(&mut v, german, english);
+    }
+    let v = at(date(0), MARS);
+    let t = v.clock().time();
+    for (share, here) in [(0.97, true), (1.03, true), (0.93, false), (1.07, false)] {
+        let radius = share * parking_radius(Body::Mars).unwrap();
+        let x = Vec3::new(1.0, 0.0, 0.0);
+        let mut off = placed(&v, Target::circular_orbit(Body::Mars, radius, x, Vec3::Z).state(t));
+        off.pending.destination = MARS;
+        assert_eq!(off.next_leg().outlook == Outlook::Here, here, "{share}");
+    }
+    // At the planet's orbit the station is another destination, and the other way round.
+    let mut v = at(date(0), MARS);
+    v.pending.destination = DEPOT;
+    assert_ne!(v.next_leg().outlook, Outlook::Here);
+    let mut v = at(date(0), DEPOT);
+    v.pending.destination = MARS;
+    assert_ne!(v.next_leg().outlook, Outlook::Here);
 }
 
 #[test]
 fn an_empty_tank_and_the_thrust_that_suffices() {
-    let mut v = at(date(0), Body::Earth);
-    v.pending.destination = Body::Mars;
+    let mut v = at(date(0), HARBOR);
+    v.pending.destination = DEPOT;
     let mut v = changed(&v, |json| json["vessel"]["propellant"] = json!(1e3));
     let r = refused(
         &mut v,
@@ -743,11 +809,11 @@ fn an_empty_tank_and_the_thrust_that_suffices() {
 
     // From the dock and in flight: the step named really suffices.
     let docked = Voyage::from_json(&docked_at_harbor()).unwrap();
-    let mut free = at(date(2), Body::Earth);
-    free.pending.destination = Body::Mars;
+    let mut free = at(date(2), HARBOR);
+    free.pending.destination = DEPOT;
     for (start, from_dock) in [(docked, true), (free, false)] {
         let mut v = changed(&start, |json| json["vessel"]["propellant"] = json!(100e3));
-        v.pending.destination = Body::Mars;
+        v.pending.destination = DEPOT;
         v.pending.g = 1.0;
         v.depart();
         wait(&mut v);
@@ -774,8 +840,8 @@ fn an_empty_tank_and_the_thrust_that_suffices() {
 #[test]
 fn a_tank_that_is_just_enough() {
     let docked = Voyage::from_json(&docked_at_harbor()).unwrap();
-    let mut free = at(date(2), Body::Mars);
-    free.pending.destination = Body::Venus;
+    let mut free = at(date(2), DEPOT);
+    free.pending.destination = VENUS;
     for start in [docked, free] {
         let accepted = |kg: f64| {
             let mut v = changed(&start, |json| json["vessel"]["propellant"] = json!(kg));
@@ -812,23 +878,33 @@ fn a_tank_that_is_just_enough() {
 
 #[test]
 fn the_end_of_the_orbit_data() {
-    let mut v = voyage_at(from_date(2049, 12, 15), 0.3, Body::Mars);
-    v.pending.destination = Body::Jupiter;
+    let mut v = voyage_at(from_date(2049, 12, 15), 0.3, DEPOT);
+    v.pending.destination = JUPITER;
     v.pending.g = 0.1;
     refused(&mut v, "Ankunft außerhalb 1800 bis 2050", "Arrival outside 1800 to 2050");
 }
 
 #[test]
 fn a_fresh_journey_cannot_go_to_the_earth() {
-    let mut v = usual();
-    v.pending.destination = Body::Earth;
-    v.press_fresh();
-    assert!(!v.is_planning());
-    assert_eq!(v.refusal(), Some(Refusal::FromEarth));
-    assert_eq!(v.error().unwrap(), "Die Reise beginnt an der Erde: anderes Ziel wählen");
-    lang::with(Lang::English, || {
-        assert_eq!(v.error().unwrap(), "The journey starts at Earth: choose another destination");
-    });
+    for destination in [HARBOR, EARTH] {
+        let mut v = usual();
+        v.pending.destination = destination;
+        v.press_fresh();
+        assert!(!v.is_planning());
+        assert_eq!(v.refusal(), Some(Refusal::FromEarth));
+        assert_eq!(v.error().unwrap(), "Die Reise beginnt an der Erde: anderes Ziel wählen");
+        lang::with(Lang::English, || {
+            let english = "The journey starts at Earth: choose another destination";
+            assert_eq!(v.error().unwrap(), english);
+        });
+    }
+    for destination in [DEPOT, MARS, VENUS] {
+        let mut v = usual();
+        v.pending.destination = destination;
+        v.press_fresh();
+        wait(&mut v);
+        assert_eq!((v.journey(), v.flight().config.destination), (1, destination));
+    }
 }
 
 /// From behind the Earth the straight way to Harbor 1 leads through it.
@@ -843,29 +919,28 @@ fn a_way_through_a_body() {
     // to the station starts that way.
     let state = State { t, pos: earth.pos - out * 1.2e7, vel: earth.vel };
     let mut v = placed(&v, state);
-    v.pending.destination = Body::Earth;
+    v.pending.destination = HARBOR;
     refused(&mut v, "Der Weg führt durch die Erde", "The way leads through Earth");
 }
 
 #[test]
 fn the_line_about_the_next_leg() {
     let mut v = usual();
-    v.pending.destination = Body::Venus;
+    v.pending.destination = VENUS;
     let line = hud::instruments(&v).next_flight;
     assert!(line.starts_with("Enter: Venus · 0,30 g · "), "{line}");
     assert!(line.contains(" T ") && line.ends_with(" t"), "{line}");
-    v.pending.destination = Body::Mars;
+    v.pending.destination = DEPOT;
     lang::with(Lang::English, || {
         let line = hud::instruments(&v).next_flight;
         assert!(line.starts_with("Enter: Depot 2 (Mars) · 0.30 g · "), "{line}");
         assert!(line.contains(" d "), "{line}");
     });
-    assert_eq!(destination_name(Body::Earth), "Hafen 1 (Erde)");
-    lang::with(Lang::English, || assert_eq!(destination_name(Body::Earth), "Harbor 1 (Earth)"));
     // The fresh journey for five seconds after its date has changed.
     v.pending.date += 3.0 * DAY;
     v.advance(0.1);
-    assert_eq!(hud::instruments(&v).next_flight, "Neuer Flug: 13.09.2035 · 0,30 g · Mars");
+    let fresh = "Neuer Flug: 13.09.2035 · 0,30 g · Depot 2 (Mars)";
+    assert_eq!(hud::instruments(&v).next_flight, fresh);
     assert!(hud::text(&v).contains("Neuer Flug: Start 2035-09-13"));
     for _ in 0..19 {
         v.advance(0.25);
@@ -995,8 +1070,8 @@ fn starting_over_asks_first_once_there_is_progress() {
     v.press_restart();
     assert!(!v.docked() && v.clock().ticks() == 0);
     // A leg flown counts too, also after loading.
-    let mut v = at(date(0), Body::Mars);
-    set_out(&mut v, Body::Earth).unwrap();
+    let mut v = at(date(0), DEPOT);
+    set_out(&mut v, HARBOR).unwrap();
     let mut v = reload(&v);
     v.press_restart();
     assert_eq!(v.hint(), Some(RESTART_HINT));
@@ -1034,8 +1109,8 @@ fn the_learning_mode_stays_as_it_was() {
 /// With Mercury in the way the autopilot waits on its orbit, and the display says for how long.
 #[test]
 fn waiting_on_the_orbit_is_told() {
-    let mut v = at(date(1), Body::Mercury);
-    set_out(&mut v, Body::Venus).unwrap();
+    let mut v = at(date(1), MERCURY);
+    set_out(&mut v, VENUS).unwrap();
     let wait = v.flight().plan.start.t - v.clock().time();
     assert!((14_000.0..16_000.0).contains(&wait), "{wait} s");
     let note = "Warte auf der Bahn: Triebwerk aus, Start in 4 h 10 min";
@@ -1058,15 +1133,19 @@ fn the_panel_flies_on() {
     let mut v = Voyage::from_json(&docked_at_harbor()).unwrap();
     let row = |v: &Voyage| mission::docking::panel(v).unwrap().rows[1].clone();
     assert_eq!((row(&v).key.as_str(), row(&v).state), ("Enter", RowState::Ready));
-    v.pending.destination = Body::Earth;
+    v.pending.destination = HARBOR;
     assert_eq!((row(&v).status.as_str(), row(&v).state), ("du bist da", RowState::Done));
-    v.pending.destination = Body::Jupiter;
+    assert_eq!(row(&v).name, "Nach Hafen 1 (Erde)");
+    v.pending.destination = EARTH;
+    assert_eq!((row(&v).name.as_str(), row(&v).state), ("Zur Erde", RowState::Ready));
+    lang::with(Lang::English, || assert_eq!(row(&v).name, "To Earth"));
+    v.pending.destination = JUPITER;
     v.pending.g = 1.0;
     // The preview is computed again for the new choice.
     assert_eq!((row(&v).status.as_str(), row(&v).state), ("Tank zu klein", RowState::Short));
     let i = hud::instruments(&v);
     assert!(i.next_flight_short && i.next_flight.ends_with("\nTank zu klein"), "{}", i.next_flight);
-    v.pending = FlightConfig { destination: Body::Mars, g: 0.3, ..v.pending };
+    v.pending = FlightConfig { destination: DEPOT, g: 0.3, ..v.pending };
     mission::docking::choose(&mut v, 1);
     assert_eq!(row(&v).status, "wird geprüft");
     assert_eq!(hud::instruments(&v).next_flight, "Nächster Flug: Depot 2 (Mars)");
@@ -1085,10 +1164,239 @@ fn a_fall_that_no_thrust_can_stop_is_refused_at_once() {
     let earth = Body::Earth.state(t);
     let out = (v.station(Site::Harbor1).state(t).pos - earth.pos).normalize();
     let mut v = placed(&v, State { t, pos: earth.pos - out * 1.2e7, vel: earth.vel });
-    v.pending = FlightConfig { destination: Body::Earth, g: 0.05, ..v.pending };
+    v.pending = FlightConfig { destination: HARBOR, g: 0.05, ..v.pending };
     let asked = std::time::Instant::now();
     v.depart();
     wait(&mut v);
     assert_eq!(v.refusal(), Some(Refusal::Through(Body::Earth)));
     assert!(asked.elapsed() < Duration::from_secs(10), "{:?}", asked.elapsed());
+}
+
+/// Where a short leg starts, at one of several places of the orbit.
+fn start_at(place: Destination, date: f64, angle: f64) -> Voyage {
+    let v = at(date, place);
+    let Destination::Planet(body) = place else { return v };
+    let t = v.clock().time();
+    let x = Vec3::new(angle.cos(), angle.sin(), 0.0);
+    let radius = parking_radius(body).unwrap();
+    placed(&v, Target::circular_orbit(body, radius, x, Vec3::Z).state(t))
+}
+
+/// Between a planet's orbit and its station, both ways.
+const SHORT: [(Destination, Destination); 4] =
+    [(HARBOR, EARTH), (EARTH, HARBOR), (DEPOT, MARS), (MARS, DEPOT)];
+
+/// Flies a short leg with the thrust `g`; [`arrive`] checks the end from the raw state.
+fn short(from: Destination, to: Destination, k: usize, g: f64) -> Report {
+    let angle = k as f64 * 2.399_963;
+    let mut v = start_at(from, date(k % 6) + k as f64 * 7.3 * 3600.0, angle);
+    let label = format!("{from:?} to {to:?}, {k}, {g} g");
+    let estimate = set_out_with(&mut v, to, g).unwrap_or_else(|r| panic!("{label}: {r:?}"));
+    let report = arrive(&mut v, to, &estimate, &label);
+    println!(
+        "{:16} to {:16} {k} {g:.2} g: {:6.2} h, {:5.2} t, {:6.0} km above, estimate {:+.1}%",
+        from.name(),
+        to.name(),
+        report.seconds / 3600.0,
+        report.propellant / 1e3,
+        report.lowest / 1e3,
+        100.0 * report.time_off,
+    );
+    report
+}
+
+/// A short leg takes a few hours and a few tonnes, and stays clear of the planet: a twentieth of
+/// its radius above it at least, where a flight would carry a warning.
+fn sensible(to: Destination, r: &Report, label: &str) {
+    assert!(r.seconds < 12.0 * 3600.0, "{label}: {} s", r.seconds);
+    assert!(r.propellant < 20e3, "{label}: {} kg", r.propellant);
+    assert!(r.lowest >= 0.05 * to.body().radius(), "{label}: {} m", r.lowest);
+}
+
+#[test]
+fn short_legs_around_one_planet() {
+    for (i, (from, to)) in SHORT.into_iter().enumerate() {
+        for k in [i, i + 7] {
+            sensible(to, &short(from, to, k, 0.3), &format!("{from:?} to {to:?}, {k}"));
+        }
+    }
+}
+
+/// From many places and with every kind of thrust. Run with `--release -- --ignored --nocapture`.
+#[test]
+#[ignore = "a few minutes even in release"]
+fn short_legs_from_all_around() {
+    for (from, to) in SHORT {
+        for k in 0..24 {
+            sensible(to, &short(from, to, k, 0.3), &format!("{from:?} to {to:?}, {k}"));
+        }
+        for g in [0.05, 0.15, 1.0] {
+            for k in 0..6 {
+                sensible(to, &short(from, to, k, g), &format!("{from:?} to {to:?}, {k}, {g}"));
+            }
+        }
+    }
+}
+
+/// From the dock the ship first moves out, then flies the few hours down to the planet.
+#[test]
+fn from_the_dock_down_to_the_planet() {
+    let mut v = Voyage::from_json(&docked_at_harbor()).unwrap();
+    v.pending.destination = EARTH;
+    let estimate = set_out(&mut v, EARTH).unwrap();
+    assert!(v.departing());
+    leave(&mut v);
+    assert_eq!((v.refusal(), v.mode()), (None, Mode::Autopilot));
+    let r = arrive(&mut v, EARTH, &estimate, "from the dock");
+    sensible(EARTH, &r, "from the dock");
+    // Arrived: there, and the station is the next thing to fly to.
+    refused(&mut v, "Schon da: Erde", "Already there: Earth");
+    let estimate = set_out(&mut v, HARBOR).unwrap();
+    sensible(HARBOR, &arrive(&mut v, HARBOR, &estimate, "back up"), "back up");
+    dock(&mut v);
+}
+
+#[test]
+fn z_goes_through_all_destinations() {
+    let mut v = usual();
+    assert_eq!(v.pending.destination, DEPOT);
+    let mut seen = Vec::new();
+    for _ in 0..7 {
+        v.choose_next_destination();
+        seen.push(v.pending.destination);
+    }
+    assert_eq!(seen, [MARS, VENUS, MERCURY, JUPITER, HARBOR, EARTH, DEPOT]);
+    // The learning mode goes through the planets as before, each with its station.
+    v.set_systems(Some(Systems::default()));
+    let mut names = Vec::new();
+    for _ in 0..5 {
+        v.choose_next_destination();
+        names.push(v.pending.destination);
+    }
+    assert_eq!(names, [VENUS, MERCURY, JUPITER, HARBOR, DEPOT]);
+    v.pending.date += 3.0 * DAY;
+    v.advance(0.1);
+    assert_eq!(hud::instruments(&v).next_flight, "Neuer Flug: 13.09.2035 · 0,30 g · Mars");
+}
+
+/// Heading for the planet, the readout, the mark and the speed mean the planet, and its station
+/// counts only close by.
+#[test]
+fn the_readout_means_what_was_chosen() {
+    for (destination, name, station) in
+        [(MARS, "Mars", None), (DEPOT, "Depot 2", Some(Site::Depot2))]
+    {
+        let mut v = usual();
+        set_out_with_start(&mut v, destination);
+        let t = v.clock().time();
+        let depot = v.station(Site::Depot2);
+        // 50 km behind the depot, at its speed.
+        let state = depot.alongside(t, -50e3).state(t);
+        let mut v = placed(&v, state);
+        v.pending.destination = destination;
+        v.advance(0.0);
+        assert_eq!(v.target_station(), station, "{destination:?}");
+        assert_eq!(v.speed_station(), station, "{destination:?}");
+        let i = hud::instruments(&v);
+        assert_eq!(i.target.name, name);
+        let label = station.map_or("relativ zum Mars", |_| "relativ zu Depot 2");
+        assert_eq!(i.speed_label, label);
+        // Aid 7 aims at the same thing.
+        v.aim(Aim::Target);
+        let aimed = v.assist().unwrap();
+        assert_eq!(aimed.station.is_some(), station.is_some(), "{destination:?}");
+        assert_eq!(aimed.body, Body::Mars);
+    }
+    // Within 5 km the station counts by itself.
+    let mut v = usual();
+    set_out_with_start(&mut v, MARS);
+    let t = v.clock().time();
+    let near = v.station(Site::Depot2).alongside(t, -3e3).state(t);
+    let mut v = placed(&v, near);
+    v.pending.destination = MARS;
+    v.advance(0.0);
+    assert_eq!(v.speed_station(), Some(Site::Depot2));
+    assert_eq!(v.target_station(), None);
+    assert_eq!(hud::instruments(&v).target.name, "Mars");
+}
+
+/// A fresh journey to `destination`.
+fn set_out_with_start(v: &mut Voyage, destination: Destination) {
+    v.pending.destination = destination;
+    v.press_fresh();
+    wait(v);
+    assert_eq!(v.flight().config.destination, destination, "{:?}", v.refusal());
+}
+
+/// A first flight to the planet itself ends on its parking orbit and the autopilot holds it.
+#[test]
+fn a_fresh_journey_to_mars_itself() {
+    let mut v = usual();
+    set_out_with_start(&mut v, MARS);
+    let end = v.flight().track.end().t;
+    fly_to(&mut v, end + 60.0);
+    // After the arrival the warp may be raised again.
+    fly_to(&mut v, end + 3.0 * DAY);
+    assert!(v.vessel().arrived() && v.mode() == Mode::Autopilot);
+    parked(&v, Body::Mars, "three days after arrival");
+    v.pending.destination = MARS;
+    assert_eq!(v.next_leg().outlook, Outlook::Here);
+    let lines = hud::instruments(&v);
+    assert_eq!(lines.target.name, "Mars");
+}
+
+/// The choice is saved; a file without the mark means the station, as before.
+#[test]
+fn saves_keep_planet_and_station_apart() {
+    for (destination, mark) in [(MARS, true), (DEPOT, false), (VENUS, false)] {
+        let mut v = usual();
+        set_out_with_start(&mut v, destination);
+        v.pending.destination = destination;
+        let json = v.to_json().unwrap();
+        for path in ["/flight/config", "/pending", "/origin/config"] {
+            let Some(config) = json.pointer(path) else { continue };
+            assert_eq!(config.get("planet").is_some(), mark, "{path}: {config}");
+        }
+        let copy = reload(&v);
+        assert_eq!(copy.to_json(), Some(json));
+        assert_eq!(copy.flight().config.destination, destination);
+        assert_eq!(copy.pending.destination, destination);
+    }
+    // "Already there" survives loading, for planet and station.
+    for place in [MARS, DEPOT, EARTH, HARBOR] {
+        let mut v = at(date(0), place);
+        v.pending.destination = place;
+        v.depart();
+        assert_eq!(reload(&v).refusal(), Some(Refusal::Here(place)));
+    }
+    // A leg to the planet saved while it is planned.
+    let mut v = at(date(0), DEPOT);
+    v.pending.destination = MARS;
+    v.depart();
+    let mut copy = reload(&v);
+    wait(&mut v);
+    wait(&mut copy);
+    assert_eq!(copy.to_json(), v.to_json());
+    same(&mut v, 30, "down to Mars");
+}
+
+/// The map's button flies to what was clicked.
+#[test]
+fn the_map_flies_to_planet_or_station() {
+    use mission::{Focus, map::info};
+    let pairs = [
+        (Focus::Body(Body::Mars), MARS),
+        (Focus::Station(Site::Depot2), DEPOT),
+        (Focus::Body(Body::Earth), EARTH),
+        (Focus::Station(Site::Harbor1), HARBOR),
+    ];
+    for (focus, destination) in pairs {
+        assert_eq!(info::destination_of(focus), Some(destination));
+    }
+    let mut v = usual();
+    let to = info::destination_of(Focus::Body(Body::Mars)).unwrap();
+    v.fly_there(to);
+    wait(&mut v);
+    assert_eq!((v.refusal(), v.flight().config.destination), (None, MARS));
+    assert_eq!(info::flight(&v, false).unwrap().title, "FLUG NACH MARS");
 }

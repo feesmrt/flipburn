@@ -14,7 +14,7 @@ use bevy::{
 };
 use mission::{
     Controls,
-    control::{cycle_focus, next_destination, step_g},
+    control::{cycle_focus, step_g},
     docking::{
         keys::{self as thruster_keys, Held, ThrusterKey},
         view,
@@ -157,7 +157,7 @@ pub fn keys(
     // A key code names the position: on a German keyboard the key labelled Z reports as the Y
     // position, so both work.
     if keys.just_pressed(KeyCode::KeyZ) || keys.just_pressed(KeyCode::KeyY) {
-        voyage.pending.destination = next_destination(voyage.pending.destination);
+        voyage.choose_next_destination();
     }
     if keys.just_pressed(KeyCode::Enter) {
         if shift {

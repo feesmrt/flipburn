@@ -17,6 +17,7 @@ pub mod air;
 pub mod blast;
 pub mod burn;
 pub mod control;
+pub mod destination;
 pub mod docking;
 pub mod flight;
 pub mod galaxy;
@@ -49,6 +50,7 @@ pub mod trail;
 pub mod voyage;
 
 pub use control::Focus;
-pub use flight::{DESTINATIONS, Flight, FlightConfig, Phase, Warning, closest};
+pub use destination::{DESTINATIONS, Destination};
+pub use flight::{Flight, FlightConfig, Phase, Warning, closest};
 pub use planner::Planner;
 pub use voyage::{Controls, Crash, Reading, Systems, Voyage};

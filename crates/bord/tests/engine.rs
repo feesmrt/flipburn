@@ -32,7 +32,11 @@ fn code(body: &str) -> String {
 }
 
 fn voyage() -> Voyage {
-    let config = FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination: Body::Mars };
+    let config = FlightConfig {
+        date: from_date(2035, 9, 10),
+        g: 0.3,
+        destination: mission::Destination::usual(Body::Mars),
+    };
     let mut v = Voyage::new(Flight::new(config).unwrap());
     v.start_outage();
     v.set_systems(Some(EVERYTHING));

@@ -10,11 +10,12 @@
 //! foreign input: every value is checked. Error messages are game texts in the current language.
 
 use crate::{
-    Flight, FlightConfig, Planner, Systems, Voyage,
+    DESTINATIONS, Destination, Flight, FlightConfig, Planner, Systems, Voyage,
     burn::{Burn, End, Engine},
-    flight::{date_in_range, orbit_target, parking_radius},
+    flight::{date_in_range, orbit_target},
     hud::{Cause, PlanFailure},
     leg::{Checkpoint, Legs, Refusal, STAGES},
+    look,
     station::Site,
     trail::{TRAIL_POINTS, Trail},
     voyage::{
@@ -337,7 +338,9 @@ fn state(s: State) -> Value {
 
 fn config(c: FlightConfig) -> Value {
     let FlightConfig { date, g, destination } = c;
-    json!({ "date": date, "g": g, "destination": name(destination) })
+    let mut out = json!({ "date": date, "g": g });
+    look::write_destination(&mut out, destination);
+    out
 }
 
 fn plan(p: Plan) -> Value {
@@ -554,7 +557,15 @@ fn refusal(r: Refusal) -> Value {
     match r {
         Refusal::Fuel(g) => json!({ "kind": "fuel", "g": g }),
         Refusal::Through(body) => json!({ "kind": "through", "body": name(body) }),
-        Refusal::Here(site) => json!({ "kind": "here", "site": name(site) }),
+        Refusal::Here(destination) => {
+            let mut out = kind("here");
+            match destination {
+                // As saves had it before planets and stations were told apart.
+                Destination::Station(site) => out["site"] = json!(name(site)),
+                Destination::Planet(body) => out["body"] = json!(name(body)),
+            }
+            out
+        }
         Refusal::ArrivalDate => kind("arrival"),
         Refusal::FromEarth => kind("from_earth"),
         Refusal::NoWay => kind("no_way"),
@@ -571,7 +582,10 @@ fn read_refusal(v: &Value) -> Result<Refusal, String> {
             None => None,
         }),
         Some("through") => Refusal::Through(named(v, "body", &Body::ALL)?),
-        Some("here") => Refusal::Here(named(v, "site", &Site::ALL)?),
+        Some("here") => Refusal::Here(match v.get("site") {
+            Some(_) => Destination::Station(named(v, "site", &Site::ALL)?),
+            None => Destination::Planet(named(v, "body", &Body::ALL)?),
+        }),
         Some("arrival") => Refusal::ArrivalDate,
         Some("from_earth") => Refusal::FromEarth,
         Some("no_way") => Refusal::NoWay,
@@ -650,8 +664,9 @@ fn read_state(v: &Value) -> Result<State, String> {
 }
 
 fn read_config(v: &Value) -> Result<FlightConfig, String> {
-    let destination = named(v, "destination", &Body::ALL)?;
-    parking_radius(destination).ok_or_else(|| bad("destination"))?;
+    let destination = look::read_destination(v)
+        .filter(|d| DESTINATIONS.contains(d))
+        .ok_or_else(|| bad("destination"))?;
     Ok(FlightConfig {
         date: num(v, "date", -1e13, 1e13)?,
         g: num(v, "g", 1e-3, 10.0)?,
@@ -686,7 +701,7 @@ fn read_flight(v: &Value) -> Result<Flight, String> {
         return Ok(flight);
     };
     let goal = read_target(goal)?;
-    if goal.body != config.destination {
+    if goal.body != config.destination.body() {
         return Err(bad("target"));
     }
     Ok(flight.aimed(goal))

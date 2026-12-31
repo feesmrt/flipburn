@@ -9,11 +9,11 @@
 //! rate or time warp.
 
 use crate::{
-    Flight, FlightConfig, Voyage, docking,
+    DESTINATIONS, Destination, Flight, FlightConfig, Voyage, closest, docking,
     flight::parking_radius,
-    hud,
+    hud, orbit,
     scene::reference_body,
-    station::{BESIDE, Site},
+    station::BESIDE,
     voyage::{CONFIRM_TIME, FRESH_HINT, MANUAL_WARP, RESTART_HINT, station_of},
 };
 use lang::t;
@@ -46,6 +46,9 @@ pub const RESERVE: f64 = 1.02;
 pub const ESTIMATE_ERROR: f64 = 0.03;
 /// Within this speed relative to a station in m/s, and in docking range, the ship is there.
 const THERE_SPEED: f64 = 1.0;
+/// On an orbit whose lowest and highest point are within this share of the parking orbit's radius,
+/// the ship is at the planet.
+pub const THERE_ORBIT: f64 = 0.05;
 /// Shares of the thrust tried first. A slightly gentler one arrives hours later, when a station
 /// has moved on round its planet and may be reached without passing through it.
 const NEAR_MARGINS: [f64; 7] = [PLAN_MARGIN, 0.94, 0.93, 0.92, 0.91, 0.8, 0.6];
@@ -53,6 +56,9 @@ const NEAR_MARGINS: [f64; 7] = [PLAN_MARGIN, 0.94, 0.93, 0.92, 0.91, 0.8, 0.6];
 const WAITS: u32 = 8;
 /// Step attempts for the coast before a plan starts.
 const ATTEMPTS: u64 = 100_000;
+/// A leg around one planet keeps at least this many of its radii from its centre, the limit below
+/// which a flight carries a warning.
+const SKIM: f64 = 1.05;
 /// [`coast_hit`] looks at this many seconds of the coast at a time.
 const COAST_PIECE: f64 = 600.0;
 /// [`doomed`] looks this far ahead, in s; later the thrust can always have made the difference.
@@ -64,14 +70,6 @@ const PREVIEW_PERIOD: f64 = 0.25;
 /// The line about the fresh journey stays this long after its date has changed, in s.
 const DATE_TIME: f64 = 5.0;
 
-/// The destination as the player chooses it: a station and its planet are one.
-pub fn destination_name(body: Body) -> String {
-    match Site::at(body) {
-        Some(site) => format!("{} ({})", site.name(), hud::body_name(body)),
-        None => hud::body_name(body).into(),
-    }
-}
-
 /// Why a leg is not flown. Nothing changes then.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Refusal {
@@ -81,8 +79,8 @@ pub enum Refusal {
     Through(Body),
     /// Arrival after the end of the orbit data.
     ArrivalDate,
-    /// The ship is at the station of the destination.
-    Here(Site),
+    /// The ship is at the destination already.
+    Here(Destination),
     /// A fresh journey starts at the Earth, so that cannot be its destination.
     FromEarth,
     /// The autopilot found no trajectory.
@@ -126,8 +124,8 @@ impl Refusal {
             Self::ArrivalDate => {
                 t!("Ankunft außerhalb 1800 bis 2050", "Arrival outside 1800 to 2050").into()
             }
-            Self::Here(site) => {
-                let name = destination_name(site.body());
+            Self::Here(destination) => {
+                let name = destination.name();
                 t!(format!("Schon da: {name}"), format!("Already there: {name}"))
             }
             Self::FromEarth => t!(
@@ -158,7 +156,7 @@ pub enum Outlook {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NextLeg {
     /// Where to.
-    pub destination: Body,
+    pub destination: Destination,
     /// Thrust in g.
     pub g: f64,
     /// Flight time from now in s.
@@ -229,32 +227,40 @@ pub(crate) struct Legs {
 #[derive(Clone)]
 struct Problem {
     vessel: Vessel,
-    /// The station at the destination.
+    /// The station flown to.
     station: Option<Station>,
-    destination: Body,
+    destination: Destination,
+    /// Radius of the parking orbit, if a planet is flown to.
+    radius: f64,
     /// Δv needed before the leg, m/s.
     extra: f64,
 }
 
-/// The places the autopilot may aim for from `now`: beside the station, or on the parking orbit
-/// of `destination` sideways to the way there, on either side.
-fn goals(
-    now: State,
+/// What the autopilot aims for.
+#[derive(Clone, Copy)]
+struct Goal {
+    /// The station flown to; otherwise the parking orbit.
     station: Option<Station>,
-    destination: Body,
-) -> Vec<Box<dyn Fn(f64) -> Target>> {
+    body: Body,
+    /// Radius of the parking orbit in m.
+    radius: f64,
+}
+
+/// The places the autopilot may aim for from `now`: beside the station, or on the parking orbit
+/// sideways to the way there, on either side.
+fn goals(now: State, goal: Goal) -> Vec<Box<dyn Fn(f64) -> Target>> {
+    let Goal { station, body, radius } = goal;
     if let Some(station) = station {
         return vec![Box::new(move |t| station.alongside(t, -BESIDE))];
     }
-    let radius = parking_radius(destination).unwrap_or_default();
-    let way = destination.position(now.t) - now.pos;
+    let way = body.position(now.t) - now.pos;
     let mut side = way.cross(Vec3::Z);
     if side.length() < 1.0 {
         side = Vec3::new(1.0, 0.0, 0.0);
     }
     [side, -side]
         .map(|side| {
-            let target = Target::circular_orbit(destination, radius, side, Vec3::Z);
+            let target = Target::circular_orbit(body, radius, side, Vec3::Z);
             Box::new(move |_| target) as Box<dyn Fn(f64) -> Target>
         })
         .into()
@@ -321,24 +327,25 @@ type Found = Option<(Plan, Target)>;
 #[derive(Clone)]
 struct Search {
     vessel: Vessel,
-    station: Option<Station>,
-    destination: Body,
+    goal: Goal,
     wait: f64,
+    /// Leave out the thorough searches, whose failures take seconds.
+    brief: bool,
 }
 
 impl Search {
-    /// The quick search on every side, then the thorough one of a replanning.
+    /// The quick search on every side, then the thorough one of a replanning, unless brief.
     fn trials(&self) -> Vec<Trial> {
-        let sides = goals(self.vessel.state(), self.station, self.destination).len();
+        let sides = goals(self.vessel.state(), self.goal).len();
         let near = (0..sides)
             .flat_map(|side| NEAR_MARGINS.map(|m| Trial { side, margin: m, quick: true }));
         let full = (0..sides)
             .flat_map(|side| FALLBACK_MARGINS.map(|m| Trial { side, margin: m, quick: false }));
-        near.chain(full).collect()
+        near.chain(full.take(if self.brief { 0 } else { usize::MAX })).collect()
     }
 
     fn run(&self, Trial { side, margin, quick }: Trial) -> Found {
-        let goal = goals(self.vessel.state(), self.station, self.destination).swap_remove(side);
+        let goal = goals(self.vessel.state(), self.goal).swap_remove(side);
         let replan = if quick { replan_moving_near } else { replan_moving_at };
         replan(&self.vessel, goal, margin, self.wait).ok()
     }
@@ -347,13 +354,8 @@ impl Search {
 /// The results of the trials in their order. The first, which mostly succeeds, runs right here; if
 /// it is not enough, the others run side by side, since a thorough search that fails takes seconds.
 /// Each result depends on its trial alone, so what is found is the same as one after another.
-fn search(
-    vessel: &Vessel,
-    station: Option<Station>,
-    destination: Body,
-    wait: f64,
-) -> impl Iterator<Item = Found> {
-    let search = Search { vessel: vessel.clone(), station, destination, wait };
+fn search(vessel: &Vessel, goal: Goal, wait: f64, brief: bool) -> impl Iterator<Item = Found> {
+    let search = Search { vessel: vessel.clone(), goal, wait, brief };
     let mut trials = search.trials();
     let rest = trials.split_off(1.min(trials.len()));
     let first = search.clone();
@@ -423,8 +425,8 @@ impl Drop for InOrder {
 }
 
 /// Flight time in s and Δv in m/s from `now` with the thrust `g`, estimated.
-fn estimated(now: State, station: Option<Station>, destination: Body, g: f64) -> (f64, f64) {
-    let Some(goal) = goals(now, station, destination).into_iter().next() else {
+fn estimated(now: State, goal: Goal, g: f64) -> (f64, f64) {
+    let Some(goal) = goals(now, goal).into_iter().next() else {
         return (f64::INFINITY, f64::INFINITY);
     };
     let accel = PLAN_MARGIN * g * G0;
@@ -437,9 +439,13 @@ fn holds(available: f64, needed: f64) -> bool {
 }
 
 impl Problem {
+    fn goal(&self) -> Goal {
+        Goal { station: self.station, body: self.destination.body(), radius: self.radius }
+    }
+
     /// Flight time in s and Δv in m/s with the thrust `g`, estimated.
     fn estimate(&self, g: f64) -> (f64, f64) {
-        estimated(self.vessel.state(), self.station, self.destination, g)
+        estimated(self.vessel.state(), self.goal(), g)
     }
 
     /// Whether the tank holds `delta_v` m/s with the reserve.
@@ -451,22 +457,32 @@ impl Problem {
     /// `Fuel(None)` stands for too little propellant.
     ///
     /// If the body the ship orbits is in the way, it waits on its orbit until it has come round.
+    /// Also if nothing is found at all from here: from another place of the orbit the quick
+    /// search often succeeds.
     fn solve(&self, g: f64) -> Result<Flight, Refusal> {
         let now = self.vessel.state();
         let home = reference_body(now.pos, now.t);
         let period = TAU * ((now.pos - home.position(now.t)).length().powi(3) / home.mu()).sqrt();
-        let mut result = self.solve_after(0.0, g);
+        let mut result = self.solve_after(0.0, g, false);
+        let lost = result.as_ref().err() == Some(&Refusal::NoWay) && home != Body::Sun;
         for k in 1..WAITS {
-            if result.as_ref().err() != Some(&Refusal::Through(home)) {
+            if !lost && result.as_ref().err() != Some(&Refusal::Through(home)) {
                 break;
             }
-            result = self.solve_after(period * f64::from(k) / f64::from(WAITS), g);
+            let found = self.solve_after(period * f64::from(k) / f64::from(WAITS), g, lost);
+            // What has been refused from here stays the reason.
+            if !lost || found.is_ok() {
+                result = found;
+            }
+            if lost && result.is_ok() {
+                break;
+            }
         }
         result
     }
 
     /// [`Problem::solve`] after a coast of at least `wait` s.
-    fn solve_after(&self, wait: f64, g: f64) -> Result<Flight, Refusal> {
+    fn solve_after(&self, wait: f64, g: f64, brief: bool) -> Result<Flight, Refusal> {
         // A plan after a wait that ends in a body is of no use, and working out its start through
         // the middle of that body would take minutes.
         let now = self.vessel.state();
@@ -475,15 +491,23 @@ impl Problem {
         }
         let mut vessel = self.vessel.clone();
         vessel.set_max_accel(g * G0);
+        // Between the orbits of one planet there is room enough to keep clear of it: a plan that
+        // only just misses it is as good as one through it.
+        let home = reference_body(now.pos, now.t);
+        let above = |distance: f64| distance >= SKIM * home.radius();
+        let local = home != Body::Sun
+            && home == self.destination.body()
+            && above((now.pos - home.position(now.t)).length());
         let mut struck = None;
-        for (plan, target) in search(&vessel, self.station, self.destination, wait).flatten() {
+        for (plan, target) in search(&vessel, self.goal(), wait, brief).flatten() {
             let config = FlightConfig { date: plan.start.t, g, destination: self.destination };
             let flight = Flight::from_plan(config, plan).map_err(|_| Refusal::ArrivalDate)?;
             // Until the plan starts the ship coasts.
             let coast = coast_path(vessel.state(), plan.start.t, ATTEMPTS).unwrap_or_default();
             let hit = find_impact(&coast, |_| Vec3::ZERO)
                 .or_else(|| find_impact(flight.track.states(), |t| plan.thrust(t)));
-            if let Some(body) = hit.and_then(|h| h.obstacle.body()) {
+            let skims = local && !above(closest(flight.track.states(), home));
+            if let Some(body) = hit.and_then(|h| h.obstacle.body()).or(skims.then_some(home)) {
                 struck = Some(body);
                 continue;
             }
@@ -547,7 +571,7 @@ impl Voyage {
     }
 
     /// Where the leg leads that has been asked for and does not fly yet.
-    pub fn pending_leg(&self) -> Option<Body> {
+    pub fn pending_leg(&self) -> Option<Destination> {
         self.legs.pending.as_ref().map(|l| l.config.destination)
     }
 
@@ -561,27 +585,50 @@ impl Voyage {
         self.legs.date_left > 0.0
     }
 
-    /// The station the ship is at, if it is that of `destination`: in docking range and at rest.
-    pub(crate) fn there(&self, destination: Body) -> Option<Site> {
-        let site = Site::at(destination)?;
+    /// Whether the ship is at `destination` already: in docking range of the station and at rest
+    /// beside it, or on the parking orbit of the planet ([`THERE_ORBIT`]).
+    pub(crate) fn there(&self, destination: Destination) -> bool {
         let (ship, attitude) = self.render_state();
-        let station = self.station(site);
-        let speed = (ship.vel - station.state(ship.t).vel).length();
-        (docking::distance(&station, ship, attitude) <= docking::RANGE && speed < THERE_SPEED)
-            .then_some(site)
-    }
-
-    fn goal_station(&self, destination: Body) -> Option<Station> {
-        Site::at(destination).map(|s| station_of(&self.origin, s))
-    }
-
-    fn problem(&self, destination: Body, extra: f64) -> Problem {
-        Problem {
-            vessel: self.vessel.clone(),
-            station: self.goal_station(destination),
-            destination,
-            extra,
+        match destination {
+            Destination::Station(site) => {
+                let station = self.station(site);
+                let speed = (ship.vel - station.state(ship.t).vel).length();
+                docking::distance(&station, ship, attitude) <= docking::RANGE && speed < THERE_SPEED
+            }
+            Destination::Planet(body) => {
+                let Some(radius) = parking_radius(body) else { return false };
+                let o = orbit::around(body, ship);
+                let off = |height: f64| (height + body.radius() - radius).abs() / radius;
+                off(o.periapsis) <= THERE_ORBIT
+                    && o.apoapsis.is_some_and(|high| off(high) <= THERE_ORBIT)
+            }
         }
+    }
+
+    fn goal(&self, destination: Destination) -> Goal {
+        Goal {
+            station: destination.site().map(|s| station_of(&self.origin, s)),
+            body: destination.body(),
+            radius: destination.orbit_radius().unwrap_or_default(),
+        }
+    }
+
+    fn problem(&self, destination: Destination, extra: f64) -> Problem {
+        let Goal { station, radius, .. } = self.goal(destination);
+        Problem { vessel: self.vessel.clone(), station, destination, radius, extra }
+    }
+
+    /// Chooses the next destination in [`DESTINATIONS`]: the key Z. The learning mode chooses a
+    /// body as before, and with it its station.
+    pub fn choose_next_destination(&mut self) {
+        let mut next = self.pending.destination.next();
+        if self.learning() {
+            while next != Destination::usual(next.body()) {
+                next = next.next();
+            }
+        }
+        debug_assert!(DESTINATIONS.contains(&next));
+        self.pending.destination = next;
     }
 
     /// The next leg as chosen ([`Voyage::pending`]), from here. Cheap enough to ask in every
@@ -604,14 +651,14 @@ impl Voyage {
     }
 
     /// Like [`Voyage::next_leg`] for any destination, computed at once.
-    pub fn estimate_leg(&self, destination: Body) -> NextLeg {
+    pub fn estimate_leg(&self, destination: Destination) -> NextLeg {
         let g = self.pending.g;
         let extra = if self.docked() { DEPART_DELTA_V } else { 0.0 };
         let now = self.vessel.state();
-        let (seconds, delta_v) = estimated(now, self.goal_station(destination), destination, g);
+        let (seconds, delta_v) = estimated(now, self.goal(destination), g);
         let ship = self.vessel.ship();
         let propellant = ship.mass() * -(-(delta_v + extra) / ship.exhaust_velocity).exp_m1();
-        let outlook = if self.there(destination).is_some() {
+        let outlook = if self.there(destination) {
             Outlook::Here
         } else if !delta_v.is_finite() {
             Outlook::Unknown
@@ -624,7 +671,7 @@ impl Voyage {
     }
 
     /// Chooses `destination` and flies there, as [`Voyage::depart`]: the button of the map.
-    pub fn fly_there(&mut self, destination: Body) {
+    pub fn fly_there(&mut self, destination: Destination) {
         self.pending.destination = destination;
         self.depart();
     }
@@ -650,8 +697,8 @@ impl Voyage {
         self.error = None;
         self.legs.refusal = None;
         let config = FlightConfig { date: self.clock.time(), ..self.pending };
-        if let Some(site) = self.there(config.destination) {
-            self.legs.refusal = Some(Refusal::Here(site));
+        if self.there(config.destination) {
+            self.legs.refusal = Some(Refusal::Here(config.destination));
             return;
         }
         self.new_flight.cancel();
@@ -836,5 +883,260 @@ impl Voyage {
         }
         *self = back;
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{flight::FLIP_TIME, flight::START_RADIUS, flight::orbits, station::Site};
+    use sim::{
+        autopilot::{flip_and_burn, flip_and_burn_near},
+        ship::Ship,
+        time::DAY,
+    };
+
+    /// Lowest height above the surface in m, flight time in s and Δv in m/s; or why it failed.
+    type Outcome = Result<(f64, f64, f64), String>;
+
+    /// What a scan of one case found.
+    #[derive(Default)]
+    struct Tally {
+        flown: usize,
+        /// Refused, or the plan passes through the planet: date number and why.
+        failed: Vec<(usize, String)>,
+        /// Smallest height above the surface on the way, m.
+        lowest: f64,
+        longest: f64,
+        shortest: f64,
+        dearest: f64,
+    }
+
+    impl Tally {
+        fn add(&mut self, k: usize, outcome: Outcome) {
+            match outcome {
+                Ok((low, seconds, delta_v)) => {
+                    if self.flown == 0 {
+                        (self.lowest, self.shortest) = (f64::MAX, f64::MAX);
+                    }
+                    self.flown += 1;
+                    self.lowest = self.lowest.min(low);
+                    self.longest = self.longest.max(seconds);
+                    self.shortest = self.shortest.min(seconds);
+                    self.dearest = self.dearest.max(delta_v);
+                }
+                Err(why) => self.failed.push((k, why)),
+            }
+        }
+
+        fn line(&self) -> String {
+            format!(
+                "{:4}/{:<4} low {:8.0} km  time {:8.2} to {:8.2} h  Δv max {:6.1} km/s  {:?}",
+                self.flown,
+                self.flown + self.failed.len(),
+                self.lowest / 1e3,
+                self.shortest / 3600.0,
+                self.longest / 3600.0,
+                self.dearest / 1e3,
+                self.failed.iter().take(4).collect::<Vec<_>>()
+            )
+        }
+    }
+
+    /// Height of the lowest point of the track above the body; negative: through it.
+    fn lowest(flight: &Flight, body: Body) -> f64 {
+        closest(flight.track.states(), body) - body.radius()
+    }
+
+    /// On the circular orbit of radius `r` around `body`, at the angle `a` in the ecliptic.
+    fn on_orbit(body: Body, r: f64, a: f64, t: f64) -> State {
+        Target::circular_orbit(body, r, Vec3::new(a.cos(), a.sin(), 0.0), Vec3::Z).state(t)
+    }
+
+    /// Where a leg of the scan starts.
+    #[derive(Clone, Copy, Debug)]
+    enum From {
+        /// On the circular orbit of this radius.
+        Orbit(Body, f64),
+        /// Beside a station.
+        Beside(Site),
+    }
+
+    /// The leg from `from` to `to`, a planet with the parking orbit `radius` or a station.
+    fn leg_from(from: From, to: Destination, radius: f64, g: f64, k: usize) -> Outcome {
+        // Dates over 17 years, places over the whole orbit.
+        let t = from_date(2028, 2, 1) + k as f64 * 51.7 * DAY + k as f64 * 4321.0;
+        let a = k as f64 * 2.399_963;
+        let around = |site: Site, a: f64| {
+            let x = Vec3::new(a.cos(), a.sin(), 0.0);
+            let y = Vec3::new(-a.sin(), a.cos(), 0.0);
+            Station::circular(site.body(), t, site.orbit_radius(), x, y)
+        };
+        let state = match from {
+            From::Orbit(body, r) => on_orbit(body, r, a, t),
+            From::Beside(site) => around(site, a).alongside(t, -BESIDE).state(t),
+        };
+        let station = to.site().map(|site| around(site, 1.7 * a + 1.0));
+        let radius = to.site().map_or(radius, Site::orbit_radius);
+        let problem = Problem {
+            vessel: Vessel::new(state, Ship::default(), g * G0),
+            station,
+            destination: to,
+            radius,
+            // Whether there is a way, not whether the tank holds it: that is reported as Δv.
+            extra: -1e12,
+        };
+        let flight = problem.solve(g).map_err(|r| format!("{r:?}"))?;
+        let body = to.body();
+        let mut low = lowest(&flight, body);
+        // The planet left is not to be passed through either.
+        if let From::Orbit(home, _) = from {
+            low = low.min(lowest(&flight, home));
+        }
+        if low <= 0.0 {
+            return Err(format!("through: {low:.0} m"));
+        }
+        Ok((low, flight.track.end().t - t, flight.plan.delta_v()))
+    }
+
+    /// A fresh journey from the Earth, as [`Flight::new`] plans it, with this radius.
+    fn fresh(to: Body, radius: f64, g: f64, k: usize) -> Outcome {
+        let date = from_date(2035, 1, 1) + k as f64 * 3.0 * DAY;
+        let config = FlightConfig { date, g, destination: Destination::Planet(to) };
+        let (start, target) = orbits(config, radius);
+        let accel = PLAN_MARGIN * g * G0;
+        let plan = flip_and_burn(start, &target, accel, FLIP_TIME)
+            .or_else(|_| flip_and_burn_near(start, &target, accel, FLIP_TIME))
+            .map_err(|e| e.to_string())?;
+        let flight = Flight::from_plan(config, plan).map_err(|e| e.to_string())?;
+        let low = lowest(&flight, to);
+        if low <= 0.0 {
+            return Err(format!("through: {low:.0} m"));
+        }
+        Ok((low, plan.duration(), plan.delta_v()))
+    }
+
+    fn scan(dates: usize, case: impl Fn(usize) -> Outcome + Sync) -> Tally {
+        let next = AtomicUsize::new(0);
+        let found = Mutex::new(Vec::new());
+        thread::scope(|s| {
+            for _ in 0..6 {
+                s.spawn(|| {
+                    loop {
+                        let k = next.fetch_add(1, Ordering::Relaxed);
+                        if k >= dates {
+                            break;
+                        }
+                        let outcome = case(k);
+                        found.lock().unwrap().push((k, outcome));
+                    }
+                });
+            }
+        });
+        let mut found = found.into_inner().unwrap();
+        found.sort_by_key(|f| f.0);
+        let mut tally = Tally::default();
+        for (k, outcome) in found {
+            tally.add(k, outcome);
+        }
+        tally
+    }
+
+    /// The radius of the parking orbit at the Earth and Mars: every candidate with the real
+    /// planner over many dates, there and away. `cargo test --release -p mission parking_orbit_scan
+    /// -- --ignored --nocapture`; `FLIPBURN_SCAN=quick` for a tenth of the dates, `low` for gentle
+    /// thrust only.
+    #[test]
+    #[ignore = "many minutes even in release"]
+    fn parking_orbit_scan() {
+        if std::env::var("FLIPBURN_SCAN").as_deref() == Ok("low") {
+            return low_thrust();
+        }
+        let many = if std::env::var("FLIPBURN_SCAN").as_deref() == Ok("quick") { 12 } else { 120 };
+        let few = many / 10;
+        let venus = From::Orbit(Body::Venus, 40_000e3);
+        let mercury = From::Orbit(Body::Mercury, 20_000e3);
+        let jupiter = From::Orbit(Body::Jupiter, 1_882_700e3);
+        // The last radius of each is that of the station, for comparison.
+        for (to, radii) in [
+            (Body::Mars, vec![6_000e3, 9_000e3, 10_000e3, 11_000e3, 12_000e3, 15_000e3, 20_428e3]),
+            (Body::Earth, vec![12_000e3, 15_000e3, 20_000e3, 30_000e3, START_RADIUS]),
+        ] {
+            let site = Site::at(to).unwrap();
+            let (planet, station) = (Destination::Planet(to), Destination::Station(site));
+            let other = if to == Body::Mars { Body::Earth } else { Body::Mars };
+            let other_radius = if other == Body::Mars { 12_000e3 } else { 20_000e3 };
+            for radius in radii.into_iter().filter(|&r| wanted(r)) {
+                println!("== {to:?}, radius {:.0} km", radius / 1e3);
+                if to == Body::Mars {
+                    // Every third day from 2035, as the scan for the other planets.
+                    let t =
+                        scan(if many > 100 { 261 } else { many }, |k| fresh(to, radius, 0.3, k));
+                    println!("  fresh from Earth   0.30 g {}", t.line());
+                }
+                let far = [From::Orbit(other, other_radius), venus];
+                for (name, from) in
+                    [("there, far", far), ("there, inner/outer", [mercury, jupiter])]
+                {
+                    let t = scan(many, |k| leg_from(from[k % 2], planet, radius, 0.3, k));
+                    println!("  {name:18} 0.30 g {}", t.line());
+                }
+                let near = From::Beside(site);
+                let low = From::Orbit(to, radius);
+                let t = scan(many, |k| leg_from(near, planet, radius, 0.3, k));
+                println!("  station to planet  0.30 g {}", t.line());
+                let t = scan(many, |k| leg_from(low, station, radius, 0.3, k));
+                println!("  planet to station  0.30 g {}", t.line());
+                let away = [Destination::Planet(other), Destination::Planet(Body::Venus)];
+                let t = scan(many, |k| {
+                    leg_from(low, away[k % 2], other_radius.max(40_000e3 * (k % 2) as f64), 0.3, k)
+                });
+                println!("  away from it       0.30 g {}", t.line());
+                for g in [0.05, 0.15, 1.0] {
+                    let t = scan(few, |k| leg_from(near, planet, radius, g, k));
+                    println!("  station to planet  {g:.2} g {}", t.line());
+                    let t = scan(few, |k| leg_from(low, station, radius, g, k));
+                    println!("  planet to station  {g:.2} g {}", t.line());
+                    let t = scan(few, |k| leg_from(far[k % 2], planet, radius, g, k));
+                    println!("  there, far         {g:.2} g {}", t.line());
+                    if to == Body::Mars {
+                        let t = scan(few, |k| fresh(to, radius, g, k * 21));
+                        println!("  fresh from Earth   {g:.2} g {}", t.line());
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether this radius is asked for: all, or those in `FLIPBURN_SCAN_RADII` (km, commas).
+    fn wanted(radius: f64) -> bool {
+        std::env::var("FLIPBURN_SCAN_RADII").map_or(true, |list| {
+            list.split(',').any(|km| km.trim().parse() == Ok((radius / 1e3).round()))
+        })
+    }
+
+    /// Gentle thrust, where the radius matters most.
+    fn low_thrust() {
+        let venus = From::Orbit(Body::Venus, 40_000e3);
+        for (to, radii) in [
+            (Body::Mars, [10_000e3, 11_000e3, 12_000e3, 20_428e3]),
+            (Body::Earth, [15_000e3, 20_000e3, 25_000e3, START_RADIUS]),
+        ] {
+            let other = if to == Body::Mars { Body::Earth } else { Body::Mars };
+            let other_radius = if other == Body::Mars { 12_000e3 } else { 20_000e3 };
+            let far = [From::Orbit(other, other_radius), venus];
+            let planet = Destination::Planet(to);
+            for radius in radii.into_iter().filter(|&r| wanted(r)) {
+                for g in [0.05, 0.1, 0.15, 0.2] {
+                    println!("== {to:?}, radius {:.0} km, {g} g", radius / 1e3);
+                    let t = scan(12, |k| leg_from(far[k % 2], planet, radius, g, k));
+                    println!("  there, far   {}", t.line());
+                    if to == Body::Mars {
+                        let t = scan(24, |k| fresh(to, radius, g, k * 11));
+                        println!("  fresh        {}", t.line());
+                    }
+                }
+            }
+        }
     }
 }

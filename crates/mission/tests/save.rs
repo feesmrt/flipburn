@@ -1,12 +1,18 @@
 //! Saves: once loaded, the journey flies on bit for bit; broken files are only an error.
 
-use mission::{Controls, Flight, FlightConfig, Systems, Voyage, burn::Program, station::Site};
+use mission::{
+    Controls, Destination, Flight, FlightConfig, Systems, Voyage, burn::Program, station::Site,
+};
 use serde_json::{Value, json};
 use sim::{Aim, Body, Helm, Mode, Pilot, Vec3, time::from_date};
 use std::{fmt::Write, sync::Arc, thread, time::Duration};
 
 fn voyage() -> Voyage {
-    let config = FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination: Body::Mars };
+    let config = FlightConfig {
+        date: from_date(2035, 9, 10),
+        g: 0.3,
+        destination: Destination::usual(Body::Mars),
+    };
     Voyage::new(Flight::new(config).unwrap())
 }
 

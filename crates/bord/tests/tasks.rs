@@ -85,7 +85,11 @@ fn template_solves_nothing() {
 }
 
 fn voyage() -> Voyage {
-    let config = FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination: Body::Mars };
+    let config = FlightConfig {
+        date: from_date(2035, 9, 10),
+        g: 0.3,
+        destination: mission::Destination::usual(Body::Mars),
+    };
     let mut v = Voyage::new(Flight::new(config).unwrap());
     v.set_attitude_failure(true);
     v

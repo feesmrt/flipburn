@@ -5,7 +5,7 @@
 //! All output is English; the phase names and planning errors come from the
 //! bilingual texts of the game, so `main` picks the language first.
 
-use mission::{Flight, FlightConfig, closest, flight::date_in_range, hud::error_text};
+use mission::{Destination, Flight, FlightConfig, closest, flight::date_in_range, hud::error_text};
 use sim::{
     AU, Body, C, G0,
     ship::Ship,
@@ -57,7 +57,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
     let accel = args.g * G0;
 
-    let config = FlightConfig { date: t0, g: args.g, destination: Body::Mars };
+    let destination = Destination::usual(Body::Mars);
+    let config = FlightConfig { date: t0, g: args.g, destination };
     let flight = Flight::with_margin(config, 1.0).map_err(|e| error_text(config, e))?;
     let (plan, track) = (&flight.plan, flight.track.states());
     let end = *flight.track.end();

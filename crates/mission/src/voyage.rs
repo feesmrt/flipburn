@@ -9,10 +9,10 @@
 //! and programs of the player steer through [`Helm`], [`Pilot`] and [`burn::Program`].
 
 use crate::{
-    Flight, FlightConfig, Planner,
+    Destination, Flight, FlightConfig, Planner,
     burn::{self, Burn, End, Engine},
     docking::{self, keys},
-    flight::{orbit_target, parking_radius},
+    flight::orbit_target,
     hud::PlanFailure,
     leg::{Legs, Refusal},
     lens,
@@ -359,9 +359,9 @@ impl Voyage {
         let destination = self.flight.config.destination;
         let goals = [destination, self.pending.destination];
         let near = Site::ALL.map(|site| {
-            let auto =
-                if goals.contains(&site.body()) { station::ARROW_RANGE } else { docking::RANGE };
-            let choose = if site.body() == destination { station::MARK_RANGE } else { auto };
+            let chosen = Destination::Station(site);
+            let auto = if goals.contains(&chosen) { station::ARROW_RANGE } else { docking::RANGE };
+            let choose = if chosen == destination { station::MARK_RANGE } else { auto };
             Some(Near { station: self.station(site), auto, choose })
         });
         Anchor { choice, near }
@@ -751,7 +751,7 @@ impl Voyage {
     /// [`station::MARK_RANGE`]. Target readout, target marks and target aids mean it then. None
     /// in the learning mode.
     pub fn target_station(&self) -> Option<Site> {
-        let site = Site::at(self.flight.config.destination)?;
+        let site = self.flight.config.destination.site()?;
         self.station_within(site, station::MARK_RANGE)
     }
 
@@ -776,7 +776,7 @@ impl Voyage {
     /// The marks of the course lens in drawing order.
     pub fn marks(&self) -> [lens::Marker; 8] {
         let (ship, attitude) = self.render_state();
-        let target = self.flight.config.destination;
+        let target = self.flight.config.destination.body();
         // An aid that is on keeps what it was switched on for.
         let kept = self.assist().filter(|a| a.aim.is_target());
         let station = match kept {
@@ -1147,7 +1147,7 @@ impl Voyage {
     pub fn plan_new(&mut self) {
         self.error = None;
         self.legs.refusal = None;
-        if self.pending.destination == Body::Earth {
+        if self.pending.destination.body() == Body::Earth {
             self.legs.refusal = Some(Refusal::FromEarth);
             return;
         }
@@ -1263,7 +1263,7 @@ impl Voyage {
         self.sync_reference();
         let ship = self.vessel.state();
         let body = if aim.is_target() {
-            self.flight.config.destination
+            self.flight.config.destination.body()
         } else {
             reference_body(ship.pos, ship.t)
         };
@@ -1315,7 +1315,7 @@ impl Voyage {
     pub(crate) fn start_replan(&mut self) {
         let (vessel, config) = (self.vessel.clone(), self.flight.config);
         // At a station the autopilot aims beside it, where it will be at the arrival.
-        let station = Site::at(config.destination).map(|site| self.station(site));
+        let station = config.destination.site().map(|site| self.station(site));
         let Some(station) = station else {
             let target: Target = self.flight.target();
             return self.replanning.spawn(config, move || {
@@ -1620,11 +1620,11 @@ impl Voyage {
     }
 }
 
-/// Puts the autopilot on the plan of `flight`. A flight to a body with a station ends beside it
+/// Puts the autopilot on the plan of `flight`. A flight to a station ends beside it
 /// ([`BESIDE`] behind), and there the autopilot stays.
 fn engage(vessel: &mut Vessel, flight: &Flight, origin: &Flight) {
     vessel.engage(flight.plan, flight.target());
-    if let Some(site) = Site::at(flight.config.destination) {
+    if let Some(site) = flight.config.destination.site() {
         vessel.keep_beside(station_of(origin, site), -BESIDE);
     }
 }
@@ -1641,9 +1641,8 @@ pub(crate) fn station_of(origin: &Flight, site: Site) -> Station {
         return Station::new(plan.start, offset);
     }
     let body = site.body();
-    // Every station but Harbor 1 has the radius of the parking orbit at its body.
-    let radius = parking_radius(body).unwrap_or_default();
-    if origin.config.destination != body {
+    let radius = site.orbit_radius();
+    if origin.config.destination != Destination::Station(site) {
         return Station::circular(
             body,
             plan.start.t,
@@ -1694,7 +1693,11 @@ mod tests {
     use std::{sync::mpsc, thread, time::Duration, time::Instant};
 
     fn config() -> FlightConfig {
-        FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination: Body::Mars }
+        FlightConfig {
+            date: from_date(2035, 9, 10),
+            g: 0.3,
+            destination: Destination::Station(Site::Depot2),
+        }
     }
 
     fn voyage() -> Voyage {
@@ -1889,14 +1892,14 @@ mod tests {
         let mut v = voyage();
         warp(&mut v, 1000);
         v.advance(0.1);
-        v.pending.destination = Body::Venus;
+        v.pending.destination = Destination::Planet(Body::Venus);
         v.plan_new();
         let ticks = v.clock.ticks();
         v.advance(0.1);
         // Either the result is there already or time went on.
         assert!(!v.is_planning() || v.clock.ticks() > ticks);
         wait(&mut v);
-        assert_eq!(v.flight.config.destination, Body::Venus);
+        assert_eq!(v.flight.config.destination, Destination::Planet(Body::Venus));
         assert_eq!((v.clock.warp(), v.mode()), (1000, Mode::Autopilot));
     }
 

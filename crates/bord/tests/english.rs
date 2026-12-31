@@ -284,7 +284,11 @@ fn engine_flight(s: &mut Session, source: &str, lines: &mut Vec<String>) {
     let long = s.long_goal();
     for code in [hot, weak, source.to_string()] {
         let date = sim::time::from_date(2035, 9, 10);
-        let config = FlightConfig { date, g: 0.3, destination: sim::Body::Mars };
+        let config = FlightConfig {
+            date,
+            g: 0.3,
+            destination: mission::Destination::usual(sim::Body::Mars),
+        };
         let mut v = Voyage::new(Flight::new(config).unwrap());
         v.start_outage();
         v.set_systems(Some(everything));

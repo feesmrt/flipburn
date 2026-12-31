@@ -3,7 +3,7 @@
 
 use lang::{Lang, Text};
 use mission::{
-    Controls, Flight, FlightConfig, Systems, Voyage,
+    Controls, Destination, Flight, FlightConfig, Systems, Voyage,
     docking::{
         Closing, Display, RANGE, RowState, Service, WARP, choose, closing, display,
         keys::{Held, ThrusterKey},
@@ -26,7 +26,11 @@ use sim::{
 use std::{thread, time::Duration};
 
 fn voyage() -> Voyage {
-    let config = FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination: Body::Mars };
+    let config = FlightConfig {
+        date: from_date(2035, 9, 10),
+        g: 0.3,
+        destination: Destination::usual(Body::Mars),
+    };
     Voyage::new(Flight::new(config).unwrap())
 }
 

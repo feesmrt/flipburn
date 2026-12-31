@@ -3,7 +3,7 @@
 
 use lang::Lang;
 use mission::{
-    Controls, Flight, FlightConfig, Voyage,
+    Controls, Destination, Flight, FlightConfig, Voyage,
     docking::{self, keys, view},
     hud,
     scene::{CameraMode, OrbitCamera, from_scene, project_marker, to_scene},
@@ -17,7 +17,11 @@ use sim::{
 };
 
 fn voyage() -> Voyage {
-    let config = FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination: Body::Mars };
+    let config = FlightConfig {
+        date: from_date(2035, 9, 10),
+        g: 0.3,
+        destination: Destination::usual(Body::Mars),
+    };
     Voyage::new(Flight::new(config).unwrap())
 }
 

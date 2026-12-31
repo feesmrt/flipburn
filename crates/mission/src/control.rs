@@ -1,6 +1,6 @@
-//! Changes of state made by the controls: the focus of the map, the destination and the thrust.
+//! Changes of state made by the controls: the focus of the map and the thrust.
 
-use crate::{DESTINATIONS, station::Site};
+use crate::station::Site;
 use sim::Body;
 
 /// What the map stays centred on.
@@ -50,13 +50,6 @@ pub fn step_g(g: f64, steps: i32) -> f64 {
     f64::from(((g * 20.0).round() as i32 + steps).clamp(1, 20)) / 20.0
 }
 
-/// The destination after `body` in [`DESTINATIONS`], wrapping around. A body that is no destination
-/// gives the first one.
-pub fn next_destination(body: Body) -> Body {
-    let next = DESTINATIONS.iter().position(|b| *b == body).map_or(0, |i| i + 1);
-    DESTINATIONS[next % DESTINATIONS.len()]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -72,9 +65,6 @@ mod tests {
         assert_eq!(cycle_focus(Some(depot), false), Focus::Body(Body::Mars));
         assert_eq!(cycle_focus(Some(Focus::Body(Body::Sun)), true), Focus::Body(Body::Neptune));
         assert_eq!(cycle_focus(Some(Focus::Body(Body::Neptune)), false), Focus::Body(Body::Sun));
-        assert_eq!(next_destination(Body::Mars), Body::Venus);
-        assert_eq!(next_destination(Body::Jupiter), Body::Earth);
-        assert_eq!(next_destination(Body::Earth), Body::Mars);
     }
 
     #[test]

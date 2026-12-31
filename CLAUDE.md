@@ -211,6 +211,12 @@ to date with every change), the next steps in `PLAN.md`.
   from the ship state. Aid 6 beside a station ends at rest and holds. Tests green,
   checked on screenshots and scripted runs; real mouse, keyboard and
   understandability still to be judged.
+- Planets and stations as separate destinations (`mission::Destination`, `Z`
+  goes through seven): parking orbit of Earth 20,000 km and Mars 12,000 km
+  (measured by `parking_orbit_scan` in `mission::leg`), saves mark the planet
+  with `planet` (without it the station). Tests green, checked on screenshots and
+  scripted runs; real mouse, keyboard and understandability still to be judged.
+  At 0.05 g flights to the low orbits from far away often find no way.
 - Documentation: book in `docs/src`, English throughout.
 - Later: first-person view in the cockpit that switches to the ship view
   (`CameraMode::Cockpit` is prepared).

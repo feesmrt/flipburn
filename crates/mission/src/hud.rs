@@ -7,12 +7,8 @@
 //! kinds ([`Cause`]) instead of strings.
 
 use crate::{
-    FlightConfig, Voyage, Warning, docking,
-    flight::date_in_range,
-    leg::{self, Outlook},
-    lens, orbit,
-    scene::reference_body,
-    station,
+    FlightConfig, Voyage, Warning, docking, flight::date_in_range, leg::Outlook, lens, orbit,
+    scene::reference_body, station,
 };
 use lang::t;
 use sim::{
@@ -216,11 +212,11 @@ pub(crate) fn travel(seconds: f64) -> String {
 /// prepared it names that one.
 fn leg_line(voyage: &Voyage) -> (String, bool) {
     if let Some(destination) = voyage.pending_leg() {
-        let goal = leg::destination_name(destination);
+        let goal = destination.name();
         return (t!(format!("Nächster Flug: {goal}"), format!("Next flight: {goal}")), false);
     }
     let leg = voyage.next_leg();
-    let (goal, g) = (leg::destination_name(leg.destination), grouped(leg.g, 2));
+    let (goal, g) = (leg.destination.name(), grouped(leg.g, 2));
     let head = format!("Enter: {goal} · {g} g");
     let tail = match leg.outlook {
         Outlook::Here => {
@@ -250,11 +246,17 @@ pub fn waiting(voyage: &Voyage) -> Option<f64> {
     (voyage.mode() == Mode::Autopilot && voyage.crash().is_none() && left > 1.0).then_some(left)
 }
 
+/// How the fresh journey names its destination: the learning mode knows the planet only.
+fn fresh_goal(voyage: &Voyage) -> String {
+    let destination = voyage.pending.destination;
+    if voyage.learning() { body_name(destination.body()).into() } else { destination.name() }
+}
+
 /// The fresh journey as chosen.
 fn fresh_line(voyage: &Voyage) -> String {
     let pending = voyage.pending;
     let (start, g) = (date(pending.date), grouped(pending.g, 2));
-    let goal = body_name(pending.destination);
+    let goal = fresh_goal(voyage);
     t!(
         format!("Neuer Flug: {start} · {g} g · {goal}"),
         format!("New flight: {start} · {g} g · {goal}")
@@ -347,7 +349,7 @@ pub fn text(voyage: &Voyage) -> String {
     let (flight, clock, vessel) = (voyage.flight(), voyage.clock(), voyage.vessel());
     let (ship, _) = voyage.render_state();
     let t = clock.time();
-    let destination = flight.config.destination;
+    let destination = flight.config.destination.body();
     let (earth, goal) = (Body::Earth.state(t), destination.state(t));
     let to_earth = (ship.pos - earth.pos).length();
     let pause = if clock.is_paused() { " (Pause)" } else { "" };
@@ -454,7 +456,7 @@ fn status(voyage: &Voyage, out: &mut String) {
     }
     if voyage.learning() || voyage.date_shown() {
         let (start, g) = (map_date(pending.date), map_number(pending.g, 2));
-        let goal = body_name(pending.destination);
+        let goal = fresh_goal(voyage);
         line(&t!(
             format!("Neuer Flug: Start {start}, {g} g, Ziel {goal}"),
             format!("New flight: start {start}, {g} g, target {goal}")
@@ -720,7 +722,7 @@ pub struct Instruments {
 pub fn instruments(voyage: &Voyage) -> Instruments {
     let (clock, vessel) = (voyage.clock(), voyage.vessel());
     let (ship, _) = voyage.render_state();
-    let destination = voyage.flight().config.destination;
+    let destination = voyage.flight().config.destination.body();
     let goal = destination.state(ship.t);
     let reference = voyage.reference();
     let full = Ship::default();
@@ -942,7 +944,7 @@ fn hints(voyage: &Voyage) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Flight;
+    use crate::{Destination, Flight};
     use sim::time::from_date;
 
     fn safe(out: &str) {
@@ -952,7 +954,11 @@ mod tests {
 
     #[test]
     fn hud_uses_only_safe_characters() {
-        let config = FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination: Body::Mars };
+        let config = FlightConfig {
+            date: from_date(2035, 9, 10),
+            g: 0.3,
+            destination: Destination::usual(Body::Mars),
+        };
         let mut voyage = Voyage::new(Flight::new(config).unwrap());
         voyage.toggle_pause();
         voyage.pending = FlightConfig { date: from_date(2049, 12, 31), ..config };
@@ -986,7 +992,11 @@ mod tests {
 
     #[test]
     fn outage_hud() {
-        let config = FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination: Body::Mars };
+        let config = FlightConfig {
+            date: from_date(2035, 9, 10),
+            g: 0.3,
+            destination: Destination::usual(Body::Mars),
+        };
         let mut voyage = Voyage::new(Flight::new(config).unwrap());
         voyage.start_outage();
         voyage.aim(Aim::Prograde);
@@ -1008,7 +1018,11 @@ mod tests {
 
     #[test]
     fn instruments_for_the_ship_view() {
-        let config = FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination: Body::Mars };
+        let config = FlightConfig {
+            date: from_date(2035, 9, 10),
+            g: 0.3,
+            destination: Destination::usual(Body::Mars),
+        };
         let mut voyage = Voyage::new(Flight::new(config).unwrap());
         let i = instruments(&voyage);
         assert_eq!((i.date.as_str(), i.warp.as_str(), i.mode), ("10.09.2035", "1×", "Autopilot"));
@@ -1048,7 +1062,11 @@ mod tests {
 
     #[test]
     fn collision_course_comes_first() {
-        let config = FlightConfig { date: from_date(2036, 9, 1), g: 0.3, destination: Body::Mars };
+        let config = FlightConfig {
+            date: from_date(2036, 9, 1),
+            g: 0.3,
+            destination: Destination::usual(Body::Mars),
+        };
         let mut voyage = Voyage::new(Flight::new(config).unwrap());
         assert!(!instruments(&voyage).alerts.is_empty());
         // Braking out of the start orbit: the orbit leads into the Earth.

@@ -5,7 +5,7 @@
 
 use crate::station::Site;
 use crate::{
-    Focus,
+    Destination, Focus,
     flight::date_in_range,
     map::Pose,
     scene::{CameraMode, OrbitCamera},
@@ -38,7 +38,7 @@ pub struct Label {
     /// Time of the clock in s since J2000.
     pub date: f64,
     /// Destination of the flight.
-    pub destination: Body,
+    pub destination: Destination,
 }
 
 /// The `look` and the `label` as one JSON object.
@@ -51,7 +51,7 @@ pub fn to_json(look: &Look, label: Label) -> Value {
         Focus::Station(Site::Depot2) => "depot".to_string(),
         Focus::Body(body) => format!("{body:?}"),
     });
-    json!({
+    let mut out = json!({
         "view": if view == ViewKind::Map { "map" } else { "ship" },
         "camera": match camera {
             CameraMode::Orbit => "orbit",
@@ -65,15 +65,37 @@ pub fn to_json(look: &Look, label: Label) -> Value {
         "map": { "yaw": map.yaw, "pitch": map.pitch, "distance": map.distance },
         "focus": focus,
         "date": label.date,
-        "destination": format!("{:?}", label.destination),
-    })
+    });
+    write_destination(&mut out, label.destination);
+    out
+}
+
+/// Writes the destination into `out`: the name of the planet, as older saves have it, and `planet`
+/// where the planet itself is meant although it has a station.
+pub(crate) fn write_destination(out: &mut Value, destination: Destination) {
+    out["destination"] = json!(format!("{:?}", destination.body()));
+    if destination != Destination::usual(destination.body()) {
+        out["planet"] = json!(true);
+    }
+}
+
+/// What [`write_destination`] wrote: without `planet` the station where there is one. `None` for a
+/// body that does not exist or a damaged mark.
+pub(crate) fn read_destination(v: &Value) -> Option<Destination> {
+    let name = v["destination"].as_str()?;
+    let body = Body::ALL.into_iter().find(|b| format!("{b:?}") == name)?;
+    match v.get("planet") {
+        None => Some(Destination::usual(body)),
+        Some(mark) => mark.as_bool().map(|planet| {
+            if planet { Destination::Planet(body) } else { Destination::usual(body) }
+        }),
+    }
 }
 
 /// `None` if the data is missing or unusable.
 pub fn label(v: &Value) -> Option<Label> {
     let date = v["date"].as_f64().filter(|&t| date_in_range(t))?;
-    let name = v["destination"].as_str()?;
-    let destination = Body::ALL.into_iter().find(|b| format!("{b:?}") == name)?;
+    let destination = read_destination(v)?;
     Some(Label { date, destination })
 }
 
@@ -160,7 +182,7 @@ mod tests {
             },
             focus: None,
         };
-        let flight = Label { date: 1.0e9, destination: Body::Mars };
+        let flight = Label { date: 1.0e9, destination: Destination::usual(Body::Mars) };
         let json = to_json(&look, flight);
         assert_eq!(read(&json, fallback()), look);
         assert_eq!(label(&json), Some(flight));

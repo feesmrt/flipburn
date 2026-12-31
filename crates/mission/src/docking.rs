@@ -10,7 +10,7 @@
 
 use crate::{
     Voyage, hud,
-    leg::{self, NextLeg, Outlook},
+    leg::{NextLeg, Outlook},
     lens,
     station::{self, Site},
 };
@@ -364,22 +364,23 @@ pub fn choose(voyage: &mut Voyage, index: usize) {
     }
 }
 
+/// The text with its first letter as a capital.
+fn capitalised(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
+}
+
 /// The row of the departure: where Enter leads and what it takes.
 fn departure(voyage: &Voyage) -> Row {
     // While a departure is being checked, its destination counts.
     let checking = voyage.pending_leg();
     let destination = checking.unwrap_or(voyage.pending.destination);
-    let name = leg::destination_name(destination);
+    let towards = destination.towards();
     let (status, state) = match checking {
         Some(_) => (t!("wird geprüft", "checking").into(), RowState::Running),
         None => outlook(voyage.next_leg()),
     };
-    Row {
-        key: "Enter".into(),
-        name: t!(format!("Nach {name}"), format!("To {name}")),
-        status,
-        state,
-    }
+    Row { key: "Enter".into(), name: capitalised(&towards), status, state }
 }
 
 fn outlook(leg: NextLeg) -> (String, RowState) {

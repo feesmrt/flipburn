@@ -42,7 +42,8 @@ against a **station** (*relative to Harbor 1*). This holds for the aids `5` and
 `6`, for the marks in the picture and for the course lens.
 
 - At first the game chooses: the station within 5 km of it, and within 100 km if
-  its planet is your destination or the one chosen with `Z`; otherwise the orbit.
+  it is your destination or the one chosen with `Z`; otherwise the orbit. The
+  planet itself as destination does not count for its station.
 - `,` (or a click on the words under the left speed) switches. The words end in
   `[,]` when there is something to switch. An aid that is on follows at once.
 - The station of your flight's destination can be chosen from up to 100,000 km.

@@ -16,10 +16,19 @@ Numbers used by the game (`mission::flight`):
 | start | circular orbit around Earth, radius 42,164 km |
 | flip time | 120 s without thrust |
 | planned thrust | 95 % of the chosen g (the rest is reserve for control) |
-| parking orbits (radius) | Earth 42,164 km (Harbor 1), Mars 20,428 km, Venus 40,000 km, Mercury 20,000 km, Jupiter 1,882,700 km |
+| orbits of the stations (radius) | Harbor 1 42,164 km, Depot 2 20,428 km |
+| parking orbits of the planets (radius) | Earth 20,000 km, Mars 12,000 km, Venus 40,000 km, Mercury 20,000 km, Jupiter 1,882,700 km |
 
-The path is not checked for collisions while planning; the game warns
-afterwards.
+If the usual guesses do not converge for a first flight, the search of
+`replan_moving_near` is tried (`flip_and_burn_near`); close to a planet it finds
+dates the others miss. The path is not checked for collisions while planning; the
+game warns afterwards.
+
+### The parking orbits of Earth and Mars
+
+The radii were measured with the ignored test `parking_orbit_scan`
+(`mission::leg`): legs to and from each candidate with the planner of the game,
+120 dates at 0.3 g and a handful at 0.05, 0.15 and 1 g.
 
 ## Following the plan
 
@@ -31,7 +40,7 @@ rest.
 
 ## Staying beside a station
 
-A plan that ends at a station (`Route::keep`, today only Depot 2) is not followed
+A plan that ends at a station (`Route::keep`) is not followed
 by a free orbit: after its end the reference stays `Station::alongside`, 3 km
 behind the station, and the feedback above holds the ship there. A free orbit
 would drift 1 to 10 km in three days under the Sun's pull. Measured over 30 days
@@ -52,7 +61,8 @@ found with 95 % thrust, it tries 80 % and 60 %.
 `Voyage::depart` (`mission::leg`) plans the next leg from the current state. The
 search tries, in this order, a quick solve (`replan_moving_near`) with several
 shares of the thrust, then the thorough one (`replan_moving_at`), on each side of
-the destination orbit. The first trial runs alone; if it does not do, the others
+the destination orbit. Between the orbits of one planet a plan that comes below
+1.05 radii is dropped like one through the planet. The first trial runs alone; if it does not do, the others
 run in parallel threads and their results are taken in the same order, so the
 flight found is the same as one after another.
 
@@ -63,7 +73,9 @@ arrival by 1,700 km, and many long flights at low thrust were not found.
 
 If the body the ship orbits is in the way, the start is moved on in eighths of an
 orbit (`leg::WAITS`) until the way is clear. A wait whose coast ends in a body is
-dropped before any plan is computed.
+dropped before any plan is computed. If nothing at all is found from here, the
+same places are tried with the quick solve only; some flights to and from Jupiter
+and the low orbit of Mars are found only so.
 
 A ship that falls towards a body with too little thrust to miss it is refused at
 once: `leg::doomed` adds up how far the engine could push the ship sideways

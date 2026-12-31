@@ -2,7 +2,7 @@
 
 use lang::Lang;
 use mission::{
-    Flight, FlightConfig, Voyage, hud,
+    Destination, Flight, FlightConfig, Voyage, hud,
     menu::{self, Menu, Page, Place, text},
     perf,
     settings::{Entry, Settings},
@@ -140,7 +140,11 @@ fn shown(voyage: &Voyage) {
 }
 
 fn voyage(year: i64) -> Voyage {
-    let config = FlightConfig { date: from_date(year, 9, 1), g: 0.3, destination: Body::Mars };
+    let config = FlightConfig {
+        date: from_date(year, 9, 1),
+        g: 0.3,
+        destination: Destination::usual(Body::Mars),
+    };
     Voyage::new(Flight::new(config).unwrap())
 }
 

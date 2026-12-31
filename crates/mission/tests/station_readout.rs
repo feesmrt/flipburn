@@ -2,12 +2,16 @@
 //! marks and pointing aid 7.
 
 use lang::Lang;
-use mission::{Flight, FlightConfig, Voyage, docking, hud, station::Site};
+use mission::{Destination, Flight, FlightConfig, Voyage, docking, hud, station::Site};
 use serde_json::{Value, json};
 use sim::{Aim, Body, Vec3, attitude::NOSE, docking::HATCH, time::from_date};
 
 fn voyage(destination: Body) -> Voyage {
-    let config = FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination };
+    let config = FlightConfig {
+        date: from_date(2035, 9, 10),
+        g: 0.3,
+        destination: Destination::usual(destination),
+    };
     Voyage::new(Flight::new(config).unwrap())
 }
 
@@ -68,10 +72,10 @@ fn at_the_destination_it_counts_within_100_km() {
     // The next destination, chosen with Z, counts as well.
     let mut v = beside(Body::Mars, Site::Harbor1, 99_990.0, 0.0);
     assert_eq!(speed(&v).0, "relativ zur Erde");
-    v.pending.destination = Body::Earth;
+    v.pending.destination = Destination::usual(Body::Earth);
     assert_eq!(speed(&v).0, "relativ zu Hafen 1");
     let mut far = beside(Body::Mars, Site::Harbor1, 100_010.0, 0.0);
-    far.pending.destination = Body::Earth;
+    far.pending.destination = Destination::usual(Body::Earth);
     assert_eq!(speed(&far).0, "relativ zur Erde");
 }
 

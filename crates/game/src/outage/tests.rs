@@ -7,7 +7,7 @@ use bevy::input::{
     ButtonState, InputPlugin,
     keyboard::{Key, KeyboardInput},
 };
-use mission::{Flight, FlightConfig, map::MapCam};
+use mission::{Destination, Flight, FlightConfig, map::MapCam};
 use sim::{Body, Mode, time::from_date};
 use std::{
     fs,
@@ -32,7 +32,11 @@ impl Drop for Folder {
 }
 
 fn voyage() -> Voyage {
-    let config = FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination: Body::Mars };
+    let config = FlightConfig {
+        date: from_date(2035, 9, 10),
+        g: 0.3,
+        destination: Destination::usual(Body::Mars),
+    };
     let mut v = Voyage::new(Flight::new(config).unwrap());
     v.start_outage();
     v.set_systems(Some(Systems::default()));

@@ -118,6 +118,10 @@ The game teaches Rust: failed ship systems are restarted with your own code.
       `docs/superpowers/specs/2026-12-30-endless-flights-design.md`): `Enter` flies on
       with the propellant on board; real mouse and keyboard and understandability
       still to be judged
+- [x] A planet and its station are separate destinations (`mission::Destination`,
+      design `docs/superpowers/specs/2026-12-31-destinations-design.md`): Earth and
+      Mars have parking orbits of their own; real mouse and keyboard still to be
+      judged
 - [ ] Crew strain from high thrust, waste heat and radiators
 - [ ] Sensors with light-travel time
 

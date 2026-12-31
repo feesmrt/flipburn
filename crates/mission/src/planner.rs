@@ -67,7 +67,8 @@ mod tests {
     use sim::{Body, time::from_date};
     use std::{sync::mpsc, time::Duration};
 
-    fn config(destination: Body) -> FlightConfig {
+    fn config(body: Body) -> FlightConfig {
+        let destination = crate::Destination::usual(body);
         FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination }
     }
 
@@ -103,7 +104,7 @@ mod tests {
         assert!(planner.poll().is_none());
         planner.request(config(Body::Mars));
         go.send(()).unwrap();
-        assert_eq!(wait(&mut planner).unwrap().config.destination, Body::Mars);
+        assert_eq!(wait(&mut planner).unwrap().config.destination.body(), Body::Mars);
         assert!(planner.poll().is_none());
     }
 

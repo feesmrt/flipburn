@@ -514,7 +514,8 @@ impl Painter<'_> {
             let decay = (1.0 - (s - from) / blend.max(1.0)).max(0.0);
             track.sample(s).pos + off * decay
         };
-        let dest = flight.config.destination;
+        let destination = flight.config.destination;
+        let dest = destination.body();
         let knots = |a: f64, b: f64| {
             let mut out = vec![a];
             out.extend(track.states().iter().map(|s| s.t).filter(|&s| s > a && s < b));
@@ -573,11 +574,11 @@ impl Painter<'_> {
             return;
         }
         let date = hud::date(end);
-        let name = hud::body_name(dest);
+        let (goal, name) = (destination.name(), hud::body_name(dest));
         match (arrival, outline) {
             (Some(a), Some(o)) if (a[0] - o[0]).hypot(a[1] - o[1]) < radius + 8.0 * s => {
                 let text =
-                    t!(format!("Ankunft {date} · {name}"), format!("Arrival {date} · {name}"));
+                    t!(format!("Ankunft {date} · {goal}"), format!("Arrival {date} · {goal}"));
                 self.name(1, text, o, radius, tint);
             }
             (arrival, outline) => {
@@ -1013,7 +1014,7 @@ pub fn draw(voyage: &Voyage, eye: &Eye, style: &Style) -> Chart {
 mod tests {
     use super::*;
     use crate::{
-        Flight, FlightConfig,
+        Destination, Flight, FlightConfig,
         map::{MapCam, Pose},
     };
     use sim::{
@@ -1025,7 +1026,11 @@ mod tests {
     const MU: f64 = 3.986_004_418e14;
 
     fn voyage() -> Voyage {
-        let config = FlightConfig { date: from_date(2035, 9, 10), g: 0.3, destination: Body::Mars };
+        let config = FlightConfig {
+            date: from_date(2035, 9, 10),
+            g: 0.3,
+            destination: Destination::usual(Body::Mars),
+        };
         Voyage::new(Flight::new(config).unwrap())
     }
 
@@ -1137,7 +1142,11 @@ mod tests {
 
     #[test]
     fn the_end_of_the_orbit_data_still_draws() {
-        let config = FlightConfig { date: from_date(2049, 12, 1), g: 0.3, destination: Body::Mars };
+        let config = FlightConfig {
+            date: from_date(2049, 12, 1),
+            g: 0.3,
+            destination: Destination::usual(Body::Mars),
+        };
         let mut voyage = Voyage::new(Flight::new(config).unwrap());
         for _ in 0..10 {
             voyage.faster();

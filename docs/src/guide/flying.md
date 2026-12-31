@@ -109,6 +109,6 @@ dock there and refuel.
 
 ## Depot 2
 
-Depot 2 is a fuel depot in the orbit around Mars where flights to Mars end. It
+Depot 2 is a fuel depot in the orbit around Mars where flights to Depot 2 end. It
 shows as soon as you are there, and you [dock and refuel](docking.md) as at
 Harbor 1. A station is marked only within 100,000 km.
