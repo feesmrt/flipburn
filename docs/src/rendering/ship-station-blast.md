@@ -5,8 +5,18 @@
 Each ship has its own model, for example `crates/game/assets/kestrel.glb` (see
 [Models and textures](../models.md)); `refit.rs` swaps it when a new journey or a
 save has another ship. `glb.rs` loads it, builds mipmaps in the
-background and only then shows it. The exhaust plume and the 32 thruster puffs
-are meshes from `mission::model` and `mission::thrusters`.
+background and only then shows it. The 32 thruster puffs
+are meshes from `mission::model`, placed by `mission::thrusters`.
+
+## Engine jets
+
+`plume.wgsl` adds up the light of the gas along the view ray inside a tube behind
+each nozzle: a core with the diamonds of a supersonic jet, a blue sheath with
+streaks that run aft, and a violet veil that fades out. `mission::model` gives
+place and size (`plume_shape`): the jet of the Kestrel is 30 to 110 m long, that
+of another ship in proportion to its nozzle. It follows `Voyage::jet`, the root of
+the share of the ship's highest thrust. It is only looks, runs in real time and
+stands still in pictures. `game/src/plume.rs` draws it.
 
 ## Solar arrays
 

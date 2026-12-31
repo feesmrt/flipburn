@@ -58,6 +58,7 @@ FLIPBURN_SCREENSHOT=$PWD/saturn.png FLIPBURN_PLACE=saturn FLIPBURN_RADII=6 \
 | `FLIPBURN_MENU=main\|save\|load\|settings\|restart\|ships` | pause menu open (`ships`: the choice of ship) |
 | `FLIPBURN_PERF=1` | performance display |
 | `FLIPBURN_THROTTLE=0`…`1` | manual thrust (otherwise the autopilot flies) |
+| `FLIPBURN_JET=<s>` | moment in the flow of the engine jets (0), for a film from many pictures |
 | `FLIPBURN_THRUSTERS=x,y,z,rx,ry,rz` | thrusters for push and turn, −1 to 1 each |
 | `FLIPBURN_AIM=5`…`9` | switch on a pointing aid |
 | `FLIPBURN_ORBIT=1` | orbit autopilot |

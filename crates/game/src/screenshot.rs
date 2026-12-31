@@ -85,8 +85,9 @@ use crate::{
     menu::Options,
     outage::Outage,
     planets::Maps,
+    plume::Plume,
     ship_model::{Model, ShipModel},
-    ship_view::{Firing, Place, Plume, Puff, ShipCamera},
+    ship_view::{Firing, Place, Puff, ShipCamera},
     station::{self, StationModels},
     ui::UiRoot,
 };

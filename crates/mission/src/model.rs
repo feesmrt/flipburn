@@ -1,4 +1,4 @@
-//! Meshes of the ship view as plain arrays of numbers: exhaust plume, gas puff of the thrusters and
+//! Meshes of the ship view as plain arrays of numbers: tube of the exhaust plume, gas puff of the thrusters and
 //! stars (celestial bodies: [`crate::globe`]); `game` only turns them into Bevy meshes. The ship
 //! itself comes from `kestrel.glb`.
 //!
@@ -87,28 +87,30 @@ pub const NOSE_X: f64 = 50.0;
 /// x of the nozzle mouth of the ship model in m, see [`NOSE_X`].
 pub const TAIL_X: f64 = -50.0;
 
-/// Colour of the plume at its root in the middle, linear and above 1 for bloom.
-const PLUME_PEAK: [f64; 3] = [8.0, 9.5, 12.0];
-/// Colour factor of the outermost shell; towards the inside it approaches white.
-const PLUME_RIM: [f64; 3] = [0.3, 0.55, 1.0];
-const PLUME_SHELLS: u32 = 32;
-/// Cold gas: brighter than the paint in sunlight, but with hardly any glare.
+/// Radius of the tube in which the plume is drawn, in radii of the plume at its root: outside it
+/// the gas no longer glows.
+pub const PLUME_TUBE: f64 = 2.4;
+/// Length of the plume of the Kestrel in m with the engine barely on, and what full thrust adds.
+const PLUME_LENGTH: (f64, f64) = (30.0, 80.0);
+/// Cold gas: brighter than the paint in sunlight, but with hardly any glare. Linear colour at the
+/// root in the middle.
 const PUFF_PEAK: [f64; 3] = [2.2, 2.6, 3.2];
+/// Colour factor of the outermost shell; towards the inside it approaches white.
 const PUFF_RIM: [f64; 3] = [0.6, 0.8, 1.0];
 const PUFF_SHELLS: u32 = 12;
-const PLUME_RINGS: u32 = 14;
-const PLUME_SIDES: u32 = 24;
+const PUFF_RINGS: u32 = 14;
+const PUFF_SIDES: u32 = 24;
 
-/// Exhaust plume with length 1 towards -X and radius 1 at the start; `game` stretches it and draws
-/// it additively. Nested shells without caps: at a lateral distance b a line of sight crosses every
-/// shell with a radius above b once, and the sum follows (1-b²)³. The colour fades to black towards
-/// the tip.
-pub fn plume() -> MeshData {
-    beam(PLUME_SHELLS, PLUME_PEAK, PLUME_RIM, |u| (1.0 - u).powf(0.75))
+/// Closed tube of length 1 towards -X and radius 1 around the exhaust plume. `game` stretches it
+/// and its shader draws the gas inside.
+pub fn plume_tube() -> MeshData {
+    MeshData::default().lathe(&[(-1.0, 0.0), (-1.0, 1.0), (0.0, 1.0), (0.0, 0.0)], 32)
 }
 
-/// Gas puff of a control thruster: like [`plume`], but weaker and widening towards the tip, radius
-/// 1 at the end.
+/// Gas puff of a control thruster with length 1 towards -X, widening to radius 1 at the end; `game`
+/// draws it additively. Nested shells without caps: at a lateral distance b a line of sight
+/// crosses every shell with a radius above b once, and the sum follows (1-b²)³. The colour fades
+/// to black towards the tip.
 pub fn puff() -> MeshData {
     beam(PUFF_SHELLS, PUFF_PEAK, PUFF_RIM, |u| 0.3 + 0.7 * u)
 }
@@ -128,14 +130,14 @@ fn beam(count: u32, peak: [f64; 3], rim: [f64; 3], width: impl Fn(f64) -> f64) -
 
     let mut mesh = MeshData::default();
     for (s, weight) in shells {
-        let profile: Vec<(f64, f64)> = (0..PLUME_RINGS)
+        let profile: Vec<(f64, f64)> = (0..PUFF_RINGS)
             .map(|i| {
-                let u = 1.0 - f64::from(i) / f64::from(PLUME_RINGS - 1);
+                let u = 1.0 - f64::from(i) / f64::from(PUFF_RINGS - 1);
                 (-u, s * width(u))
             })
             .collect();
         let color: [f64; 3] = std::array::from_fn(|c| peak[c] * weight[c] / total[c]);
-        mesh.append(MeshData::default().lathe(&profile, PLUME_SIDES).paint(|p| {
+        mesh.append(MeshData::default().lathe(&profile, PUFF_SIDES).paint(|p| {
             let fade = (1.0 + f64::from(p[0])).clamp(0.0, 1.0).powi(2);
             color.map(|x| (x * fade) as f32)
         }));
@@ -144,12 +146,16 @@ fn beam(count: u32, peak: [f64; 3], rim: [f64; 3], width: impl Fn(f64) -> f64) -
 }
 
 /// Position of the plume's root in the ship frame and its size (length, radius) in m for one
-/// engine at a throttle of 0 to 1. `None`: no plume.
-pub fn plume_shape(nozzle: &Nozzle, exhaust: f64) -> Option<(Vec3, f64, f64)> {
-    let e = exhaust.clamp(0.0, 1.0);
+/// engine at a power of 0 to 1 ([`crate::Voyage::jet`]). `None`: no plume.
+pub fn plume_shape(nozzle: &Nozzle, power: f64) -> Option<(Vec3, f64, f64)> {
+    let e = power.clamp(0.0, 1.0);
     let size = nozzle.radius / NOZZLE_RADIUS;
     let root = nozzle.mouth + Vec3::new(size, 0.0, 0.0);
-    (e > 0.0).then_some((root, (30.0 + 250.0 * e) * size, (3.0 + 3.0 * e) * size))
+    (e > 0.0).then_some((
+        root,
+        (PLUME_LENGTH.0 + PLUME_LENGTH.1 * e) * size,
+        (4.5 + 1.5 * e) * size,
+    ))
 }
 
 /// Light on the night side, so that bodies stay visible.
@@ -216,7 +222,7 @@ mod tests {
 
     #[test]
     fn meshes_face_outwards() {
-        check(&plume());
+        check(&plume_tube());
         check(&puff());
         check(&star_mesh(&stars(500, 3), 2e7, 1.6e-3));
     }
@@ -230,14 +236,16 @@ mod tests {
         // Just behind the nozzle mouth, still inside the open nozzle.
         assert!(root.x > TAIL_X && root.x < TAIL_X + 8.0 && short < plume_shape(1.0).unwrap().1);
         assert_eq!(plume_shape(3.0), plume_shape(1.0));
-        let mesh = plume();
+        // Never much longer than the ship.
+        assert!(plume_shape(1.0).unwrap().1 < 1.2 * (NOSE_X - TAIL_X));
+        let mesh = plume_tube();
         assert!(mesh.positions.iter().all(|p| (-1.0..=0.0).contains(&p[0])));
     }
 
     #[test]
-    fn plume_shells_add_up_to_a_soft_beam() {
-        let mesh = plume();
-        let shell = mesh.positions.len() / PLUME_SHELLS as usize;
+    fn puff_shells_add_up_to_a_soft_beam() {
+        let mesh = puff();
+        let shell = mesh.positions.len() / PUFF_SHELLS as usize;
         // One vertex per shell at the start, x = 0.
         let roots: Vec<[f32; 4]> = mesh
             .positions
@@ -245,8 +253,8 @@ mod tests {
             .zip(mesh.colors.chunks(shell))
             .map(|(p, c)| c[p.iter().position(|p| p[0] == 0.0).unwrap()])
             .collect();
-        assert_eq!(roots.len(), PLUME_SHELLS as usize);
-        for (c, peak) in PLUME_PEAK.into_iter().enumerate() {
+        assert_eq!(roots.len(), PUFF_SHELLS as usize);
+        for (c, peak) in PUFF_PEAK.into_iter().enumerate() {
             let sum: f64 = roots.iter().map(|r| f64::from(r[c])).sum();
             assert!((sum - peak).abs() < 1e-5, "{sum} {peak}");
             assert!(f64::from(roots.last().unwrap()[c]) < 0.02 * peak);

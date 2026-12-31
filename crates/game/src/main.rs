@@ -52,6 +52,7 @@ mod outage;
 mod perf;
 mod planets;
 mod play;
+mod plume;
 mod refit;
 mod rocks;
 mod scenario;
@@ -215,6 +216,7 @@ fn main() {
         play::PlayPlugin,
         planets::PlanetPlugin,
         blast::BlastPlugin,
+        plume::PlumePlugin,
         instruments::InstrumentPlugin,
         screenshot::PacePlugin,
         environment::FilterPlugin,
@@ -271,7 +273,7 @@ fn main() {
                 ui::cameras,
                 ship_view::camera,
                 ship_view::ship,
-                ship_view::plume,
+                plume::draw,
                 ship_view::puffs,
                 planets::update,
                 ship_view::sky,

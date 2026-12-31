@@ -5,7 +5,7 @@
 //!
 //! [`setup`] runs at `Startup`; [`spawn_ship`] makes the parts of one ship, again after a change
 //! of ship (`refit`). In the `Update` chain of `main`, after input and camera switch:
-//! [`camera`] (computes [`Frame`], which everything later reads), [`ship`], [`plume`], [`puffs`],
+//! [`camera`] (computes [`Frame`], which everything later reads), [`ship`], [`crate::plume::draw`], [`puffs`],
 //! `planets::update`, [`sky`], [`light()`], [`shine`], [`engine`]; [`shadows`] follows after `light`.
 //! The module owns `Frame`; [`Place`] and [`Firing`] are inserted only by the picture helper.
 
@@ -14,6 +14,7 @@ use crate::{
     blast::Blast,
     environment,
     menu::{self, Menu, Options},
+    plume::Plume,
     rocks::Fx,
     ship_model,
     station::StationShadow,
@@ -101,9 +102,6 @@ pub struct ShipCamera;
 /// were built for.
 #[derive(Component)]
 pub struct ShipRoot(pub ShipId);
-/// Exhaust jet of the main engine at this index in [`mission::fleet::Design::nozzles`].
-#[derive(Component)]
-pub struct Plume(usize);
 /// Gas puff of the thruster at this index in [`mission::fleet::Design::thrusters`].
 #[derive(Component)]
 pub struct Puff(usize);
@@ -157,7 +155,7 @@ fn additive() -> StandardMaterial {
 }
 
 /// Glowing bodies and the plume do not belong into the shadow map.
-const NO_SHADOWS: (NotShadowCaster, NotShadowReceiver) = (NotShadowCaster, NotShadowReceiver);
+pub const NO_SHADOWS: (NotShadowCaster, NotShadowReceiver) = (NotShadowCaster, NotShadowReceiver);
 
 /// Resolution of the sun shadow map.
 pub fn shadow_map() -> DirectionalLightShadowMap {
@@ -256,19 +254,10 @@ pub fn spawn_ship(
     id: ShipId,
 ) -> Entity {
     let ship_design = design(id);
-    // Ship: root, plume and one puff per thruster nozzle, then the model.
-    let plume = (meshes.add(mesh(model::plume())), materials.add(additive()));
+    // Ship: root, one jet per engine and one puff per thruster nozzle, then the model.
     let ship = commands.spawn((Transform::default(), Visibility::default(), ShipRoot(id))).id();
     for index in 0..ship_design.nozzles.len() {
-        commands.spawn((
-            Mesh3d(plume.0.clone()),
-            MeshMaterial3d(plume.1.clone()),
-            Transform::default(),
-            Visibility::Hidden,
-            Plume(index),
-            NO_SHADOWS,
-            ChildOf(ship),
-        ));
+        commands.spawn((Transform::default(), Visibility::Hidden, Plume(index), ChildOf(ship)));
     }
     let puff = (meshes.add(mesh(model::puff())), materials.add(additive()));
     for (index, thruster) in ship_design.thrusters.iter().enumerate() {
@@ -404,22 +393,6 @@ pub fn camera(
 /// Turns the ship root to the attitude.
 pub fn ship(frame: Res<Frame>, mut root: Single<&mut Transform, With<ShipRoot>>) {
     root.rotation = quat(quat_to_scene(frame.attitude));
-}
-
-/// Shows the exhaust jets with length and width from the engine output.
-pub fn plume(mut game: ResMut<Game>, mut plumes: Query<(&Plume, &mut Transform, &mut Visibility)>) {
-    let voyage = game.voyage();
-    let (nozzles, exhaust) = (design(voyage.ship_id()).nozzles, voyage.exhaust());
-    for (&Plume(index), mut transform, mut visibility) in &mut plumes {
-        let shape = nozzles.get(index).and_then(|n| model::plume_shape(n, exhaust));
-        let Some((root, length, radius)) = shape else {
-            *visibility = Visibility::Hidden;
-            continue;
-        };
-        *visibility = Visibility::Inherited;
-        transform.translation = vec3(to_scene(root));
-        transform.scale = Vec3::new(length as f32, radius as f32, radius as f32);
-    }
 }
 
 /// Forced thruster levels, only for the picture helper.

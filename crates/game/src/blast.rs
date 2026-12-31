@@ -13,8 +13,9 @@
 use crate::{
     Game, ScreenState,
     guns::GunModel,
+    plume::Plume,
     ship_model::ShipModel,
-    ship_view::{EngineLamp, FOV_Y, Frame, Plume, Puff, ShipCamera, ShipRoot, mesh, quat, vec3},
+    ship_view::{EngineLamp, FOV_Y, Frame, Puff, ShipCamera, ShipRoot, mesh, quat, vec3},
 };
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},

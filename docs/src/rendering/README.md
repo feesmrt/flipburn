@@ -8,6 +8,7 @@ without graphics.
 |---|---|
 | `planet.wgsl` | planet surfaces, atmosphere, Saturn's rings |
 | `instruments.wgsl` | the HUD |
+| `plume.wgsl` | the jets of the main engines |
 | `blast.wgsl`, `blast_show.wgsl` | the explosion |
 | `warp/lens.wgsl` | the black hole of the [warp gates](../physics/warp.md), only with the feature `warp` |
 
