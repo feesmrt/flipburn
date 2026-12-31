@@ -4,7 +4,7 @@ Four ships, one choice: it is made when a new free flight starts from the menu
 (**Full Restart**, then **Start over**). The page shows each ship with a picture,
 length, range, thrust, turn rate, guns and solar area. Choose with `←` / `→` and
 `Enter`, or click a card; `Esc` goes back. The last choice is remembered in the
-settings. The very first start flies the Kestrel, and the learning mode always
+settings. The very first start flies the Kestrel, and the story always
 does.
 
 `Shift`+`Enter` ([a fresh journey](planning.md#a-fresh-journey)) and `R` keep

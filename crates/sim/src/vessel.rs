@@ -607,7 +607,6 @@ impl Vessel {
     fn stop_station(&self, core: &Core) -> Option<Station> {
         let active = self.mode == Mode::Manual
             && self.docking.is_none()
-            && !self.failed
             && core.impact.is_none()
             && self.input.rotate == Vec3::ZERO
             && self.assist.is_some_and(|a| a.aim == Aim::Retrograde);
@@ -1329,7 +1328,15 @@ impl Vessel {
             if aligned { lever.min(need.dot(nose).max(0.0)) } else { 0.0 }
         };
         let expected = core.attitude.rotate(NOSE * limited(core.attitude.rotate(NOSE)) + keys);
-        let rates = self.follow(assist, core, expected, h);
+        // With failed attitude control the pilot points the nose here too.
+        let idle = Action::Direct { main: 0.0, rcs_body: keys };
+        let turning = if self.failed {
+            self.piloted(assist, core, expected, idle, h)
+        } else {
+            let rates = self.follow(assist, core, expected, h);
+            Command { rates, action: idle, axis: None }
+        };
+        let rates = turning.rates;
         let middle = attitude::integrate(
             core.attitude,
             core.rates,
@@ -1345,7 +1352,7 @@ impl Vessel {
             rcs_body += clamp_length(brake, core.ship.id.spec().rcs_manual);
         }
         let main = limited(middle.rotate(NOSE));
-        Command { rates, action: Action::Direct { main, rcs_body }, axis: None }
+        Command { rates, action: Action::Direct { main, rcs_body }, axis: turning.axis }
     }
 
     /// Rotation rates from the sticks and from holding.

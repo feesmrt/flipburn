@@ -46,7 +46,7 @@ orbit around it.
 
 To fly it, see [braking by hand](flying.md#braking-by-hand). Turning and thrusting
 change the preview at once. There is none in an orbit around a body, while
-docking, with the autopilot, and in the learning mode before the engine is
+docking, with the autopilot, and in the prologue before the engine is
 repaired (chapter 4).
 
 ## It saves your computer
@@ -68,7 +68,7 @@ and planets in 3D and keeps everything in memory.
 
 The panel **SHIP** on the left shows speed and what it refers to, thrust,
 propellant, delta-v, battery, hull, rounds and rotation. In a very small window
-its last lines give way. The board terminal (`.` in the learning mode) opens
+its last lines give way. The board terminal (`.` in the story) opens
 over the map; the panels on the left rest until you close it.
 
 ## When rocks come
@@ -103,7 +103,7 @@ Moon, Jupiter, Saturn, Uranus, Neptune.
 
 Near Earth the map shows Harbor 1, near Mars Depot 2, each as a point with its
 name and orbit. A click
-shows its distance and relative speed (in the learning mode only once the
+shows its distance and relative speed (in the story only once the
 scanner works).
 
 ## Panels
@@ -116,5 +116,5 @@ with that destination. The card of a station flies to the station, *Harbor 1
 (Earth)* or *Depot 2 (Mars)*; the card of a planet flies to the planet's parking
 orbit. Where you are already, the button says *You are there*.
 
-In the learning mode, the route and the measured values stay hidden until the
+In the prologue, the route and the measured values stay hidden until the
 systems that provide them are repaired.

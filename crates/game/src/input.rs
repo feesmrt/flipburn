@@ -14,7 +14,7 @@ use bevy::{
 };
 use mission::{
     Controls,
-    control::{cycle_focus, step_g},
+    control::cycle_focus,
     docking::{
         keys::{self as thruster_keys, Held, ThrusterKey},
         view,
@@ -37,8 +37,9 @@ use sim::{Aim, Vec3 as DVec3, time::DAY};
 ///   station.
 /// - Shift+G, in the ship view while docking: arrows at the ship on / off (remembered in the
 ///   settings).
-/// - Comma switch the reference of speed, prograde and retrograde between orbit and station;
-///   in the learning mode start or abort the engine program. H attitude hold, X throttle 0, B full throttle.
+/// - Comma switch the reference of speed, prograde and retrograde between orbit and station,
+///   Shift+Comma start or abort the engine program (in the learning mode either does). H attitude
+///   hold, X throttle 0, B full throttle.
 /// - X thrust off, Shift+X the throttle that the flight preview asks for.
 /// - Shift+V / Shift+C raise / lower the acceleration of the autopilot, Right / Left move the departure date by 1 day
 ///   (Shift: 30), Z (or Y) next destination, Enter fly on from here to it, Shift+Enter a fresh
@@ -135,11 +136,9 @@ pub fn keys(
     {
         options.change(|s| s.arrows = !s.arrows);
     }
-    // All letters are taken. In the learning mode the engine program, otherwise orbit or station
-    // as the reference of the speed; each does nothing in the other mode.
+    // All letters are taken: orbit or station as the reference of the speed, the engine program.
     if keys.just_pressed(KeyCode::Comma) {
-        voyage.ignite();
-        voyage.toggle_reference();
+        voyage.comma(shift);
     }
     if keys.just_pressed(KeyCode::KeyH) {
         voyage.toggle_hold();
@@ -156,7 +155,7 @@ pub fn keys(
     }
     for (key, step) in [(KeyCode::KeyV, 1), (KeyCode::KeyC, -1)] {
         if shift && keys.just_pressed(key) {
-            voyage.pending.g = step_g(voyage.pending.g, step, voyage.ship_id());
+            voyage.step_thrust(step);
         }
     }
     let days = if shift { 30.0 } else { 1.0 };

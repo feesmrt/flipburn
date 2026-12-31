@@ -10,10 +10,10 @@ where you type with your own layout. `Z` and `Y` both work for the next target.
 | `Esc` | pause menu (with the terminal open: close the terminal first) |
 | `0` / `F1` | help |
 | `F3` (free flight also `3`) | performance display |
-| `Shift`+`3` / `Shift`+`F3` | VSync off / on, while the display is open (learning mode: `Shift`+`F3`) |
+| `Shift`+`3` / `Shift`+`F3` | VSync off / on, while the display is open (story: `Shift`+`F3`) |
 | `M` | map open / closed |
 | `1` / `2` | ship view / map |
-| `T` | [solar arrays](solar.md) open / folded; in the learning mode start / stop the exercise of chapter 7 |
+| `T` | [solar arrays](solar.md) open / folded; in the story start / stop the exercise of chapter 7 |
 | `1` (ship view while docking) | view out of the hatch on / off |
 | `Shift`+`G` (ship view while docking) | [arrows at the ship](docking.md#which-way-is-which) on / off |
 | `Space` | pause |
@@ -33,17 +33,17 @@ where you type with your own layout. `Z` and `Y` both work for the next target.
 | `Enter` | [fly on](planning.md#flying-on) from here to the destination; docked: leave the dock first |
 | `←` / `→` (with `Shift`) | date of a fresh journey ±1 day (±30) |
 | `Shift`+`Enter` | [fresh journey](planning.md#a-fresh-journey) from Earth on that date, full tank |
-| `R` | after a crash back to the last dock (learning mode: start over at any time) |
+| `R` | after a crash back to the last dock (prologue: start over at any time) |
 
 `Shift`+`Enter` asks for a second press once there is progress. To start over
 without a crash use the [menu](menu-and-saves.md) (`Esc`). In the
-learning mode `Enter` starts a fresh journey on the chosen date.
+prologue `Enter` starts a fresh journey on the chosen date.
 
 ## Control
 
 | Key | Effect |
 |---|---|
-| `P` | autopilot / fly by hand (learning mode: fly by hand on / off) |
+| `P` | autopilot / fly by hand (prologue: fly by hand on / off) |
 | `N` | drift |
 | `4` | orbit autopilot |
 | `G` | [docking mode](docking.md) near a station; docked: undock |
@@ -58,7 +58,7 @@ learning mode `Enter` starts a fresh journey on the chosen date.
 
 ## Asteroid defence
 
-In the learning mode these keys belong to
+In the story these keys belong to
 [chapter 6](../learning/chapters.md#the-guns-in-chapter-6). See
 [Asteroid defence](defence.md).
 
@@ -73,12 +73,12 @@ In the learning mode these keys belong to
 `P` and `B` with `Shift` belong to the defence, without it to the autopilot and
 full throttle.
 
-## Learning mode only
+## Story only
 
 | Key | Effect |
 |---|---|
 | `.` | open the terminal |
 | `3` | reveal the next hint (terminal closed) |
-| `,` | start / stop your engine program |
+| `,`, after the prologue `Shift`+`,` | start / stop your engine program |
 | `Cmd`+`S` (Windows, Linux: `Ctrl`+`S`) | save and run (in the terminal) |
 | `Cmd`+`E` (`Ctrl`+`E`) | switch between code and question |

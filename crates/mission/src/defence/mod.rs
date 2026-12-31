@@ -109,6 +109,15 @@ struct Schedule {
     due: Vec<u64>,
 }
 
+/// What comes back after a practice.
+#[derive(Clone, Debug)]
+struct Before {
+    hull: u32,
+    ammunition: u32,
+    automatic: bool,
+    gunner: Option<Arc<dyn Gunner>>,
+}
+
 /// Hull, ammunition, guns and the swarm around the ship.
 #[derive(Clone, Debug)]
 pub struct Defence {
@@ -138,6 +147,8 @@ pub struct Defence {
     /// The practice of the learning mode: the ship never explodes.
     drill: bool,
     gunner: Option<Arc<dyn Gunner>>,
+    /// What the practice took the place of.
+    before: Option<Before>,
     order: Option<fire::Order>,
     /// The acceleration a practice pretends, ecliptic axes.
     drill_thrust: Vec3,
@@ -180,6 +191,7 @@ impl Defence {
             practice: 0,
             drill: false,
             gunner: None,
+            before: None,
             order: None,
             drill_thrust: Vec3::ZERO,
             record: drill::Record::default(),
@@ -306,10 +318,46 @@ impl Defence {
         self.fire = held;
     }
 
-    /// Puts a program behind the guns, or takes it away.
+    /// Puts a program behind the guns, or takes it away. The same one again changes nothing.
     pub fn set_gunner(&mut self, gunner: Option<Arc<dyn Gunner>>) {
+        let address = |g: &Option<Arc<dyn Gunner>>| g.as_ref().map(|g| Arc::as_ptr(g).cast::<()>());
+        if address(&self.gunner) == address(&gunner) {
+            return;
+        }
+        // A first program keeps what a save says the program before the load had ordered.
+        if self.gunner.is_some() || gunner.is_none() {
+            self.order = None;
+        }
         self.gunner = gunner;
-        self.order = None;
+    }
+
+    /// The hull and the magazine of a practice, with `gunner` at the guns.
+    pub(crate) fn start_drill(&mut self, number: u64, gunner: Option<Arc<dyn Gunner>>) {
+        // A practice begun anew keeps what was there before the first.
+        self.end_drill();
+        self.before = Some(Before {
+            hull: self.hull,
+            ammunition: self.ammunition,
+            automatic: self.automatic,
+            gunner: self.gunner.clone(),
+        });
+        self.clear();
+        (self.drill, self.hull, self.ammunition) = (true, HULL, DRILL_AMMUNITION);
+        (self.automatic, self.fire) = (true, false);
+        (self.gunner, self.order) = (gunner, None);
+        self.practice = number;
+        self.report = None;
+        self.record = Default::default();
+    }
+
+    /// Takes back what the practice replaced; nothing outside of one.
+    pub(crate) fn end_drill(&mut self) {
+        let Some(before) = self.before.take() else { return };
+        self.clear();
+        self.drill = false;
+        (self.hull, self.ammunition) = (before.hull, before.ammunition);
+        self.automatic = before.automatic;
+        (self.gunner, self.order) = (before.gunner, None);
     }
 
     /// What has happened since the last call: sparks, breaking rocks, hits.
@@ -587,6 +635,9 @@ impl Defence {
 
     /// Takes over what the player has chosen from the journey before.
     pub(crate) fn keep_choices(&mut self, before: &Defence) {
-        (self.frequency, self.automatic) = (before.frequency, before.automatic);
+        let choices = before.before.as_ref();
+        self.frequency = before.frequency;
+        self.automatic = choices.map_or(before.automatic, |b| b.automatic);
+        self.gunner = choices.map_or_else(|| before.gunner.clone(), |b| b.gunner.clone());
     }
 }

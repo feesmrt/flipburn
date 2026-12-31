@@ -207,12 +207,19 @@ pub fn places(world: &World) -> Vec<Place> {
 /// One line about a save: age, chapter, date and destination.
 fn describe(game: &SaveGame, now: u64) -> String {
     let mut parts = vec![saves::age(game.saved_at, now)];
+    let open = game.flight.as_ref().is_some_and(|f| f["open"] == true);
     if let Some(learning) = &game.learning {
-        let open = System::ALL.into_iter().find(|s| learning.progress[s.number()].contains(&false));
-        parts.push(text::chapter(open.map(|s| s.number() + 1)));
+        let solved = |s: &System| !learning.progress[s.number()].contains(&false);
+        if open {
+            let projects = System::ALL.into_iter().skip(System::PROLOGUE);
+            parts.push(text::projects(projects.filter(solved).count()));
+        } else {
+            let next = System::ALL.into_iter().find(|s| !solved(s));
+            parts.push(text::chapter(next.map(|s| s.number() + 1)));
+        }
     }
     // The learning mode knows the planet only.
-    let learning = game.learning.is_some();
+    let learning = game.learning.is_some() && !open;
     let goal = |d: Destination| {
         if learning { hud::body_name(d.body()).to_string() } else { d.name() }
     };

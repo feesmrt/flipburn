@@ -49,7 +49,9 @@ mod systems;
 mod tasks;
 mod tricks;
 
-pub use board::{LINE_HEIGHT, Line, Readout, Session, Sheet, Tone, open_command, status_word};
+pub use board::{
+    CHAR_WIDTH, LINE_HEIGHT, Line, Readout, Session, Sheet, Tone, open_command, status_word,
+};
 pub use colors::{Shade, colors};
 pub use compile::{Abort, Missing, compile, compile_for};
 pub use computer::{BoardComputer, RunState};

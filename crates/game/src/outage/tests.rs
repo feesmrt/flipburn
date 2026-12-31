@@ -121,6 +121,34 @@ fn chapter_four(state: &mut State, v: &mut Voyage) {
     assert_eq!(v.throttle(), 0.0);
 }
 
+/// The prologue is over: the same ship flies on, and Harbor 1 has reported in.
+fn opened_up(state: &mut State, v: &mut Voyage) {
+    let before = (v.clock().time(), v.vessel().ship().propellant);
+    state.connect(v);
+    assert_eq!(v.stage(), Stage::Open);
+    assert_eq!((v.clock().time(), v.vessel().ship().propellant), before);
+    assert_eq!(v.autopilot_limit(), Some(0.1));
+    let sheet = state.session.sheet(&Readout::default(), 900.0, f64::INFINITY, 12.0, 1.0);
+    let text = sheet.lines.iter().map(|z| z.text.as_str()).collect::<Vec<_>>().join(" ");
+    assert!(text.contains("Hafen 1: Wir haben deine Triebwerksflamme"), "{text}");
+    let line = state.session.projects(200).join(" ");
+    assert_eq!(line, "Projekte: Scanner 0/3 · Abwehr 0/3 · Solarzellen 0/3 · Punkt: Terminal");
+    // Scanner, defence and arrays are all there to be solved.
+    assert!(System::ALL.into_iter().all(|s| state.session.is_unlocked(s)));
+}
+
+/// A program that fails is taken off the guns.
+fn a_crashed_gunner_gives_back_the_guns(state: &mut State, v: &mut Voyage) {
+    let guns = System::Defence;
+    let good = fs::read_to_string(&state.station(guns).file).unwrap();
+    assert!(v.defence().automatic());
+    let bad = with_body(&good, "most_urgent", "panic!(\"broken\")");
+    save(state, v, guns, &bad);
+    state.connect(v);
+    assert!(!v.defence().automatic() && state.session.notice_up());
+    save(state, v, guns, &good);
+}
+
 /// Chapter 5 with the last hints, then the panel shows the sky.
 fn chapter_five(state: &mut State, v: &mut Voyage) {
     let scan = System::Scanner;
@@ -334,8 +362,10 @@ fn a_beginner_gets_through_all_seven_chapters_from_fresh_templates() {
     state.press(&mut v, "6", 60.0);
     assert_eq!(open_tasks(state)[..3], [None; 3]);
     chapter_four(state, &mut v);
+    opened_up(state, &mut v);
     chapter_five(state, &mut v);
     chapter_six(state, &mut v);
+    a_crashed_gunner_gives_back_the_guns(state, &mut v);
     chapter_seven(state, &mut v);
     assert_eq!(open_tasks(state), [None; 7]);
 
@@ -538,6 +568,20 @@ fn the_learning_mode_is_asked_for_by_outage_and_by_its_old_name() {
     assert!(is_outage_argument("outage"));
     assert!(is_outage_argument("systemausfall"));
     assert!(!is_outage_argument("new"));
+}
+
+#[test]
+fn the_game_is_the_story_unless_the_free_flight_is_asked_for() {
+    let asked = |arguments: &[&str], environment, picture| {
+        let arguments: Vec<String> = arguments.iter().map(|a| a.to_string()).collect();
+        story_asked(&arguments, environment, picture)
+    };
+    assert!(asked(&[], None, false));
+    assert!(!asked(&["free"], None, false) && !asked(&["frei"], Some("1"), false));
+    assert!(!asked(&[], Some("0"), false));
+    assert!(asked(&["outage"], Some("0"), false) && asked(&[], Some("1"), true));
+    // Picture runs stay free unless asked.
+    assert!(!asked(&[], None, true) && asked(&["outage"], None, true));
 }
 
 #[test]

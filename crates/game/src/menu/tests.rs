@@ -440,13 +440,14 @@ fn the_help_names_every_key_the_game_reads_and_no_other() {
         read.remove(modifier);
     }
     let mut named = HashSet::new();
-    for outage in [false, true] {
+    for (outage, open) in [(false, false), (true, false), (true, true)] {
         let context = mission::help::Context {
             outage,
+            open,
             systems: outage.then(Default::default),
             from_menu: false,
         };
-        for &tab in mission::help::tabs(outage) {
+        for &tab in mission::help::tabs(outage, open) {
             let inputs = mission::help::page(tab, context).inputs;
             named.extend(inputs.into_iter().filter_map(mission::help::Input::code));
         }

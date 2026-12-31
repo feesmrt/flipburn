@@ -494,7 +494,7 @@ pub fn draw(
     let voyage = game.voyage();
     let style = Style {
         scale: scale(&options, eye.window),
-        lesson: voyage.systems().is_some(),
+        lesson: voyage.learning(),
         selected: view.selected,
         blocked: frame.blocked.clone(),
         plain: saving.0.plain(),
@@ -598,7 +598,7 @@ pub fn panels(
     let px = |v: f64| Val::Px((v * s) as f32);
     let scan = scanner(outage);
     let voyage = game.voyage();
-    let lesson = voyage.systems().is_some();
+    let lesson = voyage.learning();
 
     for (interaction, choose, close) in &clicked {
         if *interaction != Interaction::Pressed {

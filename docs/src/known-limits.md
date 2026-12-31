@@ -20,7 +20,7 @@
   enough. The HUD warns once the tank is too small for the rest of the plan.
 - A further leg is refused if the way found leads through a body; there is no
   route around it. A first flight and a fresh journey are not checked for
-  collisions; their propellant is checked, except in the learning mode.
+  collisions; their propellant is checked, except in the prologue.
 - Planning a leg usually takes well under a second and hard cases about 6 s,
   between Jupiter and Mars itself up to half a minute
   (measured on 18 cores; with fewer it takes longer). A ship that is about to
@@ -35,7 +35,7 @@
 - They have no mass or inertia in the flight and throw no shadow on one another
   in the power figures.
 - An empty battery has no effect but a warning.
-- The learning mode keeps them folded until chapter 7.
+- The prologue keeps them folded.
 
 ## Stations
 
@@ -46,14 +46,19 @@
   behind Depot 2 it may fly through it.
 - A bump pushes the ship back without turning it and does no damage.
 - Refuelling, repair and ammunition cost nothing; there is no cargo or trade yet.
-- Docking mode is not available in the learning mode.
+- Docking mode is not available in the prologue.
 - Stations move on fixed circles around their body, so a drifting ship slowly
   moves away from them: at Depot 2 by 1 to 10 km in three days, at Harbor 1 by
   less than 10 m in 10 minutes (from exactly its position and speed).
 
-## Learning mode
+## Story
 
 - Seven chapters exist. An eighth (sequences and orbit) is designed but not built.
+- The projects cannot be bought yet, only written.
+- The emergency autopilot's 0.1 g may find no way to some low orbits from far
+  away.
+- A project solved out of order may not show its introduction message; its tasks
+  explain themselves.
 - The board computer is **not** a language model. It answers from a fixed
   lexicon and a set of rules.
 - Player programs are locked in while they run, but not while they are compiled:
@@ -63,7 +68,7 @@
 
 - There is **no external interface** (no network or ROS 2 API) for controlling
   the ship from outside.
-- The learning mode always flies the Kestrel.
+- The story always flies the Kestrel.
 - The map marks every [ship](guide/ships.md) alike.
 - Windows is hardly tested, Linux not at all. On Windows the game uses Vulkan.
   With DirectX 12 (only if you force it with `WGPU_BACKEND=dx12`) ship, stars and

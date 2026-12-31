@@ -1,5 +1,12 @@
 # Learning mode internals
 
+How far the story is, the voyage knows (`mission::Stage`): `Free`, `Outage` (the
+prologue) and `Open`. `Voyage::learning()` means the prologue,
+`Voyage::story()` the prologue and the free game after it.
+`Voyage::open_up` goes from one to the other once chapter 4 is solved, and
+`Voyage::autopilot_limit` keeps the emergency autopilot at 0.1 g. Saves mark the
+free game with `open`.
+
 Everything except drawing is in `crates/bord`; `game/src/outage.rs` connects it
 with the ship, `game/src/terminal.rs` draws the terminal.
 

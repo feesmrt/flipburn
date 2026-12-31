@@ -161,8 +161,8 @@ fn setup(mut commands: Commands) {
 }
 
 /// Keys, buttons and clicks: held F (or the FIRE button) fires, Shift+P switches the automatic
-/// defence, Shift+B calls a practice alarm, a click on a bracket chooses the rock. In the learning
-/// mode only once the chapter is done; there Shift+B is the practice of `outage`.
+/// defence, Shift+B calls a practice alarm, a click on a bracket chooses the rock. With programs
+/// only once the chapter about the guns is done; there Shift+B is the practice of `outage`.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn controls(
     keys: Res<ButtonInput<KeyCode>>,

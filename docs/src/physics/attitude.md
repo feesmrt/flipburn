@@ -26,7 +26,7 @@ Where each direction appears in the course lens is computed by `mission::lens`.
 
 ## Player programs
 
-In the learning mode the built-in control has “failed”. The vessel then asks a
+In the story the built-in control has “failed” (also after the prologue). The vessel then asks a
 `Pilot` (angle and rate in, force −1 to 1 out) for pointing, and a `Helm` for the
 manual keys, holding and the throttle lever. An answer may depend only on the
 values passed in, because steps are also computed on trial.

@@ -10,9 +10,9 @@ save).
 ## The in-game help
 
 `0` or `F1` opens the help with tabs: *First steps*, *Flying*, *Pointing*, *Docking*,
-*Defence*, *Map*, *Plan a flight* and, in the learning mode, *Terminal*. It opens on the tab that
+*Defence*, *Map*, *Plan a flight* and, in the story, *Terminal*. It opens on the tab that
 fits your situation. Switch tabs with `←` / `→`, `Tab` or a click. Locked keys
-are dimmed in the learning mode and name the missing system.
+are dimmed in the story and name the missing system.
 
 On a Mac, `F1` changes the screen brightness, so use `0`.
 
@@ -20,17 +20,17 @@ On a Mac, `F1` changes the screen brightness, so use `0`.
 
 ## Saving
 
-Each mode (free flight and learning mode) has five slots and an **Autosave**.
+Each mode (free flight and story, the free game after the prologue included) has five slots and an **Autosave**.
 Saves are JSON files in `spielstaende/`.
 
-A save holds the flight bit for bit and your view. In the learning mode it also
+A save holds the flight bit for bit and your view. In the story it also
 holds your progress, the battery and all your programs, including unsaved text.
 A flight that is being planned or a departure from a dock carries on after
 loading, and a loaded save is a state `R` can return to after a crash.
 
 The autosave is written before every load and when you quit (menu, closing the
 window, `Cmd`+`Q`). In free flight it is written only after at least a minute of
-flight or a change, and an untouched learning mode never overwrites it.
+flight or a change, and an untouched story never overwrites it.
 
 After a crash no flight is saved; loading such a save starts the flight again.
 
@@ -39,7 +39,7 @@ A save names the ship only if it is not the Kestrel (`"ship"` in the part
 not know is refused with a message.
 
 **Full Restart** starts over. In free flight **Start over** first shows the
-[choice of ship](ships.md). In the learning mode it deletes your programs and
+[choice of ship](ships.md). In the story it deletes your programs and
 progress for good, so save first. Saved games are kept.
 
 Loading a save of another ship swaps the ship at once; its model may take a
@@ -62,7 +62,7 @@ Settings apply at once and are stored in `einstellungen.json`.
 | Mouse sensitivity | 50 % to 200 % |
 | Performance display | on / off |
 | Saving map | on (default) / off: [the map saves processor and memory](map.md#it-saves-your-computer) |
-| Asteroids | off, rare (default), often: [swarms](defence.md) on the way; no effect in the learning mode |
+| Asteroids | off, rare (default), often: [swarms](defence.md) on the way; in the story only once the defence program is solved |
 
 In a small window, the HUD grows only as far as everything still fits.
 

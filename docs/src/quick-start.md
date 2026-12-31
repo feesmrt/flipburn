@@ -6,7 +6,7 @@
 |---|---|
 | Rust 1.95 or newer (install with [rustup](https://rustup.rs)) | builds the game |
 | Git LFS | the ship and station models are stored with it |
-| the `wasm32-unknown-unknown` target | only for the learning mode and the `bord` tests |
+| the `wasm32-unknown-unknown` target | for the story and the `bord` tests |
 
 The game is developed on macOS (Apple silicon). On Windows 11 it builds and draws
 correctly with Vulkan, which it chooses by itself; see
@@ -44,7 +44,24 @@ The game starts in German. Choose one of these:
 
 This book uses the English names of buttons and messages.
 
-## Your first minute
+## Story or free flight
+
+```sh
+rustup target add wasm32-unknown-unknown     # once
+cargo run --release -p game                  # the story
+cargo run --release -p game -- free          # the free flight
+```
+
+Without an argument the game is the story “System Failure”: the ship is dead and
+you bring it back by programming it, see [Story and chapters](learning/chapters.md).
+`outage` (the older German word `systemausfall` still works) asks for it too.
+
+### Free flight
+
+`free` (or `frei`) starts with everything working and without programs. The
+story and the free flight keep their own saves.
+
+## Your first minute in the free flight
 
 1. The autopilot is already flying to Mars. Drag with the mouse to look around;
    the wheel zooms.
@@ -53,23 +70,13 @@ This book uses the English names of buttons and messages.
 4. Press `0` (or `F1`) for the in-game help. The flight rests while it is open.
 5. Press `P` to take the controls, `P` again to give them back.
 
-## The learning mode
-
-```sh
-rustup target add wasm32-unknown-unknown     # once
-cargo run --release -p game -- outage
-```
-
-`outage` stands for the story “System Failure”. The older German word
-`systemausfall` still works. See [Story and chapters](learning/chapters.md).
-
 ## Where your files go
 
 The game writes into the folder you start it from:
 
 | Path | Content |
 |---|---|
-| `programme/` | your programs and your progress (learning mode) |
+| `programme/` | your programs and your progress (story) |
 | `spielstaende/` | saved games |
 | `einstellungen.json` | settings |
 

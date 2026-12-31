@@ -18,7 +18,7 @@ use crate::{
     docking::{self, keys},
     flight::orbit_target,
     hud::PlanFailure,
-    leg::{self, Legs, Refusal},
+    leg::{self, Checkpoint, Legs, Refusal},
     lens,
     power::{self, Power},
     preview::{self, Preview},
@@ -195,6 +195,25 @@ pub enum Reference {
     Station(Site),
 }
 
+/// How far the story is. Saved with the flight.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Stage {
+    /// Free flight: everything works, there are no programs.
+    #[default]
+    Free,
+    /// The system failure, chapters 1 to 4: the learning mode.
+    Outage,
+    /// Chapter 4 is done: the same ship flies on freely with the player's programs and an
+    /// emergency autopilot.
+    Open,
+}
+
+/// The most the emergency autopilot of [`Stage::Open`] accelerates, in g.
+pub const EMERGENCY_G: f64 = 0.1;
+/// Hint: more thrust than the emergency autopilot has.
+pub const LIMIT_HINT: Text =
+    Text::new("Notautopilot: höchstens 0,1 g", "Emergency autopilot: 0.1 g at most");
+
 /// What already works by hand again during a system outage. X (engine off) always works, autopilot
 /// and orbit never.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -302,8 +321,8 @@ pub struct Voyage {
     /// notice after its start.
     pub(crate) disturbed: bool,
     pub(crate) readings: Vec<Reading>,
-    /// The journey began with [`Voyage::start_outage`].
-    pub(crate) outage: bool,
+    /// How far the story is, see [`Voyage::stage`].
+    pub(crate) stage: Stage,
     /// Locked and free keys; `None`: everything built in as usual.
     pub(crate) systems: Option<Systems>,
     /// Position of the throttle lever, `None`: engine off.
@@ -382,7 +401,7 @@ impl Voyage {
             hint_text: HINT,
             disturbed: false,
             readings: Vec::new(),
-            outage: false,
+            stage: Stage::Free,
             systems: None,
             lever: None,
             lever_dir: 0.0,
@@ -500,7 +519,7 @@ impl Voyage {
     /// attitude control down. Seen from the nose, prograde is at +90°, radial out at +60° and
     /// radial in at -120°. Restart and new flight restore this start.
     pub fn start_outage(&mut self) {
-        self.outage = true;
+        self.stage = Stage::Outage;
         self.legs.checkpoint = None;
         self.set_attitude_failure(true);
         self.sync_reference();
@@ -512,6 +531,65 @@ impl Voyage {
             let nose = out * OUTAGE_TILT.cos() + normal * OUTAGE_TILT.sin();
             self.vessel.set_attitude(Quat::look_along(nose, nose.cross(forward)));
         }
+    }
+
+    /// How far the story is.
+    pub fn stage(&self) -> Stage {
+        self.stage
+    }
+
+    /// Whether the ship runs on the player's programs: during the system outage and after it.
+    pub fn story(&self) -> bool {
+        self.stage == Stage::Open || self.learning()
+    }
+
+    /// The most the autopilot may accelerate, in g; `None`: nothing limits it. A better
+    /// autopilot would lift the limit here.
+    pub fn autopilot_limit(&self) -> Option<f64> {
+        (self.stage == Stage::Open).then_some(EMERGENCY_G)
+    }
+
+    /// `g` within the [`Voyage::autopilot_limit`].
+    pub(crate) fn capped(&self, g: f64) -> f64 {
+        self.autopilot_limit().map_or(g, |most| g.min(most))
+    }
+
+    /// Chooses a thrust `steps` of the [`thrust_steps`] above or below for the autopilot: the
+    /// keys Shift+V and Shift+C. At the limit of the autopilot a hint says why it stops.
+    pub fn step_thrust(&mut self, steps: i32) {
+        let wanted = step_g(self.pending.g, steps, self.ship_id());
+        self.pending.g = self.capped(wanted);
+        if steps > 0 && self.autopilot_limit().is_some_and(|most| wanted > most) {
+            self.show_hint(LIMIT_HINT);
+        }
+    }
+
+    /// No attitude control and no emergency autopilot: the autopilot is not there.
+    pub(crate) fn autopilot_down(&self) -> bool {
+        self.stage != Stage::Open && self.attitude_failed()
+    }
+
+    /// Goes over from the system outage to the free game without a break: position, time,
+    /// propellant and attitude stay. The engine goes off, since the full thrust of the ship
+    /// comes back with this, and the plan of before counts no more. The programs go on flying the
+    /// ship, so the built-in attitude control stays down. A state to return to after a crash is
+    /// kept. Nothing outside of [`Stage::Outage`] or after a crash.
+    pub fn open_up(&mut self) {
+        if self.stage != Stage::Outage || self.crash.is_some() {
+            return;
+        }
+        self.stage = Stage::Open;
+        self.end_burn();
+        (self.lever, self.lever_dir) = (None, 0.0);
+        self.input.throttle = 0.0;
+        self.vessel.set_input(self.input);
+        self.pending.g = self.capped(self.pending.g);
+        self.left_plan = true;
+        self.prediction_age = None;
+        self.fit_thrust(self.mode());
+        self.sync_reference();
+        self.legs.checkpoint =
+            self.to_json().map(|save| Checkpoint { dock: false, since: None, save });
     }
 
     /// Locks and unlocks the keys; attitude hold starts switched off. Stays across restart and new
@@ -562,7 +640,7 @@ impl Voyage {
     /// Ignites the engine program or aborts it. Without a system outage nothing happens.
     pub fn ignite(&mut self) {
         let Some(systems) = self.systems else { return };
-        if self.crash.is_some() {
+        if self.crash.is_some() || self.held() {
             return;
         }
         if !systems.engine {
@@ -573,6 +651,9 @@ impl Voyage {
             self.input.throttle = 0.0;
             self.vessel.set_input(self.input);
             return;
+        }
+        if self.vessel.docking().is_some() {
+            return self.show_hint(LOCKED_HINT);
         }
         if self.engine.locked() {
             return self.show_hint(HOT_HINT);
@@ -585,6 +666,21 @@ impl Voyage {
         self.vessel.set_input(self.input);
         let seconds = if self.long_burn { burn::LONG } else { burn::SHORT };
         self.engine.start((seconds * self.vessel.max_accel()).round(), self.long_burn);
+    }
+
+    /// The comma key, with or without Shift. In the free game it switches the reference of the
+    /// speed and Shift+comma runs the engine program; during the system outage both run the
+    /// program.
+    pub fn comma(&mut self, shift: bool) {
+        match self.stage {
+            Stage::Open if shift => self.ignite(),
+            Stage::Open => self.toggle_reference(),
+            // One of the two does nothing.
+            Stage::Free | Stage::Outage => {
+                self.ignite();
+                self.toggle_reference();
+            }
+        }
     }
 
     /// A running program has been aborted.
@@ -673,7 +769,7 @@ impl Voyage {
         if self.vessel.docking().is_some() {
             return self.vessel.set_docking(None);
         }
-        if self.systems.is_some() || self.attitude_failed() {
+        if self.learning() {
             return self.show_hint(OUTAGE_HINT);
         }
         let (ship, attitude) = self.render_state();
@@ -695,6 +791,8 @@ impl Voyage {
         while self.clock.warp() > docking::WARP {
             self.clock.slower();
         }
+        self.stop_exercise();
+        self.stop_drill();
         self.vessel.set_docking(Some(Docking { station, port, align: false, ship: id }));
         self.fit_thrust(self.mode());
     }
@@ -780,7 +878,7 @@ impl Voyage {
         let pretend = self.exercise.as_ref().map(|e| e.pretend(self.vessel.ticks()));
         let (shade, pretended) = pretend.unwrap_or_default();
         power::Env {
-            programmed: self.learning(),
+            programmed: self.story(),
             pretended,
             attitude,
             pos: state.pos,
@@ -817,7 +915,7 @@ impl Voyage {
         if self.crash.is_some() {
             return;
         }
-        if self.learning() {
+        if self.story() {
             // From the chapter about them on the key belongs to the exercise.
             if !self.arrays_running() {
                 self.show_hint(ARRAYS_HINT);
@@ -1090,6 +1188,7 @@ impl Voyage {
     fn advance_vessel(&mut self, ticks: u64) {
         while self.vessel.attitude_failed()
             && self.vessel.impact().is_none()
+            && !self.vessel.departed()
             && self.vessel.ticks() + self.vessel.step_ticks() <= ticks
         {
             let step = self.vessel.step_ticks();
@@ -1127,6 +1226,7 @@ impl Voyage {
         while self.vessel.assist().is_some_and(|a| a.aim == Aim::Retrograde)
             && self.mode() == Mode::Manual
             && self.vessel.impact().is_none()
+            && !self.vessel.departed()
             && self.vessel.ticks() + self.vessel.step_ticks() <= ticks
         {
             self.vessel.advance_to(self.vessel.ticks() + self.vessel.step_ticks());
@@ -1153,6 +1253,7 @@ impl Voyage {
     fn note_rest(&mut self) {
         let rest = self.vessel.at_rest();
         if let Some(station) = rest.filter(|_| !self.rested) {
+            (self.lever, self.lever_dir) = (None, 0.0);
             self.input.throttle = 0.0;
             self.vessel.set_input(self.input);
             self.show_hint(match Site::of(&station) {
@@ -1370,6 +1471,8 @@ impl Voyage {
             next.clock.toggle_pause();
         }
         next.systems = self.systems;
+        next.stage = self.stage;
+        next.array_program = self.array_program.clone();
         next.input.hold = self.input.hold;
         next.set_pilot(self.vessel.pilot());
         next.set_helm(self.vessel.helm());
@@ -1377,15 +1480,27 @@ impl Voyage {
         next.set_engine_program(self.program.clone(), self.long_burn);
         next.defence.keep_choices(&self.defence);
         next.power.open = self.power.open;
-        next.array_program = self.array_program.clone();
         // The ship battery of the learning mode stays as it is.
         if self.learning() {
             next.power.energy = self.power.energy;
         }
-        if self.outage {
-            next.start_outage();
-        } else if self.attitude_failed() {
-            next.set_attitude_failure(true);
+        match self.stage {
+            Stage::Outage => next.start_outage(),
+            // The programs go on flying the ship; the autopilot flies on as well, unless the
+            // plan asks for more than it has.
+            Stage::Open => {
+                next.vessel.set_attitude_failure(true);
+                next.pending.g = next.capped(next.pending.g);
+                if next.flight.config.g > EMERGENCY_G {
+                    next.coast();
+                    next.left_plan = true;
+                } else {
+                    next.fit_thrust(next.mode());
+                }
+                next.sync_reference();
+            }
+            Stage::Free if self.attitude_failed() => next.set_attitude_failure(true),
+            Stage::Free => {}
         }
         next
     }
@@ -1398,7 +1513,8 @@ impl Voyage {
             self.legs.refusal = Some(Refusal::FromEarth);
             return;
         }
-        self.new_flight.request(self.pending);
+        let g = self.capped(self.pending.g);
+        self.new_flight.request(FlightConfig { g, ..self.pending });
     }
 
     /// The journey from its start again, with a full tank.
@@ -1555,7 +1671,7 @@ impl Voyage {
         if self.crash.is_some() || self.mode() == Mode::Autopilot || self.is_replanning() {
             return;
         }
-        if self.attitude_failed() {
+        if self.autopilot_down() {
             return self.show_hint(self.autopilot_hint());
         }
         self.error = None;
@@ -1573,7 +1689,8 @@ impl Voyage {
 
     /// Replans from the current motion; time stands still meanwhile.
     pub(crate) fn start_replan(&mut self) {
-        let (vessel, config) = (self.vessel.clone(), self.flight.config);
+        let (vessel, mut config) = (self.vessel.clone(), self.flight.config);
+        config.g = self.capped(config.g);
         // At a station the autopilot aims beside it, where it will be at the arrival.
         let station = config.destination.site().map(|site| self.station(site));
         let Some(station) = station else {
@@ -1599,7 +1716,7 @@ impl Voyage {
         if self.crash.is_some() || self.mode() == Mode::Orbit {
             return;
         }
-        if self.attitude_failed() {
+        if self.autopilot_down() {
             return self.show_hint(self.autopilot_hint());
         }
         let ship = self.vessel.state();
@@ -1631,6 +1748,10 @@ impl Voyage {
 
     fn set_mode(&mut self, mode: Mode) {
         self.drop_leg();
+        // An autopilot turns the ship itself.
+        if matches!(mode, Mode::Autopilot | Mode::Orbit) {
+            self.stop_exercise();
+        }
         if mode != Mode::Manual && self.engine.burning().is_some() {
             self.end_burn();
             self.input.throttle = 0.0;
@@ -1642,12 +1763,13 @@ impl Voyage {
     }
 
     /// By hand the throttle reaches the full thrust of the ship; plans, the orbit autopilot and
-    /// the learning mode keep the thrust chosen for the flight.
+    /// the learning mode keep the thrust chosen for the flight, within the limit of the
+    /// autopilot.
     fn fit_thrust(&mut self, mode: Mode) {
         let g = if mode == Mode::Manual && !self.learning() {
             self.ship_id().spec().thrust_g.1
         } else {
-            self.flight.config.g
+            self.capped(self.flight.config.g)
         };
         self.vessel.set_max_accel(g * G0);
     }
@@ -1660,6 +1782,11 @@ impl Voyage {
         if let Some(systems) = self.systems {
             if !systems.hold {
                 return self.show_hint(HAND_HINT);
+            }
+            // As in the free flight: the autopilot is not left for this.
+            if self.stage == Stage::Open && matches!(self.mode(), Mode::Autopilot | Mode::Orbit) {
+                self.input.hold = !self.input.hold;
+                return self.vessel.set_input(self.input);
             }
             let manual = self.mode() == Mode::Manual;
             if !self.take_over_by_hand() {
@@ -1789,8 +1916,22 @@ impl Voyage {
         }
         let allowed =
             turning && systems.yaw || pushing && systems.thrusters || levering && systems.throttle;
-        if self.mode() != Mode::Manual && !(allowed && self.take_over_by_hand()) {
-            return;
+        // Turning or pushing takes a departing ship over.
+        if self.departing() && allowed && (turning || pushing) {
+            self.drop_leg();
+        }
+        if self.mode() != Mode::Manual {
+            if !allowed {
+                return;
+            }
+            // The autopilot is never left on the side.
+            if !self.take_over_by_hand() {
+                return self.show_hint(HINT);
+            }
+        }
+        let docking = self.vessel.docking().is_some();
+        if docking && controls.throttle > 0.0 {
+            self.show_hint(LOCKED_HINT);
         }
         let helm = self.vessel.helm();
         // Without a key pressed the program is not asked: the ship never turns on its own.
@@ -1806,7 +1947,8 @@ impl Voyage {
         };
         self.input.rotate = Vec3::new(rotate.x, rotate.y, stick);
         self.input.translate = translate;
-        let dir = if systems.throttle { controls.throttle } else { 0.0 };
+        self.input.full = controls.full && docking;
+        let dir = if systems.throttle && !docking { controls.throttle } else { 0.0 };
         if dir != 0.0 {
             // V and C take over; the lever starts at the thrust of the program.
             if self.engine.burning().is_some() {

@@ -165,10 +165,11 @@ own design, is built and then tried by the user.
 - [x] 1c. Evading rocks as a real tactic (`docs/superpowers/specs/2026-12-31-evading-design.md`):
       a stream from one side in three waves, some rocks wait for whoever evades; the panel says how
       many strike either way. Feel still to be judged
-- [ ] 2. One game instead of two: prologue, then free play; scanner, defence and
-      solar arrays become projects in any order. Every program can be written or
-      bought (dear: several good trading flights). Harbor 1 gives an emergency
-      autopilot with at most 0.1 g; docking stays by hand
+- [x] 2. One game instead of two (`docs/superpowers/specs/2026-12-31-one-game-design.md`):
+      prologue, then free play; scanner, defence and solar arrays are projects in
+      any order; Harbor 1 gives an emergency autopilot with at most 0.1 g, docking
+      stays by hand. Feel and understandability still to be judged. Buying
+      programs comes with trade (step 4)
 - [ ] 3. Asteroid belt, the real large asteroids (Ceres, Vesta, ...), stations on them;
       the autopilot must fly around large asteroids and comets
 - [ ] 4. Goods and trade with profit; large asteroids sell ore

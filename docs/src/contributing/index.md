@@ -16,8 +16,8 @@ cargo test -p lang -p sim -p mission -p cli -p bord   # no Bevy build, about a m
 cargo test -p game                                    # input, menu, terminal tests
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt
-cargo run --release -p game
-cargo run --release -p game -- outage
+cargo run --release -p game             # the story
+cargo run --release -p game -- free     # the free flight
 ```
 
 The `bord` tests compile real player code and need

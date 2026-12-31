@@ -49,8 +49,8 @@
 //! Overlays and modes:
 //!
 //! - `FLIPBURN_HELP=<n>`: with help tab number `n` open, from 1 (see `menu`).
-//! - `FLIPBURN_OUTAGE=1`: the learning mode, see `outage`, with `FLIPBURN_PROGRAMS=<folder>`,
-//!   `FLIPBURN_CHAPTER=<n>`, `FLIPBURN_SEQUENCE` (scripted flight, use it there instead of
+//! - `FLIPBURN_OUTAGE=1`: the story (picture runs are free flight otherwise), see `outage`, with
+//!   `FLIPBURN_PROGRAMS=<folder>`, `FLIPBURN_CHAPTER=<n>`, `FLIPBURN_SEQUENCE` (scripted flight, use it there instead of
 //!   `FLIPBURN_AIM` and `FLIPBURN_ADVANCE`) and `FLIPBURN_HINTS=<n>`.
 //!   `FLIPBURN_TERMINAL=1|selection|conflict|template` opens the board terminal (selection, file
 //!   conflict, template question), with `FLIPBURN_QUESTION`, see `terminal`.

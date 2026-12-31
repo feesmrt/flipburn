@@ -303,6 +303,12 @@ impl Voyage {
         if address(&self.array_program) != address(&program) {
             self.array_program = program;
             self.power.forget_command();
+            // Asked at once, as after the last step: after loading a save the next step then
+            // gets the same command as if the game had gone on.
+            if self.array_program.is_some() && self.arrays_running() {
+                let env = self.power_env(self.vessel.state(), self.vessel.attitude());
+                self.power.ask_now(&env, self.array_program.as_deref());
+            }
         }
     }
 
@@ -323,7 +329,7 @@ impl Voyage {
     /// Whether the arrays and the ship battery run: always, in the learning mode from its chapter
     /// about them on.
     pub fn arrays_running(&self) -> bool {
-        !self.learning() || self.systems.is_some_and(|s| s.arrays)
+        !self.story() || self.systems.is_some_and(|s| s.arrays)
     }
 
     /// The exercise that is running.
@@ -332,13 +338,17 @@ impl Voyage {
     }
 
     /// Starts the exercise for the arrays. `false` if it cannot run now: chapter not reached,
-    /// the ship destroyed, docking or a burn going on.
+    /// the ship destroyed, docking, a burn or an autopilot at work, or rocks around.
     pub fn start_exercise(&mut self) -> bool {
         let free = self.vessel.docking().is_none()
+            && !matches!(self.mode(), sim::Mode::Autopilot | sim::Mode::Orbit)
+            && !self.departing()
+            && !self.is_replanning()
+            && !self.defence.running()
             && self.vessel.docked().is_none()
             && self.engine().burning().is_none()
             && self.vessel.main_engine() == 0.0;
-        if !self.learning() || !self.arrays_running() || self.crash.is_some() || !free {
+        if !self.story() || !self.arrays_running() || self.crash.is_some() || !free {
             return false;
         }
         self.stop_exercise();

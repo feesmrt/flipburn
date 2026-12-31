@@ -267,15 +267,18 @@ static CHAPTERS: [Chapter; System::COUNT] = [
             days too.",
         ),
         outro: Text::new(
-            "Gebrannt und nichts geschmolzen: Das Schiff fliegt wieder. Jetzt muss es nur noch \
-               sehen können.",
-            "Burned and nothing melted: the ship is flying again. Now it just needs to see.",
+            "Gebrannt und nichts geschmolzen: Das Schiff fliegt wieder. Scanner, Abwehr und \
+               Solarzellen (der Reaktor lädt nur noch mit dem Triebwerk) stehen dir jetzt offen.",
+            "Burned and nothing melted: the ship is flying again. Scanner, defence and solar \
+            arrays (the reactor now only charges with the drive) are open to you.",
         ),
         done_text: Text::new(
-            "Alle drei Aufgaben geschafft: Das Schiff fliegt wieder, Komma zündet dein \
-                    Programm. Weiter mit dem Scanner (Reiter im Terminal).",
-            "All three tasks done: the ship is flying again, and the comma key ignites your \
-            program. Next up is the scanner (tab in the terminal).",
+            "Alle drei Aufgaben geschafft: Das Schiff fliegt wieder, Shift+Komma zündet dein \
+                    Programm. Scanner, Abwehr und Solarzellen warten in beliebiger Reihenfolge \
+                    (Reiter im Terminal).",
+            "All three tasks done: the ship is flying again, and Shift+comma ignites your \
+            program. Scanner, defence and solar arrays are waiting, in any order (tabs in the \
+            terminal).",
         ),
     },
     Chapter {
@@ -316,9 +319,8 @@ static CHAPTERS: [Chapter; System::COUNT] = [
         ),
         done_text: Text::new(
             "Alle drei Aufgaben geschafft: Der Scanner läuft, und die Tafel zeigt, was er \
-                    sieht. Weiter mit der Abwehr (Reiter im Terminal).",
-            "All three tasks done: the scanner is running, and the board shows what it sees. \
-            Next up is the defence (tab in the terminal).",
+                    sieht.",
+            "All three tasks done: the scanner is running, and the board shows what it sees.",
         ),
     },
     Chapter {
@@ -366,12 +368,10 @@ static CHAPTERS: [Chapter; System::COUNT] = [
             yourself.",
         ),
         done_text: Text::new(
-            "Alle drei Aufgaben geschafft: Shift+B übt mit deinem Programm. Dabei feuert F \
-                    von Hand, Tab wählt, Shift+P schaltet dein Programm ab und an. Weiter mit den \
-                    Solarzellen (Reiter im Terminal).",
-            "All three tasks done: Shift+B practises with your program. During it F fires by \
-            hand, Tab chooses, and Shift+P switches your program off and on. Next up are the \
-            solar arrays (tab in the terminal).",
+            "Alle drei Aufgaben geschafft: Dein Programm wehrt jetzt auch echte Schwärme ab. \
+                    F feuert von Hand, Tab wählt, Shift+P schaltet es ab und an, Shift+B übt.",
+            "All three tasks done: your program now fends off real swarms too. F fires by hand, \
+            Tab chooses, Shift+P switches it off and on, Shift+B practises.",
         ),
     },
     Chapter {
@@ -412,9 +412,9 @@ static CHAPTERS: [Chapter; System::COUNT] = [
         ),
         done_text: Text::new(
             "Alle drei Aufgaben geschafft: Die Solarzellen laufen mit deinem Programm. Taste T \
-                    übt noch einmal. Weitere Kapitel kommen in einem späteren Stand.",
+                    übt noch einmal.",
             "All three tasks done: the solar arrays run on your program. The T key repeats the \
-            exercise. More chapters will come in a later version.",
+            exercise.",
         ),
     },
 ];
@@ -422,6 +422,9 @@ static CHAPTERS: [Chapter; System::COUNT] = [
 impl System {
     /// Number of systems.
     pub const COUNT: usize = 7;
+    /// The first chapters, which tell the system failure one after the other. The others are
+    /// projects of the free game afterwards, all open at once.
+    pub const PROLOGUE: usize = 4;
     /// All systems in chapter order.
     pub const ALL: [Self; Self::COUNT] = [
         Self::EmergencyPower,

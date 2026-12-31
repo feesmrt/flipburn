@@ -113,4 +113,4 @@ The Kestrel has a tank of 250 t of fuel on a 500 t hull and a fictional fusion
 drive, about 1,820 km/s of delta-v; the [other ships](ships.md) carry more or
 less. A flight that needs more than the tank holds is refused, with the thrust
 that suffices if there is one. This holds for a fresh journey too (in the
-learning mode the first flight is not checked).
+prologue of the story the first flight is not checked).

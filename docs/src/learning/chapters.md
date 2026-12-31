@@ -2,12 +2,15 @@
 
 ```sh
 rustup target add wasm32-unknown-unknown     # once
-cargo run --release -p game -- outage
+cargo run --release -p game
 ```
 
-The ship's systems have failed, and you are drifting near Earth. The board
-computer still runs on battery. You bring the systems back one chapter at a time
-by writing small Rust functions. You do not need to know Rust: every chapter
+The game is one story. The ship's systems have failed, and you are drifting near
+Earth. The board computer still runs on battery. You bring the systems back by
+writing small Rust functions: chapters 1 to 4 are the prologue, one after the
+other; chapters 5 to 7 are [projects of the free game](#after-the-prologue) that
+follows. (`free` starts a [free flight](../quick-start.md#free-flight) without
+any of this.) You do not need to know Rust: every chapter
 starts with a template that explains what you need, and the
 [board computer](board-computer.md) answers questions.
 
@@ -52,6 +55,33 @@ In chapters 3 and 4 the second task is a bug hunt: the template already contains
 `e.temperature` with these functions. The scanner looks again about once a
 second and gives distances to the surface in million kilometres.
 
+## After the prologue
+
+With the last task of chapter 4 the same ship flies on, without a break:
+position, time and propellant stay. A save that already has chapter 4 solved goes
+on this way when loaded. Harbor 1 has seen your engine flare and sends an
+**emergency autopilot**.
+
+- Docking by hand, further legs, the map, the flight preview and the speed
+  reference work as in the free flight. By hand you have the full thrust of the
+  ship.
+- The emergency autopilot accelerates at most **0.1 g**, in every plan and on
+  every leg (`Shift`+`V` stops there and says why).
+- Your programs still fly: `A` `D`, the thrust lever, the pointing aids, and the
+  engine program, now on `Shift`+`,` (`,` switches the speed reference).
+- Scanner, defence and solar arrays are all open, in any order. The board shrinks
+  to one line that says how far they are; it is shown in full during a trial or
+  exercise, while there is a notice and in the terminal (`.`).
+- Until a project is solved, its system is as before: no distances from the
+  scanner, arrays folded with the battery never below 4.5 kWh, no guns and no
+  swarms.
+- A solved project does its job: your solar program steers the arrays, your
+  defence program is the automatic defence (`Shift`+`P`) in real swarms. If it
+  crashes, the guns are yours (`F`, `Tab`). Practices cost nothing: hull, rounds
+  and the automatic are afterwards as before.
+- `Enter`, `R` and a crash work as in the free flight. *Start from scratch* in
+  the menu erases the programs and begins with the prologue.
+
 ## The guns in chapter 6
 
 Your program is the fire control of the four [guns](../guide/defence.md). The
@@ -75,13 +105,14 @@ any frame rate, and time runs at 1x.
 The board computer asks your program eight times per second of flight time. A
 program that never finishes is stopped with a message, and the game goes on.
 
-After the chapter `Shift`+`B` still starts trials with your program; during them
-`F` fires by hand, `Tab` chooses a rock and `Shift`+`P` switches your program
-off and on. The lessons have no swarms of their own.
+After the chapter your program also takes the real swarms, `F` fires by hand,
+`Tab` chooses a rock and `Shift`+`P` switches your program off and on;
+`Shift`+`B` still starts trials. Real [swarms](../guide/defence.md) only come once
+the chapter is solved.
 
 ## The arrays in chapter 7
 
-Reaching this chapter changes how the ship gets its power. The reactor now only
+With the end of the prologue the ship gets its power in another way. The reactor now only
 charges while the main engine burns (or while docked). Otherwise the ship lives
 on its battery and on the three [solar arrays](../guide/solar.md), and these no
 longer fold or turn by themselves: they do what your program says.
@@ -110,40 +141,40 @@ exactly what your code says. It is passed with at least 97 % of the possible
 power while the arrays should face the Sun, and with the arrays folded during the
 burn. Otherwise the board says why (not out, out during the burn, not turned,
 turned away, too slow). Nothing can break, and `T` starts again. It does
-not run while docking or burning.
+not run while docking or burning, while the autopilot flies or during a swarm.
 
 The battery starts with the 36 kWh of chapter 1. In this mode it never drops
 below 4.5 kWh: a wrong program leaves the ship dim, not dead.
 
 ## How progress works
 
-- The next chapter opens when all three tasks of the previous one are done.
+- In the prologue the next chapter opens when all three tasks of the previous
+  one are done. After chapter 4 the other three open together.
 - Some tasks are checked with fixed test values as soon as your program is
   saved. Others also have to work in flight.
 - A solved task stays solved. If you later break the code, the board tells you.
 - A key belonging to an open task is already unlocked so you can try it.
 - Your own code really flies the ship. In chapters 3 and 4 one function
   computes a value the ship reads, so a bug there has effects in flight.
-- `X` (thrust off) always works. The autopilot and the orbit autopilot (`4`)
-  do not come back; `P` switches flying by hand on and off.
+- `X` (thrust off) always works. In the prologue there is no autopilot and no
+  orbit autopilot (`4`), and `P` switches flying by hand on and off.
 
 ## The engine in chapter 4
 
 Press `,` (or the **Ignite** button) to start your program, and `,` or `X` to
-abort; `V`, `C` and `B` take over by hand. The ship asks your program eight
+abort (after the prologue `Shift`+`,`); `V`, `C` and `B` take over by hand. The ship asks your program eight
 times per second of flight time. The engine heats up: from cold, full thrust
 lasts just under 25 s, then the safety system shuts it down at 1,000 °C. It can
 be restarted below 600 °C. Thrust by hand does not heat it.
 
 The nose stays where it is (a pointing aid may keep running). `e.speed` is the
 speed gained from your thrust since ignition. The program ends when the goal is
-reached and it has returned `0.0` for 3 seconds. In the free flight `,` does
-nothing.
+reached and it has returned `0.0` for 3 seconds. At a dock no program runs.
 
 ## Starting over and looking ahead
 
 ```sh
-cargo run --release -p game -- outage new
+cargo run --release -p game -- new
 ```
 
 The extra argument `new` (the older `neu` still works) moves your programs and progress

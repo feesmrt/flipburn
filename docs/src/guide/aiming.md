@@ -57,7 +57,8 @@ against a **station** (*relative to Harbor 1*). This holds for the aids `5` and
 - Near a station the marks say what they mean, for example *retrograde · Harbor 1*
   or *retrograde · Earth*.
 
-The learning mode always means the orbit; there `,` runs your engine program.
+The prologue of the story always means the orbit; there `,` runs your engine
+program. Afterwards `,` switches the reference and `Shift`+`,` runs the program.
 
 ### Stopping beside a station
 

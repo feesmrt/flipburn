@@ -89,7 +89,7 @@ on by then. One evasion therefore avoids only a part, and the guns do the rest;
 whoever keeps watching and switches again avoids more. Afterwards `P` lets the
 autopilot plan anew. It never evades by itself.
 
-The learning mode has no swarms of its own. Its [chapter 6](../learning/chapters.md#the-guns-in-chapter-6)
+The story has no swarms until its defence program is solved. Its [chapter 6](../learning/chapters.md#the-guns-in-chapter-6)
 lets you program the guns and starts practices with `Shift`+`B`; only after that
 chapter are fire, choice and automatic yours there.
 

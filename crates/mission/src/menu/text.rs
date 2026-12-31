@@ -147,6 +147,11 @@ pub fn ask_delete(number: u8) -> String {
     t!(format!("{slot} endgültig löschen?"), format!("Delete {slot} for good?"))
 }
 
+/// In the free game: how many of the three projects are solved.
+pub fn projects(solved: usize) -> String {
+    t!(format!("Vorhaben {solved}/3"), format!("projects {solved}/3"))
+}
+
 /// The current chapter; `None`: all done.
 pub fn chapter(number: Option<usize>) -> String {
     number.map_or_else(

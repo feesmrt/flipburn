@@ -1,9 +1,9 @@
 //! The defence in a save. Written only when something differs from the state of a fresh ship, so
 //! that other saves stay as they were; a save without it has a whole hull, a full magazine and
-//! automatic defence. A running swarm is saved with its rounds. The practice of the learning mode
-//! is not saved.
+//! automatic defence. A running swarm is saved with its rounds and with what the player's program
+//! ordered last. A practice is not saved, only what it took the place of.
 
-use super::{Course, Defence, Frequency, HULL, Schedule, Turret, swarm::Stream};
+use super::{Course, Defence, Frequency, HULL, Schedule, Turret, fire::Order, swarm::Stream};
 use crate::fleet::design;
 use crate::save::{bad, boolean, field, int, list, optional, read_vec3, vec3};
 use serde_json::{Value, json};
@@ -18,6 +18,11 @@ const FAST: f64 = 1e6;
 const TICKS: u64 = 1 << 53;
 
 pub(crate) fn write(d: &Defence) -> Option<Value> {
+    if d.drill {
+        let mut without = d.clone();
+        without.end_drill();
+        return write(&without);
+    }
     let fresh = d.hull == HULL
         && d.ammunition == design(d.ship).ammunition
         && d.automatic
@@ -25,7 +30,7 @@ pub(crate) fn write(d: &Defence) -> Option<Value> {
         && d.schedule == Schedule::default()
         && d.practice == 0
         && !d.active();
-    if d.drill || (fresh && !d.repairing && !d.reloading) {
+    if fresh && !d.repairing && !d.reloading {
         return None;
     }
     let Schedule { leg, planned, due } = &d.schedule;
@@ -75,6 +80,9 @@ pub(crate) fn write(d: &Defence) -> Option<Value> {
             "courses": courses,
             "turrets": turrets,
         });
+        if let Some(o) = &d.order {
+            out["field"]["order"] = json!([o.rock, vec3(o.point), o.tick, o.permit]);
+        }
         if let Some(stream) = d.stream.as_ref().filter(|s| !s.waves.is_empty()) {
             out["field"]["stream"] = json!([vec3(stream.source), stream.waves, stream.rng.0]);
         }
@@ -165,6 +173,19 @@ pub(crate) fn read(v: &Value, now: u64, ship: ShipId) -> Result<Defence, String>
         });
     }
     d.field = out;
+    if let Some(order) = f.get("order") {
+        let [rock, aim, tick, permit] = row::<4>(order, "order")?;
+        let permit = permit.as_array().filter(|p| p.len() == d.turrets.len());
+        let permit = permit.ok_or_else(|| bad("order"))?.iter();
+        d.order = Some(Order {
+            rock: id(rock, "order")?,
+            point: point(aim, "order", FAR)?,
+            tick: whole(tick, "order", d.tick)?,
+            permit: permit
+                .map(|p| p.as_bool().ok_or_else(|| bad("order")))
+                .collect::<Result<_, _>>()?,
+        });
+    }
     // Saves from before had all rocks in sight at once.
     if let Some(stream) = f.get("stream") {
         let [source, waves, rng] = row::<3>(stream, "stream")?;

@@ -41,6 +41,7 @@ use bevy::{
 use bord::saves::{self, SaveGame, Slot};
 use lang::Lang;
 use mission::{
+    Stage,
     help::{Click, Tab},
     menu::{self as logic, Action, Context, Page, Place, Screen, text},
 };
@@ -281,7 +282,8 @@ pub fn input(
             if help_key || event.logical_key == Key::Escape && !event.repeat {
                 menu.close_help();
             } else if let Some(forward) = step {
-                let tab = help.tab.step(forward, outage.is_some());
+                let open = game.voyage().stage() == Stage::Open;
+                let tab = help.tab.step(forward, outage.is_some(), open);
                 menu.help = Some(Help { tab, ..help });
             }
         } else if menu.open {
@@ -291,7 +293,8 @@ pub fn input(
         } else if help_key && !in_terminal && !menu.stuck.contains(&code) {
             let view = screen.as_ref().map(|s| s.0.view).unwrap_or_default();
             let manual = game.voyage().mode() == Mode::Manual;
-            menu.show_help(Tab::first(view, manual, outage.is_some()));
+            let open = game.voyage().stage() == Stage::Open;
+            menu.show_help(Tab::first(view, manual, outage.is_some(), open));
         } else if event.logical_key == Key::Escape
             && !event.repeat
             && !in_terminal
@@ -401,8 +404,9 @@ fn perform(world: &mut World, action: Action) {
         }
         Action::Help => {
             let manual = world.resource_mut::<Game>().voyage().mode() == Mode::Manual;
+            let open = world.resource_mut::<Game>().voyage().stage() == Stage::Open;
             let view = world.get_resource::<ScreenState>().map(|s| s.0.view).unwrap_or_default();
-            world.resource_mut::<Menu>().show_help(Tab::first(view, manual, outage));
+            world.resource_mut::<Menu>().show_help(Tab::first(view, manual, outage, open));
         }
         Action::Save(place) => {
             let result = saving::save(world, place);
@@ -604,9 +608,10 @@ pub fn add(app: &mut App, store: Store, options: Options) {
 }
 
 /// For the picture helper: `FLIPBURN_HELP=1..7` opens the tab with that number.
-fn help_for_picture(mut menu: ResMut<Menu>, outage: Option<Res<Outage>>) {
+fn help_for_picture(mut menu: ResMut<Menu>, outage: Option<Res<Outage>>, mut game: ResMut<Game>) {
     let number = std::env::var("FLIPBURN_HELP").ok().and_then(|v| v.parse::<usize>().ok());
-    let tabs = mission::help::tabs(outage.is_some());
+    let open = game.voyage().stage() == Stage::Open;
+    let tabs = mission::help::tabs(outage.is_some(), open);
     let tab = number.and_then(|n| tabs.get(n.checked_sub(1)?));
     if let Some(&tab) = tab.filter(|_| std::env::var_os("FLIPBURN_SCREENSHOT").is_some()) {
         menu.show_help(tab);

@@ -69,7 +69,7 @@ a small one one; guns left over help. A gun stops while the rounds already in
 the air should be enough, which gives bursts.
 
 **By hand** the player chooses a rock and holds the fire key; all guns that can
-see it aim ahead by themselves. A program (`Gunner`, for the learning mode) can
+see it aim ahead by themselves. A program (`Gunner`, for the story) can
 take the guns instead: it chooses a rock, names the point to fire at and says
 whether a gun may fire. It is asked eight times per second of simulated time and
 only while the automatic defence is on and the fire key is not held. Besides
@@ -105,10 +105,10 @@ A save holds hull, rounds, mode, the schedule and a running swarm with its
 rounds. A save from before has a whole hull, a full magazine and automatic
 defence.
 
-In the learning mode there are no swarms and no guns, except in a practice of
+In the story there are no guns and no swarms until the defence program is solved, except in a practice of
 chapter 6 (see below). The ship never explodes there.
 
-## The practice of the learning mode
+## The practice of the story
 
 A practice has six rocks aimed within 4 m of the ship's centre (three medium,
 three small), arriving 20 s after the alarm and then every 7 s in shuffled

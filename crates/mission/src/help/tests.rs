@@ -20,7 +20,13 @@ fn contexts() -> Vec<Context> {
     };
     let mut list = vec![Context::default(), Context { from_menu: true, ..Context::default() }];
     for systems in [locked, part, all] {
-        list.push(Context { outage: true, systems: Some(systems), from_menu: false });
+        list.push(Context { outage: true, systems: Some(systems), ..Context::default() });
+    }
+    // The free game after the prologue: with nothing, part and all of the projects solved.
+    let prologue = Systems { guns: false, drill: true, ..all };
+    for systems in [prologue, all] {
+        let open = Context { outage: true, open: true, ..Context::default() };
+        list.push(Context { systems: Some(systems), ..open });
     }
     list
 }
@@ -29,7 +35,7 @@ fn every_page(check: impl Fn(Tab, Context, Page)) {
     for lang in Lang::ALL {
         lang::with(lang, || {
             for context in contexts() {
-                for &tab in tabs(context.outage) {
+                for &tab in tabs(context.outage, context.open) {
                     check(tab, context, page(tab, context));
                 }
             }
@@ -103,7 +109,7 @@ fn only_characters_the_font_has() {
 fn english_has_no_german_left() {
     lang::with(Lang::English, || {
         for context in contexts() {
-            for &tab in tabs(context.outage) {
+            for &tab in tabs(context.outage, context.open) {
                 for (_, text, _) in texts(&page(tab, context)) {
                     assert!(!text.contains(['ä', 'ö', 'ü', 'ß']), "{text}");
                     let words = text.split(|c: char| !c.is_alphabetic()).map(str::to_lowercase);
@@ -137,27 +143,30 @@ fn first_steps_are_at_most_six_sentences() {
 #[test]
 fn the_first_tab_fits_the_situation() {
     use ViewKind::{Map, Ship};
-    assert_eq!(Tab::first(Ship, false, false), Tab::Start);
-    assert_eq!(Tab::first(Ship, true, false), Tab::Fly);
-    assert_eq!(Tab::first(Ship, false, true), Tab::Terminal);
-    assert_eq!(Tab::first(Ship, true, true), Tab::Fly);
-    assert_eq!(Tab::first(Map, true, true), Tab::Map);
+    assert_eq!(Tab::first(Ship, false, false, false), Tab::Start);
+    assert_eq!(Tab::first(Ship, true, false, false), Tab::Fly);
+    assert_eq!(Tab::first(Ship, false, true, false), Tab::Terminal);
+    assert_eq!(Tab::first(Ship, true, true, false), Tab::Fly);
+    assert_eq!(Tab::first(Map, true, true, false), Tab::Map);
 }
 
 #[test]
 fn tabs_go_around_and_the_terminal_is_only_there_in_lessons() {
-    assert_eq!(Tab::Plan.step(true, false), Tab::Start);
-    assert_eq!(Tab::Start.step(false, false), Tab::Plan);
-    assert_eq!(Tab::Plan.step(true, true), Tab::Terminal);
-    assert_eq!(Tab::Start.step(false, true), Tab::Terminal);
-    assert!(!tabs(false).contains(&Tab::Terminal));
+    assert_eq!(Tab::Plan.step(true, false, false), Tab::Start);
+    assert_eq!(Tab::Start.step(false, false, false), Tab::Plan);
+    assert_eq!(Tab::Plan.step(true, true, false), Tab::Terminal);
+    assert_eq!(Tab::Start.step(false, true, false), Tab::Terminal);
+    assert!(!tabs(false, false).contains(&Tab::Terminal));
+    // The free game after the prologue has both the docking and the terminal.
+    assert!(tabs(true, true).contains(&Tab::Terminal) && tabs(true, true).contains(&Tab::Dock));
+    assert_eq!(Tab::first(ViewKind::Ship, false, true, true), Tab::Start);
 }
 
 #[test]
 fn locked_keys_name_the_missing_system() {
     lang::with(Lang::German, || {
         let all = |context: Context| {
-            tabs(context.outage)
+            tabs(context.outage, context.open)
                 .iter()
                 .flat_map(|&t| {
                     texts(&page(t, context))
@@ -170,8 +179,8 @@ fn locked_keys_name_the_missing_system() {
         };
         let free = all(Context::default());
         assert!(!free.contains("gesperrt"));
-        let lessons =
-            all(Context { outage: true, systems: Some(Systems::default()), from_menu: false });
+        let systems = Some(Systems::default());
+        let lessons = all(Context { outage: true, systems, ..Context::default() });
         for system in ["Handsteuerung", "Lageregelung", "Triebwerk", "Autopilot"] {
             assert!(lessons.contains(&format!("gesperrt: {system}")), "{system}");
         }

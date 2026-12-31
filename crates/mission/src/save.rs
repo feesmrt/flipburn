@@ -10,7 +10,7 @@
 //! foreign input: every value is checked. Error messages are game texts in the current language.
 
 use crate::{
-    DESTINATIONS, Destination, Flight, FlightConfig, Planner, Systems, Voyage,
+    DESTINATIONS, Destination, Flight, FlightConfig, Planner, Stage, Systems, Voyage,
     burn::{Burn, End, Engine},
     defence::{self, ALARM_HINT, EMPTY_HINT, HIT_HINT, NO_PRACTICE_HINT, OVER_HINT},
     fleet::design,
@@ -24,9 +24,9 @@ use crate::{
     voyage::{
         ARRAYS_HINT, ASIDE_HINT, AUTOPILOT_HINT, CAUGHT_HINT, DOCK_REFERENCE_HINT, DOCKED_HINT,
         DOCKING_RANGE_HINT, DRIFT_HINT, ENGINE_HINT, FAST_HINT, FRESH_HINT, HAND_HINT, HINT,
-        HINT_TIME, HOT_HINT, LEVER, LOCKED_HINT, NO_STATION_HINT, OUTAGE_HINT, PROBE_CHUNK,
-        READINGS, REST_DEPOT_HINT, REST_HARBOR_HINT, RESTART_HINT, Reading, SEVEN_HINT, SUN_HINT,
-        TILTED_HINT, TRAIL_TICKS, hit_on, plan_path, port_index, station_of,
+        HINT_TIME, HOT_HINT, LEVER, LIMIT_HINT, LOCKED_HINT, NO_STATION_HINT, OUTAGE_HINT,
+        PROBE_CHUNK, READINGS, REST_DEPOT_HINT, REST_HARBOR_HINT, RESTART_HINT, Reading,
+        SEVEN_HINT, SUN_HINT, TILTED_HINT, TRAIL_TICKS, hit_on, plan_path, port_index, station_of,
     },
 };
 use lang::{Text, t};
@@ -62,7 +62,7 @@ const MAX_VEL: f64 = 1e8;
 const MAX_ACCEL: f64 = 1e3;
 
 // Saved as index: new hints go to the end.
-const HINTS: [Text; 28] = [
+const HINTS: [Text; 29] = [
     HINT,
     SUN_HINT,
     OUTAGE_HINT,
@@ -91,6 +91,7 @@ const HINTS: [Text; 28] = [
     EMPTY_HINT,
     NO_PRACTICE_HINT,
     ARRAYS_HINT,
+    LIMIT_HINT,
 ];
 const MODES: [Mode; 4] = [Mode::Coast, Mode::Manual, Mode::Autopilot, Mode::Orbit];
 const ENDS: [End; 3] = [End::Done, End::Abort, End::Overheat];
@@ -128,7 +129,7 @@ impl Voyage {
             hint_text,
             disturbed,
             readings,
-            outage,
+            stage,
             systems,
             lever,
             lever_dir,
@@ -174,7 +175,7 @@ impl Voyage {
             "hint_text": HINTS.iter().position(|h| h == hint_text).unwrap_or(0),
             "disturbed": disturbed,
             "readings": readings.iter().map(|r| reading(*r)).collect::<Vec<_>>(),
-            "outage": outage,
+            "outage": *stage == Stage::Outage,
             "systems": systems.map(free_keys),
             "lever": lever,
             "lever_dir": lever_dir,
@@ -188,10 +189,15 @@ impl Voyage {
         if let Some(refused) = refused {
             out["refusal"] = refusal(*refused);
         }
+        if *stage == Stage::Open {
+            out["open"] = json!(true);
+        }
         if *progress {
             out["flown"] = json!(true);
         }
-        if let Some(defence) = defence::write(defence) {
+        // A practice of the learning mode leaves nothing to save.
+        let practising = self.learning() && self.defence.drilling();
+        if let Some(defence) = defence::write(defence).filter(|_| !practising) {
             out["defence"] = defence;
         }
         if let Some(power) = power_state(power) {
@@ -313,7 +319,7 @@ impl Voyage {
             hint_text: HINTS[int(v, "hint_text", HINTS.len() as u64 - 1)? as usize],
             disturbed: boolean(v, "disturbed")?,
             readings: readings.collect::<Result<_, _>>()?,
-            outage: boolean(v, "outage")?,
+            stage: read_stage(v)?,
             systems: optional(v, "systems")?.map(read_keys).transpose()?,
             lever,
             lever_dir: num(v, "lever_dir", -1e6, 1e6)?,
@@ -330,6 +336,7 @@ impl Voyage {
             },
             rested: false,
         };
+        voyage.pending.g = voyage.capped(voyage.pending.g);
         voyage.sync_reference();
         // Without a saved path both are computed with the next one.
         if !voyage.prediction.is_empty() {
@@ -346,9 +353,9 @@ impl Voyage {
                 let config = read_config(field(leg, "config")?)?;
                 let stage = named(leg, "stage", &STAGES)?;
                 let fits = match stage {
-                    crate::leg::Stage::Check => voyage.vessel.secured(),
-                    crate::leg::Stage::Departing => departing,
-                    crate::leg::Stage::Planning => !departing,
+                    crate::leg::LegStage::Check => voyage.vessel.secured(),
+                    crate::leg::LegStage::Departing => departing,
+                    crate::leg::LegStage::Planning => !departing,
                 };
                 if !fits {
                     return Err(bad("leg"));
@@ -373,6 +380,17 @@ impl Voyage {
 
 // Writing
 
+/// The stage: `outage` as saves have always had it, `open` only in the free game.
+fn read_stage(v: &Value) -> Result<Stage, String> {
+    let outage = boolean(v, "outage")?;
+    let open = v.get("open").is_some() && boolean(v, "open")?;
+    Ok(match (open, outage) {
+        (true, false) => Stage::Open,
+        (true, true) => return Err(bad("open")),
+        (false, true) => Stage::Outage,
+        (false, false) => Stage::Free,
+    })
+}
 /// Arrays and battery; written only when something differs from a fresh ship, so that other saves
 /// stay as they were.
 fn power_state(p: &Power) -> Option<Value> {

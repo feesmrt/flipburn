@@ -3,8 +3,9 @@
 //!
 //! Everything lies in design points (x right, y down, origin top left) on a panel of fixed size
 //! that is scaled into the window as a whole; so nothing is cut off anywhere. [`page`] builds the
-//! elements of one tab, [`place`] says where the panel goes. In learning mode, keys whose system is
-//! not repaired yet are dimmed and name what is missing.
+//! elements of one tab, [`place`] says where the panel goes. With programs (the learning mode and
+//! the free game after it), keys whose system is not repaired yet are dimmed and name what is
+//! missing.
 
 use crate::{
     Systems,
@@ -50,17 +51,31 @@ pub enum Tab {
     Map,
     /// Planning a flight.
     Plan,
-    /// Only in learning mode.
+    /// Only with programs.
     Terminal,
 }
 
-/// The tabs in their order.
-pub fn tabs(outage: bool) -> &'static [Tab] {
+/// The tabs in their order. `outage`: the story with its programs; `open`: its free game.
+pub fn tabs(outage: bool, open: bool) -> &'static [Tab] {
     const NORMAL: [Tab; 7] =
         [Tab::Start, Tab::Fly, Tab::Aim, Tab::Dock, Tab::Defence, Tab::Map, Tab::Plan];
     const OUTAGE: [Tab; 7] =
         [Tab::Start, Tab::Fly, Tab::Aim, Tab::Defence, Tab::Map, Tab::Plan, Tab::Terminal];
-    if outage { &OUTAGE } else { &NORMAL }
+    const OPEN: [Tab; 8] = [
+        Tab::Start,
+        Tab::Fly,
+        Tab::Aim,
+        Tab::Dock,
+        Tab::Defence,
+        Tab::Map,
+        Tab::Plan,
+        Tab::Terminal,
+    ];
+    match (outage, open) {
+        (true, true) => &OPEN,
+        (true, false) => &OUTAGE,
+        (false, _) => &NORMAL,
+    }
 }
 
 impl Tab {
@@ -79,18 +94,18 @@ impl Tab {
     }
 
     /// The tab the help opens with.
-    pub fn first(view: ViewKind, manual: bool, outage: bool) -> Self {
+    pub fn first(view: ViewKind, manual: bool, outage: bool, open: bool) -> Self {
         match view {
             ViewKind::Map => Self::Map,
             _ if manual => Self::Fly,
-            _ if outage => Self::Terminal,
+            _ if outage && !open => Self::Terminal,
             _ => Self::Start,
         }
     }
 
     /// The neighbour, going round.
-    pub fn step(self, forward: bool, outage: bool) -> Self {
-        let tabs = tabs(outage);
+    pub fn step(self, forward: bool, outage: bool, open: bool) -> Self {
+        let tabs = tabs(outage, open);
         let i = tabs.iter().position(|&t| t == self).unwrap_or(0);
         let n = tabs.len();
         tabs[(i + if forward { 1 } else { n - 1 }) % n]
@@ -233,7 +248,7 @@ pub enum Need {
 
 impl Need {
     /// Is this missing right now? `None` in the normal game.
-    fn missing(self, systems: Option<Systems>) -> bool {
+    fn missing(self, systems: Option<Systems>, open: bool) -> bool {
         let Some(s) = systems else { return false };
         !match self {
             Self::Nothing => true,
@@ -248,7 +263,8 @@ impl Need {
             Self::Guns => s.guns,
             Self::Drill => s.drill,
             Self::Arrays => s.arrays,
-            Self::Autopilot => false,
+            // The emergency autopilot of the free game.
+            Self::Autopilot => open,
         }
     }
 
@@ -272,8 +288,10 @@ impl Need {
 /// What the help has to know about the game.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Context {
-    /// Learning mode.
+    /// The story: there are programs and a terminal.
     pub outage: bool,
+    /// The story after its prologue, flown freely ([`crate::Stage::Open`]).
+    pub open: bool,
     /// The systems repaired so far; `None` in the normal game.
     pub systems: Option<Systems>,
     /// Opened from the pause menu.
@@ -402,6 +420,15 @@ impl Column {
 }
 
 impl Sheet {
+    fn missing(&self, need: Need) -> bool {
+        need.missing(self.context.systems, self.context.open)
+    }
+
+    /// The learning mode as such, not the free game after it.
+    fn lessons(&self) -> bool {
+        self.context.outage && !self.context.open
+    }
+
     fn text(&mut self, r: Rect, text: impl Into<String>, size: f64, tone: Tone, center: bool) {
         let text = text.into();
         self.page.elements.push(Element::Text { rect: r, text, size, tone, center });
@@ -454,7 +481,7 @@ impl Sheet {
 
     /// Keys and what they do; if locked, the missing system is named on the right.
     fn row(&mut self, c: &mut Column, keys: &[Input], text: &str, need: Need) {
-        let locked = need.missing(self.context.systems);
+        let locked = self.missing(need);
         self.caps(c.x, c.y, keys, locked);
         let tag = if locked { need.tag() } else { String::new() };
         let tag_width = if locked { width(&tag, SMALL) + 8.0 } else { 0.0 };
@@ -481,7 +508,7 @@ impl Sheet {
         const SIZE: [f64; 2] = [94.0, 46.0];
         for (line, row) in keys.into_iter().enumerate() {
             for (i, (letter, name, need)) in row.into_iter().enumerate() {
-                let locked = need.missing(self.context.systems);
+                let locked = self.missing(need);
                 // The lower row is offset as on the keyboard.
                 let x = c.x + i as f64 * (SIZE[0] + 4.0) + line as f64 * 12.0;
                 let y = c.y + line as f64 * (SIZE[1] + 4.0);
@@ -501,7 +528,12 @@ impl Sheet {
         use Input as I;
         let mut c = Column::new(PAD, INNER, 170.0);
         c.y += 6.0;
-        let intro = if self.context.outage {
+        let intro = if self.context.open {
+            t!(
+                "Der Notautopilot (höchstens 0,1 g) bringt dich zum Ziel, Enter fliegt weiter. Deine Programme liegen im Terminal (Punkt).",
+                "The emergency autopilot (0.1 g at most) can take you there, Enter flies on. Your programs are in the terminal (period)."
+            )
+        } else if self.context.outage {
             t!(
                 "Die Bordsysteme sind ausgefallen und dein Schiff treibt. Du schreibst sie Schritt für Schritt neu.",
                 "The ship's systems have failed and you are drifting. You will rewrite them step by step."
@@ -513,7 +545,7 @@ impl Sheet {
             )
         };
         c.y += self.lines(c.x, c.y, c.w, intro, 14.0, Tone::Text) + 24.0;
-        if self.context.outage {
+        if self.lessons() {
             self.step(
                 &mut c,
                 &[I::Period],
@@ -547,7 +579,7 @@ impl Sheet {
                 "M shows the map with the whole journey. M again takes you back to the ship."
             ),
         );
-        if !self.context.outage {
+        if !self.lessons() {
             self.step(
                 &mut c,
                 &[I::Letter('P')],
@@ -570,7 +602,7 @@ impl Sheet {
         let right = 306.0;
         let mut c = Column::new(PAD, INNER - right - COLUMN_GAP, 90.0);
         self.heading(&mut c, t!("Wer steuert?", "Who is flying?"));
-        let pilot = if self.context.outage {
+        let pilot = if self.lessons() {
             (I::Letter('P'), t!("Selbst steuern an / aus", "Fly by hand on / off"), N::Manual)
         } else {
             (
@@ -597,7 +629,8 @@ impl Sheet {
         }
         if self.context.outage {
             let text = t!("Triebwerksprogramm an / aus", "Engine program on / off");
-            self.row(&mut c, &[I::Comma], text, N::Engine);
+            let keys: &[I] = if self.context.open { &[I::Shift, I::Comma] } else { &[I::Comma] };
+            self.row(&mut c, keys, text, N::Engine);
         }
         self.heading(&mut c, t!("Haupttriebwerk (Schub)", "Main engine (thrust)"));
         let more = t!("mehr / weniger Schub", "more / less thrust");
@@ -609,7 +642,10 @@ impl Sheet {
         if self.context.outage {
             let text = t!("Übung der Solarzellen an / aus", "Solar array exercise on / off");
             self.row(&mut c, &[I::Letter('T')], text, N::Arrays);
-        } else {
+        }
+        if self.context.open {
+            self.time(&mut c);
+        } else if !self.context.outage {
             // Their names say enough without a heading of their own.
             c.y += 8.0;
             self.time(&mut c);
@@ -652,7 +688,7 @@ impl Sheet {
                 ],
             ],
         );
-        if N::Thrusters.missing(self.context.systems) {
+        if self.missing(N::Thrusters) {
             let note = t!("Gedämpft = gesperrt: Handsteuerung", "Dimmed = locked: Manual control");
             self.text(rect(c.x, c.y + 8.0, c.w, 16.0), note, SMALL, Tone::Lock, false);
         }
@@ -676,7 +712,7 @@ impl Sheet {
             ),
             Tone::Text,
         );
-        let locked = Need::Aim.missing(self.context.systems);
+        let locked = self.missing(Need::Aim);
         if locked {
             self.paragraph(&mut c, &Need::Aim.tag(), Tone::Lock);
         }
@@ -757,7 +793,7 @@ impl Sheet {
             c.y += 27.0;
         }
         c.y += 6.0;
-        if !self.context.outage {
+        if !self.lessons() {
             self.caps(c.x, c.y, &[I::Comma], false);
             let text = t!(
                 "Prograd und Retrograd: gegen die Bahn oder eine nahe Station",
@@ -872,7 +908,7 @@ impl Sheet {
         let [mut l, mut r] = Self::columns(112.0);
         r.keys = 0.0;
         self.heading(&mut l, t!("Tasten", "Keys"));
-        let lessons = self.context.outage;
+        let (lessons, open) = (self.context.outage, self.context.open);
         let guns = if lessons { Need::Guns } else { free };
         let (practice, needed) = if lessons {
             (t!("Probe mit Brocken an / aus", "start / stop a trial"), Need::Drill)
@@ -897,7 +933,12 @@ impl Sheet {
             ),
             Tone::Text,
         );
-        let note = if lessons {
+        let note = if open {
+            t!(
+                "Die Geschütze gehören dir nach dem Vorhaben Abwehr. Danach wehrt dein Programm auch echte Schwärme ab; die Probe kostet nichts.",
+                "The guns are yours once the defence is solved. Your program then fends off real swarms too; a trial costs nothing."
+            )
+        } else if lessons {
             t!(
                 "Die Geschütze gehören dir nach Kapitel 6. In der Probe lenkt sie dein Programm, und das Schiff geht nie verloren.",
                 "The guns are yours after chapter 6. In a trial your program aims them, and the ship is never lost."
@@ -920,7 +961,7 @@ impl Sheet {
             Tone::Text,
         );
         // There are no swarms under way in the lessons, only trials.
-        if lessons {
+        if lessons && !open {
             return;
         }
         self.heading(&mut r, t!("Treffer", "Hits"));
@@ -933,6 +974,16 @@ impl Sheet {
             Tone::Text,
         );
         self.heading(&mut r, t!("Schwärme", "Swarms"));
+        if open {
+            return self.paragraph(
+                &mut r,
+                t!(
+                    "Sie kommen erst, wenn die Abwehr gelöst ist. Esc, Einstellungen: aus, selten oder oft.",
+                    "They only come once the defence is solved. Esc, Settings: off, rare or often."
+                ),
+                Tone::Text,
+            );
+        }
         self.paragraph(
             &mut r,
             t!(
@@ -964,7 +1015,7 @@ impl Sheet {
             free,
         );
         self.row(&mut l, &[I::Wheel], t!("näher heran / weiter weg", "zoom in / out"), free);
-        let pick = if self.context.outage {
+        let pick = if self.lessons() {
             t!("Karte: Körper oder Schiff wählen", "map: pick a body or the ship")
         } else {
             t!("Karte: anklicken, dann „Fliegen“", "map: click, then “Fly there”")
@@ -1005,7 +1056,7 @@ impl Sheet {
 
     /// The next leg, the fresh journey and starting over.
     fn plan(&mut self) {
-        if self.context.outage {
+        if self.lessons() {
             return self.plan_lesson();
         }
         use Input as I;
@@ -1023,7 +1074,11 @@ impl Sheet {
         );
         let target = t!("Ziel (Z oder Y, egal)", "target (Z or Y)");
         self.row(&mut l, &[I::Letter('Z'), I::Letter('Y')], target, free);
-        let thrust = t!("Schub des Autopiloten", "thrust of the autopilot");
+        let thrust = if self.context.open {
+            t!("Schub, höchstens 0,1 g", "thrust, 0.1 g at most")
+        } else {
+            t!("Schub des Autopiloten", "thrust of the autopilot")
+        };
         self.row(&mut l, &[I::Shift, I::Letter('V'), I::Letter('C')], thrust, free);
         self.row(&mut l, &[I::Enter], t!("losfliegen", "set off"), free);
         self.paragraph(
@@ -1135,14 +1190,18 @@ impl Sheet {
         use Input as I;
         use Need::Nothing as free;
         let mut c = Column::new(PAD, INNER, 120.0);
-        self.paragraph(
-            &mut c,
+        let intro = if self.context.open {
+            t!(
+                "Scanner, Abwehr und Solarzellen schreibst du in Rust, in beliebiger Reihenfolge. Was gelöst ist, tut im Flug seinen Dienst.",
+                "You write scanner, defence and solar arrays in Rust, in any order. What is solved does its job in flight."
+            )
+        } else {
             t!(
                 "Die ausgefallenen Systeme schreibst du neu, in der Programmiersprache Rust. Ist eine Aufgabe geschafft, kommt die Taste zurück.",
                 "You rewrite the failed systems in the Rust programming language. Solve a task and its key comes back."
-            ),
-            Tone::Text,
-        );
+            )
+        };
+        self.paragraph(&mut c, intro, Tone::Text);
         c.y += 6.0;
         self.row(&mut c, &[I::Period], t!("Bordterminal öffnen", "open the terminal"), free);
         let save = t!(
@@ -1167,7 +1226,8 @@ impl Sheet {
         );
         self.row(&mut c, &[I::Digit(3)], hint, free);
         let engine = t!("Triebwerksprogramm zünden / abbrechen", "start / stop the engine program");
-        self.row(&mut c, &[I::Comma], engine, Need::Engine);
+        let keys: &[I] = if self.context.open { &[I::Shift, I::Comma] } else { &[I::Comma] };
+        self.row(&mut c, keys, engine, Need::Engine);
         c.y += 10.0;
         self.paragraph(
             &mut c,
@@ -1198,7 +1258,7 @@ pub fn page(tab: Tab, context: Context) -> Page {
         chosen: false,
     });
     let mut x = PAD;
-    for &t in tabs(context.outage) {
+    for &t in tabs(context.outage, context.open) {
         let label = t.title().get();
         let w = width(label, BODY) + 24.0;
         s.page.elements.push(Element::Button {

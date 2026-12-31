@@ -20,7 +20,7 @@
 - [Menu, saves and settings](guide/menu-and-saves.md)
 - [All keys](guide/keys.md)
 
-# Learning mode
+# The story
 
 - [Story and chapters](learning/chapters.md)
 - [The terminal](learning/terminal.md)

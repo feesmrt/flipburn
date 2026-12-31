@@ -214,6 +214,13 @@ impl Power {
         Command { open, motors }
     }
 
+    /// Asks the program what it wants as the arrays stand now.
+    pub(crate) fn ask_now(&mut self, env: &Env, program: Option<&dyn ArrayProgram>) {
+        if env.programmed {
+            self.command = Some(self.ask(env, program));
+        }
+    }
+
     /// Content of the battery, 0 to 1.
     pub fn charge(&self) -> f64 {
         self.energy / design(self.ship).battery.capacity

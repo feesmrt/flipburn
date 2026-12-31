@@ -12,7 +12,10 @@ use crate::{
     ui::UiRoot,
 };
 use bevy::{prelude::*, text::FontSize, ui::FocusPolicy};
-use mission::help::{self, Click, Context, Element, Tone};
+use mission::{
+    Stage,
+    help::{self, Click, Context, Element, Tone},
+};
 
 /// Above the pause menu.
 const LAYER: GlobalZIndex = GlobalZIndex(110);
@@ -189,6 +192,7 @@ pub fn draw(
         tab: state.tab,
         context: Context {
             outage: outage.is_some(),
+            open: game.voyage().stage() == Stage::Open,
             systems: game.voyage().systems(),
             from_menu: state.from_menu,
         },

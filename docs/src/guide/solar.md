@@ -56,5 +56,5 @@ and for a few seconds after a change. If something keeps them folded, it says so
 ## Not yet
 
 Unfolded arrays are not hit by rocks and do not collide with anything. In the
-[learning mode](../learning/chapters.md#the-arrays-in-chapter-7) they stay folded
+[story](../learning/chapters.md#the-arrays-in-chapter-7) they stay folded
 until chapter 7, where your program runs them.

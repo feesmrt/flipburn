@@ -10,10 +10,11 @@ brake.
 The game is written in Rust and drawn with [Bevy](https://bevy.org). It has two
 ways to play:
 
+- **The story** (“System Failure”). The ship's systems are dead, and you bring
+  them back by writing small Rust programs inside the game; then the same ship
+  flies on freely.
 - **Free flight.** Watch the autopilot take you to Mars, Venus, Mercury or
   Jupiter, or fly by hand.
-- **Learning mode** (“System Failure”). The ship's systems are dead, and you
-  bring them back by writing small Rust programs inside the game.
 
 The game speaks German and English. It starts in German; the
 [quick start](quick-start.md) shows how to switch.
@@ -29,5 +30,5 @@ The game speaks German and English. It starts in German; the
 ## Status
 
 This is a prototype under active development. Flying, the map, planning, saves
-and seven chapters of the learning mode work, there are four ships to choose
+and seven chapters of the story work, there are four ships to choose
 from, and you can dock at Harbor 1 and at Depot 2 around Mars and refuel. See [Known limits](known-limits.md).

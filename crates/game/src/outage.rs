@@ -2,9 +2,13 @@
 //! only `bord` and the voyage are connected and the board panel, battery, engine gauge and messages
 //! are drawn; content and line wrapping are in `bord`, the layout in `mission::layout`.
 //!
-//! - Switched on with `FLIPBURN_OUTAGE=1` or the argument `outage` (the old `systemausfall` still
-//!   works). With the argument `new` (or `neu`) in addition, programs and progress move to
+//! - This is how the game starts. The argument `free` (or `frei`) or `FLIPBURN_OUTAGE=0` starts
+//!   the free flight without programs instead; `outage` (the old `systemausfall` still works) or
+//!   `FLIPBURN_OUTAGE=1` ask for the story. Picture and measuring runs (`FLIPBURN_SCREENSHOT`,
+//!   `FLIPBURN_MEASURE`) stay free unless asked. With the argument `new` (or `neu`), programs and progress move to
 //!   `programme/alt-<time>` and it starts from scratch.
+//! - After chapter 4 the same ship goes on freely ([`mission::Stage::Open`]): [`State::connect`]
+//!   opens it up, the board shrinks to one line, and the solved programs do their jobs for real.
 //! - `FLIPBURN_PROGRAMS=<folder>`: folder of the program files instead of `programme`.
 //! - `FLIPBURN_CHAPTER=<n>`: with chapter n unlocked, without touching the saved progress.
 //! - Code is written in the board terminal (`terminal`), the period key opens it.
@@ -39,7 +43,7 @@ use bord::{
 };
 use lang::t;
 use mission::{
-    Controls, Systems, Voyage,
+    Controls, Stage, Systems, Voyage,
     array_control::ArrayProgram,
     burn::{self, End},
     defence::Gunner,
@@ -78,11 +82,36 @@ const LONG_AGO: f64 = 10.0;
 const SCAN: f64 = 1.0;
 /// This long after a failed practice the next one starts, in seconds: time to read why.
 const RETRY: f64 = 10.0;
+/// In the free game the whole board stays this long after a practice, an exercise or a hint, in s.
+const LINGER: f64 = 20.0;
 
-/// Whether the learning mode was asked for on the command line or environment.
+/// Whether the game runs as the story: unless the free flight was asked for.
 pub fn requested() -> bool {
-    std::env::var("FLIPBURN_OUTAGE").is_ok_and(|v| v == "1")
-        || std::env::args().skip(1).any(|a| is_outage_argument(&a))
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let environment = std::env::var("FLIPBURN_OUTAGE").ok();
+    let picture = crate::menu::picture();
+    story_asked(&arguments, environment.as_deref(), picture)
+}
+
+/// The arguments come first, then `FLIPBURN_OUTAGE`; without either it is the story, except for
+/// picture and measuring runs, which must not touch the player's programs unasked.
+fn story_asked(arguments: &[String], environment: Option<&str>, picture: bool) -> bool {
+    if arguments.iter().any(|a| is_free_argument(a)) {
+        return false;
+    }
+    if arguments.iter().any(|a| is_outage_argument(a)) {
+        return true;
+    }
+    match environment {
+        Some("0") => false,
+        Some("1") => true,
+        _ => !picture,
+    }
+}
+
+/// `free`, or in German.
+fn is_free_argument(argument: &str) -> bool {
+    matches!(argument, "free" | "frei")
 }
 
 /// `outage`, or its earlier name.
@@ -131,6 +160,8 @@ pub struct Station {
     generation: u64,
     /// The file conflict was already reported.
     warned: bool,
+    /// The crash of the program was already reported.
+    crashed: bool,
 }
 
 /// Everything the learning mode keeps.
@@ -155,6 +186,8 @@ pub struct State {
     drills: u64,
     /// Seconds until a failed practice starts again by itself.
     retry: Option<f64>,
+    /// Seconds for which the free game still shows the whole board.
+    linger: f64,
     /// Seconds since power was switched on.
     power: Option<f64>,
     /// Battery content in kWh.
@@ -243,6 +276,7 @@ impl State {
             open_errors: mpsc::channel(),
             drills: 0,
             retry: None,
+            linger: 0.0,
             power: powered.then_some(LONG_AGO),
             charge: if charged { FULL } else { LOW },
             since_scan: SCAN,
@@ -351,7 +385,7 @@ impl Station {
             computer.as_ref().map_or_else(|_| folder.join(chapter.file), |c| c.file().into());
         let file = std::path::absolute(&file).unwrap_or(file);
         let document = bord::Document::with_template(&file, chapter.template);
-        Self { computer, file, document, generation: 0, warned: false }
+        Self { computer, file, document, generation: 0, warned: false, crashed: false }
     }
 
     /// State of the compiled program.
@@ -416,6 +450,16 @@ impl State {
             self.retry = None;
         }
         voyage.set_systems(Some(systems(&self.session)));
+        if voyage.stage() == Stage::Outage && self.session.prologue_done() {
+            voyage.open_up();
+            if voyage.stage() == Stage::Open {
+                self.session.report_localized(harbor_message);
+            }
+        }
+        if voyage.stage() == Stage::Open {
+            self.command_guns(voyage);
+            self.report_crashes();
+        }
         let program = |system| {
             self.session.is_unlocked(system).then(|| self.station(system).program()).flatten()
         };
@@ -455,6 +499,74 @@ impl State {
         self.session.set_drill(running);
     }
 
+    /// In the free game the solved fire control is the automatic defence. If it has crashed, the
+    /// guns are the player's.
+    fn command_guns(&mut self, voyage: &mut Voyage) {
+        let system = System::Defence;
+        let program =
+            self.session.is_done(system).then(|| self.station(system).program()).flatten();
+        let crashed = program.as_ref().is_some_and(|p| p.problem().is_some());
+        voyage.set_gunner(program.map(|p| p as Arc<dyn Gunner>));
+        if crashed && voyage.gunner_failed() {
+            self.session.notice_localized(|| {
+                t!(
+                    "Dein Abwehrprogramm ist abgestürzt: Die Geschütze gehören jetzt dir (F, Tab).",
+                    "Your defence program has crashed: the guns are yours now (F, Tab)."
+                )
+                .into()
+            });
+        }
+    }
+
+    /// In the free game the board is small, so a crashed program says so itself.
+    fn report_crashes(&mut self) {
+        for system in System::ALL {
+            let station = &mut self.stations[system.number()];
+            let crashed = matches!(station.status(), Some(RunState::Crashed(_)));
+            let new = crashed && !station.crashed;
+            station.crashed = crashed;
+            // The guns report it themselves.
+            if new && system != System::Defence {
+                let name = system.chapter().name;
+                self.session.notice_localized(|| {
+                    let name = name.get();
+                    t!(
+                        format!("Programm abgestürzt: {name}. Terminal öffnen (.)."),
+                        format!("Program crashed: {name}. Open the terminal (.).")
+                    )
+                });
+            }
+        }
+    }
+
+    /// The system whose board the flight view shows: in the free game that of what is running,
+    /// else the project of the tab.
+    fn board_system(&self, voyage: &Voyage) -> System {
+        if voyage.stage() != Stage::Open {
+            return self.session.current();
+        }
+        if voyage.defence().drilling() || self.retry.is_some() {
+            System::Defence
+        } else if voyage.exercise().is_some() {
+            System::Solar
+        } else if self.active.number() >= System::PROLOGUE {
+            self.active
+        } else {
+            self.session.current()
+        }
+    }
+
+    /// Whether the flight view shows the whole board: always in the learning mode, in the free
+    /// game while there is something to see.
+    fn whole_board(&self, voyage: &Voyage) -> bool {
+        voyage.stage() != Stage::Open
+            || voyage.defence().drilling()
+            || voyage.exercise().is_some()
+            || self.retry.is_some()
+            || self.linger > 0.0
+            || self.session.notice_up()
+    }
+
     /// Starts a practice against rocks with the player's program, if there is one.
     fn start_drill(&mut self, voyage: &mut Voyage) {
         if !self.session.can_drill() {
@@ -465,10 +577,19 @@ impl State {
             computer.restart();
         }
         let Some(program) = self.station(System::Defence).program() else { return };
-        self.drills += 1;
         self.retry = None;
         voyage.stop_exercise();
-        voyage.start_drill(self.drills, Some(program as Arc<dyn Gunner>));
+        if voyage.start_drill(self.drills + 1, Some(program as Arc<dyn Gunner>)) {
+            self.drills += 1;
+        } else {
+            self.session.notice_localized(|| {
+                t!(
+                    "Die Probe geht nur im freien Flug, ohne echten Schwarm.",
+                    "The trial needs free flight and no real swarm."
+                )
+                .into()
+            });
+        }
     }
 
     /// Starts the exercise of the arrays with the player's program, if there is one.
@@ -485,8 +606,10 @@ impl State {
         if !voyage.start_exercise() {
             self.session.notice_localized(|| {
                 t!(
-                    "Die Übung geht nur im freien Flug: nicht angedockt und ohne Schub.",
-                    "The exercise needs free flight: not docked and without thrust."
+                    "Die Übung geht nur im freien Flug: nicht angedockt, ohne Schub und ohne \
+                     Autopilot.",
+                    "The exercise needs free flight: not docked, without thrust and without an \
+                     autopilot."
                 )
                 .into()
             });
@@ -541,8 +664,10 @@ impl State {
         self.session.set_burn(engine.burning(), engine.temperature());
         if let Some(report) = voyage.take_exercise_report() {
             self.session.record_exercise(report);
+            self.linger = LINGER;
         }
         if let Some(report) = voyage.take_drill_report() {
+            self.linger = LINGER;
             self.session.record_drill(report);
             let again = !report.passed && !self.session.is_done(System::Defence);
             self.retry = again.then_some(RETRY);
@@ -681,8 +806,8 @@ impl State {
     }
 
     /// With errors no hints are shown, so none is revealed.
-    fn tips_shown(&self) -> bool {
-        let status = self.station(self.session.current()).status();
+    fn tips_shown(&self, system: System) -> bool {
+        let status = self.station(system).status();
         matches!(status, Some(RunState::Running | RunState::Compiled))
     }
 
@@ -999,6 +1124,7 @@ fn engine(
     let px = |v: f64| Val::Px(v as f32);
     let calm = power.on && voyage.crash().is_none() && !voyage.defence().drilling();
     let ship = calm && screen.0.view == ViewKind::Ship;
+    let open = voyage.stage() == Stage::Open;
     let engine = voyage.engine();
     let run = engine.shown();
     let burning = engine.burning().is_some();
@@ -1018,7 +1144,9 @@ fn engine(
     for (mut node, mut bg, border, interaction) in &mut boxes {
         let button = interaction.is_some();
         // The map shows the gauge, but has no lens for the button to stand beside.
-        let shown = if button { ship } else { calm && run.is_some() };
+        // No program runs at a dock.
+        let docking = voyage.docked() || voyage.docking().is_some();
+        let shown = if button { ship && !docking } else { calm && run.is_some() };
         // Next to the chat panel the display moves left beside the battery.
         let r = if button { l.ignition() } else { l.gauge(below, covered.1) };
         let mut new = node.clone();
@@ -1049,8 +1177,12 @@ fn engine(
     }
     for (mut text, mut font, mut tint, row) in &mut texts {
         let Some(&GaugeLine(i)) = row else {
-            let wanted =
-                if burning { t!("ABBRUCH  ,", "ABORT  ,") } else { t!("ZÜNDEN  ,", "IGNITE  ,") };
+            let wanted = match (burning, open) {
+                (true, false) => t!("ABBRUCH  ,", "ABORT  ,"),
+                (false, false) => t!("ZÜNDEN  ,", "IGNITE  ,"),
+                (true, true) => t!("ABBRUCH ⇧,", "ABORT ⇧,"),
+                (false, true) => t!("ZÜNDEN ⇧,", "IGNITE ⇧,"),
+            };
             let tone = if free { ICE } else { DIM.with_alpha(0.3) };
             set(&mut text, &mut font, &mut tint, wanted, l.font(10.5), tone);
             continue;
@@ -1120,14 +1252,16 @@ fn keys(
         return;
     }
     let clicked = |knob| knobs.iter().any(|(i, &k)| *i == Interaction::Pressed && k == knob);
-    if (keys.just_pressed(KeyCode::Digit3) || clicked(Knob::Tip)) && state.tips_shown() {
-        state.session.reveal_tip(state.session.current());
+    let system = state.board_system(game.voyage());
+    if (keys.just_pressed(KeyCode::Digit3) || clicked(Knob::Tip)) && state.tips_shown(system) {
+        state.session.reveal_tip(system);
+        state.linger = LINGER;
     }
     if clicked(Knob::Open) {
         terminal.show();
     }
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-    let arrays = state.session.current() == System::Solar;
+    let arrays = system == System::Solar;
     if shift && keys.just_pressed(KeyCode::KeyB) || !arrays && clicked(Knob::Drill) {
         state.toggle_drill(game.voyage());
     }
@@ -1218,6 +1352,7 @@ pub(crate) fn check(
     // With the menu open the time on board stands still too.
     let dt = if menu::closed(menu) { time.delta_secs_f64() } else { 0.0 };
     state.session.tick(dt);
+    state.linger = (state.linger - dt).max(0.0);
     if let Ok(error) = state.open_errors.1.try_recv() {
         state.session.notice_localized(|| {
             t!(
@@ -1266,6 +1401,10 @@ fn overlay(
     let message = state.session.message().filter(|_| calm);
     // In a practice the defence panel stands where the battery does.
     let quiet = !game.voyage().defence().drilling();
+    // The free game has its own battery displays; here only the exercise needs the numbers of
+    // the player's program.
+    let voyage = game.voyage();
+    let quiet = quiet && (voyage.stage() != Stage::Open || voyage.exercise().is_some());
     let battery = (calm && quiet && power.on).then(|| state.battery(game.voyage()));
     // Below everything the performance display takes at the top right.
     let below = occupied.0.iter().filter(|r| r.min[1] <= 10.0 && r.min[0] > window_right(&l));
@@ -1395,7 +1534,12 @@ fn draw(
         return;
     }
     let l = options.layout([f64::from(window.x), f64::from(window.y)]);
-    let (s, area) = (l.scale, l.board());
+    let (s, mut area) = (l.scale, l.board());
+    // Under way the free game has one line more at the top left than the learning mode.
+    if voyage.stage() == Stage::Open {
+        let lower = 24.0 * s;
+        (area.min[1], area.size[1]) = (area.min[1] + lower, area.size[1] - lower);
+    }
     let px = |v: f64| Val::Px(v as f32);
     (node.left, node.top, node.width) = (px(area.min[0]), px(area.min[1]), px(area.size[0]));
     node.max_height = px(area.size[1]);
@@ -1404,7 +1548,8 @@ fn draw(
     panel.set_if_neq(node);
 
     let state = outage.state();
-    let system = state.session.current();
+    let whole = state.whole_board(voyage);
+    let system = state.board_system(voyage);
     let station = state.station(system);
     let computer = station.computer.as_ref();
     let status = station.status();
@@ -1421,12 +1566,17 @@ fn draw(
         terminal: false,
     };
     let inner = area.size[0] - 20.0 * s;
-    let Sheet { font_px, lines, .. } =
+    let Sheet { font_px, mut lines, .. } =
         state.session.sheet(&panel, inner, area.size[1] - bord::MARGIN * s, l.font(12.5), s);
+    if !whole {
+        let columns = (inner / (bord::CHAR_WIDTH * font_px)) as usize;
+        let line = |text| bord::Line { text, tone: Tone::Text, size: 1.0, space_above: 0.0 };
+        lines = state.session.projects(columns).into_iter().map(line).collect();
+    }
     let (word, tone) = bord::status_word(status.as_ref());
     let next = state.session.next_tip(system);
     // With errors the button is dimmed.
-    let tip = next.filter(|_| state.tips_shown());
+    let tip = next.filter(|_| state.tips_shown(system));
     // In a tiny window the long names do not fit side by side.
     let narrow = area.size[0] < 300.0 * s;
     let exercise = system == System::Solar && state.session.can_exercise();
@@ -1480,10 +1630,12 @@ fn draw(
                 }
             }
         } else if title.is_some() {
+            new.display = if whole { Display::Flex } else { Display::None };
             let title = t!("BORDCOMPUTER", "BOARD COMPUTER");
             set(&mut text, &mut font, &mut tint, title, l.font(13.0), ICE);
             new.margin.bottom = px(4.0 * s);
         } else if status.is_some() {
+            new.display = if whole { Display::Flex } else { Display::None };
             set(&mut text, &mut font, &mut tint, word, l.font(13.0), color(tone));
         } else if let Some(&KnobText(knob)) = knob {
             let tone = if knob == Knob::Tip && tip.is_none() { DIM.with_alpha(0.45) } else { ICE };
@@ -1495,7 +1647,8 @@ fn draw(
     for (&knob, interaction, mut node, mut bg, mut border) in &mut knobs {
         let on = knob != Knob::Tip || tip.is_some();
         let mut new = node.clone();
-        new.display = if knob == Knob::Drill && !practice { Display::None } else { Display::Flex };
+        let hidden = !whole || knob == Knob::Drill && !practice;
+        new.display = if hidden { Display::None } else { Display::Flex };
         new.margin = UiRect { top: px(7.0 * s), right: px(7.0 * s), ..default() };
         new.padding = UiRect::axes(px(8.0 * s), px(3.0 * s));
         new.border_radius = BorderRadius::all(px(4.0 * s));
@@ -1504,6 +1657,17 @@ fn draw(
         bg.set_if_neq(BackgroundColor(ICE.with_alpha(if hover { 0.14 } else { 0.05 })));
         border.set_if_neq(BorderColor::all(ICE.with_alpha(if on { 0.3 } else { 0.1 })));
     }
+}
+
+/// What Harbor 1 sends when the prologue ends.
+fn harbor_message() -> String {
+    t!(
+        "Hafen 1: Wir haben deine Triebwerksflamme gesehen und schicken dir einen \
+         Notautopiloten. Er schafft höchstens 0,1 g, das Andocken bleibt dir.",
+        "Harbor 1: We saw your engine flare and are sending you an emergency autopilot. It does \
+         0.1 g at most; docking is up to you."
+    )
+    .into()
 }
 
 #[cfg(test)]

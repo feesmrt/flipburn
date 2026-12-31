@@ -64,4 +64,4 @@ pub use control::Focus;
 pub use destination::{DESTINATIONS, Destination};
 pub use flight::{Flight, FlightConfig, Phase, Warning, closest};
 pub use planner::Planner;
-pub use voyage::{Controls, Crash, Reading, Systems, Voyage};
+pub use voyage::{Controls, Crash, Reading, Stage, Systems, Voyage};

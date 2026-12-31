@@ -76,16 +76,19 @@ cargo run --release -p cli -- --g 0.3 --csv track.csv
 
 The complete list is in [All keys](docs/src/guide/keys.md).
 
-## Learning mode
+## Story and free flight
 
 ```sh
 rustup target add wasm32-unknown-unknown   # once
-cargo run --release -p game -- outage
+cargo run --release -p game                # the story
+cargo run --release -p game -- free        # free flight, no programs
 ```
 
-The ship's systems have failed. You restore them chapter by chapter with small
-Rust functions, written in a terminal inside the game, with a board computer that
-explains but does not solve. No Rust knowledge needed.
+In the story the ship's systems have failed. You restore them with small Rust
+functions, written in a terminal inside the game, with a board computer that
+explains but does not solve. No Rust knowledge needed. After the four chapters of
+the prologue the same ship flies on freely, your programs keep running, and
+scanner, defence and solar arrays are projects in any order.
 [More](docs/src/learning/chapters.md).
 
 ## The book

@@ -40,7 +40,7 @@ the rotation on the left, and altitude, delta-v and your orbit (lowest point,
 highest point, period) on the right.
 
 The rotation line ends in *H: on* or *H: off* (off in amber): whether the ship
-stops spinning by itself. The learning mode shows it once `H` works again.
+stops spinning by itself. The prologue shows it once `H` works again.
 
 ## Time
 
@@ -62,6 +62,13 @@ before the end of that burn.
 | `4` | **Orbit.** Settle into a circular orbit and hold it, see below. |
 | `Enter` | [Fly on](planning.md#flying-on) from here to the chosen destination. |
 | `R` | After a crash: back to the last dock, or else to the start. |
+
+## The emergency autopilot
+
+In the story, after the prologue, the autopilot is an emergency one from Harbor 1:
+it accelerates at most 0.1 g, in every plan, on every leg and into an orbit.
+`Shift`+`V` stops at that value and a hint says why. Flying by hand you have the
+full thrust of the ship.
 
 ## Flying by hand
 

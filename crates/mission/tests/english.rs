@@ -86,8 +86,8 @@ fn shown(voyage: &Voyage) {
     check(&hud::text(voyage));
     use mission::help;
     let outage = voyage.attitude_failed();
-    let context = help::Context { outage, systems: voyage.systems(), from_menu: false };
-    for &tab in help::tabs(outage) {
+    let context = help::Context { outage, systems: voyage.systems(), ..Default::default() };
+    for &tab in help::tabs(outage, false) {
         for element in help::page(tab, context).elements {
             match element {
                 help::Element::Text { text, .. } => check(&text),

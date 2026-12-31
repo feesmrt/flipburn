@@ -181,7 +181,7 @@ pub struct NextLeg {
 
 /// Where a leg stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Stage {
+pub(crate) enum LegStage {
     /// Docked: a trial plan is being computed.
     Check,
     /// Moving out from the port.
@@ -191,13 +191,13 @@ pub(crate) enum Stage {
 }
 
 /// The stages as saved.
-pub(crate) const STAGES: [Stage; 3] = [Stage::Check, Stage::Departing, Stage::Planning];
+pub(crate) const STAGES: [LegStage; 3] = [LegStage::Check, LegStage::Departing, LegStage::Planning];
 
 /// A leg that has been asked for and does not fly yet.
 pub(crate) struct Leg {
     /// Destination and thrust; the date is that of the request.
     pub(crate) config: FlightConfig,
-    pub(crate) stage: Stage,
+    pub(crate) stage: LegStage,
     /// The planning thread; none while departing.
     job: Option<Receiver<Result<Flight, Refusal>>>,
 }
@@ -574,14 +574,20 @@ impl Problem {
 }
 
 impl Voyage {
-    /// The learning mode keeps its own way: `Enter` starts a fresh journey and nothing asks.
+    /// The learning mode ([`crate::Stage::Outage`]) keeps its own way: `Enter` starts a fresh
+    /// journey and nothing asks.
     pub fn learning(&self) -> bool {
-        self.outage || self.systems.is_some() || self.attitude_failed()
+        match self.stage {
+            crate::Stage::Outage => true,
+            crate::Stage::Open => false,
+            // What tests set up by hand.
+            crate::Stage::Free => self.systems.is_some() || self.attitude_failed(),
+        }
     }
 
     /// Whether the ship is moving out from a port by itself.
     pub fn departing(&self) -> bool {
-        self.legs.pending.as_ref().is_some_and(|l| l.stage == Stage::Departing)
+        self.legs.pending.as_ref().is_some_and(|l| l.stage == LegStage::Departing)
     }
 
     /// Where the leg leads that has been asked for and does not fly yet.
@@ -649,7 +655,8 @@ impl Voyage {
     /// The next leg as chosen ([`Voyage::pending`]), from here. Cheap enough to ask in every
     /// frame: the estimate is computed again four times a second.
     pub fn next_leg(&self) -> NextLeg {
-        let FlightConfig { g, destination, .. } = self.pending;
+        let destination = self.pending.destination;
+        let g = self.capped(self.pending.g);
         let mut preview = self.legs.preview.lock().unwrap_or_else(PoisonError::into_inner);
         match *preview {
             Some((leg, age))
@@ -667,7 +674,7 @@ impl Voyage {
 
     /// Like [`Voyage::next_leg`] for any destination, computed at once.
     pub fn estimate_leg(&self, destination: Destination) -> NextLeg {
-        let g = self.pending.g;
+        let g = self.capped(self.pending.g);
         let extra = if self.docked() { DEPART_DELTA_V } else { 0.0 };
         let now = self.vessel.state();
         let (seconds, delta_v) = estimated(now, self.goal(destination), g);
@@ -711,20 +718,21 @@ impl Voyage {
         }
         self.error = None;
         self.legs.refusal = None;
-        let config = FlightConfig { date: self.clock.time(), ..self.pending };
+        let g = self.capped(self.pending.g);
+        let config = FlightConfig { date: self.clock.time(), g, ..self.pending };
         if self.there(config.destination) {
             self.legs.refusal = Some(Refusal::Here(config.destination));
             return;
         }
         self.new_flight.cancel();
-        let stage = if docked { Stage::Check } else { Stage::Planning };
+        let stage = if docked { LegStage::Check } else { LegStage::Planning };
         self.ask(config, stage);
     }
 
     /// Takes up a leg in this stage, starting its planning thread if it has one.
-    pub(crate) fn ask(&mut self, config: FlightConfig, stage: Stage) {
-        let extra = if stage == Stage::Check { DEPART_DELTA_V } else { 0.0 };
-        let job = (stage != Stage::Departing)
+    pub(crate) fn ask(&mut self, config: FlightConfig, stage: LegStage) {
+        let extra = if stage == LegStage::Check { DEPART_DELTA_V } else { 0.0 };
+        let job = (stage != LegStage::Departing)
             .then(|| self.problem(config.destination, extra).spawn(config.g));
         self.legs.pending = Some(Leg { config, stage, job });
     }
@@ -737,7 +745,7 @@ impl Voyage {
     /// Drops a leg that does not fly yet. A departure ends where it is.
     pub(crate) fn drop_leg(&mut self) {
         let Some(leg) = self.legs.pending.take() else { return };
-        if leg.stage == Stage::Departing {
+        if leg.stage == LegStage::Departing {
             self.vessel.end_departure();
             while self.vessel.docking().is_some() && self.clock.warp() > docking::WARP {
                 self.clock.slower();
@@ -756,7 +764,7 @@ impl Voyage {
         };
         let Some(leg) = self.legs.pending.take() else { return };
         match result {
-            Ok(_) if leg.stage == Stage::Check => self.leave_port(leg.config),
+            Ok(_) if leg.stage == LegStage::Check => self.leave_port(leg.config),
             Ok(flight) => self.take_leg(flight),
             Err(refusal) => {
                 self.error = None;
@@ -779,7 +787,7 @@ impl Voyage {
         // The plan knows nothing of this place.
         self.left_plan = true;
         self.prediction_age = None;
-        self.ask(config, Stage::Departing);
+        self.ask(config, LegStage::Departing);
     }
 
     /// The departure has ended: the clock goes back to that step, and the leg is planned from there.
@@ -793,7 +801,7 @@ impl Voyage {
         self.clock.set_limit(Some(from_date(2050, 1, 1) - epoch));
         self.vessel.end_departure();
         if let Some(leg) = self.legs.pending.take() {
-            self.ask(leg.config, Stage::Planning);
+            self.ask(leg.config, LegStage::Planning);
         }
     }
 
@@ -889,6 +897,11 @@ impl Voyage {
         back.set_helm(self.vessel.helm());
         back.set_engine_program(self.program.clone(), self.long_burn);
         back.defence.keep_choices(&self.defence);
+        back.array_program = self.array_program.clone();
+        // A state of the learning mode is never returned to from the free game.
+        if self.stage == crate::Stage::Open {
+            back.systems = self.systems;
+        }
         if back.clock.is_paused() {
             back.clock.toggle_pause();
         }

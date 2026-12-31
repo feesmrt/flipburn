@@ -19,7 +19,7 @@ to date with every change), the next steps in `PLAN.md`.
 - `cargo test -p game`
 - `cargo clippy --workspace --all-targets -- -D warnings`
 - `cargo fmt`
-- `cargo run --release -p game`, learning mode with `-- outage`
+- `cargo run --release -p game` (the story), free flight with `-- free`
 - `mdbook build docs`
 
 ## Way of working
@@ -281,6 +281,11 @@ to date with every change), the next steps in `PLAN.md`.
   (`Systems::repaired`).
 - Warp gates: proof of concept only (`mission::warp`, `game/src/warp`), needs the
   feature `warp` and the argument `warp`; not part of the game.
+- One game (`mission::Stage` Free, Outage, Open; spec `2026-12-31-one-game-design.md`): the story
+  is the default, `free` starts the free flight; after chapter 4 `Voyage::open_up` goes on with the
+  programs and an emergency autopilot (`autopilot_limit`, 0.1 g). `learning()` means the prologue,
+  `story()` prologue and after. Tests green, checked on screenshots and scripted runs; real
+  keyboard, mouse, feel and understandability still to be judged.
 - Documentation: book in `docs/src`, English throughout.
 - Later: first-person view in the cockpit that switches to the ship view
   (`CameraMode::Cockpit` is prepared).

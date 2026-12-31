@@ -95,7 +95,7 @@ sips -z 360 640 swift.png --out crates/game/assets/portraits/swift.png
 
 | Variable | Meaning |
 |---|---|
-| `FLIPBURN_OUTAGE=1` | learning mode (like the argument `outage`) |
+| `FLIPBURN_OUTAGE=1` / `0` | the story (like the argument `outage`) / free flight (like `free`). Without either, picture and measuring runs are free and scripted runs play the story |
 | `FLIPBURN_PROGRAMS=<folder>` | program folder |
 | `FLIPBURN_CHAPTER=<n>` | unlock chapter n without saving that |
 | `FLIPBURN_SEQUENCE=A:2,H:6,5:6` | key and seconds of flight, one after another (pictures only); `drill:20` starts a practice of chapter 6, `exercise:80` the exercise of chapter 7 |

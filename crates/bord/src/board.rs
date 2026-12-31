@@ -805,9 +805,43 @@ impl Session {
         self.open_task(system).is_none()
     }
 
-    /// All chapters before it are done.
+    /// All chapters before it are done. The projects after the prologue
+    /// ([`System::PROLOGUE`]) only wait for the prologue, in any order.
     pub fn is_unlocked(&self, system: System) -> bool {
-        System::ALL.into_iter().take(system.number()).all(|s| self.is_done(s))
+        let before = system.number().min(System::PROLOGUE);
+        System::ALL.into_iter().take(before).all(|s| self.is_done(s))
+    }
+
+    /// Whether the prologue is over: all of its chapters are done.
+    pub fn prologue_done(&self) -> bool {
+        System::ALL.into_iter().take(System::PROLOGUE).all(|s| self.is_done(s))
+    }
+
+    /// The one line of the board in the free game: how far each project is.
+    /// Wrapped to `columns` characters.
+    pub fn projects(&self, columns: usize) -> Vec<String> {
+        let mut parts: Vec<String> = System::ALL
+            .into_iter()
+            .skip(System::PROLOGUE)
+            .map(|s| {
+                let name = s.chapter().name.get();
+                let solved = self.progress()[s.number()].iter().filter(|&&t| t).count();
+                match solved {
+                    3 => t!(format!("{name} fertig"), format!("{name} done")),
+                    n => format!("{name} {n}/3"),
+                }
+            })
+            .collect();
+        parts[0] = format!("{} {}", t!("Projekte:", "Projects:"), parts[0]);
+        parts.push(t!("Punkt: Terminal", "Period: terminal").into());
+        let mut out = Page { lines: Vec::new(), columns: columns.max(10) };
+        out.joined(&parts, " · ", Tone::Text, 1.0);
+        out.lines.into_iter().map(|l| l.text).collect()
+    }
+
+    /// Something that the board has to show: a solved task or a notice.
+    pub fn notice_up(&self) -> bool {
+        self.banner.is_some() || self.notice.is_some()
     }
 
     /// The first chapter not done, at the end the last one.
@@ -1058,6 +1092,12 @@ impl Session {
     /// A notice about the files at startup, shown much longer.
     pub fn start_notice(&mut self, text: String) {
         self.notice = Some(([text.clone(), text], START_NOTICE));
+    }
+
+    /// Like [`Session::notice_localized`], but shown as long as a start notice: for a message
+    /// from outside the ship.
+    pub fn report_localized(&mut self, text: impl Fn() -> String) {
+        self.notice = Some((Lang::ALL.map(|l| lang::with(l, &text)), START_NOTICE));
     }
 
     /// One frame later; `dt` in s.

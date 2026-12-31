@@ -803,7 +803,7 @@ pub fn instruments(voyage: &Voyage) -> Instruments {
     };
     let crash = voyage.crash();
     // With failed attitude control the line only gets in the way.
-    let (next_flight, next_flight_short) = if voyage.attitude_failed() {
+    let (next_flight, next_flight_short) = if voyage.autopilot_down() {
         (String::new(), false)
     } else if voyage.learning() || voyage.date_shown() {
         (fresh_line(voyage), false)
@@ -912,7 +912,9 @@ fn solar_line(voyage: &Voyage) -> Option<(String, bool)> {
     let env = voyage.power_env(state, attitude);
     let forced = power.forced(&env);
     let low = power.charge() < LOW;
-    let opening = power.wanted_open() && forced.is_none();
+    let wanted =
+        if env.programmed { power.command().is_some_and(|c| c.open) } else { power.wanted_open() };
+    let opening = wanted && forced.is_none();
     let moving = if opening { share < 1.0 } else { share > 0.0 };
     if !(moving || share > 0.0 || low || power.notice > 0.0) {
         return None;

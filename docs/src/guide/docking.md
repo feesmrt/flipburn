@@ -12,7 +12,7 @@ There are two stations:
 
 Press `G` within 5 km of a station; the mode takes the nearest one. You
 start about 1 km from Harbor 1, so this works right at the beginning of a flight. Press `G` again to leave;
-the ship stays in manual control. The learning mode has no docking mode.
+the ship stays in manual control. The prologue of the story has no docking mode.
 
 ## Speeds near a station
 
@@ -30,7 +30,7 @@ Near a station the display counts from the station, also outside docking mode:
   the top right and the target mark mean the station, and so does
   [aid `7`](aiming.md).
 
-The learning mode shows the planet throughout.
+The prologue shows the planet throughout.
 
 ## In docking mode
 

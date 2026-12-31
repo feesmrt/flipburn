@@ -191,7 +191,8 @@ fn chosen_ship() -> Result<ShipId, String> {
 
 /// Builds the app and runs it. Exits with status 1 if the first flight cannot be planned.
 fn main() {
-    let failure = outage::requested();
+    // The proof of concept of the warp gates is a free flight.
+    let failure = outage::requested() && !warp::requested();
     let voyage = match chosen_ship().and_then(|ship| fresh_voyage(failure, ship)) {
         Ok(voyage) => voyage,
         Err(e) => {
