@@ -82,11 +82,7 @@ pub fn keys(
         && voyage.docking().is_some()
     {
         voyage.next_dock(shift);
-    } else if keys.just_pressed(KeyCode::Tab)
-        && screen.0.view == ViewKind::Ship
-        && voyage.defence().running()
-        && voyage.armed()
-    {
+    } else if keys.just_pressed(KeyCode::Tab) && voyage.defence().running() && voyage.armed() {
         voyage.select_next_rock(shift);
     } else if keys.just_pressed(KeyCode::Tab) {
         let focus = cycle_focus(view.cam.focus, shift);

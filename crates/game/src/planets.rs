@@ -17,6 +17,7 @@
 use crate::{
     Game, ScreenState,
     map::{MapFrame, SCENE_LAYER},
+    saving::Saving,
     ship_view::{FOV_Y, Frame, mesh, quat, vec3},
     textures,
 };
@@ -375,6 +376,18 @@ fn load(time: Res<Time<Real>>, mut maps: ResMut<Maps>, mut images: ResMut<Assets
     }
 }
 
+/// Drops the maps of all bodies, also those of the materials that still hold them. They load again
+/// as soon as a body is large enough in the picture.
+pub fn free(maps: &mut Maps, materials: &mut Assets<PlanetMaterial>) {
+    for map in &mut maps.0 {
+        *map = Map { held: map.held, ..Map::default() };
+    }
+    for (_, material) in materials.iter_mut() {
+        (material.map, material.night, material.clouds) = (None, None, None);
+        (material.water, material.normals, material.ring) = (None, None, None);
+    }
+}
+
 /// Entity of a body part in the ship view.
 #[derive(Component, Clone, Copy)]
 pub struct BodyView {
@@ -588,16 +601,23 @@ pub fn update(
     }
 }
 
-/// The bodies of the map, seen from its camera at the origin. Tiny ones the map shows as a dot.
+/// The bodies of the map, seen from its camera at the origin. Tiny ones the map shows as a dot; the
+/// saving map draws all of them itself, and the textures loaded for the ship view stay as they are.
 pub fn update_map(
     frame: Res<MapFrame>,
-    screen: Res<ScreenState>,
+    (screen, saving): (Res<ScreenState>, Res<Saving>),
     mut game: ResMut<Game>,
     mut maps: ResMut<Maps>,
     mut materials: ResMut<Assets<PlanetMaterial>>,
     mut bodies: Query<(&MapBody, &MeshMaterial3d<PlanetMaterial>, &mut Transform, &mut Visibility)>,
 ) {
     let Some(eye) = frame.eye.filter(|_| screen.0.view == ViewKind::Map) else { return };
+    if saving.0.plain() {
+        for (.., mut visibility) in &mut bodies {
+            visibility.set_if_neq(Visibility::Hidden);
+        }
+        return;
+    }
     let t = game.voyage().clock().time();
     for (&MapBody { body, part }, handle, mut transform, mut visibility) in &mut bodies {
         let relative = to_scene(body.position(t) - eye.pos);

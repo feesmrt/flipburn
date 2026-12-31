@@ -56,6 +56,39 @@ pub fn flight(voyage: &Voyage, lesson: bool) -> Option<Panel> {
     Some(Panel { title, rows })
 }
 
+/// The state of the ship: everything the ship view shows left and right of the lens. The most
+/// important rows come first, a small window drops the last ones.
+pub fn ship(voyage: &Voyage) -> Panel {
+    let i = hud::instruments(voyage);
+    let near = voyage.speed_station();
+    let reference = near.map_or_else(|| hud::body_name(voyage.reference()), Site::name);
+    let thrust = match i.thrust {
+        Some(g) => format!("{g} · {}", i.engine.text),
+        None => t!("aus", "off").into(),
+    };
+    let mut rows = vec![
+        row(t!("Tempo", "Speed"), i.speed),
+        row(t!("Bezug", "Relative to"), reference),
+        row(t!("Schub", "Thrust"), thrust),
+        row(t!("Treibstoff", "Propellant"), i.propellant.text),
+        row("Δv", i.delta_v.text),
+    ];
+    // The learning mode has a battery display of its own, and guns only in its practice.
+    if !voyage.learning() {
+        let charge = 100.0 * voyage.power().charge();
+        let charge = t!(format!("{charge:.0} %"), format!("{charge:.0}%"));
+        rows.push(row(t!("Akku", "Battery"), charge));
+        let (hull, rounds) = (voyage.defence().hull(), voyage.defence().ammunition());
+        rows.push(row(t!("Rumpf", "Hull"), t!(format!("{hull} %"), format!("{hull}%"))));
+        rows.push(row(t!("Munition", "Rounds"), hud::grouped(f64::from(rounds), 0)));
+    }
+    rows.push(row(t!("Drehung", "Rotation"), {
+        let rate = hud::grouped(voyage.vessel().rates().length().to_degrees(), 1);
+        t!(format!("{rate} °/s"), format!("{rate}°/s"))
+    }));
+    Panel { title: t!("SCHIFF", "SHIP").into(), rows }
+}
+
 /// The orbit around the nearby body.
 pub fn orbit_panel(voyage: &Voyage) -> Option<Panel> {
     let body = bound(voyage)?;
@@ -196,6 +229,21 @@ mod tests {
             destination: Destination::usual(Body::Mars),
         };
         Voyage::new(Flight::new(config).unwrap())
+    }
+
+    #[test]
+    fn the_ship_panel_tells_the_whole_state() {
+        let mut voyage = voyage();
+        let names = |v: &Voyage| ship(v).rows.into_iter().map(|r| r.0).collect::<Vec<_>>();
+        assert_eq!(
+            names(&voyage),
+            ["Tempo", "Bezug", "Schub", "Treibstoff", "Δv", "Akku", "Rumpf", "Munition", "Drehung"]
+        );
+        let rows = ship(&voyage).rows;
+        assert_eq!((rows[1].1.as_str(), rows[2].1.as_str()), ("Hafen 1", "aus"));
+        assert_eq!((rows[6].1.as_str(), rows[7].1.as_str()), ("100 %", "6.000"));
+        voyage.start_outage();
+        assert_eq!(names(&voyage).len(), 6);
     }
 
     #[test]

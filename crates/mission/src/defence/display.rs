@@ -1,5 +1,5 @@
 //! What the display shows of the defence: texts in the chosen language and the marks on the
-//! rocks. The game only draws them; in the map they are hidden.
+//! rocks. The game only draws them, on the map as the close-range display ([`radar`](super::radar)).
 
 use super::{Frequency, HULL, Size, fire::RANGE};
 use crate::{Voyage, fleet::design, hud, station};

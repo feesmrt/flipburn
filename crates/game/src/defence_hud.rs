@@ -5,12 +5,14 @@
 //!
 //! In the frame chain of `main`: [`controls`] before the clock (only while the menu is closed),
 //! [`panel`] after the HUD, which it adds its area to, [`marks`] after the other marks, which it
-//! keeps clear of. Nothing of it shows in the map, without board power, after a crash or in the
-//! learning mode outside a practice.
+//! keeps clear of. Nothing of it shows without board power, after a crash or in the learning mode
+//! outside a practice. On the map the panel and the keys work the same; instead of the brackets
+//! there is the close-range display (`mission::defence::radar`, drawn by `map`).
 
 use crate::{
     Game, ScreenState,
     instruments::{AMBER, DIM, GROUND, ICE, Occupied, Power, RED, TEAL},
+    map::MapFrame,
     menu::Options,
     perf::PerfPanel,
     rocks::Fx,
@@ -166,7 +168,7 @@ pub fn controls(
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
     window: Single<&Window>,
-    screen: Res<ScreenState>,
+    (screen, options, map): (Res<ScreenState>, Res<Options>, Res<MapFrame>),
     mut game: ResMut<Game>,
     fire: Query<&Interaction, With<FireButton>>,
     automatic: Query<&Interaction, (With<AutoButton>, Changed<Interaction>)>,
@@ -180,9 +182,8 @@ pub fn controls(
         voyage.set_fire(false);
         return;
     }
-    let ship = screen.0.view == ViewKind::Ship;
     let held = keys.pressed(KeyCode::KeyF);
-    voyage.set_fire(ship && (held || fire.iter().any(|&i| i == Interaction::Pressed)));
+    voyage.set_fire(held || fire.iter().any(|&i| i == Interaction::Pressed));
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     if shift && keys.just_pressed(KeyCode::KeyP) {
         voyage.toggle_automatic();
@@ -194,10 +195,6 @@ pub fn controls(
         voyage.toggle_automatic();
     }
 
-    if !ship {
-        *click = None;
-        return;
-    }
     let at = window.cursor_position().map(|p| [f64::from(p.x), f64::from(p.y)]);
     if buttons.just_pressed(MouseButton::Left) {
         let on_knob = knobs.iter().any(|&i| i != Interaction::None);
@@ -214,6 +211,14 @@ pub fn controls(
     let Some(released) = click.take().zip(at).and_then(|(press, at)| press.released(at)) else {
         return;
     };
+    if screen.0.view == ViewKind::Map {
+        let zoom = options.layout([window.width(), window.height()].map(f64::from)).scale;
+        let rock = map.radar.as_ref().and_then(|(_, radar)| radar.hit(released, zoom));
+        if let Some(rock) = rock {
+            voyage.select_rock(rock);
+        }
+        return;
+    }
     let away = |p: [f64; 2]| (p[0] - released[0]).hypot(p[1] - released[1]);
     let near = marks
         .0
@@ -226,8 +231,8 @@ pub fn controls(
 }
 
 /// What the panel and the marks show in this frame, if anything.
-fn shown(game: &mut Game, screen: &ScreenState, power: &Power) -> Option<Shown> {
-    (screen.0.view == ViewKind::Ship && power.on).then(|| game.voyage().defence_display()).flatten()
+fn shown(game: &mut Game, power: &Power) -> Option<Shown> {
+    power.on.then(|| game.voyage().defence_display()).flatten()
 }
 
 /// Every frame: fills and places the panel and the flash of a hit. Runs after the HUD, which has
@@ -236,7 +241,8 @@ fn shown(game: &mut Game, screen: &ScreenState, power: &Power) -> Option<Shown> 
 pub fn panel(
     time: Res<Time<Real>>,
     camera: Single<&Camera, With<ShipCamera>>,
-    (screen, power, options, fx): (Res<ScreenState>, Res<Power>, Res<Options>, Res<Fx>),
+    (power, options, fx): (Res<Power>, Res<Options>, Res<Fx>),
+    mut map: ResMut<MapFrame>,
     mut game: ResMut<Game>,
     mut occupied: ResMut<Occupied>,
     perf: Single<(&ComputedNode, &Visibility), (With<PerfPanel>, Without<Panel>, Without<Flash>)>,
@@ -259,7 +265,8 @@ pub fn panel(
         (Without<Panel>, Without<Flash>),
     >,
 ) {
-    let glare = if screen.0.view == ViewKind::Ship { fx.0.flash() } else { 0.0 };
+    let glare = fx.0.flash();
+    map.defence = None;
     let (tint, visibility) = &mut *flash;
     if glare > 0.0 {
         tint.0 = Color::srgba(1.0, 0.45, 0.25, (0.07 * glare) as f32);
@@ -270,7 +277,7 @@ pub fn panel(
 
     let (node, visibility, border) = &mut *panel;
     // Calm as long as nothing is wrong. Docked it shows how far repair and reload have to go.
-    let display = shown(&mut game, &screen, &power).filter(|d| {
+    let display = shown(&mut game, &power).filter(|d| {
         d.alarm.is_some() || game.voyage().docked() || d.hull_share < 1.0 || d.rounds_share < 1.0
     });
     let (Some(d), Some(window)) = (display, camera.logical_viewport_size()) else {
@@ -293,6 +300,7 @@ pub fn panel(
         places.panel.size[1] = places.buttons[0].min[1] - places.panel.min[1];
     }
     occupied.0.push(places.panel);
+    map.defence = Some(places.clone());
     let px = |v: f64| Val::Px(v as f32);
     let mut new = node.clone();
     (new.left, new.top) = (px(places.panel.min[0]), px(places.panel.min[1]));
@@ -448,7 +456,7 @@ pub fn marks(
     mut gizmos: Gizmos<Brackets>,
 ) {
     found.0.clear();
-    let display = shown(&mut game, &screen, &power);
+    let display = shown(&mut game, &power).filter(|_| screen.0.view == ViewKind::Ship);
     let window = camera.logical_viewport_size();
     let (Some(display), Some(window)) = (display, window) else {
         for (.., mut visibility) in &mut labels {

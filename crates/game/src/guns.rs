@@ -69,20 +69,26 @@ pub struct GunsPlugin;
 
 impl Plugin for GunsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PostStartup, setup).add_systems(Update, (progress, lights, drive));
+        app.add_systems(PostStartup, setup)
+            .add_systems(Update, (progress, lights, drive).run_if(resource_exists::<GunModel>));
     }
 }
 
-/// Loads the gun model and puts the guns on the ship.
+/// Puts the guns on the first ship.
 fn setup(
     mut commands: Commands,
     assets: Res<AssetServer>,
     ship: Single<Entity, With<ShipRoot>>,
     game: Res<Game>,
 ) {
+    load(&mut commands, &assets, *ship, game.ship_id());
+}
+
+/// Loads the gun model and puts the guns on `ship`.
+pub fn load(commands: &mut Commands, assets: &AssetServer, ship: Entity, id: ShipId) {
     let model =
-        GunModel { loader: Loader::new(&assets, FILE, "Gun model"), glow: Vec::new(), lit: 1.0 };
-    mount(&mut commands, &model, *ship, game.ship_id());
+        GunModel { loader: Loader::new(assets, FILE, "Gun model"), glow: Vec::new(), lit: 1.0 };
+    mount(commands, &model, ship, id);
     commands.insert_resource(model);
 }
 

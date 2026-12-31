@@ -60,6 +60,7 @@ Settings apply at once and are stored in `einstellungen.json`.
 | Terminal font size | 80 % to 160 % |
 | Mouse sensitivity | 50 % to 200 % |
 | Performance display | on / off |
+| Saving map | on (default) / off: [the map saves processor and memory](map.md#it-saves-your-computer) |
 | Asteroids | off, rare (default), often: [swarms](defence.md) on the way; no effect in the learning mode |
 
 In a small window, the HUD grows only as far as everything still fits.

@@ -853,7 +853,7 @@ impl Plugin for OutagePlugin {
                     .after(input::keys)
                     .before(input::advance),
                 check.after(input::advance).before(instruments::update),
-                ship_model::lights.after(check),
+                ship_model::lights.run_if(resource_exists::<ship_model::ShipModel>).after(check),
                 (terminal::draw, terminal::chat::draw)
                     .chain()
                     .after(check)
@@ -996,10 +996,8 @@ fn engine(
     let l = options.layout([f64::from(window.x), f64::from(window.y)]);
     let s = l.scale;
     let px = |v: f64| Val::Px(v as f32);
-    let ship = screen.0.view == ViewKind::Ship
-        && power.on
-        && voyage.crash().is_none()
-        && !voyage.defence().drilling();
+    let calm = power.on && voyage.crash().is_none() && !voyage.defence().drilling();
+    let ship = calm && screen.0.view == ViewKind::Ship;
     let engine = voyage.engine();
     let run = engine.shown();
     let burning = engine.burning().is_some();
@@ -1018,7 +1016,8 @@ fn engine(
 
     for (mut node, mut bg, border, interaction) in &mut boxes {
         let button = interaction.is_some();
-        let shown = ship && (button || run.is_some());
+        // The map shows the gauge, but has no lens for the button to stand beside.
+        let shown = if button { ship } else { calm && run.is_some() };
         // Next to the chat panel the display moves left beside the battery.
         let r = if button { l.ignition() } else { l.gauge(below, covered.1) };
         let mut new = node.clone();
@@ -1247,7 +1246,6 @@ pub(crate) fn flush(mut outage: ResMut<Outage>, mut exit: MessageReader<AppExit>
 /// Battery display and message of the board computer.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn overlay(
-    screen: Res<ScreenState>,
     mut game: ResMut<Game>,
     mut outage: ResMut<Outage>,
     (power, mut occupied): (Res<Power>, ResMut<Occupied>),
@@ -1267,8 +1265,7 @@ fn overlay(
     let message = state.session.message().filter(|_| calm);
     // In a practice the defence panel stands where the battery does.
     let quiet = !game.voyage().defence().drilling();
-    let battery = (calm && quiet && power.on && screen.0.view == ViewKind::Ship)
-        .then(|| state.battery(game.voyage()));
+    let battery = (calm && quiet && power.on).then(|| state.battery(game.voyage()));
     // Below everything the performance display takes at the top right.
     let below = occupied.0.iter().filter(|r| r.min[1] <= 10.0 && r.min[0] > window_right(&l));
     let below = below.map(|r| r.min[1] + r.size[1]).fold(0.0, f64::max);

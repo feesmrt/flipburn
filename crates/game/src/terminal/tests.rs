@@ -3,10 +3,11 @@
 
 use super::*;
 use crate::{
-    Game, ShipView, View, input as control_of, keymap::tests::print_count, outage::Outage,
+    Game, ScreenState, ShipView, View, input as control_of, keymap::tests::print_count,
+    outage::Outage,
 };
 use bevy::input::{InputPlugin, mouse::MouseButtonInput};
-use mission::{Destination, Flight, FlightConfig, Voyage, map::MapCam};
+use mission::{Destination, Flight, FlightConfig, Voyage, map::MapCam, screen::ViewKind};
 use sim::{Body, Mode, time::from_date};
 use std::{
     fs,

@@ -14,6 +14,7 @@ use crate::{
     Game, ScreenState,
     guns::GunModel,
     plume::Plume,
+    saving::Saving,
     ship_model::ShipModel,
     ship_view::{EngineLamp, FOV_Y, Frame, Puff, ShipCamera, ShipRoot, mesh, quat, vec3},
 };
@@ -474,7 +475,7 @@ pub fn ship(
     blast: Option<Res<Blast>>,
     model: Res<ShipModel>,
     guns: Option<Res<GunModel>>,
-    parts: Res<Parts>,
+    (parts, saving): (Res<Parts>, Res<Saving>),
     frame: Res<Frame>,
     ship: Res<Game>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -528,7 +529,8 @@ pub fn ship(
             transform.translation = Vec3::ZERO;
         }
     }
-    let gone = since.is_some_and(|s| s >= blast::GONE_AT);
+    // While the models come back from the saving map, guns and jet would float around without a hull.
+    let gone = saving.0.waiting() || since.is_some_and(|s| s >= blast::GONE_AT);
     visibility.set_if_neq(if gone { Visibility::Hidden } else { Visibility::Inherited });
     // Engine and thrusters are off as soon as the ship is destroyed.
     if since.is_some() {
@@ -740,5 +742,5 @@ pub fn update(
 
 /// All systems of the explosion in their order.
 pub fn systems() -> ScheduleConfigs<ScheduleSystem> {
-    (ship, update, lens).chain()
+    (ship.run_if(resource_exists::<ShipModel>), update, lens).chain()
 }

@@ -102,6 +102,8 @@ pub const CODE_SCALE: Text = Text::new("Schriftgröße im Terminal", "Terminal f
 pub const MOUSE: Text = Text::new("Mausempfindlichkeit", "Mouse sensitivity");
 /// Setting: how often swarms of asteroids come.
 pub const ASTEROIDS: Text = Text::new("Asteroiden", "Asteroids");
+/// Setting: the map draws little and frees memory.
+pub const SAVING_MAP: Text = Text::new("Sparsame Karte", "Saving map");
 /// Setting: performance panel.
 pub const PERFORMANCE: Text = Text::new("Leistungsanzeige", "Performance display");
 /// Value of a switch that is on.

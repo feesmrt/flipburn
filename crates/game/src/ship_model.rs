@@ -2,7 +2,7 @@
 //! [`spawn`] is called from `ship_view::setup`; [`progress`] runs in `Update`; [`lights`] is added
 //! by the learning mode. The module owns [`ShipModel`].
 
-use crate::{ScreenState, glb::Loader, instruments::Power, ui::UiRoot};
+use crate::{ScreenState, glb::Loader, instruments::Power, saving::Saving, ui::UiRoot};
 use bevy::{prelude::*, text::FontSize, world_serialization::WorldInstanceReady};
 use lang::t;
 use mission::screen::ViewKind;
@@ -96,6 +96,14 @@ fn loading_text() -> &'static str {
     t!("Schiffsmodell wird geladen ...", "Loading the ship model ...")
 }
 
+/// Status while the ship view comes back from the saving map.
+fn waiting_text() -> &'static str {
+    t!(
+        "Schiffsansicht wird geladen, die Uhr steht so lange ...",
+        "Loading the ship view, the clock stands until then ..."
+    )
+}
+
 /// Status after a failed load of the file at `path`.
 fn failed_text(path: &str) -> String {
     t!(
@@ -116,7 +124,7 @@ fn failed_text(path: &str) -> String {
 pub fn progress(
     mut model: ResMut<ShipModel>,
     assets: Res<AssetServer>,
-    screen: Res<ScreenState>,
+    (screen, saving): (Res<ScreenState>, Res<Saving>),
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut root: Single<&mut Visibility, (With<Model>, Without<Status>)>,
@@ -129,12 +137,13 @@ pub fn progress(
     // The texts follow the language.
     let wanted = match model.loader.failed() {
         Some(path) => failed_text(path),
+        None if saving.0.waiting() => waiting_text().into(),
         None => loading_text().into(),
     };
     if text.0 != wanted {
         text.0 = wanted;
     }
-    let shown = screen.0.view == ViewKind::Ship && !model.loader.ready();
+    let shown = screen.0.view == ViewKind::Ship && (saving.0.waiting() || !model.loader.ready());
     visibility.set_if_neq(if shown { Visibility::Inherited } else { Visibility::Hidden });
 }
 

@@ -270,6 +270,14 @@ pub struct Shapes {
 }
 
 impl Shapes {
+    /// Adds `other` on top.
+    pub fn append(&mut self, other: &Self) {
+        let first = self.positions.len() as u32;
+        self.positions.extend(&other.positions);
+        self.colors.extend(&other.colors);
+        self.indices.extend(other.indices.iter().map(|i| first + i));
+    }
+
     fn vertex(&mut self, p: [f64; 2], color: Color) -> u32 {
         self.positions.push([p[0] as f32, p[1] as f32]);
         self.colors.push(color);

@@ -11,6 +11,7 @@ mod drill;
 pub mod effects;
 pub mod fire;
 pub mod mounts;
+pub mod radar;
 mod save;
 pub mod shapes;
 pub mod swarm;

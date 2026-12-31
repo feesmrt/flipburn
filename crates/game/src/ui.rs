@@ -16,6 +16,7 @@ use crate::{
     map::{MapCamera, MapScene},
     menu::Options,
     outage::Outage,
+    saving::Saving,
     ship_view::{FOV_Y, Frame, ShipCamera},
 };
 use bevy::{prelude::*, text::FontSize};
@@ -164,25 +165,27 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
 #[allow(clippy::too_many_arguments)]
 pub fn cameras(
     mut commands: Commands,
-    screen: Res<ScreenState>,
+    (screen, saving): (Res<ScreenState>, Res<Saving>),
     ship: Single<(Entity, &mut Camera), (With<ShipCamera>, Without<MapCamera>, Without<MapScene>)>,
     map: Single<(Entity, &mut Camera), (With<MapCamera>, Without<ShipCamera>, Without<MapScene>)>,
     mut scene: Single<&mut Camera, (With<MapScene>, Without<ShipCamera>, Without<MapCamera>)>,
     roots: Query<Entity, With<UiRoot>>,
     added: Query<(), Added<UiRoot>>,
-    mut shown: Local<Option<ViewKind>>,
+    mut shown: Local<Option<(ViewKind, bool)>>,
 ) {
-    let view = screen.0.view;
+    let (view, plain) = (screen.0.view, saving.0.plain());
     // Also when a root appears later, as the status of the ship model after a change of ship.
-    if *shown == Some(view) && added.is_empty() {
+    if *shown == Some((view, plain)) && added.is_empty() {
         return;
     }
-    *shown = Some(view);
+    *shown = Some((view, plain));
     let (ship_entity, mut ship) = ship.into_inner();
     let (map_entity, mut map) = map.into_inner();
     ship.is_active = view == ViewKind::Ship;
     map.is_active = view == ViewKind::Map;
-    scene.is_active = view == ViewKind::Map;
+    // The saving map does without sky and planets in 3D; its lines then lie on black.
+    scene.is_active = view == ViewKind::Map && !plain;
+    (map.clear_color, map.output_mode) = crate::map::output(plain);
     let active = if view == ViewKind::Ship { ship_entity } else { map_entity };
     for root in &roots {
         commands.entity(root).insert(UiTargetCamera(active));

@@ -672,6 +672,15 @@ impl Layout {
         }
     }
 
+    /// The close-range display on the map, below the defence panel and as wide as it; `floor` is
+    /// how far down it may reach.
+    pub fn close_range(&self, defence: &Defence, floor: f64) -> Rect {
+        let above = defence.panel;
+        let top = above.min[1] + above.size[1] + 4.0 * self.scale;
+        let height = (above.size[0] + 18.0 * self.scale).min(floor - top).max(0.0);
+        Rect { min: [above.min[0], top], size: [above.size[0], height] }
+    }
+
     /// Lower edge of the messages.
     pub fn alerts_bottom(&self) -> f64 {
         self.at(0.0, -(LENS + 8.0))[1]

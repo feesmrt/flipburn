@@ -70,6 +70,24 @@ impl Surroundings {
     pub fn settled(&self) -> bool {
         self.task.is_none() && self.fade >= 1.0
     }
+
+    /// Computes the sky again in the background.
+    pub fn compute(&mut self) {
+        self.task = Some(thread::spawn(render));
+    }
+}
+
+/// Drops the sky (`skies`: the cameras that show it); [`Surroundings::compute`] brings it back. The
+/// small reflection environment stays.
+pub fn free(
+    commands: &mut Commands,
+    state: &mut Surroundings,
+    skies: impl Iterator<Item = Entity>,
+) {
+    for camera in skies {
+        commands.entity(camera).remove::<Skybox>();
+    }
+    (state.task, state.fade) = (None, 0.0);
 }
 
 /// [`Surroundings::revision`] in the render world.

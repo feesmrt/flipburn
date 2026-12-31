@@ -43,6 +43,7 @@ pub mod perf;
 pub mod planner;
 pub mod power;
 pub mod save;
+pub mod saving;
 pub mod scan;
 pub mod scene;
 pub mod screen;

@@ -30,20 +30,20 @@ const RING: &str = "hub.ring";
 
 /// Loading state of the station models, by place in [`Site::ALL`], and of the ring that the
 /// station puts on a port for a ship with a small hatch ([`Design::adapter`]); `None`: not asked
-/// for yet.
+/// for yet. The flag: [`load`] has looked at least once.
 ///
 /// [`Design::adapter`]: mission::fleet::Design::adapter
 #[derive(Resource, Default)]
-pub struct StationModels([Option<Loader>; Site::ALL.len()], Option<Loader>);
+pub struct StationModels([Option<Loader>; Site::ALL.len()], Option<Loader>, bool);
 
 /// Depth of the centre along the view and bounding radius in m, while a station needs shadows.
 #[derive(Resource, Default)]
 pub struct StationShadow(pub Option<(f64, f64)>);
 
 impl StationModels {
-    /// Every model asked for is loaded, or failed for good.
+    /// Every model wanted is loaded, or failed for good.
     pub fn settled(&self) -> bool {
-        self.0.iter().chain([&self.1]).flatten().all(Loader::settled)
+        self.2 && self.0.iter().chain([&self.1]).flatten().all(Loader::settled)
     }
 
     fn loader(&mut self, site: Site) -> Option<&mut Loader> {
@@ -74,14 +74,14 @@ pub struct Ring;
 pub fn load(
     mut commands: Commands,
     assets: Res<AssetServer>,
-    ship: Res<ShipModel>,
+    ship: Option<Res<ShipModel>>,
     frame: Res<Frame>,
     mut game: ResMut<Game>,
     models: Option<ResMut<StationModels>>,
     // The warp mode needs both stations before a jump arrives.
     warp: Option<Res<crate::warp::Warp>>,
 ) {
-    if !ship.settled() {
+    if !ship.is_some_and(|s| s.settled()) {
         return;
     }
     let Some(mut models) = models else {
@@ -116,6 +116,7 @@ pub fn load(
             .observe(ready);
         models.0[slot] = Some(loader);
     }
+    models.2 = true;
 }
 
 /// Observer, when a scene is instantiated: adjusts materials, starts the texture work and marks

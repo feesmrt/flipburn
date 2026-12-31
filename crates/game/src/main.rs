@@ -14,7 +14,7 @@
 //!   `dock_panel` and `perf` (not chained). `menu` and `outage` add their own setups.
 //! - `PostStartup`: `scenario::setup` then `screenshot::setup` (developer pictures only).
 //! - `Update`, one chain: input and clock (`input::keys`, `input::steering`, `input::mouse`,
-//!   `map::mouse`, `input::advance`), camera switch (`ui::cameras`), ship view (camera, ship,
+//!   `map::mouse`, `input::advance`), what the saving map draws and frees (`saving`), camera switch (`ui::cameras`), ship view (camera, ship,
 //!   plume, puffs, planets, sky, lights, station, the rings of `corridor`, the arrows of `arrows`), map (camera, panels, planets, sky, lines), HUD
 //!   (`instruments::click`, `instruments::update`, the docked panel beside them) and `ui::markers`.
 //!   The chain fixes the order so that everything drawn in a frame shows the same instant.
@@ -55,6 +55,7 @@ mod play;
 mod plume;
 mod refit;
 mod rocks;
+mod saving;
 mod scenario;
 mod screenshot;
 mod ship_model;
@@ -232,6 +233,7 @@ fn main() {
         .insert_resource(Game(Mutex::new(voyage)))
         .insert_resource(View::new(cam))
         .init_resource::<map::MapFrame>()
+        .init_resource::<saving::Saving>()
         .insert_resource(ShipView { orbit: look.orbit, ..default() })
         .insert_resource(ScreenState::default())
         .init_resource::<perf::Perf>()
@@ -264,12 +266,12 @@ fn main() {
                     input::mouse.run_if(menu::closed).run_if(warp::idle),
                     map::mouse.run_if(menu::closed).run_if(warp::idle),
                     defence_hud::controls.run_if(menu::closed).run_if(warp::idle),
-                    input::advance.run_if(menu::closed).run_if(warp::idle),
+                    input::advance.run_if(menu::closed).run_if(warp::idle).run_if(saving::ready),
                     rocks::feed.run_if(menu::closed),
                 )
                     .chain(),
                 // Before anything draws the ship.
-                refit::refit,
+                (saving::update, saving::memory, refit::refit).chain(),
                 ui::cameras,
                 ship_view::camera,
                 ship_view::ship,
@@ -308,12 +310,12 @@ fn main() {
         .add_systems(
             Update,
             (
-                ship_model::progress,
+                ship_model::progress.run_if(resource_exists::<ship_model::ShipModel>),
                 (station::load, station::progress).chain(),
                 ship_view::shadows,
                 environment::update,
                 screenshot::hide.after(ship_model::progress).after(ship_view::puffs),
-                screenshot::take,
+                screenshot::take.run_if(resource_exists::<ship_model::ShipModel>),
             )
                 .after(ship_view::light),
         );

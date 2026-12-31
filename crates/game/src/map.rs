@@ -15,6 +15,7 @@ use crate::{
     instruments::{Covered, DIM, GROUND, ICE, MapInset, TEAL},
     menu::Options,
     outage::Outage,
+    saving::Saving,
     ship_view::{ShipCamera, Sky, quat},
     ui::{BELOW_HUD, UiRoot},
 };
@@ -33,10 +34,12 @@ use bevy::{
 use bord::System;
 use mission::{
     Focus, Voyage,
+    defence::radar::{Radar, radar},
+    layout::Defence,
     map::{
         Eye, FOV_Y,
         chart::{self, Chart, Style, body_color},
-        info::{self, Choice},
+        info::{self, Choice, Panel},
     },
     screen::{DRAG, Rect, ViewKind, zoom_steps},
 };
@@ -49,12 +52,14 @@ const LINE_LAYER: usize = 3;
 const SKY_DIM: f32 = 0.35;
 /// Name labels created in advance.
 const LABELS: usize = 64;
-/// Info panels: flight, orbit, selected object.
-const PANELS: usize = 3;
+/// Info panels: flight, orbit, selected object, ship.
+const PANELS: usize = 4;
 /// Rows per panel.
-const ROWS: usize = 5;
+const ROWS: usize = 9;
 /// Index of the panel about the selected object (the only one with buttons).
 const INFO: usize = 2;
+/// Index of the panel with the state of the ship.
+const SHIP: usize = 3;
 
 /// The 3D camera of the map.
 #[derive(Component)]
@@ -105,6 +110,10 @@ pub struct MapFrame {
     pub chart: Chart,
     /// Areas of the readouts: clicks belong to them, names give way.
     pub blocked: Vec<Rect>,
+    /// The defence panel, if it shows; set by `defence_hud` for the next frame.
+    pub defence: Option<Defence>,
+    /// The close-range display below it, while rocks are around.
+    pub radar: Option<(Rect, Radar)>,
 }
 
 /// Mouse button held down: where it started, where it was last, and whether it became a drag.
@@ -156,6 +165,21 @@ fn text(label: &str, color: Color) -> impl Bundle {
     )
 }
 
+/// How the camera of the lines writes its picture: `plain` alone on black, otherwise over that of
+/// the 3D camera.
+pub fn output(plain: bool) -> (ClearColorConfig, CameraOutputMode) {
+    if plain {
+        return (ClearColorConfig::Custom(Color::BLACK), CameraOutputMode::default());
+    }
+    // Its own image, empty every time, laid over that of the 3D camera. Drawn into it with alpha, it
+    // is premultiplied.
+    let output = CameraOutputMode::Write {
+        blend_state: Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+        clear_color: ClearColorConfig::None,
+    };
+    (ClearColorConfig::Custom(Color::NONE), output)
+}
+
 /// Creates both cameras (inactive), the empty line mesh, the label pool, the three panels and the
 /// footer.
 pub fn setup(
@@ -179,20 +203,10 @@ pub fn setup(
         layer(SCENE_LAYER),
         MapScene,
     ));
+    let (clear_color, output_mode) = output(false);
     commands.spawn((
         Camera2d,
-        Camera {
-            is_active: false,
-            order: 1,
-            // Its own image, empty every time, laid over that of the 3D camera. Drawn into it with
-            // alpha, it is premultiplied.
-            clear_color: ClearColorConfig::Custom(Color::NONE),
-            output_mode: CameraOutputMode::Write {
-                blend_state: Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                clear_color: ClearColorConfig::None,
-            },
-            ..default()
-        },
+        Camera { is_active: false, order: 1, clear_color, output_mode, ..default() },
         layer(LINE_LAYER),
         MapCamera,
     ));
@@ -426,13 +440,37 @@ fn scale(options: &Options, window: [f64; 2]) -> f64 {
     options.layout(window).scale.max(0.75)
 }
 
+/// The close-range display while rocks are around, below the defence panel and above whatever
+/// stands at the bottom of that side.
+fn close_range(
+    voyage: &Voyage,
+    eye: &Eye,
+    frame: &MapFrame,
+    options: &Options,
+) -> Option<(Rect, Radar)> {
+    let display = voyage.defence_display().filter(|d| d.alarm.is_some())?;
+    let panel = frame.defence.as_ref()?;
+    let layout = options.layout(eye.window);
+    let whole = layout.close_range(panel, f64::INFINITY);
+    let own = frame.radar.as_ref().map(|r| r.0);
+    let floor = frame
+        .blocked
+        .iter()
+        .filter(|&&r| Some(r) != own && r.min[1] > whole.min[1] && r.overlaps(&whole))
+        .map(|r| r.min[1] - 4.0)
+        .fold(eye.window[1], f64::min);
+    let area = layout.close_range(panel, floor);
+    let nose = voyage.render_state().1.rotate(sim::attitude::NOSE);
+    Some((area, radar(&display, eye, nose, area, scale(options, eye.window))))
+}
+
 /// Draws the chart of this frame: line mesh and name labels. Outside the map it hides the labels
 /// and clears the chart.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn draw(
     mut game: ResMut<Game>,
     view: Res<View>,
-    (screen, options): (Res<ScreenState>, Res<Options>),
+    (screen, options, saving): (Res<ScreenState>, Res<Options>, Res<Saving>),
     mut frame: ResMut<MapFrame>,
     lines: Single<&Mesh2d, With<LineMesh>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -450,7 +488,7 @@ pub fn draw(
         for (.., mut visibility) in &mut labels {
             visibility.set_if_neq(Visibility::Hidden);
         }
-        frame.chart = Chart::default();
+        (frame.chart, frame.radar) = (Chart::default(), None);
         return;
     };
     let voyage = game.voyage();
@@ -459,8 +497,15 @@ pub fn draw(
         lesson: voyage.systems().is_some(),
         selected: view.selected,
         blocked: frame.blocked.clone(),
+        plain: saving.0.plain(),
     };
-    let chart = chart::draw(voyage, &eye, &style);
+    let mut chart = chart::draw(voyage, &eye, &style);
+    frame.radar = close_range(voyage, &eye, &frame, &options);
+    if let Some((_, radar)) = &frame.radar {
+        chart.shapes.append(&radar.shapes);
+        // The names in front: the pool of labels is limited.
+        chart.labels.splice(0..0, radar.labels.iter().cloned());
+    }
     if let Some(mut mesh) = meshes.get_mut(&lines.0) {
         fill(&mut mesh, &chart.shapes, eye.window);
     }
@@ -499,7 +544,7 @@ fn scanner(outage: Option<ResMut<Outage>>) -> bool {
 pub fn panels(
     mut game: ResMut<Game>,
     mut view: ResMut<View>,
-    (screen, options): (Res<ScreenState>, Res<Options>),
+    (screen, options, covered): (Res<ScreenState>, Res<Options>, Res<Covered>),
     outage: Option<ResMut<Outage>>,
     mut frame: ResMut<MapFrame>,
     mut inset: ResMut<MapInset>,
@@ -579,20 +624,48 @@ pub fn panels(
         Focus::Ship => None,
     });
     let color = chosen.as_ref().map(|c| c.1);
-    let contents = [info::flight(voyage, lesson), info::orbit_panel(voyage), chosen.map(|c| c.0)];
+    let mut contents = [
+        info::flight(voyage, lesson),
+        info::orbit_panel(voyage),
+        chosen.map(|c| c.0),
+        voyage.crash().is_none().then(|| info::ship(voyage)),
+    ];
     let choice = view.selected.map_or(Choice::Hidden, |f| info::choice(voyage, f, lesson));
 
     // Footer at the bottom, above it flight and orbit on the left and the selected body on the
     // right.
     let foot = 1.3 * f64::from(font(10.5)) + 6.0;
     let width = (250.0 * s).min(0.5 * window[0] - 12.0);
-    let height = |index: usize| {
+    let row = 1.25 * f64::from(font(12.0)) + 1.0 * s;
+    let height = |contents: &[Option<Panel>; PANELS], index: usize| {
         contents[index].as_ref().map_or(0.0, |p| {
             let extra = if index == INFO && choice != Choice::Hidden { 26.0 * s } else { 0.0 };
-            let row = 1.25 * f64::from(font(12.0)) + 1.0 * s;
             16.0 * s + 1.3 * f64::from(font(12.0)) + p.rows.len() as f64 * row + extra + 2.0
         })
     };
+    // Flight at the very bottom, orbit and ship above it.
+    let gap = 6.0 * s;
+    let over = |contents: &[Option<Panel>; PANELS], index: usize| {
+        let top =
+            foot + if contents[index].is_some() { height(contents, index) + gap } else { 0.0 };
+        top - foot
+    };
+    let orbit_at = foot + over(&contents, 0);
+    let ship_at = orbit_at + over(&contents, 1);
+    // The open terminal lies over the left side.
+    if covered.0.is_some() {
+        [0, 1, SHIP].into_iter().for_each(|index| contents[index] = None);
+    }
+    // In a small window the last rows of the ship give way to the block at the top.
+    let top = layout.top_left();
+    let room = window[1] - ship_at - (top.min[1] + top.size[1] + gap);
+    while height(&contents, SHIP) > room
+        && let Some(ship) = &mut contents[SHIP]
+        && ship.rows.pop().is_some()
+    {}
+    if contents[SHIP].as_ref().is_some_and(|p| p.rows.is_empty()) {
+        contents[SHIP] = None;
+    }
     let margin = 10.0;
     for (mut node, panel, row, choose, background, border, interaction) in &mut boxes {
         let mut new = node.clone();
@@ -603,8 +676,8 @@ pub fn panels(
             new.row_gap = px(1.0);
             new.border_radius = BorderRadius::all(px(6.0));
             let bottom = match index {
-                // Flight at the very bottom, orbit above it.
-                1 if contents[0].is_some() => foot + height(0) + 6.0 * s,
+                1 => orbit_at,
+                SHIP => ship_at,
                 _ => foot,
             };
             new.bottom = Val::Px(bottom as f32);
@@ -671,6 +744,8 @@ pub fn panels(
     // Areas taken in the previous frame (node sizes are known only after layout).
     let footer = Rect { min: [0.0, window[1] - foot], size: [window[0], foot] };
     frame.blocked = vec![layout.top_left(), layout.target(0.0), footer];
+    let defence = [frame.defence.as_ref().map(|d| d.panel), frame.radar.as_ref().map(|r| r.0)];
+    frame.blocked.extend(defence.into_iter().chain([covered.0, covered.1]).flatten());
     let mut highest: f64 = foot;
     for (node, transform, visibility) in &placed {
         let size = node.size * node.inverse_scale_factor;

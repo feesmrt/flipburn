@@ -74,6 +74,33 @@ fn color(body: Body, alpha: f32) -> Color {
     [r, g, b, alpha]
 }
 
+/// The outline of a sphere on screen; `None` if a part of it is not in front of the camera or it
+/// is out of the picture.
+fn silhouette(eye: &Eye, center: Vec3, radius: f64) -> Option<Vec<[f64; 2]>> {
+    let to = center - eye.pos;
+    let d = to.length();
+    if d <= radius {
+        return None;
+    }
+    let axis = to * (1.0 / d);
+    // The circle in which the lines of sight touch the sphere.
+    let k = (radius / d).powi(2);
+    let (middle, r) = (eye.pos + to * (1.0 - k), radius * (1.0 - k).sqrt());
+    let helper = if axis.dot(eye.up).abs() < 0.9 { eye.up } else { eye.right };
+    let x = axis.cross(helper).normalize();
+    let y = axis.cross(x);
+    let n = (eye.radius(center, radius).sqrt() * 5.0).clamp(16.0, 512.0) as usize;
+    let edge: Vec<[f64; 2]> = (0..n)
+        .map(|i| {
+            let (s, c) = (TAU * i as f64 / n as f64).sin_cos();
+            eye.project(middle + x * (r * c) + y * (r * s))
+        })
+        .collect::<Option<_>>()?;
+    let seen = (0..2)
+        .all(|i| edge.iter().any(|p| p[i] > 0.0) && edge.iter().any(|p| p[i] < eye.window[i]));
+    seen.then_some(edge)
+}
+
 /// Name at a place on the map.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Label {
@@ -143,6 +170,8 @@ pub struct Style {
     pub selected: Option<Focus>,
     /// Areas of the displays; names avoid them.
     pub blocked: Vec<Rect>,
+    /// No planets behind the lines: they are drawn here as discs.
+    pub plain: bool,
 }
 
 /// The autopilot flies the plan and has not arrived yet.
@@ -724,6 +753,29 @@ impl Painter<'_> {
         self.name(1, text.into(), px, r, tint);
     }
 
+    /// The bodies as plain discs with a bright rim, the farthest first. They come before all
+    /// lines: what lies behind a body is already cut out of those.
+    fn discs(&mut self) {
+        let mut bodies: Vec<(f64, Body)> = Body::ALL
+            .into_iter()
+            .map(|b| ((b.position(self.t) - self.eye.pos).length(), b))
+            .collect();
+        bodies.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for (_, body) in bodies {
+            let center = body.position(self.t);
+            if self.eye.radius(center, body.radius()) < 1.5 {
+                continue;
+            }
+            let Some(edge) = silhouette(self.eye, center, body.radius()) else { continue };
+            let [r, g, b, _] = color(body, 1.0);
+            let k = if body == Body::Sun { 1.0 } else { 0.42 };
+            self.chart.shapes.polygon(&edge, [k * r, k * g, k * b, 1.0]);
+            let mut rim = edge;
+            rim.extend(rim.first().copied());
+            self.chart.shapes.line(&rim, 1.4 * self.scale(), |_| [r, g, b, 1.0]);
+        }
+    }
+
     fn bodies(&mut self) {
         let t = self.t;
         let s = self.scale();
@@ -994,6 +1046,9 @@ pub fn draw(voyage: &Voyage, eye: &Eye, style: &Style) -> Chart {
         ship,
         frame,
     };
+    if style.plain {
+        painter.discs();
+    }
     painter.grid();
     painter.orbits();
     painter.prediction();
@@ -1172,6 +1227,32 @@ mod tests {
         let chart = draw(&voyage, &cam.eye(WINDOW, t), &style);
         let all = texts(&chart).join("\n");
         assert!(!all.contains("Wende") && !all.contains("Ankunft"), "{all}");
+    }
+
+    #[test]
+    fn a_plain_map_draws_the_bodies_itself() {
+        let voyage = voyage();
+        let t = voyage.clock().time();
+        let mut cam =
+            MapCam::new(Pose { distance: 4e7, ..Pose::default() }, Some(Focus::Body(Body::Earth)));
+        cam.settle(Some(Body::Earth.position(t)));
+        let eye = cam.eye(WINDOW, t);
+        let edge = silhouette(&eye, Body::Earth.position(t), Body::Earth.radius()).unwrap();
+        // In the middle of the picture the outline is the circle everything else reckons with.
+        let r = eye.radius(Body::Earth.position(t), Body::Earth.radius());
+        for p in &edge {
+            assert!(((p[0] - 640.0).hypot(p[1] - 360.0) - r).abs() < 0.01 * r, "{p:?} {r}");
+        }
+        let normal = Style { scale: 1.0, ..Style::default() };
+        let plain = Style { plain: true, ..normal.clone() };
+        let (normal, plain) = (draw(&voyage, &eye, &normal), draw(&voyage, &eye, &plain));
+        assert!(plain.shapes.indices.len() > normal.shapes.indices.len());
+        // Names and places to click are the same.
+        assert_eq!((plain.labels, plain.targets), (normal.labels, normal.targets));
+        // Behind the camera or around it there is no outline.
+        let behind = eye.pos - eye.forward * 1e9;
+        assert_eq!(silhouette(&eye, behind, 1e6), None);
+        assert_eq!(silhouette(&eye, eye.pos, 1e6), None);
     }
 
     #[test]

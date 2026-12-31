@@ -128,6 +128,9 @@ to date with every change), the next steps in `PLAN.md`.
   more channels, `planets::narrow` must follow.
 - Screenshot runs also load the automatic save: for comparable pictures and
   measurements, empty `FLIPBURN_SAVES` every time.
+- The saving map (`game/src/saving.rs`) removes `ShipModel`, `GunModel` and `StationModels` and
+  despawns the ship: a system that takes them as `Res` needs `run_if(resource_exists)`, and new
+  large images or models of the ship view must be freed and rebuilt in `saving::memory`.
 - `footprint` counts freed buffers for 20 to 30 s after loading.
 
 ## State
@@ -259,6 +262,12 @@ to date with every change), the next steps in `PLAN.md`.
   ship; feature `test-ship` adds `Probe` for tests. How to add one:
   `docs/src/internals/add-a-ship.md`. Tests green, checked on screenshots; feel
   and balance still to be judged. The Swift does not reach Mars on every date.
+- Saving map (`mission::saving`, `game/src/saving.rs`, spec
+  `docs/superpowers/specs/2026-12-31-saving-map-design.md`): plain discs, about 10 pictures per
+  second at rest, models and textures freed after 30 s, clock stands while they load; ship panel,
+  defence with close-range display (`mission::defence::radar`) and terminal on the map; setting
+  `saving_map`. Measured at rest: 0.1 cores and 1.4 GB. Checked on screenshots and scripted runs;
+  real mouse, keyboard and understandability still to be judged.
 - Warp gates: proof of concept only (`mission::warp`, `game/src/warp`), needs the
   feature `warp` and the argument `warp`; not part of the game.
 - Documentation: book in `docs/src`, English throughout.

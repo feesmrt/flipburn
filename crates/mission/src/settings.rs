@@ -40,6 +40,8 @@ pub struct Settings {
     pub performance: bool,
     /// Show the arrows at the ship while docking; `Shift`+`G` switches them.
     pub arrows: bool,
+    /// The map draws little, slowly while it rests, and frees the memory of the ship view.
+    pub saving_map: bool,
     /// How often swarms of asteroids come.
     pub asteroids: Frequency,
     /// The ship chosen last; the next start flies it.
@@ -60,6 +62,7 @@ impl Default for Settings {
             mouse: 100,
             performance: false,
             arrows: true,
+            saving_map: true,
             asteroids: Frequency::Rare,
             ship: ShipId::Kestrel,
         }
@@ -87,13 +90,15 @@ pub enum Entry {
     Mouse,
     /// [`Settings::performance`].
     Performance,
+    /// [`Settings::saving_map`].
+    SavingMap,
     /// [`Settings::asteroids`].
     Asteroids,
 }
 
 impl Entry {
     /// In the order of the menu.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Language,
         Self::Fullscreen,
         Self::Vsync,
@@ -103,6 +108,7 @@ impl Entry {
         Self::CodeScale,
         Self::Mouse,
         Self::Performance,
+        Self::SavingMap,
         Self::Asteroids,
     ];
 
@@ -118,6 +124,7 @@ impl Entry {
             Self::CodeScale => text::CODE_SCALE.get(),
             Self::Mouse => text::MOUSE.get(),
             Self::Performance => text::PERFORMANCE.get(),
+            Self::SavingMap => text::SAVING_MAP.get(),
             Self::Asteroids => text::ASTEROIDS.get(),
         }
     }
@@ -148,6 +155,7 @@ impl Settings {
             Entry::CodeScale => percent(self.code_scale),
             Entry::Mouse => percent(self.mouse),
             Entry::Performance => switch(self.performance),
+            Entry::SavingMap => switch(self.saving_map),
             Entry::Asteroids => self.asteroids.label().into(),
         }
     }
@@ -172,6 +180,7 @@ impl Settings {
             Entry::CodeScale => self.code_scale = stepped(self.code_scale, forward, CODE_SCALE),
             Entry::Mouse => self.mouse = stepped(self.mouse, forward, MOUSE),
             Entry::Performance => self.performance = !self.performance,
+            Entry::SavingMap => self.saving_map = !self.saving_map,
             Entry::Asteroids => {
                 let all = Frequency::ALL;
                 let at = all.iter().position(|&f| f == self.asteroids).unwrap_or(0);
@@ -204,6 +213,7 @@ impl Settings {
             mouse: percent("mouse", default.mouse, MOUSE),
             performance: flag("performance", default.performance),
             arrows: flag("arrows", default.arrows),
+            saving_map: flag("saving_map", default.saving_map),
             asteroids: json["asteroids"]
                 .as_str()
                 .and_then(Frequency::from_code)
@@ -225,6 +235,7 @@ impl Settings {
             "mouse": self.mouse,
             "performance": self.performance,
             "arrows": self.arrows,
+            "saving_map": self.saving_map,
             "asteroids": self.asteroids.code(),
             "ship": self.ship.code(),
         });
@@ -281,6 +292,7 @@ mod tests {
             mouse: 75,
             performance: true,
             arrows: false,
+            saving_map: false,
             asteroids: Frequency::Often,
             ship: ShipId::Heron,
         };
@@ -314,7 +326,7 @@ mod tests {
         let path = dir.0.join("e.json");
         fs::write(&path, r#"{"language":"en","performance":true}"#).unwrap();
         let loaded = Settings::load(&path);
-        assert!(loaded.arrows && loaded.performance);
+        assert!(loaded.arrows && loaded.performance && loaded.saving_map);
         assert_eq!(loaded.asteroids, Frequency::Rare);
         assert_eq!(loaded.ship, ShipId::Kestrel);
     }
@@ -373,7 +385,7 @@ mod tests {
         let shown: Vec<String> = Entry::ALL.iter().map(|&e| Settings::default().value(e)).collect();
         assert_eq!(
             shown,
-            ["Deutsch", "aus", "an", "an", "4x", "100 %", "100 %", "100 %", "aus", "selten"]
+            ["Deutsch", "aus", "an", "an", "4x", "100 %", "100 %", "100 %", "aus", "an", "selten"]
         );
     }
 }

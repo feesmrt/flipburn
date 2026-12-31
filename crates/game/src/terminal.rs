@@ -18,7 +18,6 @@
 pub mod chat;
 
 use crate::{
-    ScreenState,
     instruments::{AMBER, Covered, DIM, GROUND, ICE, Occupied, RED, TEAL},
     keymap::{EditCommand, Mods, compile},
     menu::{Menu, Options},
@@ -41,7 +40,7 @@ use bord::{Readout, RunState, Shade, Sheet, System, Tone, Topic};
 use lang::t;
 use mission::{
     layout::{self, Readouts},
-    screen::{Rect, ViewKind},
+    screen::Rect,
 };
 use std::collections::HashSet;
 
@@ -308,7 +307,7 @@ pub fn input(
     mut clipboard: Option<ResMut<Clipboard>>,
     mut terminal: ResMut<Terminal>,
     mut outage: ResMut<Outage>,
-    (mut screen, menu): (ResMut<ScreenState>, Option<Res<Menu>>),
+    menu: Option<Res<Menu>>,
 ) {
     let terminal = &mut *terminal;
     // The menu has the keyboard; here we only keep count of what is pressed.
@@ -361,7 +360,6 @@ pub fn input(
                 terminal.show();
                 terminal.opener = Some(code);
                 terminal.moved = now;
-                screen.0.view = ViewKind::Ship;
             }
             continue;
         }
@@ -949,7 +947,6 @@ fn info_lines(
 pub fn draw(
     mut commands: Commands,
     time: Res<Time<Real>>,
-    screen: Res<ScreenState>,
     mut game: ResMut<crate::Game>,
     mut outage: ResMut<Outage>,
     mut terminal: ResMut<Terminal>,
@@ -990,7 +987,7 @@ pub fn draw(
 ) {
     let terminal = &mut *terminal;
     let size = camera.logical_viewport_size();
-    let shown = terminal.open && screen.0.view == ViewKind::Ship;
+    let shown = terminal.open;
     let Some(window_size) = size.filter(|_| shown) else {
         (covered.0, covered.1) = (None, None);
         terminal.plan = None;

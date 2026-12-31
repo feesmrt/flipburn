@@ -14,6 +14,43 @@ The map is three-dimensional. It shows:
 - your own orbit with its lowest and highest point,
 - the point of impact if you are on a collision course.
 
+## It saves your computer
+
+The map is made for long flights and for programming: black sky, plain discs
+for the planets, and as soon as you leave it alone for a moment only about ten
+pictures per second. After 30 seconds the game also frees the memory of the ship
+view (models, planet textures, sky). On a Mac this took a resting map from 1.4
+processor cores to 0.1 and from 3.5 GB of memory to 1.4 GB. The flight stays
+exactly the same.
+
+On the way back the ship view loads again. That takes a few seconds; a line at
+the bottom says so, and the clock stands until the ship is there.
+
+The setting *Saving map* in the menu switches this off. The map then shows sky
+and planets in 3D and keeps everything in memory.
+
+## Everything about the ship
+
+The panel **SHIP** on the left shows speed and what it refers to, thrust,
+propellant, delta-v, battery, hull, rounds and rotation. In a very small window
+its last lines give way. The board terminal (`.` in the learning mode) opens
+over the map; the panels on the left rest until you close it.
+
+## When rocks come
+
+The defence panel and all its keys work on the map too: `F` fires, `Tab` chooses
+the next rock, `Shift`+`P` switches the automatic defence. Below the panel the
+display **CLOSE RANGE** shows the ship in the middle and the rocks around it:
+
+- The distance from the middle is the real distance; the direction is the one
+  seen from the map. A rock on its way to you therefore always runs to the middle.
+- Red is the rock that hits first, orange the others on course, grey the ones
+  that pass. The orange ring is the range of the guns, 3 km.
+- Click a rock to choose it.
+
+During an alarm the map draws at the full rate and the ship view loads in the
+background, so that you can switch over at any time.
+
 ## Mouse and keys
 
 | Input | Effect |
