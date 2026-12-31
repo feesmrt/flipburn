@@ -31,6 +31,7 @@ def load():
     for o in meshes:
         m = o.matrix_world.copy()
         o.parent = None
+        o.data = o.data.copy()  # the arrays share their meshes
         o.data.transform(m)
         o.matrix_world = Matrix()
     for o in new:

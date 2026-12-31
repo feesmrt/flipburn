@@ -21,11 +21,15 @@ import check
 # The order in which the shells draw their random values. It is part of the result:
 # changing it changes the baked textures.
 SHELL_ORDER = ("Superstructure", "Nose", "Nozzle", "Truss", "Nacelle", "Radiators", "Hull", "Shield", "Airlock",
-               "Thrusters", "Tanks")
+               "Thrusters", "Tanks", "Mounts")
+# The radiators of an earlier model had this many shells. They have their own random
+# numbers now and the old ones are thrown away, so that the parts drawn after them
+# keep their tones.
+OLD_RADIATOR_SHELLS = 159
 # atlas name (object, material and image names in the .glb) -> source objects
 ATLASES = {
     "Rumpf": ("Hull", "Nacelle", "Superstructure", "Airlock", "Thrusters", "Nose"),
-    "Technik": ("Nozzle", "Shield", "Truss", "Tanks", "Radiators"),
+    "Technik": ("Nozzle", "Shield", "Truss", "Tanks", "Radiators", "Mounts"),
 }
 # Rotational symmetry per object: (step in degrees, start of the sector that owns the area)
 SYMMETRY = {
@@ -33,7 +37,7 @@ SYMMETRY = {
     "Shield": (120.0, -2.0),
     "Truss": (120.0, -2.0),
     "Tanks": (120.0, -2.0),
-    "Radiators": (120.0, 30.0),
+    "Radiators": (60.0, -30.0),
     "Thrusters": (90.0, 0.0),
 }
 GAP = 8  # pixels between the islands at 4096
@@ -42,7 +46,7 @@ RAYS = 96
 
 def shell_attributes(collection, seed=11):
     """Face attributes for the materials: a random value and the size of each shell.
-    The radiator blades and their pipes get materials of their own."""
+    The radiator fins and their pipes get materials of their own."""
     rng = random.Random(seed)
     radiator_mat = bpy.data.materials.new("Radiator")
     pipe_mat = bpy.data.materials.new("RadiatorPipe")
@@ -55,15 +59,21 @@ def shell_attributes(collection, seed=11):
         sizes = np.zeros(len(faces), dtype=np.float32)
         widths = np.zeros(len(faces), dtype=np.float32)
         shell_number = np.zeros(len(points), dtype=np.float32)
-        for g in check.components(points, faces):
+        groups = check.components(points, faces)
+        removed = set(obj.get("removed", ()))
+        own = random.Random(seed + 1)
+        if obj.name == "Radiators":
+            for _ in range(OLD_RADIATOR_SHELLS):
+                rng.random()
+        kept = iter(groups)
+        for number in range(len(groups) + len(removed)):
+            z = own.random() if obj.name == "Radiators" else rng.random()
+            if number in removed:
+                continue
+            g = next(kept)
             shell_count += 1
             ids = sorted({i for k in g for i in faces[k]})
-            extent = float(np.ptp(points[ids], axis=0).max())
-            z = rng.random()
-            # second largest extent along the principal axes: pipes are narrow
-            position = points[ids] - points[ids].mean(axis=0)
-            axes = np.linalg.svd(position, full_matrices=False)[2]
-            across = float(np.sort(np.ptp(position @ axes.T, axis=0))[1])
+            extent, across = shell_measures(points, faces, g)
             for k in g:
                 values[k], sizes[k], widths[k] = z, extent, across
             shell_number[ids] = shell_count
@@ -79,6 +89,15 @@ def shell_attributes(collection, seed=11):
                 for p in mesh.polygons:
                     if p.material_index == from_:
                         p.material_index = number
+
+
+def shell_measures(points, faces, group):
+    """(largest extent, width) of one shell; the width is the second largest extent
+    along its principal axes, small for pipes."""
+    ids = sorted({i for k in group for i in faces[k]})
+    position = points[ids] - points[ids].mean(axis=0)
+    axes = np.linalg.svd(position, full_matrices=False)[2]
+    return float(np.ptp(points[ids], axis=0).max()), float(np.sort(np.ptp(position @ axes.T, axis=0))[1])
 
 
 def hidden_faces(collection):

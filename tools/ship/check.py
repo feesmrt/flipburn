@@ -2,6 +2,9 @@
 
 Dimensions, thruster bells and jets, triangle and material budget, closed shells,
 nothing floating, no coplanar overlaps; for the exported file also UVs and textures.
+The solar arrays are checked folded as in the file, and then posed (`fold`) at
+several shares and turns: nothing runs through anything, the blanket fits the box,
+nothing reaches too far.
 Metres; nose +X, up +Z, starboard -Y.
 
 Run: blender -b --factory-startup -P tools/ship/check.py -- [--empty]
@@ -23,7 +26,13 @@ from mathutils.bvhtree import BVHTree
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import fold
 import thrusters
+
+SHARES = (0.0, 0.05, 0.1, 0.15, 0.18, 0.25, 0.4, 0.6, 0.8, 1.0)
+TURNS = (0.0, 30.0, 45.0, 60.0, 90.0, 135.0, 180.0)
+REACH = 52.0   # sim::hull::REACH
+TANKS = 10.8   # nothing folded or fixed between stern and bow blocks stands further out, m
 
 
 def weld(points, corners, shell_ids):
@@ -254,6 +263,84 @@ def missing_bells(tree):
     return missing
 
 
+def world_points(obj):
+    """Vertices of a mesh object in world coordinates, and its faces."""
+    m = obj.matrix_world
+    return [m @ v.co for v in obj.data.vertices], [list(p.vertices) for p in obj.data.polygons]
+
+
+def check_arrays(collection):
+    """Pose the solar arrays and look for intersections; returns the violations."""
+    errors = []
+
+    def expect(condition, text):
+        """Print one result line and remember a failed condition."""
+        print(("  ok     " if condition else "  FAILED ") + text)
+        if not condition:
+            errors.append(text)
+
+    objects = {o.name: o for o in collection.all_objects if o.type == "MESH"}
+    moving = {n: o for n, o in objects.items() if n.startswith("Array")}
+    wanted = {f"Array{n}" for n in (1, 2, 3)} | {name for n in (1, 2, 3) for name in fold.names(n)}
+    tree_ok = set(moving) == wanted and all(
+        (o.parent is None or not o.parent.name.startswith("Array")) if len(n) == 6 else
+        (o.parent is not None and o.parent.name == n[:6]) for n, o in moving.items())
+    expect(tree_ok, f"array nodes: {len(moving)} (three roots with lids, mast, bar and {fold.N} panel pairs)")
+    if not tree_ok:
+        return errors
+    points, faces = [], []
+    for name, o in objects.items():
+        if name not in moving:
+            p, f = world_points(o)
+            faces += [[len(points) + i for i in face] for face in f]
+            points += p
+    ship = BVHTree.FromPolygons(points, faces)
+
+    found, farthest, folded_out, stowed_out = [], 0.0, 0.0, []
+    for share in SHARES:
+        for turn in TURNS:
+            fold.apply_blender(moving, share, math.radians(turn))
+            bpy.context.view_layer.update()
+            parts = []
+            for name, o in moving.items():
+                p, f = world_points(o)
+                a = np.array(p)
+                farthest = max(farthest, float(np.linalg.norm(a, axis=1).max()))
+                if share == 0.0:
+                    folded_out = max(folded_out, float(np.hypot(a[:, 1], a[:, 2]).max()))
+                    part = name[6:]
+                    if part.startswith("Panel") or part in ("Bar", "Mast"):
+                        inverse = moving[name[:6]].matrix_world.inverted()
+                        q = np.array([inverse @ v for v in p])
+                        if (np.abs(q[:, 0]).max() > 4.56 or np.abs(q[:, 1]).max() > 1.1 or q[:, 2].min() < 0.14
+                                or q[:, 2].max() > fold.DY - 0.033):
+                            stowed_out.append(name)
+                parts.append((name, BVHTree.FromPolygons(p, f), a.min(axis=0), a.max(axis=0)))
+            for i, (name, tree, low, high) in enumerate(parts):
+                if tree.overlap(ship):
+                    found.append((share, turn, name, "ship"))
+                for other, tree2, low2, high2 in parts[i + 1:]:
+                    if np.all(low <= high2) and np.all(low2 <= high) and tree.overlap(tree2):
+                        found.append((share, turn, name, other))
+    expect(not found, f"arrays at {len(SHARES)} fold shares and {len(TURNS)} turns: {len(found)} intersections")
+    for f in found[:12]:
+        print("         share %.2f turn %.0f: %s runs through %s" % f)
+    expect(not stowed_out, f"stowed, panels, bar and mast lie inside the box: {len(set(stowed_out))} parts stick out")
+    expect(folded_out <= TANKS, f"folded, the arrays reach {folded_out:.2f} m from the axis (at most {TANKS})")
+    expect(farthest <= REACH, f"farthest point of an array at any pose: {farthest:.2f} m (at most {REACH})")
+    fold.apply_blender(moving, 1.0)
+    bpy.context.view_layer.update()
+    # the blankets out: area seen along their normal, tip and coplanar faces
+    out = fold.stage(1.0)
+    area = 2 * (fold.HALF_OUTER - fold.HALF_INNER) * fold.N * out[3]
+    tip = fold.R + fold.Y0 + fold.N * out[4] + 0.2
+    expect(225 <= area <= 240 and tip <= 45, f"blanket of an array {area:.0f} m2 (about 230), tip at {tip:.1f} m "
+           "from the axis (at most 45)")
+    fold.apply_blender(moving, 0.0)
+    bpy.context.view_layer.update()
+    return errors
+
+
 def check_geometry(collection, welding=False):
     """Print the measurements and return the list of violations."""
     errors = []
@@ -274,6 +361,9 @@ def check_geometry(collection, welding=False):
     expect(abs(x.min() + 50) < 0.005, f"stern at x = {x.min():.3f} (expected -50)")
     expect(abs(x.max() - 50) < 0.005, f"bow at x = {x.max():.3f} (expected +50)")
     expect(farthest < 58, f"largest distance from the origin {farthest:.2f} m (below 58)")
+    middle = (x > -33) & (x < 32)
+    expect(radius[middle].max() <= TANKS + 0.05,
+           f"between shield and bow blocks nothing further out than the tanks: {radius[middle].max():.2f} m")
     mouth = radius[x < -49.999].max()
     expect(abs(mouth - 7.5) < 0.02, f"nozzle exit radius {mouth:.3f} (expected 7.5)")
     inner = radius[x < -49.0].min()
@@ -386,7 +476,9 @@ def main():
         bpy.ops.import_scene.gltf(filepath=path)
         collection = bpy.context.scene.collection
         errors += check_geometry(collection, welding=True)
-        errors += check_images_and_uvs([o for o in collection.all_objects if o.type == "MESH"])
+        errors += check_arrays(collection)
+        meshes = {o.data: o for o in collection.all_objects if o.type == "MESH"}
+        errors += check_images_and_uvs(list(meshes.values()))
     elif "--empty" in args:
         collection = bpy.data.collections.new("Kestrel")
         errors = check_geometry(collection)
@@ -395,7 +487,7 @@ def main():
         first = fingerprint(kestrel.build(7))
         collection = kestrel.build(7)
         second = fingerprint(collection)
-        errors = check_geometry(collection)
+        errors = check_geometry(collection) + check_arrays(collection)
         same = first == second
         print(("  ok     " if same else "  FAILED ") + f"two runs identical: {first} / {second}")
         if not same:

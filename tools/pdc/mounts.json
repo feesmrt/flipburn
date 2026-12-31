@@ -7,7 +7,7 @@
  "pivot_height": 1.75,
  "coverage": {
   "at_least_one": 1.0,
-  "at_least_two": 0.9908,
+  "at_least_two": 0.9998,
   "directions": 6000
  },
  "mounts": [
@@ -41,7 +41,7 @@
     0.0
    ],
    "unevenness": 0.401,
-   "alone": 0.5728,
+   "alone": 0.5793,
    "barrels_in_ship": 0.0
   },
   {
@@ -74,7 +74,7 @@
     0.0
    ],
    "unevenness": 0.743,
-   "alone": 0.5518,
+   "alone": 0.5638,
    "barrels_in_ship": 0.0
   },
   {
@@ -107,7 +107,7 @@
     0.9848
    ],
    "unevenness": 0.605,
-   "alone": 0.579,
+   "alone": 0.582,
    "barrels_in_ship": 0.0
   },
   {
@@ -140,7 +140,7 @@
     -0.7071
    ],
    "unevenness": 0.105,
-   "alone": 0.5565,
+   "alone": 0.5687,
    "barrels_in_ship": 0.0
   }
  ],
@@ -165,7 +165,7 @@
     ]
    ],
    "at_least_one": 0.9998,
-   "at_least_two": 0.9823
+   "at_least_two": 0.9902
   },
   "aft pair on the lower tanks, port and starboard forward": {
    "places": [
@@ -187,7 +187,7 @@
     ]
    ],
    "at_least_one": 1.0,
-   "at_least_two": 0.9855
+   "at_least_two": 0.9918
   },
   "aft top, forward port and belly, starboard lower": {
    "places": [
@@ -209,7 +209,7 @@
     ]
    ],
    "at_least_one": 1.0,
-   "at_least_two": 0.9775
+   "at_least_two": 0.9805
   },
   "aft pair on the lower tanks, forward top and belly": {
    "places": [
@@ -230,8 +230,8 @@
      270.0
     ]
    ],
-   "at_least_one": 0.9973,
-   "at_least_two": 0.8955
+   "at_least_one": 0.9978,
+   "at_least_two": 0.8995
   },
   "aft pair on the upper tanks, belly and starboard": {
    "places": [
@@ -253,7 +253,7 @@
     ]
    ],
    "at_least_one": 0.998,
-   "at_least_two": 0.872
+   "at_least_two": 0.8923
   }
  }
 }

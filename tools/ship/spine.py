@@ -1,13 +1,14 @@
-"""Spine truss, tank ring and radiator blades (x = -34 to 17).
+"""Spine truss, tank ring and heat radiators (x = -34 to 17).
 
 Metres; nose +X, up +Z, starboard -Y. Six spars at 60 degrees carry six tanks;
-three radiator blades stand 120 degrees apart.
+six short packs of radiator fins sit in the valleys between the tanks, just ahead
+of the shield.
 """
 import math
 
 from mathutils import Matrix, Vector
 
-from geo import (X, Shells, band, lathe, along, hull, box, curve, arc_shell, panel, pol, radial, frame_matrix, ring,
+from geo import (X, Shells, band, lathe, along, hull, box, arc_shell, panel, pol, radial, frame_matrix, ring,
                  pipe, loft, polygon, cylinder)
 
 SPARS = [30 + 60 * i for i in range(6)]
@@ -177,65 +178,44 @@ def tanks():
     return t
 
 
-def blade(t, w):
-    """Long, thin, aft-swept radiator blade in a plane through the axis."""
+# The heat radiators: short finned plates across the valleys between the tanks,
+# just ahead of the shield, well inside the tank cluster.
+FIN_X = (-32.08, -31.73, -31.38, -31.03)   # stations of the four fins of a pack
+FIN_INNER, FIN_OUTER = 3.3, 8.7            # distance from the axis
+FIN_SPREAD = 13.0                          # half angle of a pack, degrees
+
+
+def fin_pack(t, w):
+    """One pack of fins at azimuth `w` with its header pipes and the glowing root."""
     e = radial(w)
-    m = frame_matrix(Vector(), X, e, X.cross(e))
-    # (radial, leading edge, trailing edge, half thickness)
-    sections = [(5.4, 14.6, -1.2, 0.36), (8.0, 12.6, -2.4, 0.3), (17.0, 2.4, -8.6, 0.2), (26.0, -9.0, -15.5, 0.11)]
+    q = radial(w + 90)
+    k = math.tan(math.radians(FIN_SPREAD))
 
-    def p(u, v, z=0.0):
-        """Point in the blade plane: u along X, v radial, z out of plane."""
-        return m @ Vector((u, v, z))
+    def p(x, r, v):
+        """Point at station x, r metres out, v metres sideways."""
+        return Vector((x, 0, 0)) + e * r + q * v
 
-    def at_chord(v, f):
-        """X position at radius v and chord fraction f (0 trailing edge, 1 leading edge)."""
-        leading = curve([(s[0], s[1]) for s in sections], v)
-        trailing = curve([(s[0], s[2]) for s in sections], v)
-        return trailing + (leading - trailing) * f
-
-    def thickness(v):
-        """Half thickness at radius v."""
-        return curve([(s[0], s[3]) for s in sections], v)
-
-    rings = [[p(h, v, 0), p(h + 0.8, v, d), p(u - 0.8, v, d), p(u, v, 0), p(u - 0.8, v, -d), p(h + 0.8, v, -d)]
-             for v, u, h, d in sections]
-    loft(t, rings, "HullDark")
-    pipe(t, [p(u - 0.05, v) for v, u, h, d in sections], 0.22, "Hull", 10, rounded=False)
-    pipe(t, [p(h + 0.05, v) for v, u, h, d in sections], 0.14, "Metal", 8, rounded=False)
-    v, u, h, d = sections[-1]
-    hull(t, [(a, v + b, z) for a, b in ((h - 0.1, -0.2), (u + 0.1, -0.2), (h - 0.5, 0.55), (u - 0.5, 0.55))
-               for z in (-0.2, 0.2)], "Accent", m)
-    # a few lengthwise channels, glowing towards the root
-    for f in (0.22, 0.48, 0.74):
-        vs = [6.0, 8.0, 11.0, 14.0, 17.0, 21.0, 24.6]
-        for face in (-1, 1):
-            pipe(t, [p(at_chord(v, f), v, face * (thickness(v) + 0.02)) for v in vs], 0.14, "Metal", 8, rounded=False)
-            glow = [(6.2, 0.42), (8.0, 0.36), (11.0, 0.22), (14.0, 0.02)]
-            rings = [[p(at_chord(v, f) - b, v, face * (thickness(v) - 0.05)), p(at_chord(v, f) - b, v, face * (thickness(v) + 0.09)),
-                      p(at_chord(v, f) + b, v, face * (thickness(v) + 0.09)), p(at_chord(v, f) + b, v, face * (thickness(v) - 0.05))]
-                     for v, b in glow]
-            loft(t, rings, "Glow")
-            for v in (10.0, 14.6, 19.4):
-                box(t, (at_chord(v, f), v, face * (thickness(v) + 0.06)), (0.55, 0.42, 0.22), "HullDark", 0.07, m)
-    # root: thick header pipe on four brackets, the plinth below
-    cylinder(t, p(-2.2, 5.6), p(15.0, 5.6), 0.62, "Metal", 24, 0.18)
-    for u in (-0.8, 2.6, 6.0, 9.4, 12.8):
-        cylinder(t, p(u - 0.3, 5.6), p(u + 0.3, 5.6), 0.8, "HullDark", 24, 0.1)
-    hull(t, [(x, r, z) for x, r, b in ((-2.6, 3.3, 0.9), (-1.8, 4.9, 0.6), (12.6, 4.9, 0.6), (13.6, 3.3, 0.9))
-               for z in (-b, b)], "HullDark", m)
-    for u in (-0.2, 4.3, 8.8):
-        for face in (-1, 1):
-            box(t, (u + 1.3, 4.25, face * 0.8), (2.9, 0.9, 0.3), "Metal", 0.1, m)
-            pipe(t, [p(u + 0.2, 4.0, face * 1.05), p(u + 0.8, 4.7, face * 1.1), p(u + 1.9, 5.5, face * 0.55)], 0.16,
-                 "Accent" if u == 4.3 else "Metal", 8)
+    for x in FIN_X:
+        outline = [(FIN_INNER, -0.55), (FIN_INNER, 0.55), (FIN_OUTER - 0.35, (FIN_OUTER - 0.35) * k),
+                   (FIN_OUTER, (FIN_OUTER - 0.35) * k - 0.3), (FIN_OUTER, -(FIN_OUTER - 0.35) * k + 0.3),
+                   (FIN_OUTER - 0.35, -(FIN_OUTER - 0.35) * k)]
+        loft(t, [[p(x + d, r, v) for r, v in outline] for d in (-0.05, 0.05)], "HullDark")
+    x0, x1 = FIN_X[0] - 0.14, FIN_X[-1] + 0.14
+    # header pipes through the pack
+    for s in (-1, 1):
+        cylinder(t, p(x0, 7.2, s * 1.1), p(x1, 7.2, s * 1.1), 0.13, "Metal", 6)
+    cylinder(t, p(x0 + 0.05, 8.71, 0), p(x1 - 0.05, 8.71, 0), 0.09, "Metal", 6)
+    # the glow where the hot coolant enters at the root
+    box(t, (0, 0, 0), (FIN_X[-1] - FIN_X[0], 1.84, 0.14), "Glow", 0.0,
+        frame_matrix(p((FIN_X[0] + FIN_X[-1]) / 2, 4.25, 0), X, q, e))
+    cylinder(t, p(x0, 3.75, 0), p(x1, 3.75, 0), 0.34, "HullDark", 8)
 
 
 def radiators():
-    """The three radiator blades."""
+    """Six packs of heat radiator fins."""
     t = Shells("Radiators")
-    for w in (90, 210, 330):
-        blade(t, w)
+    for i in range(6):
+        fin_pack(t, 60 * i)
     return t
 
 

@@ -1,0 +1,453 @@
+{
+ "ship": "swift",
+ "frame": "body frame of sim: nose +X, up +Z, starboard -Y, metres; glTF = (x, z, -y)",
+ "model": "swift.glb",
+ "length": 30.0,
+ "nose_x": 15.0,
+ "tail_x": -15.0,
+ "half_width": 3.48747,
+ "folded": {
+  "min": [-15.0, -3.48747, -3.2715],
+  "max": [15.0, 3.48747, 3.43265],
+  "size": [30.0, 6.97495, 6.70415],
+  "farthest_point": [-15.0, 2.97, 0.0],
+  "farthest_distance": 15.2912
+ },
+ "open": {
+  "min": [-15.0, -3.48747, -12.97411],
+  "max": [15.0, 3.48747, 12.9741],
+  "size": [30.0, 6.97495, 25.94821],
+  "farthest_point": [-15.0, 2.97, 0.0],
+  "farthest_distance": 15.2912
+ },
+ "triangles_without_guns": 54484,
+ "hatch": {
+  "point": [-2.1, -3.55, 0.0],
+  "axis": [0.0, -1.0, 0.0],
+  "ring_radius": 1.60132,
+  "ring_face_behind_point": 0.3,
+  "proud_of_ring_face": 0.095
+ },
+ "nozzles": [
+  {"mouth": [-15.0, -1.62, 0.0], "exit_radius": 1.35, "throat_radius": 0.39604, "throat_x": -11.328},
+  {"mouth": [-15.0, 1.62, 0.0], "exit_radius": 1.35, "throat_radius": 0.39604, "throat_x": -11.328}
+ ],
+ "thrusters": [
+  {
+   "block": "bow_045",
+   "kind": "tplus",
+   "position": [9.6, 0.6925, 1.81525],
+   "direction": [0.0, -0.70711, 0.70711],
+   "scale": 0.46
+  },
+  {
+   "block": "bow_045",
+   "kind": "tminus",
+   "position": [9.6, 2.12369, 0.38407],
+   "direction": [0.0, 0.70711, -0.70711],
+   "scale": 0.46
+  },
+  {
+   "block": "bow_045",
+   "kind": "radial",
+   "position": [9.6, 2.12369, 1.81525],
+   "direction": [0.0, 0.70711, 0.70711],
+   "scale": 0.46
+  },
+  {
+   "block": "bow_045",
+   "kind": "axial",
+   "position": [10.888, 1.40809, 1.09966],
+   "direction": [1.0, 0.0, 0.0],
+   "scale": 0.46
+  },
+  {
+   "block": "bow_135",
+   "kind": "tplus",
+   "position": [9.6, -2.12369, 0.38407],
+   "direction": [0.0, -0.70711, -0.70711],
+   "scale": 0.46
+  },
+  {
+   "block": "bow_135",
+   "kind": "tminus",
+   "position": [9.6, -0.6925, 1.81525],
+   "direction": [0.0, 0.70711, 0.70711],
+   "scale": 0.46
+  },
+  {
+   "block": "bow_135",
+   "kind": "radial",
+   "position": [9.6, -2.12369, 1.81525],
+   "direction": [0.0, -0.70711, 0.70711],
+   "scale": 0.46
+  },
+  {
+   "block": "bow_135",
+   "kind": "axial",
+   "position": [10.888, -1.40809, 1.09966],
+   "direction": [1.0, 0.0, 0.0],
+   "scale": 0.46
+  },
+  {
+   "block": "bow_225",
+   "kind": "tplus",
+   "position": [9.6, -0.6925, -2.25161],
+   "direction": [0.0, 0.70711, -0.70711],
+   "scale": 0.46
+  },
+  {
+   "block": "bow_225",
+   "kind": "tminus",
+   "position": [9.6, -2.12369, -0.82043],
+   "direction": [0.0, -0.70711, 0.70711],
+   "scale": 0.46
+  },
+  {
+   "block": "bow_225",
+   "kind": "radial",
+   "position": [9.6, -2.12369, -2.25161],
+   "direction": [0.0, -0.70711, -0.70711],
+   "scale": 0.46
+  },
+  {
+   "block": "bow_225",
+   "kind": "axial",
+   "position": [10.888, -1.40809, -1.53602],
+   "direction": [1.0, 0.0, 0.0],
+   "scale": 0.46
+  },
+  {
+   "block": "bow_315",
+   "kind": "tplus",
+   "position": [9.6, 2.12369, -0.82043],
+   "direction": [0.0, 0.70711, 0.70711],
+   "scale": 0.46
+  },
+  {
+   "block": "bow_315",
+   "kind": "tminus",
+   "position": [9.6, 0.6925, -2.25161],
+   "direction": [0.0, -0.70711, -0.70711],
+   "scale": 0.46
+  },
+  {
+   "block": "bow_315",
+   "kind": "radial",
+   "position": [9.6, 2.12369, -2.25161],
+   "direction": [0.0, 0.70711, -0.70711],
+   "scale": 0.46
+  },
+  {
+   "block": "bow_315",
+   "kind": "axial",
+   "position": [10.888, 1.40809, -1.53602],
+   "direction": [1.0, 0.0, 0.0],
+   "scale": 0.46
+  },
+  {
+   "block": "stern_045",
+   "kind": "tplus",
+   "position": [-7.4, 1.85787, 2.70408],
+   "direction": [0.0, -0.70711, 0.70711],
+   "scale": 0.46
+  },
+  {
+   "block": "stern_045",
+   "kind": "tminus",
+   "position": [-7.4, 3.28906, 1.27289],
+   "direction": [0.0, 0.70711, -0.70711],
+   "scale": 0.46
+  },
+  {
+   "block": "stern_045",
+   "kind": "radial",
+   "position": [-7.4, 3.28906, 2.70408],
+   "direction": [0.0, 0.70711, 0.70711],
+   "scale": 0.46
+  },
+  {
+   "block": "stern_045",
+   "kind": "axial",
+   "position": [-8.688, 2.57347, 1.98849],
+   "direction": [-1.0, 0.0, 0.0],
+   "scale": 0.46
+  },
+  {
+   "block": "stern_135",
+   "kind": "tplus",
+   "position": [-7.4, -3.28906, 1.27289],
+   "direction": [0.0, -0.70711, -0.70711],
+   "scale": 0.46
+  },
+  {
+   "block": "stern_135",
+   "kind": "tminus",
+   "position": [-7.4, -1.85787, 2.70408],
+   "direction": [0.0, 0.70711, 0.70711],
+   "scale": 0.46
+  },
+  {
+   "block": "stern_135",
+   "kind": "radial",
+   "position": [-7.4, -3.28906, 2.70408],
+   "direction": [0.0, -0.70711, 0.70711],
+   "scale": 0.46
+  },
+  {
+   "block": "stern_135",
+   "kind": "axial",
+   "position": [-8.688, -2.57347, 1.98849],
+   "direction": [-1.0, 0.0, 0.0],
+   "scale": 0.46
+  },
+  {
+   "block": "stern_225",
+   "kind": "tplus",
+   "position": [-7.4, -1.85787, -2.70408],
+   "direction": [0.0, 0.70711, -0.70711],
+   "scale": 0.46
+  },
+  {
+   "block": "stern_225",
+   "kind": "tminus",
+   "position": [-7.4, -3.28906, -1.27289],
+   "direction": [0.0, -0.70711, 0.70711],
+   "scale": 0.46
+  },
+  {
+   "block": "stern_225",
+   "kind": "radial",
+   "position": [-7.4, -3.28906, -2.70408],
+   "direction": [0.0, -0.70711, -0.70711],
+   "scale": 0.46
+  },
+  {
+   "block": "stern_225",
+   "kind": "axial",
+   "position": [-8.688, -2.57347, -1.98849],
+   "direction": [-1.0, 0.0, 0.0],
+   "scale": 0.46
+  },
+  {
+   "block": "stern_315",
+   "kind": "tplus",
+   "position": [-7.4, 3.28906, -1.27289],
+   "direction": [0.0, 0.70711, 0.70711],
+   "scale": 0.46
+  },
+  {
+   "block": "stern_315",
+   "kind": "tminus",
+   "position": [-7.4, 1.85787, -2.70408],
+   "direction": [0.0, -0.70711, -0.70711],
+   "scale": 0.46
+  },
+  {
+   "block": "stern_315",
+   "kind": "radial",
+   "position": [-7.4, 3.28906, -2.70408],
+   "direction": [0.0, 0.70711, -0.70711],
+   "scale": 0.46
+  },
+  {
+   "block": "stern_315",
+   "kind": "axial",
+   "position": [-8.688, 2.57347, -1.98849],
+   "direction": [-1.0, 0.0, 0.0],
+   "scale": 0.46
+  }
+ ],
+ "guns": {
+  "pivot_height_at_scale_1": 1.75,
+  "muzzle_at_scale_1": 4.3,
+  "line_of_fire": 25.0,
+  "mounts": [
+   {
+    "name": "port",
+    "position": [6.3, 2.82888, 1.63325],
+    "up": [0.0, 0.86603, 0.5],
+    "forward": [1.0, 0.0, 0.0],
+    "scale": 0.52,
+    "forward_limit_degrees": 90.0,
+    "rest_yaw_degrees": 0.0,
+    "elevation_degrees": [-10.0, 85.0],
+    "pivot": [6.3, 3.61696, 2.08825],
+    "pivot_inside_hull": false,
+    "rest_barrel_clear": true,
+    "share_seen": 0.27783
+   },
+   {
+    "name": "starboard",
+    "position": [6.3, -2.82157, -1.62903],
+    "up": [0.0, -0.86603, -0.5],
+    "forward": [1.0, 0.0, 0.0],
+    "scale": 0.52,
+    "forward_limit_degrees": 90.0,
+    "rest_yaw_degrees": 0.0,
+    "elevation_degrees": [-10.0, 85.0],
+    "pivot": [6.3, -3.60965, -2.08403],
+    "pivot_inside_hull": false,
+    "rest_barrel_clear": true,
+    "share_seen": 0.27783
+   }
+  ],
+  "coverage": {
+   "past_hull_slices": {"at_least_one": 0.49833, "at_least_two": 0.05733},
+   "past_mesh": {"at_least_one": 0.49833, "at_least_two": 0.0865},
+   "ahead_past_hull_slices": {"at_least_one": 0.99667, "at_least_two": 0.11467},
+   "past_mesh_without_forward_limit": {"at_least_one": 0.99667, "at_least_two": 0.16717}
+  }
+ },
+ "arrays": {
+  "azimuth_degrees": [90, 270],
+  "station_x": -4.4,
+  "root_radius": 1.95,
+  "panel_pairs": 8,
+  "panel_height": 1.1,
+  "gap": 0.09,
+  "fold_out_degrees": 16.0,
+  "door_share": 0.15,
+  "door_open_degrees": 110.0,
+  "first_hinge": 0.23,
+  "door_hinge": [0.0, 1.26, 0.79],
+  "panel_half_x": [0.2, 1.6],
+  "area": 23.68549,
+  "stem": 0.0,
+  "lift": 1.4,
+  "lift_share": 0.2,
+  "samples": [
+   {
+    "share": 0.0,
+    "turn_degrees": 0.0,
+    "nodes": {
+     "Array1": {"translation": [-4.4, 1.95, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]},
+     "Array2": {"translation": [-4.4, -1.95, 0.0], "rotation": [1.0, 0.0, 0.0, 0.0], "scale": [1.0, 1.0, 1.0]},
+     "Array2DoorA": {"translation": [0.0, 1.26, 0.79], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]},
+     "Array2DoorB": {"translation": [0.0, 1.26, -0.79], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]},
+     "Array2Mast": {"translation": [0.0, 0.23, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 0.07844, 1.0]},
+     "Array2Bar": {"translation": [0.0, 0.95, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]},
+     "Array2Panel01": {"translation": [0.0, 0.23, 0.0], "rotation": [0.70711, 0.0, 0.0, 0.70711], "scale": [1.0, 1.0, 1.0]},
+     "Array2Panel02": {"translation": [0.0, 0.32, 0.0], "rotation": [-0.70711, 0.0, 0.0, 0.70711], "scale": [1.0, 1.0, 1.0]},
+     "Array2Panel08": {"translation": [0.0, 0.86, 0.0], "rotation": [-0.70711, 0.0, 0.0, 0.70711], "scale": [1.0, 1.0, 1.0]}
+    }
+   },
+   {
+    "share": 0.1,
+    "turn_degrees": 0.0,
+    "nodes": {
+     "Array1": {"translation": [-4.4, 2.65, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]},
+     "Array2": {"translation": [-4.4, -2.65, 0.0], "rotation": [1.0, 0.0, 0.0, 0.0], "scale": [1.0, 1.0, 1.0]},
+     "Array2DoorA": {"translation": [0.0, 1.26, 0.79], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]},
+     "Array2DoorB": {"translation": [0.0, 1.26, -0.79], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]},
+     "Array2Mast": {"translation": [0.0, 0.23, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 0.07844, 1.0]},
+     "Array2Bar": {"translation": [0.0, 0.95, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]},
+     "Array2Panel01": {"translation": [0.0, 0.23, 0.0], "rotation": [0.70711, 0.0, 0.0, 0.70711], "scale": [1.0, 1.0, 1.0]},
+     "Array2Panel02": {"translation": [0.0, 0.32, 0.0], "rotation": [-0.70711, 0.0, 0.0, 0.70711], "scale": [1.0, 1.0, 1.0]},
+     "Array2Panel08": {"translation": [0.0, 0.86, 0.0], "rotation": [-0.70711, 0.0, 0.0, 0.70711], "scale": [1.0, 1.0, 1.0]}
+    }
+   },
+   {
+    "share": 0.15,
+    "turn_degrees": 0.0,
+    "nodes": {
+     "Array1": {"translation": [-4.4, 3.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]},
+     "Array2": {"translation": [-4.4, -3.0, 0.0], "rotation": [1.0, 0.0, 0.0, 0.0], "scale": [1.0, 1.0, 1.0]},
+     "Array2DoorA": {"translation": [0.0, 1.26, 0.79], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]},
+     "Array2DoorB": {"translation": [0.0, 1.26, -0.79], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]},
+     "Array2Mast": {"translation": [0.0, 0.23, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 0.07844, 1.0]},
+     "Array2Bar": {"translation": [0.0, 0.95, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]},
+     "Array2Panel01": {"translation": [0.0, 0.23, 0.0], "rotation": [0.70711, 0.0, 0.0, 0.70711], "scale": [1.0, 1.0, 1.0]},
+     "Array2Panel02": {"translation": [0.0, 0.32, 0.0], "rotation": [-0.70711, 0.0, 0.0, 0.70711], "scale": [1.0, 1.0, 1.0]},
+     "Array2Panel08": {"translation": [0.0, 0.86, 0.0], "rotation": [-0.70711, 0.0, 0.0, 0.70711], "scale": [1.0, 1.0, 1.0]}
+    }
+   },
+   {
+    "share": 0.5,
+    "turn_degrees": 45.0,
+    "nodes": {
+     "Array1": {"translation": [-4.4, 3.35, 0.0], "rotation": [0.0, 0.38268, 0.0, 0.92388], "scale": [1.0, 1.0, 1.0]},
+     "Array2": {"translation": [-4.4, -3.35, 0.0], "rotation": [0.92388, 0.0, 0.38268, 0.0], "scale": [1.0, 1.0, 1.0]},
+     "Array2DoorA": {"translation": [0.0, 1.26, 0.79], "rotation": [0.81915, 0.0, 0.0, 0.57358], "scale": [1.0, 1.0, 1.0]},
+     "Array2DoorB": {"translation": [0.0, 1.26, -0.79], "rotation": [-0.81915, 0.0, 0.0, 0.57358], "scale": [1.0, 1.0, 1.0]},
+     "Array2Mast": {"translation": [0.0, 0.23, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 0.32238, 1.0]},
+     "Array2Bar": {"translation": [0.0, 3.18917, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]},
+     "Array2Panel01": {"translation": [0.0, 0.36995, 0.0], "rotation": [0.61055, 0.0, 0.0, 0.79198], "scale": [1.0, 1.0, 1.0]},
+     "Array2Panel02": {"translation": [0.0, 0.73985, 0.0], "rotation": [-0.61055, 0.0, 0.0, 0.79198], "scale": [1.0, 1.0, 1.0]},
+     "Array2Panel08": {"translation": [0.0, 2.95923, 0.0], "rotation": [-0.61055, 0.0, 0.0, 0.79198], "scale": [1.0, 1.0, 1.0]}
+    }
+   },
+   {
+    "share": 1.0,
+    "turn_degrees": 0.0,
+    "nodes": {
+     "Array1": {"translation": [-4.4, 3.35, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]},
+     "Array2": {"translation": [-4.4, -3.35, 0.0], "rotation": [1.0, 0.0, 0.0, 0.0], "scale": [1.0, 1.0, 1.0]},
+     "Array2DoorA": {"translation": [0.0, 1.26, 0.79], "rotation": [0.81915, 0.0, 0.0, 0.57358], "scale": [1.0, 1.0, 1.0]},
+     "Array2DoorB": {"translation": [0.0, 1.26, -0.79], "rotation": [-0.81915, 0.0, 0.0, 0.57358], "scale": [1.0, 1.0, 1.0]},
+     "Array2Mast": {"translation": [0.0, 0.23, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]},
+     "Array2Bar": {"translation": [0.0, 9.4091, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]},
+     "Array2Panel01": {"translation": [0.0, 0.75869, 0.0], "rotation": [0.13917, 0.0, 0.0, 0.99027], "scale": [1.0, 1.0, 1.0]},
+     "Array2Panel02": {"translation": [0.0, 1.90608, 0.0], "rotation": [-0.13917, 0.0, 0.0, 0.99027], "scale": [1.0, 1.0, 1.0]},
+     "Array2Panel08": {"translation": [0.0, 8.79041, 0.0], "rotation": [-0.13917, 0.0, 0.0, 0.99027], "scale": [1.0, 1.0, 1.0]}
+    }
+   },
+   {
+    "share": 1.0,
+    "turn_degrees": 90.0,
+    "nodes": {
+     "Array1": {"translation": [-4.4, 3.35, 0.0], "rotation": [0.0, 0.70711, 0.0, 0.70711], "scale": [1.0, 1.0, 1.0]},
+     "Array2": {"translation": [-4.4, -3.35, 0.0], "rotation": [0.70711, 0.0, 0.70711, 0.0], "scale": [1.0, 1.0, 1.0]},
+     "Array2DoorA": {"translation": [0.0, 1.26, 0.79], "rotation": [0.81915, 0.0, 0.0, 0.57358], "scale": [1.0, 1.0, 1.0]},
+     "Array2DoorB": {"translation": [0.0, 1.26, -0.79], "rotation": [-0.81915, 0.0, 0.0, 0.57358], "scale": [1.0, 1.0, 1.0]},
+     "Array2Mast": {"translation": [0.0, 0.23, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]},
+     "Array2Bar": {"translation": [0.0, 9.4091, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]},
+     "Array2Panel01": {"translation": [0.0, 0.75869, 0.0], "rotation": [0.13917, 0.0, 0.0, 0.99027], "scale": [1.0, 1.0, 1.0]},
+     "Array2Panel02": {"translation": [0.0, 1.90608, 0.0], "rotation": [-0.13917, 0.0, 0.0, 0.99027], "scale": [1.0, 1.0, 1.0]},
+     "Array2Panel08": {"translation": [0.0, 8.79041, 0.0], "rotation": [-0.13917, 0.0, 0.0, 0.99027], "scale": [1.0, 1.0, 1.0]}
+    }
+   },
+   {
+    "share": 0.2,
+    "turn_degrees": 0.0,
+    "nodes": {
+     "Array1": {"translation": [-4.4, 3.35, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]},
+     "Array2": {"translation": [-4.4, -3.35, 0.0], "rotation": [1.0, 0.0, 0.0, 0.0], "scale": [1.0, 1.0, 1.0]},
+     "Array2DoorA": {"translation": [0.0, 1.26, 0.79], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]},
+     "Array2DoorB": {"translation": [0.0, 1.26, -0.79], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]},
+     "Array2Mast": {"translation": [0.0, 0.23, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 0.07844, 1.0]},
+     "Array2Bar": {"translation": [0.0, 0.95, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]},
+     "Array2Panel01": {"translation": [0.0, 0.23, 0.0], "rotation": [0.70711, 0.0, 0.0, 0.70711], "scale": [1.0, 1.0, 1.0]},
+     "Array2Panel02": {"translation": [0.0, 0.32, 0.0], "rotation": [-0.70711, 0.0, 0.0, 0.70711], "scale": [1.0, 1.0, 1.0]},
+     "Array2Panel08": {"translation": [0.0, 0.86, 0.0], "rotation": [-0.70711, 0.0, 0.0, 0.70711], "scale": [1.0, 1.0, 1.0]}
+    }
+   }
+  ]
+ },
+ "hull": {
+  "reach": 17,
+  "slices": [
+   [-15.0, -13.0, [2.98, 2.49, 1.35, 2.5, 2.96, 2.5, 1.35, 2.49]],
+   [-13.0, -11.0, [2.64, 2.17, 1.08, 2.23, 2.64, 2.17, 1.08, 2.23]],
+   [-11.0, -10.0, [2.82, 2.35, 1.21, 2.35, 2.82, 2.35, 1.21, 2.35]],
+   [-10.0, -9.0, [3.0, 2.76, 2.15, 2.83, 3.0, 2.76, 2.15, 2.83]],
+   [-9.0, -8.0, [3.1, 3.67, 2.61, 3.67, 3.1, 3.67, 2.61, 3.67]],
+   [-8.0, -7.0, [3.49, 4.24, 3.08, 4.24, 3.49, 4.24, 3.08, 4.24]],
+   [-7.0, -6.5, [3.19, 3.81, 3.21, 3.81, 3.19, 3.81, 3.21, 3.81]],
+   [-6.5, -4.0, [3.19, 3.29, 3.28, 3.29, 3.19, 3.29, 3.28, 3.29]],
+   [-4.0, -0.5, [3.18, 3.29, 3.28, 3.37, 3.35, 3.37, 3.28, 3.29]],
+   [-0.5, 1.0, [3.19, 3.19, 3.05, 3.22, 3.19, 3.23, 2.91, 3.23]],
+   [1.0, 2.5, [3.19, 3.19, 3.31, 3.14, 3.19, 3.21, 2.54, 3.21]],
+   [2.5, 5.0, [3.19, 3.22, 3.44, 3.22, 3.19, 3.06, 2.59, 3.08]],
+   [5.0, 6.5, [3.35, 3.45, 3.2, 2.96, 3.34, 3.44, 2.49, 2.9]],
+   [6.5, 7.5, [3.29, 3.41, 2.72, 2.51, 3.28, 3.4, 2.43, 2.56]],
+   [7.5, 9.0, [2.39, 2.45, 2.33, 2.22, 2.41, 2.56, 2.06, 2.52]],
+   [9.0, 10.0, [2.33, 2.79, 2.02, 2.79, 2.33, 3.1, 2.46, 3.1]],
+   [10.0, 11.0, [1.95, 2.33, 1.64, 2.33, 1.95, 2.64, 2.08, 2.64]],
+   [11.0, 12.5, [1.36, 1.26, 0.91, 1.19, 1.36, 1.65, 1.47, 1.59]],
+   [12.5, 14.0, [1.13, 0.81, 0.43, 0.86, 1.13, 1.3, 1.13, 1.36]],
+   [14.0, 15.0, [0.64, 0.38, -0.1, 0.38, 0.64, 0.96, 0.72, 0.96]]
+  ]
+ },
+ "lights": []
+}
