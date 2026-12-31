@@ -148,7 +148,33 @@ The game teaches Rust: failed ship systems are restarted with your own code.
 - [ ] Crew strain from high thrust, waste heat and radiators
 - [ ] Sensors with light-travel time
 
-After that, decide: trade, combat or missions as the focus.
+## Living system (branch `living-system`, order agreed with the user on 2026-12-31)
+The system failure is only the prologue (chapters 1 to 4, in the Kestrel); after it
+the same game goes on, with the player's programs still running. Each step gets its
+own design, is built and then tried by the user.
+- [x] 1. Map as a saving mode: far less graphics, the terminal works in it
+      (`docs/superpowers/specs/2026-12-31-saving-map-design.md`), all state information and
+      the defence on the map
+- [ ] 1b. Flight prediction by hand with a braking preview (variant B,
+      `docs/superpowers/specs/2026-12-31-flight-preview-design.md`): one unbroken
+      line, closest approach with distance, speed and time, path relative to the destination,
+      where to start braking and how hard, the orbit that results, propellant left, red when it is
+      impossible or too late; the autopilot's old plan disappears by hand. Built so that manoeuvre
+      points (variant C, also set by programs) fit in later
+- [ ] 1c. (proposal) Evading rocks as a real tactic: today cutting the engine makes every aimed rock
+      miss, because all of them are aimed at the thrust of that moment. A swarm as a wide
+      stream instead: evading avoids part of it, the guns do the rest
+- [ ] 2. One game instead of two: prologue, then free play; scanner, defence and
+      solar arrays become projects in any order. Every program can be written or
+      bought (dear: several good trading flights). Harbor 1 gives an emergency
+      autopilot with at most 0.1 g; docking stays by hand
+- [ ] 3. Asteroid belt, the real large asteroids (Ceres, Vesta, ...), stations on them;
+      the autopilot must fly around large asteroids and comets
+- [ ] 4. Goods and trade with profit; large asteroids sell ore
+- [ ] 5. Mining: shoot small asteroids, collect the pieces with the tractor beam (part
+      of the ship from the start, its program is missing)
+- [ ] 6. Other ships on real routes between the stations
+- [ ] 7. Larger programs that remember things: own autopilot, docking, trade routes
 
 ## Backlog (user's ideas, for later)
 - **Own docking program (optional):** Write a program in Rust that docks the ship,
@@ -158,6 +184,11 @@ After that, decide: trade, combat or missions as the focus.
   that, for example, flies to Mars alone, docks at a station, loads goods, flies
   back to Earth, docks and unloads. Needs stations, docking, goods and programs
   that remember things.
+- **Buying ships:** Swift, Heron and Albatross (and more) for money at stations. Money,
+  cargo hold, programs and saves must be built so that the player can own several
+  ships; nothing may assume the Kestrel.
+- **Fights** with other ships, later.
+- **Choosing the keys:** a page in the settings on which the player assigns the keys.
 - **External interface:** Control the ship from outside, via ROS 2 or a general
   interface. The graphics can then go into a kind of standby.
 - **Lock in the compiler:** `rustc` can read local files while it compiles player
