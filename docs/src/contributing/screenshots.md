@@ -35,6 +35,7 @@ FLIPBURN_SCREENSHOT=$PWD/saturn.png FLIPBURN_PLACE=saturn FLIPBURN_RADII=6 \
 | `FLIPBURN_LOOK_SIDE`, `FLIPBURN_LOOK_UP` | look aside by degrees |
 | `FLIPBURN_HARBOR=x,y,z` | ship at this place near Harbor 1, metres in the station frame (x ring axis, z towards the Sun) |
 | `FLIPBURN_DEPOT=x,y,z` | the same near Depot 2 (x along the truss, the docks face −y). It stands at Mars, so add `FLIPBURN_ADVANCE` up to the arrival (about 284100 s for the start flight) and leave `FLIPBURN_THROTTLE` away |
+| `FLIPBURN_CERES=x,y,z`, `FLIPBURN_VESTA=x,y,z` | the same near Ceres Port and Vesta Post |
 | `FLIPBURN_SKY=center\|anticenter\|nebula1`…`nebula4\|sun` | look at the sky in that direction, or towards the Sun |
 | `FLIPBURN_NEBULA=<1…7>[,share]` | the ship inside that invented cloud (`mission::space::nebula`), this share of its radius (0.3) off the middle |
 | `FLIPBURN_EFFECTS=off\|low\|high` | the setting Effects for this picture |

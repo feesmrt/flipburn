@@ -138,6 +138,7 @@ dock there and refuel.
 
 ## Depot 2
 
-Depot 2 is a fuel depot in the orbit around Mars where flights to Depot 2 end. It
+Depot 2 is a fuel depot in the orbit around Mars where flights to Depot 2 end.
+Ceres Port and Vesta Post in the asteroid belt are built the same way. It
 shows as soon as you are there, and you [dock and refuel](docking.md) as at
 Harbor 1. A station is marked only within 100,000 km.

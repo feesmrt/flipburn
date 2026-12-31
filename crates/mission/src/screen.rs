@@ -154,7 +154,12 @@ pub fn place_name(
 
 /// Smallest pixel radius, so that no body disappears.
 pub fn min_pixels(body: Body) -> f64 {
-    if body == Body::Sun { 3.0 } else { 1.0 }
+    match body {
+        Body::Sun => 3.0,
+        // Too faint to be seen from afar.
+        _ if body.is_small() => 0.0,
+        _ => 1.0,
+    }
 }
 
 /// An arrow that shows at the edge which way to turn; empty if the marker is on screen.

@@ -11,7 +11,7 @@ use super::{
     smooth,
 };
 use crate::{
-    Focus, Voyage, hud,
+    Focus, Voyage, belt, hud,
     orbit::{self, period},
     preview::{NOW, Preview},
     scene::{reference_body, soi_radius},
@@ -52,6 +52,13 @@ const HARBOR_APART: f64 = 4.0;
 const ROUTE_PIXELS: f64 = 50.0;
 /// Planets that stick this close to the Sun stay without names.
 const CROWD_PIXELS: f64 = 45.0;
+/// The points of the belt appear between these distances of the camera from its focus.
+const BELT_FROM: f64 = 0.4 * AU;
+const BELT_FULL: f64 = 1.2 * AU;
+/// Colour of the orbits of the asteroids: a pale violet that no grid line has.
+const SMALL_ORBIT: Color = [0.62, 0.58, 0.86, 1.0];
+/// Colour of the belt, faint.
+const BELT: Color = [0.66, 0.64, 0.60, 0.30];
 /// Knots of an orbit; in between [`trace`] subdivides as needed.
 const ORBIT_KNOTS: usize = 128;
 const SATURN: Option<Focus> = Some(Focus::Body(Body::Saturn));
@@ -69,6 +76,10 @@ pub fn body_color(body: Body) -> [f32; 3] {
         Body::Saturn => [0.92, 0.82, 0.56],
         Body::Uranus => [0.55, 0.86, 0.90],
         Body::Neptune => [0.42, 0.54, 0.98],
+        Body::Ceres => [0.66, 0.66, 0.66],
+        Body::Vesta => [0.74, 0.70, 0.64],
+        Body::Pallas => [0.60, 0.64, 0.70],
+        Body::Hygiea => [0.55, 0.54, 0.53],
     }
 }
 
@@ -475,7 +486,12 @@ impl Painter<'_> {
                 continue;
             }
             let chosen = self.style.selected == Some(Focus::Body(body));
-            let (width, full) = if chosen { (2.2, 1.0) } else { (1.5, 0.82) };
+            // Asteroids thinner and paler than planets.
+            let (width, full) = match () {
+                () if chosen => (2.2, 1.0),
+                () if body.is_small() => (1.1, 0.7),
+                () => (1.5, 0.82),
+            };
             // Close to the body its orbit around the Sun steps back.
             let size = self.eye.radius(body.position(t), body.radius());
             let full = full * (1.0 - 0.6 * smooth((size - 8.0) / 60.0));
@@ -484,7 +500,14 @@ impl Painter<'_> {
                 &knots,
                 |u| orbit_point(body, t, t - u * period),
                 width,
-                |u| color(body, (full * (0.14 + 0.86 * (1.0 - u).powf(1.8))) as f32),
+                |u| {
+                    let alpha = full * (0.14 + 0.86 * (1.0 - u).powf(1.8));
+                    if body.is_small() {
+                        faded(SMALL_ORBIT, alpha)
+                    } else {
+                        color(body, alpha as f32)
+                    }
+                },
             );
         }
     }
@@ -492,6 +515,35 @@ impl Painter<'_> {
     /// Offset of a position at time `s` in the frame of the nearby body.
     fn framed(&self, p: Vec3, s: f64) -> Vec3 {
         framed(self.frame, self.t, p, s)
+    }
+
+    /// The points of the asteroid belt, one small square each in the mesh of all lines. Only a
+    /// picture: nothing to click.
+    fn belt(&mut self) {
+        let strength = smooth((self.eye.distance - BELT_FROM) / (BELT_FULL - BELT_FROM));
+        if strength <= 0.0 {
+            return;
+        }
+        let tint = faded(BELT, strength);
+        let half = 0.65 * self.scale();
+        let [w, h] = self.eye.window;
+        belt::places(self.t, |places| {
+            for &p in places {
+                let Some([x, y]) = self.eye.project(p) else { continue };
+                if !((0.0..w).contains(&x) && (0.0..h).contains(&y))
+                    || covered(self.eye.pos, p, &self.occluders)
+                {
+                    continue;
+                }
+                let corners = [
+                    [x - half, y - half],
+                    [x + half, y - half],
+                    [x + half, y + half],
+                    [x - half, y + half],
+                ];
+                self.chart.shapes.polygon(&corners, tint);
+            }
+        });
     }
 
     fn trail(&mut self) {
@@ -954,13 +1006,20 @@ impl Painter<'_> {
                 let inner = color(body, (0.45 * dot) as f32);
                 self.chart.shapes.glow(px, glow, inner, color(body, 0.0));
             }
-            let core = if body == Body::Sun { 5.0 } else { 3.0 } * s;
+            let core = match body {
+                Body::Sun => 5.0,
+                _ if body.is_small() => 2.0,
+                _ => 3.0,
+            } * s;
             if dot > 0.0 {
                 let tint = color(body, dot as f32);
                 self.chart.shapes.disc(px, core.max(size), tint);
-                self.chart.shapes.ring(px, core + 3.5 * s, 1.2 * s, faded(tint, 0.6));
                 let r = core + 3.5 * s;
-                self.dots.push(Rect { min: [px[0] - r, px[1] - r], size: [2.0 * r, 2.0 * r] });
+                // Asteroids without the ring around the dot: paler than planets.
+                if !body.is_small() {
+                    self.chart.shapes.ring(px, r, 1.2 * s, faded(tint, 0.6));
+                    self.dots.push(Rect { min: [px[0] - r, px[1] - r], size: [2.0 * r, 2.0 * r] });
+                }
             }
             let shown = size.max(core + 3.5 * s);
             let focus = Focus::Body(body);
@@ -974,10 +1033,11 @@ impl Painter<'_> {
             }
             let crowded = !matches!(body, Body::Sun | Body::Moon)
                 && self.style.selected != Some(focus)
-                && self
-                    .eye
-                    .project(Body::Sun.position(t))
-                    .is_some_and(|sun| (sun[0] - px[0]).hypot(sun[1] - px[1]) < CROWD_PIXELS * s);
+                && self.eye.project(Body::Sun.position(t)).is_some_and(|sun| {
+                    // The names of asteroids give way sooner.
+                    let room = if body.is_small() { 3.0 } else { 1.0 };
+                    (sun[0] - px[0]).hypot(sun[1] - px[1]) < room * CROWD_PIXELS * s
+                });
             let inside = (0.0..w).contains(&px[0]) && (0.0..h).contains(&px[1]);
             // Under the camera the large disc needs no name.
             if inside && !crowded && size < 0.3 * h {
@@ -988,6 +1048,7 @@ impl Painter<'_> {
                         Body::Sun => 4,
                         Body::Moon => 7,
                         Body::Mercury | Body::Venus | Body::Earth | Body::Mars => 5,
+                        _ if body.is_small() => 8,
                         _ => 6,
                     }
                 };
@@ -1199,6 +1260,7 @@ pub fn draw(voyage: &Voyage, eye: &Eye, style: &Style) -> Chart {
         painter.discs();
     }
     painter.grid();
+    painter.belt();
     painter.orbits();
     painter.prediction();
     painter.trail();

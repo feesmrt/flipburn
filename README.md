@@ -12,7 +12,8 @@ or in [`docs/src`](docs/src/introduction.md).
 
 A prototype under development. It runs: flight with autopilot or by hand, 3D
 ship view and 3D map, one unbroken journey between Earth, Mars, Venus, Mercury,
-Jupiter and two stations with the propellant on board, saves, German and English,
+Jupiter and the large asteroids Ceres, Vesta, Pallas and Hygiea, with stations
+at the Earth, Mars, Ceres and Vesta, with the propellant on board, saves, German and English,
 and a learning mode with seven chapters in which you write the ship's systems in
 Rust. You can dock by hand and refuel at Harbor 1 around the
 Earth and at Depot 2, a fuel depot around Mars, with prograde marks, rings along

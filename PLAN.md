@@ -39,7 +39,12 @@ Done when: the arrival is at the same place at every time warp. Proven by
 Done when: a disturbed flight still arrives in the target orbit.
 
 - [x] 3D map with grid, route, orbit and clicking (`mission::map`);
-      mouse handling still to be judged. Asteroids are still missing from it.
+      mouse handling still to be judged.
+- [x] Asteroid belt and large asteroids
+      (`docs/superpowers/specs/2026-12-31-belt-design.md`): Ceres, Vesta, Pallas and
+      Hygiea as bodies and destinations, stations at Ceres and Vesta, the belt on
+      the map, the autopilot goes round planets; real mouse, keyboard and looks in
+      motion still to be judged. Real shapes of the asteroids later.
 - [x] Asteroid defence in the game: guns, rocks, tracers, marks, keys, setting,
       help and book (`docs/superpowers/specs/2026-12-31-defence-design.md`, stages
       A to C); real keyboard, mouse, feel and balance still to be judged

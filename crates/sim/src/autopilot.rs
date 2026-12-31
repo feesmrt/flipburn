@@ -10,12 +10,12 @@
 //!
 //! The acceleration is taken as constant although the ship gets lighter, the
 //! plan does not check the propellant, and the path is not checked for
-//! collisions.
+//! collisions; a caller that finds one asks [`sidestep`] for a way past.
 
 use crate::{
     Body, State, Vec3,
     attitude::{NOSE, angle_between, turn_time},
-    ephemeris::gravity,
+    ephemeris::{self, gravity},
     integrator::{Tolerance, dopri5, dopri5_bounded},
     vessel::Vessel,
 };
@@ -65,6 +65,10 @@ pub struct Plan {
     pub boost: Vec3,
     /// Δv of the second burn in m/s, world coordinates.
     pub brake: Vec3,
+    /// Way round a body: during the first half of the boost the thrust leans
+    /// by this much to the side (the tangent of the angle), as a world vector
+    /// across the boost. Zero for the usual flight.
+    pub tilt: Vec3,
 }
 
 /// Why no plan came about.
@@ -116,7 +120,21 @@ impl Plan {
         if t < self.start.t {
             return Vec3::ZERO;
         }
-        self.phases().into_iter().find(|p| t < p.0).map_or(Vec3::ZERO, |p| p.1)
+        self.segments().into_iter().find(|p| t < p.0).map_or(Vec3::ZERO, |p| p.1)
+    }
+    /// The stretches of constant thrust as [`Plan::phases`] gives the phases,
+    /// the boost in two halves: the first leans to the side by [`Plan::tilt`].
+    /// Without tilt the first half is empty, so that the path is computed as
+    /// without the split.
+    pub fn segments(&self) -> [(f64, Vec3); 4] {
+        let [(boost_end, boost), flip, brake] = self.phases();
+        let (middle, leaning) = if self.tilt == Vec3::ZERO {
+            (self.start.t, boost)
+        } else {
+            let half = self.start.t + 0.5 * (boost_end - self.start.t);
+            (half, (self.boost.normalize() + self.tilt).normalize() * self.accel)
+        };
+        [(middle, leaning), (boost_end, boost), flip, brake]
     }
     /// Δv used up by time `t` in m/s.
     pub fn delta_v_used(&self, t: f64) -> f64 {
@@ -127,7 +145,7 @@ impl Plan {
     /// fall on interval boundaries, and returns the final state.
     pub fn fly(&self, mut on_step: impl FnMut(&State)) -> State {
         let mut s = self.start;
-        for (end, thrust) in self.phases() {
+        for (end, thrust) in self.segments() {
             s = dopri5(s, end, Tolerance::default(), |t, p| gravity(t, p) + thrust, &mut on_step);
         }
         s
@@ -137,7 +155,7 @@ impl Plan {
     /// `false` if they did not suffice.
     pub(crate) fn fly_bounded(&self, attempts: u64, mut on_step: impl FnMut(&State)) -> bool {
         let mut s = self.start;
-        for (end, thrust) in self.phases() {
+        for (end, thrust) in self.segments() {
             let acc = |t, p| gravity(t, p) + thrust;
             let tol = Tolerance::default();
             let Some(next) = dopri5_bounded(s, end, tol, attempts, acc, &mut on_step) else {
@@ -227,6 +245,15 @@ fn solve_for(
         .or_else(|_| solve_from(symmetric_guess(start, goal, accel, flip_time)))
 }
 
+/// The plan like `plan` that leans by `tilt` to the side ([`Plan::tilt`]) and
+/// still arrives where `goal` wants it: a path past a body that stands in the
+/// way of `plan`. Newton's method starts from `plan`.
+pub fn sidestep(plan: &Plan, goal: impl Fn(f64) -> State, tilt: Vec3) -> Result<Plan, PlanError> {
+    let start = Plan { tilt, ..*plan };
+    refine(start, &goal, false, NEAR_STEPS, NEAR_REACH)
+        .or_else(|_| refine(start, &goal, true, FULL_STEPS, f64::INFINITY))
+}
+
 /// Share of the largest acceleration with which flights are replanned; the rest
 /// is reserve for the control.
 pub const PLAN_MARGIN: f64 = 0.95;
@@ -308,6 +335,10 @@ const NEAR_STEPS: u32 = 16;
 /// step beside a planet: the slopes come out wrong and the search creeps or
 /// runs away. Much below 1 km the rounding of the flight shows instead.
 const NEAR_REACH: f64 = 1e4;
+/// The same for a flight that ends beside an asteroid. A few hundred kilometres from a small body
+/// the arrival depends so bent on the burns that a trial of 10 km gives slopes that are a third
+/// off, and the search creeps and runs out of steps.
+const FINE_REACH: f64 = 1e3;
 /// Newton steps of the other searches.
 const FULL_STEPS: u32 = 60;
 
@@ -453,6 +484,11 @@ fn refine(
     steps: u32,
     reach: f64,
 ) -> Result<Plan, PlanError> {
+    let arrival = goal(plan.phases()[2].0);
+    let beside_asteroid = Body::SMALL
+        .into_iter()
+        .any(|body| (arrival.pos - body.position(arrival.t)).length() < ephemeris::reach(body));
+    let reach = if beside_asteroid { reach.min(FINE_REACH) } else { reach };
     for _ in 0..steps {
         let miss = plan.miss(goal);
         let (p, v) = split(miss);
@@ -556,7 +592,7 @@ fn bang_bang_guess(
         }
     }
     let (_, boost, dv) = eval(high);
-    Some(Plan { start, accel, flip_time, boost, brake: dv - boost })
+    Some(Plan { start, accel, flip_time, boost, brake: dv - boost, tilt: Vec3::ZERO })
 }
 
 /// Substitute guess for starts almost at rest: fixed-point iteration on `t =
@@ -574,7 +610,8 @@ fn symmetric_guess(start: State, goal: &impl Fn(f64) -> State, accel: f64, flip_
         burn = 2.0 * (d.length() / accel).sqrt();
     }
     let half = dir * (0.5 * burn * accel);
-    Plan { start, accel, flip_time, boost: half + dv * 0.5, brake: -half + dv * 0.5 }
+    let (boost, brake) = (half + dv * 0.5, -half + dv * 0.5);
+    Plan { start, accel, flip_time, boost, brake, tilt: Vec3::ZERO }
 }
 
 /// Gaussian elimination with partial pivoting on the augmented 6×7 matrix;

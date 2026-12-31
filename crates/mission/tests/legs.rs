@@ -240,10 +240,51 @@ fn date(k: usize) -> f64 {
 }
 
 fn pairs() -> Vec<(Destination, Destination)> {
-    DESTINATIONS
-        .into_iter()
-        .flat_map(|a| DESTINATIONS.into_iter().filter(move |&b| b != a).map(move |b| (a, b)))
-        .collect()
+    let inner = || DESTINATIONS.into_iter().filter(|d| !d.body().is_small());
+    inner().flat_map(|a| inner().filter(move |&b| b != a).map(move |b| (a, b))).collect()
+}
+
+const CERES_PORT: Destination = Destination::Station(Site::CeresPort);
+const VESTA_POST: Destination = Destination::Station(Site::VestaPost);
+const CERES: Destination = Destination::Planet(Body::Ceres);
+const VESTA: Destination = Destination::Planet(Body::Vesta);
+const PALLAS: Destination = Destination::Planet(Body::Pallas);
+const HYGIEA: Destination = Destination::Planet(Body::Hygiea);
+
+/// To the belt from both stations and back to one, on changing dates.
+#[test]
+fn flights_to_the_asteroids_arrive() {
+    let targets = [CERES_PORT, CERES, VESTA_POST, VESTA, PALLAS, HYGIEA];
+    for (i, to) in targets.into_iter().enumerate() {
+        for (from, k) in [(HARBOR, i), (DEPOT, i + 3)] {
+            for (from, to) in [(from, to), (to, from)] {
+                pair(from, to, k % 6).unwrap_or_else(|r| panic!("{from:?} to {to:?}: {r:?}"));
+            }
+        }
+    }
+}
+
+/// Between the two stations of the belt, and at both of them one can dock and refuel.
+#[test]
+fn one_docks_at_both_stations_of_the_belt() {
+    let mut v = at(date(1), DEPOT);
+    for to in [CERES_PORT, VESTA_POST] {
+        let estimate = set_out(&mut v, to).unwrap_or_else(|r| panic!("{to:?}: {r:?}"));
+        arrive(&mut v, to, &estimate, &to.name());
+        dock(&mut v);
+        refuel(&mut v);
+        let copy = reload(&v);
+        assert!(copy.docked());
+        assert_eq!(copy.to_json(), v.to_json());
+        leave_dock(&mut v);
+    }
+}
+
+/// Undocks by hand and backs off, to where the next leg may start.
+fn leave_dock(v: &mut Voyage) {
+    v.toggle_docking();
+    pass(v, 120.0);
+    v.coast();
 }
 
 /// Flies the pair from the date; `None` with the reason if it is refused.
@@ -1316,11 +1357,16 @@ fn z_goes_through_all_destinations() {
     let mut v = usual();
     assert_eq!(v.pending.destination, DEPOT);
     let mut seen = Vec::new();
-    for _ in 0..7 {
+    for _ in 0..13 {
         v.choose_next_destination();
         seen.push(v.pending.destination);
     }
-    assert_eq!(seen, [MARS, VENUS, MERCURY, JUPITER, HARBOR, EARTH, DEPOT]);
+    #[rustfmt::skip]
+    let all = [
+        MARS, VENUS, MERCURY, JUPITER, CERES_PORT, CERES, VESTA_POST, VESTA, PALLAS, HYGIEA,
+        HARBOR, EARTH, DEPOT,
+    ];
+    assert_eq!(seen, all);
     // The learning mode goes through the planets as before, each with its station.
     v.set_systems(Some(Systems::default()));
     let mut names = Vec::new();

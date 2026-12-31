@@ -8,7 +8,7 @@
 
 use crate::{
     Body, State, Station, Vec3,
-    ephemeris::{gravity_from, positions},
+    ephemeris::{FAR_AWAY, gravity_from, positions_near},
     integrator::{Tolerance, dopri5, leapfrog},
     track::hermite,
 };
@@ -69,6 +69,10 @@ pub fn contact(from: (State, &Bodies), to: (State, &Bodies)) -> Option<Impact> {
     let bend = (b.vel - a.vel) * (0.5 * h);
     let mut first: Option<(f64, Body, Vec3)> = None;
     for (i, body) in Body::ALL.into_iter().enumerate() {
+        // Too far away to be computed at one end of the step, so also out of reach.
+        if before[i] == FAR_AWAY || after[i] == FAR_AWAY {
+            continue;
+        }
         let (p, q) = (a.pos - before[i], b.pos - after[i]);
         let d = q - p;
         let radius = body.radius();
@@ -134,7 +138,7 @@ fn entry(at: &impl Fn(f64) -> Vec3, radius: f64) -> Option<f64> {
 /// otherwise the adaptive integrator computes a path through the centre in tiny
 /// steps.
 pub(crate) fn coast_gravity(t: f64, pos: Vec3) -> Vec3 {
-    let bodies = positions(t);
+    let bodies = positions_near(t, pos);
     let mut moved = pos;
     for (body, center) in Body::ALL.into_iter().zip(bodies) {
         let d = pos - center;
@@ -153,7 +157,8 @@ pub(crate) fn coast_gravity(t: f64, pos: Vec3) -> Vec3 {
 /// First it checks coarsely on interpolated pieces; whatever comes close is
 /// flown again from the node in steps of 1 s.
 pub fn find_impact(path: &[State], thrust: impl Fn(f64) -> Vec3) -> Option<Impact> {
-    let mut bodies = positions(path.first()?.t);
+    let first = path.first()?;
+    let mut bodies = positions_near(first.t, first.pos);
     for w in path.windows(2) {
         let (a, b) = (w[0], w[1]);
         let n = ((b.t - a.t) / PIECE).ceil().max(1.0) as u32;
@@ -166,7 +171,7 @@ pub fn find_impact(path: &[State], thrust: impl Fn(f64) -> Vec3) -> Option<Impac
             } else {
                 hermite(a, b, a.t + (b.t - a.t) * f64::from(k) / f64::from(n))
             };
-            let next = positions(to.t);
+            let next = positions_near(to.t, to.pos);
             if near((from, &bodies), (to, &next))
                 && let Some(hit) = refine(a, from.t, to.t, acc)
             {
@@ -184,6 +189,9 @@ fn near(from: (State, &Bodies), to: (State, &Bodies)) -> bool {
     let ((a, before), (b, after)) = (from, to);
     let sag = (b.vel - a.vel).length() * (b.t - a.t) / 8.0;
     Body::ALL.into_iter().enumerate().any(|(i, body)| {
+        if before[i] == FAR_AWAY || after[i] == FAR_AWAY {
+            return false;
+        }
         let p = a.pos - before[i];
         let d = b.pos - after[i] - p;
         let k = (-p.dot(d) / d.dot(d).max(f64::MIN_POSITIVE)).clamp(0.0, 1.0);
@@ -200,13 +208,13 @@ fn refine(
     acc: impl Fn(f64, Vec3) -> Vec3 + Copy,
 ) -> Option<Impact> {
     let mut s = dopri5(node, begin, Tolerance::default(), acc, |_| {});
-    let mut bodies = positions(s.t);
+    let mut bodies = positions_near(s.t, s.pos);
     while s.t < end {
         let next = leapfrog(s, (end - s.t).min(1.0), acc);
         if next.t <= s.t {
             break;
         }
-        let after = positions(next.t);
+        let after = positions_near(next.t, next.pos);
         if let Some(hit) = contact((s, &bodies), (next, &after)) {
             return Some(hit);
         }

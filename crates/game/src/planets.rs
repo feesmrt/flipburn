@@ -274,6 +274,10 @@ impl Maps {
 
 /// Files of a body: slot in the material, name, content kind.
 fn files(body: Body) -> Vec<(usize, &'static str, TextureKind)> {
+    // The surface of an asteroid is computed, it has no maps.
+    if body.is_small() {
+        return Vec::new();
+    }
     let mut files = vec![(0, globe::look(body).map, TextureKind::Color)];
     match body {
         Body::Earth => files.extend([
@@ -428,9 +432,15 @@ fn uniforms(body: Body, look: &Look) -> Uniforms {
         Body::Earth => 1.0,
         Body::Sun => 2.0,
         Body::Saturn => 3.0,
+        _ if body.is_small() => 4.0,
         _ => 0.0,
     };
-    let (inner, outer) = globe::ring_radii();
+    // For an asteroid instead of the rings: the number its craters are sown from.
+    let (inner, outer) = if body.is_small() {
+        (Body::SMALL.iter().position(|&b| b == body).unwrap_or_default() as f64, 0.0)
+    } else {
+        globe::ring_radii()
+    };
     Uniforms {
         flat_color: flat_color.extend(1.0),
         rayleigh,

@@ -38,6 +38,10 @@ pub fn body_name(body: Body) -> &'static str {
         Body::Saturn => "Saturn",
         Body::Uranus => "Uranus",
         Body::Neptune => t!("Neptun", "Neptune"),
+        Body::Ceres => "Ceres",
+        Body::Vesta => "Vesta",
+        Body::Pallas => "Pallas",
+        Body::Hygiea => "Hygiea",
     }
 }
 
@@ -87,6 +91,7 @@ pub fn warning_text(warning: Warning) -> String {
         {
             let at = match body {
                 Body::Venus | Body::Earth => "an der",
+                _ if body.is_small() => "an",
                 _ => "am",
             };
             format!("Warnung: Bahn nur {km:.0} km {at} {}", body_name(body))
@@ -171,6 +176,7 @@ fn on_body(body: Body) -> String {
     let at = match body {
         Body::Sun => "in der",
         Body::Venus | Body::Earth => "auf der",
+        _ if body.is_small() => "auf",
         _ => "auf dem",
     };
     format!("{at} {}", body_name(body))
@@ -794,6 +800,7 @@ pub fn instruments(voyage: &Voyage) -> Instruments {
             {
                 let at = match reference {
                     Body::Sun | Body::Venus | Body::Earth => "zur",
+                    _ if reference.is_small() => "zu",
                     _ => "zum",
                 };
                 format!("relativ {at} {}", body_name(reference))

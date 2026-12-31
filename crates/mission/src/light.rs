@@ -33,6 +33,11 @@ pub fn bond_albedo(body: Body) -> f64 {
         Body::Saturn => 0.342,
         Body::Uranus => 0.300,
         Body::Neptune => 0.290,
+        // Dawn measured Ceres and Vesta; the other two guessed from their geometric albedo.
+        Body::Ceres => 0.034,
+        Body::Vesta => 0.20,
+        Body::Pallas => 0.06,
+        Body::Hygiea => 0.028,
     }
 }
 
@@ -41,6 +46,7 @@ pub fn bond_albedo(body: Body) -> f64 {
 pub fn shine_color(body: Body) -> [f32; 3] {
     match body {
         Body::Sun | Body::Moon | Body::Mercury => [1.0, 0.96, 0.92],
+        Body::Ceres | Body::Vesta | Body::Pallas | Body::Hygiea => [1.0, 0.96, 0.92],
         Body::Venus => [1.0, 0.92, 0.76],
         Body::Earth => [0.62, 0.77, 1.0],
         Body::Mars => [1.0, 0.64, 0.44],

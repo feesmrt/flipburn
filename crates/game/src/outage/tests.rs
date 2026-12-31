@@ -139,7 +139,7 @@ fn chapter_five(state: &mut State, v: &mut Voyage) {
     state.scan(SCAN, v);
     let text = board(state);
     // In Earth orbit: Earth and Moon are near, the Earth is nearest.
-    assert!(text.contains("count: 10") && text.contains("nearby: 2"), "{text}");
+    assert!(text.contains("count: 14") && text.contains("nearby: 2"), "{text}");
     assert!(text.contains("nearest: Erde") && text.contains("Mond 0.3"), "{text}");
     // It is not asked more than once per second.
     state.scan(0.5, v);

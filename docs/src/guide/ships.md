@@ -31,7 +31,8 @@ thrust (`Shift`+`C`) or choose another destination. The highest thrust is for fl
 and for short ways: from the Earth to Mars the full tank of the Kestrel allows a
 little more than 1 g, that of the Swift about 0.3 g. The **Swift** reaches Mercury, Venus
 and Mars from the Earth at low to middle thrust, depending on the date, but not
-Jupiter. The **Heron** reaches everything.
+Jupiter. The **Heron** reaches everything. The asteroid belt is the hardest: see
+[who reaches it](planning.md#who-reaches-the-belt).
 
 A new journey starts at 0.3 g, or at the highest step below that leaves a
 quarter of the propellant over (the Swift starts gentler for this reason).

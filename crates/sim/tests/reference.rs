@@ -40,7 +40,7 @@ fn ship(station: Station, aside: Vec3, relative: Vec3, attitude: Quat) -> Vessel
 }
 
 fn anchor(station: Station, auto: f64, choose: f64, choice: Choice) -> Anchor {
-    Anchor { choice, near: [Some(Near { station, auto, choose }), None] }
+    Anchor { choice, near: [Some(Near { station, auto, choose }), None, None, None] }
 }
 
 fn retrograde(mut v: Vessel, station: Station, throttle: f64) -> Vessel {

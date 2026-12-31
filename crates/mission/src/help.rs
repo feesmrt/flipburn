@@ -818,8 +818,8 @@ impl Sheet {
         self.paragraph(
             &mut r,
             t!(
-                "Unter 5 km vor Hafen 1 (Erde) oder Depot 2 (Mars). Die Scheibe blickt aus der Luke, der Bug ist links, außen ebenso.",
-                "Within 5 km of Harbor 1 (Earth) or Depot 2 (Mars). The disc looks out of the hatch, nose left, and so does the outside view."
+                "Unter 5 km vor einer Station (Erde, Mars, Ceres, Vesta). Die Scheibe blickt aus der Luke, der Bug ist links, außen ebenso.",
+                "Within 5 km of a station (Earth, Mars, Ceres, Vesta). The disc looks out of the hatch, nose left, and so does the outside view."
             ),
             Tone::Text,
         );
@@ -981,6 +981,14 @@ impl Sheet {
             &[I::Shift, I::Tab],
             t!("Karte: zum vorigen springen", "map: jump to the previous"),
             free,
+        );
+        self.paragraph(
+            &mut l,
+            t!(
+                "Die Punkte im Asteroidengürtel sind nur ein Bild.",
+                "The dots of the asteroid belt are only a picture."
+            ),
+            Tone::Dim,
         );
 
         self.heading(&mut r, t!("Zeit", "Time"));

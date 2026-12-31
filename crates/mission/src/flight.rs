@@ -4,7 +4,7 @@
 //! since J2000. The plan itself comes from [`sim::autopilot`]; landing is left out, a flight ends
 //! on a circular parking orbit.
 
-use crate::Destination;
+use crate::{Destination, around};
 use lang::t;
 use sim::{
     AU, Body, G0, State, Track, Vec3,
@@ -26,6 +26,12 @@ pub fn parking_radius(body: Body) -> Option<f64> {
         // Newton's method misses lower orbits on many dates.
         Body::Venus => Some(40_000e3),
         Body::Mercury => Some(20_000e3),
+        // Low orbits around the asteroids, well below their stations and above one and a half
+        // radii; see `parking_orbit_scan` in `leg`.
+        Body::Ceres => Some(900e3),
+        Body::Vesta => Some(500e3),
+        Body::Pallas => Some(500e3),
+        Body::Hygiea => Some(400e3),
         // About the orbit of Callisto.
         Body::Jupiter => Some(1_882_700e3),
         _ => None,
@@ -120,7 +126,7 @@ impl Flight {
         // Close to a planet the usual search misses some dates.
         let plan = flip_and_burn(start, &target, accel, FLIP_TIME)
             .or_else(|_| flip_and_burn_near(start, &target, accel, FLIP_TIME))?;
-        Self::from_plan(config, plan)
+        Ok(around::clear(Self::from_plan(config, plan)?, |t| target.state(t)))
     }
 
     /// A flight for a finished plan, e.g. after replanning.

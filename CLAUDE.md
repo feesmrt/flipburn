@@ -279,6 +279,12 @@ to date with every change), the next steps in `PLAN.md`.
   autopilot plan is no longer shown by hand. Tests green, checked on screenshots; real mouse,
   keyboard, feel and understandability still to be judged. Learning mode: from chapter 4 solved
   (`Systems::repaired`).
+- Asteroid belt (spec `docs/superpowers/specs/2026-12-31-belt-design.md`): Ceres, Vesta, Pallas,
+  Hygiea are bodies (two-body ellipses, epoch 2038; errors in book `physics/ephemerides.md`); their
+  pull ends where it is tiny (`sim::ephemeris::reach`, by state alone). Stations Ceres Port and
+  Vesta Post use `depot2.glb`; all six are destinations. The belt on the map (`mission::belt`) is
+  only a picture. `mission::around` leads a plan round planets and asteroids (`Plan::tilt`); the Sun
+  stays a refusal. Tests green; real mouse, keyboard, looks in motion still to be judged.
 - Warp gates: proof of concept only (`mission::warp`, `game/src/warp`), needs the
   feature `warp` and the argument `warp`; not part of the game.
 - Documentation: book in `docs/src`, English throughout.

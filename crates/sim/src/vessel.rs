@@ -55,7 +55,7 @@ use crate::{
         CONTACT_RADIUS, DEPART_DISTANCE, DEPART_SPEED, DOCK_RATE, Docked, Docking, PULL_IN,
         REFUEL_RATE, Touch, UNDOCK_DISTANCE, UNDOCK_SPEED, judge, turn_rate,
     },
-    ephemeris::{gravity, gravity_from, positions},
+    ephemeris::{gravity, gravity_from, positions_near},
     impact::{self, Impact, Obstacle},
     integrator::{Tolerance, dopri5_bounded, leapfrog},
     ship::Ship,
@@ -365,7 +365,7 @@ impl Vessel {
     /// `state.t` becomes the epoch, `max_accel` in m/s². The nose initially
     /// points along the velocity of `state`.
     pub fn new(state: State, ship: Ship, max_accel: f64) -> Self {
-        let bodies = positions(state.t);
+        let bodies = positions_near(state.t, state.pos);
         let core = Core {
             ticks: 0,
             state,
@@ -484,7 +484,7 @@ impl Vessel {
             None => None,
         };
         let t = s.epoch + s.ticks as f64 / f64::from(TICKS_PER_SECOND);
-        let bodies = positions(t);
+        let bodies = positions_near(t, s.pos);
         let core = Core {
             ticks: s.ticks,
             state: State { t, pos: s.pos, vel: s.vel },
@@ -895,7 +895,7 @@ impl Vessel {
         }
         self.core.ticks = ticks.max(self.core.ticks);
         let t = self.time(self.core.ticks);
-        let bodies = positions(t);
+        let bodies = positions_near(t, pos);
         self.core.state = State { t, pos, vel };
         self.core.gravity = gravity_from(&bodies, pos);
         self.core.bodies = bodies;
@@ -1004,7 +1004,7 @@ impl Vessel {
     fn step(&self, core: &mut Core, control: u64, part: u64) {
         let ticks = core.ticks + part;
         let t = self.time(ticks);
-        let bodies = positions(t);
+        let bodies = positions_near(t, core.state.pos);
         match (core.docked, self.docking) {
             (Some(docked), Some(docking)) => self.held(core, docked, docking, ticks, &bodies),
             _ => self.fly(core, control, part, &bodies),

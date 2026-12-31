@@ -8,11 +8,24 @@
 //! field fit each other. Moon: mean elements without perturbation terms, so
 //! considerably coarser.
 //!
+//! The four large asteroids ([`Body::SMALL`]) run on two-body ellipses with the osculating
+//! elements of JPL Horizons at 1 January 2038 (TDB), solutions JPL#48 (Ceres), 36 (Vesta),
+//! 74 (Pallas) and 129 (Hygiea) of the Small-Body Database, whose GM and diameters are used too
+//! (<https://ssd-api.jpl.nasa.gov/sbdb.api>). The disturbance by Jupiter is left out; 2028 to
+//! 2050 the places are off by up to 3 million km (Ceres), 3.7 (Vesta), 7.2 (Pallas) and 11.4
+//! (Hygiea), see `tests/asteroids.rs`.
+//!
 //! The paths are prescribed, the bodies do not pull on each other numerically.
 //! The Sun stays at the origin, and [`gravity`] accounts for that with indirect
-//! terms. Bodies are point masses: no oblateness, no other moons, no asteroids.
+//! terms. Bodies are point masses: no oblateness, no other moons, only these four asteroids.
+//!
+//! An asteroid pulls so weakly that it is left out of the gravity where its pull is below
+//! [`PULL_FLOOR`]: the full pull up to that distance, fading to nothing at twice of it. Its
+//! indirect term (below 1e-12 m/s²) is left out altogether. Both depend on the place and the
+//! time alone.
 
 use crate::{AU, State, Vec3, time::DAY};
+use std::cell::Cell;
 
 /// The bodies of the simulation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +50,32 @@ pub enum Body {
     Uranus,
     /// Neptune.
     Neptune,
+    /// Ceres, the largest body of the asteroid belt.
+    Ceres,
+    /// Vesta.
+    Vesta,
+    /// Pallas.
+    Pallas,
+    /// Hygiea.
+    Hygiea,
+}
+
+/// The acceleration in m/s² below which the pull of an asteroid does not count. At the distance
+/// where it is reached (Ceres: 7.9 million km) it moves a ship by 4 m in a day.
+pub const PULL_FLOOR: f64 = 1e-9;
+
+/// Where [`positions_near`] puts an asteroid too far away to matter: further than any body is
+/// ever seen.
+pub const FAR_AWAY: Vec3 = Vec3::new(1e30, 0.0, 0.0);
+
+/// No asteroid moves faster around the Sun than this, in m/s (Pallas at perihelion: 23 km/s).
+const SMALL_SPEED: f64 = 30e3;
+
+thread_local! {
+    /// Time and place of each asteroid as last computed by [`positions_near`], by its number in
+    /// [`Body::SMALL`]. It only saves work: whether a body is left out never depends on it.
+    static SEEN: [Cell<(f64, Vec3)>; 4] =
+        const { [const { Cell::new((f64::NAN, Vec3::ZERO)) }; 4] };
 }
 
 /// Mass of the Moon / (mass of Earth + mass of Moon).
@@ -44,7 +83,7 @@ const MOON_FRACTION: f64 = 1.0 / 82.300_57;
 
 impl Body {
     /// All bodies, Sun first; the order of [`positions`].
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 14] = [
         Self::Sun,
         Self::Mercury,
         Self::Venus,
@@ -55,7 +94,19 @@ impl Body {
         Self::Saturn,
         Self::Uranus,
         Self::Neptune,
+        Self::Ceres,
+        Self::Vesta,
+        Self::Pallas,
+        Self::Hygiea,
     ];
+
+    /// The asteroids, the last ones of [`Body::ALL`].
+    pub const SMALL: [Self; 4] = [Self::Ceres, Self::Vesta, Self::Pallas, Self::Hygiea];
+
+    /// Whether it is an asteroid.
+    pub fn is_small(self) -> bool {
+        matches!(self, Self::Ceres | Self::Vesta | Self::Pallas | Self::Hygiea)
+    }
 
     /// Gravitational parameter GM in m³/s².
     pub fn mu(self) -> f64 {
@@ -70,6 +121,10 @@ impl Body {
             Self::Saturn => 3.793_118_7e16,
             Self::Uranus => 5.793_939e15,
             Self::Neptune => 6.836_529e15,
+            Self::Ceres => 6.262_84e10,
+            Self::Vesta => 1.728_828_44e10,
+            Self::Pallas => 1.363e10,
+            Self::Hygiea => 7.0e9,
         }
     }
 
@@ -86,6 +141,10 @@ impl Body {
             Self::Saturn => 5.823_2e7,
             Self::Uranus => 2.536_2e7,
             Self::Neptune => 2.462_2e7,
+            Self::Ceres => 4.697e5,
+            Self::Vesta => 2.613_85e5,
+            Self::Pallas => 2.565e5,
+            Self::Hygiea => 2.035_6e5,
         }
     }
 
@@ -103,6 +162,10 @@ impl Body {
             Self::Saturn => SATURN.position(cy),
             Self::Uranus => URANUS.position(cy),
             Self::Neptune => NEPTUNE.position(cy),
+            Self::Ceres => CERES.position(t),
+            Self::Vesta => VESTA.position(t),
+            Self::Pallas => PALLAS.position(t),
+            Self::Hygiea => HYGIEA.position(t),
         }
     }
 
@@ -125,7 +188,7 @@ impl Body {
 /// `-mu·r/|r|³` with the position `r` of each planet makes up for that. The
 /// result is not defined at the centre of a body.
 pub fn gravity(t: f64, pos: Vec3) -> Vec3 {
-    gravity_from(&positions(t), pos)
+    gravity_from(&positions_near(t, pos), pos)
 }
 
 /// Positions of all bodies at time `t`, in the order of [`Body::ALL`].
@@ -133,16 +196,75 @@ pub fn positions(t: f64) -> [Vec3; Body::ALL.len()] {
     Body::ALL.map(|body| body.position(t))
 }
 
-/// [`gravity`] from [`positions`] already computed.
+/// [`positions`] as a ship at `pos` needs them: an asteroid so far from there that neither its
+/// pull nor its surface or shadow counts stands at [`FAR_AWAY`], which saves computing it.
+pub fn positions_near(t: f64, pos: Vec3) -> [Vec3; Body::ALL.len()] {
+    let mut out = [FAR_AWAY; Body::ALL.len()];
+    for (place, body) in out.iter_mut().zip(Body::ALL).take(PLANETS) {
+        *place = body.position(t);
+    }
+    SEEN.with(|seen| {
+        for ((place, body), seen) in out[PLANETS..].iter_mut().zip(Body::SMALL).zip(seen) {
+            let (then, at) = seen.get();
+            let limit = reach(body);
+            // Too far even if it had come straight this way since it was last computed.
+            let bound = limit + SMALL_SPEED * (t - then).abs();
+            if (pos - at).dot(pos - at) > bound * bound {
+                continue;
+            }
+            let at = body.position(t);
+            seen.set((t, at));
+            if (pos - at).dot(pos - at) <= limit * limit {
+                *place = at;
+            }
+        }
+    });
+    out
+}
+
+/// The number of bodies before the asteroids in [`Body::ALL`].
+const PLANETS: usize = Body::ALL.len() - Body::SMALL.len();
+
+/// Beyond this distance in m an asteroid does not count: twice that at which its pull is
+/// [`PULL_FLOOR`], `2·√(mu/PULL_FLOOR)`. Zero for the other bodies.
+pub fn reach(body: Body) -> f64 {
+    match body {
+        Body::Ceres => 1.582_762e10,
+        Body::Vesta => 8.315_837e9,
+        Body::Pallas => 7.383_766e9,
+        Body::Hygiea => 5.291_503e9,
+        _ => 0.0,
+    }
+}
+
+/// [`gravity`] from [`positions`] or [`positions_near`] already computed.
 pub fn gravity_from(bodies: &[Vec3; Body::ALL.len()], pos: Vec3) -> Vec3 {
     let mut acc = Vec3::ZERO;
-    for (body, b) in Body::ALL.into_iter().zip(*bodies) {
+    for (body, b) in Body::ALL.into_iter().zip(*bodies).take(PLANETS) {
         acc += attraction(body.mu(), b - pos);
         if body != Body::Sun {
             acc += -attraction(body.mu(), b);
         }
     }
+    for (body, &b) in Body::SMALL.into_iter().zip(&bodies[PLANETS..]) {
+        if b != FAR_AWAY {
+            acc += faint(body, b - pos);
+        }
+    }
     acc
+}
+
+/// The pull of an asteroid at the offset `d` as far as it counts, see [`PULL_FLOOR`]. No step
+/// in it: the integrators would have to search for the edge.
+pub(crate) fn faint(body: Body, d: Vec3) -> Vec3 {
+    let limit = reach(body);
+    let r2 = d.dot(d);
+    if r2 >= limit * limit {
+        return Vec3::ZERO;
+    }
+    // 1 up to half the reach, then smoothly down to 0.
+    let x = (2.0 * r2.sqrt() / limit - 1.0).clamp(0.0, 1.0);
+    attraction(body.mu(), d) * (1.0 - x * x * (3.0 - 2.0 * x))
 }
 
 /// Newtonian acceleration `mu·d/|d|³` towards a point mass at offset `d`.
@@ -173,23 +295,30 @@ impl Elements {
         let arg = (el(4) - el(5)).to_radians();
         let mean = ((el(3) - el(4) + 180.0).rem_euclid(360.0) - 180.0).to_radians();
 
-        // Position in the orbital plane with +x to the perihelion, from the
-        // eccentric anomaly.
-        let ecc = solve_kepler(mean, e);
-        let x = a * (ecc.cos() - e);
-        let y = a * (1.0 - e * e).sqrt() * ecc.sin();
-
-        // Rotate into the ecliptic: by the argument of perihelion, the
-        // inclination and the node.
-        let (sw, cw) = arg.sin_cos();
-        let (so, co) = node.sin_cos();
-        let (si, ci) = inc.sin_cos();
-        Vec3::new(
-            (cw * co - sw * so * ci) * x + (-sw * co - cw * so * ci) * y,
-            (cw * so + sw * co * ci) * x + (-sw * so + cw * co * ci) * y,
-            sw * si * x + cw * si * y,
-        )
+        on_ellipse(a, e, mean, arg, inc, node)
     }
+}
+
+/// The place on the ellipse with the Sun in its focus: semi-major axis `a` (m), eccentricity
+/// `e`, mean anomaly, argument of perihelion, inclination and node in radians.
+#[inline]
+fn on_ellipse(a: f64, e: f64, mean: f64, arg: f64, inc: f64, node: f64) -> Vec3 {
+    // Position in the orbital plane with +x to the perihelion, from the
+    // eccentric anomaly.
+    let ecc = solve_kepler(mean, e);
+    let x = a * (ecc.cos() - e);
+    let y = a * (1.0 - e * e).sqrt() * ecc.sin();
+
+    // Rotate into the ecliptic: by the argument of perihelion, the
+    // inclination and the node.
+    let (sw, cw) = arg.sin_cos();
+    let (so, co) = node.sin_cos();
+    let (si, ci) = inc.sin_cos();
+    Vec3::new(
+        (cw * co - sw * so * ci) * x + (-sw * co - cw * so * ci) * y,
+        (cw * so + sw * co * ci) * x + (-sw * so + cw * co * ci) * y,
+        sw * si * x + cw * si * y,
+    )
 }
 
 /// Solves Kepler's equation `M = E - e·sin E` for the eccentric anomaly with
@@ -251,4 +380,82 @@ const MOON: Elements = Elements {
     unit: 1e3,
     base: [384_400.0, 0.0549, 5.145, 218.316, 83.353, 125.045],
     rate: [0.0, 0.0, 0.0, 481_267.881, 4_069.014, -1_934.136],
+};
+
+/// Osculating elements of an asteroid: semi-major axis in m, eccentricity, inclination,
+/// longitude of the ascending node, argument of perihelion, mean anomaly (degrees, ecliptic
+/// J2000) and mean motion (degrees per day) at the Julian date `epoch` (TDB).
+struct Ellipse {
+    epoch: f64,
+    a: f64,
+    e: f64,
+    inclination: f64,
+    node: f64,
+    argument: f64,
+    mean: f64,
+    motion: f64,
+}
+
+/// Julian date of J2000.
+const J2000: f64 = 2_451_545.0;
+
+impl Ellipse {
+    /// Heliocentric position at `t` seconds since J2000.
+    fn position(&self, t: f64) -> Vec3 {
+        let days = t / DAY - (self.epoch - J2000);
+        let mean =
+            ((self.mean + self.motion * days + 180.0).rem_euclid(360.0) - 180.0).to_radians();
+        on_ellipse(
+            self.a,
+            self.e,
+            mean,
+            self.argument.to_radians(),
+            self.inclination.to_radians(),
+            self.node.to_radians(),
+        )
+    }
+}
+/// (1) Ceres.
+const CERES: Ellipse = Ellipse {
+    epoch: 2_465_424.5,
+    a: 4.140577e+11,
+    e: 0.075541614,
+    inclination: 10.5949578,
+    node: 79.9436648,
+    argument: 74.4437620,
+    mean: 97.8188281,
+    motion: 0.2140428975,
+};
+/// (4) Vesta.
+const VESTA: Ellipse = Ellipse {
+    epoch: 2_465_424.5,
+    a: 3.531625e+11,
+    e: 0.090557057,
+    inclination: 7.1401558,
+    node: 103.5970267,
+    argument: 150.7459757,
+    mean: 149.3185311,
+    motion: 0.2717254500,
+};
+/// (2) Pallas.
+const PALLAS: Ellipse = Ellipse {
+    epoch: 2_465_424.5,
+    a: 4.144629e+11,
+    e: 0.230096864,
+    inclination: 34.9053722,
+    node: 172.8370873,
+    argument: 310.3498920,
+    mean: 78.3508331,
+    motion: 0.2137291302,
+};
+/// (10) Hygiea.
+const HYGIEA: Ellipse = Ellipse {
+    epoch: 2_465_424.5,
+    a: 4.717003e+11,
+    e: 0.100085202,
+    inclination: 3.8457789,
+    node: 282.4590896,
+    argument: 319.2663828,
+    mean: 270.2628224,
+    motion: 0.1760325630,
 };

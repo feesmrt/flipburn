@@ -437,14 +437,19 @@ fn config(c: FlightConfig) -> Value {
 }
 
 fn plan(p: Plan) -> Value {
-    let Plan { start, accel, flip_time, boost, brake } = p;
-    json!({
+    let Plan { start, accel, flip_time, boost, brake, tilt } = p;
+    let mut out = json!({
         "start": state(start),
         "accel": accel,
         "flip_time": flip_time,
         "boost": vec3(boost),
         "brake": vec3(brake),
-    })
+    });
+    // Only a way round a body leans; the others are saved as ever.
+    if tilt != Vec3::ZERO {
+        out["tilt"] = json!(vec3(tilt));
+    }
+    out
 }
 
 /// Trajectory and warnings are computed from the plan.
@@ -804,6 +809,10 @@ fn read_plan(v: &Value) -> Result<Plan, String> {
         flip_time: num(v, "flip_time", 0.0, 1e6)?,
         boost: vector(v, "boost", MAX_VEL)?,
         brake: vector(v, "brake", MAX_VEL)?,
+        tilt: match v.get("tilt") {
+            Some(_) => vector(v, "tilt", 1.0)?,
+            None => Vec3::ZERO,
+        },
     };
     let duration = plan.delta_v() / plan.accel + plan.flip_time;
     if duration > MAX_PLAN {
@@ -1110,4 +1119,30 @@ fn read_engine(v: &Value) -> Result<Engine, String> {
         locked: boolean(v, "locked")?,
         finished: list(v, "finished", READINGS)?.iter().map(read_run).collect::<Result<_, _>>()?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The lean of a plan that goes round something is saved; a plan without one writes none, as
+    /// saves had it before.
+    #[test]
+    fn the_lean_of_a_plan_is_saved() {
+        let start = State { t: 1e9, pos: Vec3::new(1e11, 2e10, 0.0), vel: Vec3::Z };
+        let straight = Plan {
+            start,
+            accel: 3.0,
+            flip_time: 120.0,
+            boost: Vec3::new(1e4, 0.0, 0.0),
+            brake: Vec3::new(-1e4, 0.0, 0.0),
+            tilt: Vec3::ZERO,
+        };
+        assert!(plan(straight).get("tilt").is_none());
+        for tilt in [Vec3::ZERO, Vec3::new(0.0, -0.05, 0.12)] {
+            let leaning = Plan { tilt, ..straight };
+            let read = read_plan(&plan(leaning)).unwrap();
+            assert_eq!((read.tilt, read.boost, read.brake), (tilt, leaning.boost, leaning.brake));
+        }
+    }
 }

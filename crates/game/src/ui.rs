@@ -95,6 +95,9 @@ const ICON_SPACE: &str = "   ";
 /// order of entity allocation would decide who covers whom.
 pub const BELOW_HUD: GlobalZIndex = GlobalZIndex(-1);
 
+/// Within this distance in m an asteroid is named in the ship view.
+const ASTEROID_NAMED: f64 = 1e9;
+
 /// Absolutely positioned node; the position is replaced on first use.
 fn absolute() -> Node {
     Node {
@@ -586,6 +589,13 @@ pub fn markers(
     // The destination's planet keeps its name when the target mark means something else.
     let planet_marked = target_station.is_none();
     let named = |v: &(Body, [f64; 2], f64)| !planet_marked || v.0 != destination;
+    // An asteroid is named only where one is, or on the way there.
+    let near = |b: Body| {
+        !b.is_small()
+            || b == destination
+            || (b.position(ship.t) - ship.pos).length() < ASTEROID_NAMED
+    };
+    visible.retain(|v| near(v.0));
     for (body, center, radius) in visible.into_iter().filter(named) {
         let label = hud::body_name(body).to_string();
         let name = Mark::Name(body);

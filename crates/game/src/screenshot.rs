@@ -35,14 +35,15 @@
 //!   `FLIPBURN_RADII` (distance from its centre in body radii, default 4), `FLIPBURN_PHASE` (angle
 //!   Sun-body-viewer, 30), `FLIPBURN_LATITUDE` (elevation above the ecliptic, 0),
 //!   `FLIPBURN_LOOK_SIDE` and `FLIPBURN_LOOK_UP` (look that many degrees aside).
-//! - `FLIPBURN_HARBOR=x,y,z`, `FLIPBURN_DEPOT=x,y,z`: stand near Harbor 1 or Depot 2, in m in the
+//! - `FLIPBURN_HARBOR=x,y,z`, `FLIPBURN_DEPOT=x,y,z`, `FLIPBURN_CERES=x,y,z`,
+//!   `FLIPBURN_VESTA=x,y,z`: stand near Harbor 1, Depot 2, Ceres Port or Vesta Post, in m in the
 //!   station's body frame (x ring axis or truss, z towards the Sun); the camera looks past the ship
 //!   at it, `FLIPBURN_LOOK_SIDE` and `FLIPBURN_LOOK_UP` aside. Depot 2 stands at Mars, so the date
 //!   should be near the arrival of a flight there.
 //! - `FLIPBURN_SKY=center|anticenter|nebula1` to `nebula4|sun`: look at the sky towards the
 //!   galactic centre, the anticentre, a nebula of the sky or the Sun, `FLIPBURN_LOOK_SIDE` and `FLIPBURN_LOOK_UP` aside.
 //! - `FLIPBURN_VIEW=map`: the map instead of the ship view, with
-//!   `FLIPBURN_MAP_FOCUS=<body|ship|harbor|depot>`, `FLIPBURN_MAP_SELECT=<…>` (clicked object),
+//!   `FLIPBURN_MAP_FOCUS=<body|ship|harbor|depot|ceresport|vestapost>`, `FLIPBURN_MAP_SELECT=<…>` (clicked object),
 //!   `FLIPBURN_MAP_DISTANCE` (m), `FLIPBURN_MAP_PITCH` and `FLIPBURN_MAP_YAW` (degrees).
 //!   Body names are the English ones.
 //!
@@ -217,7 +218,12 @@ fn place(game: &mut Game) -> Option<(State, Body)> {
 /// Place near a station from `FLIPBURN_HARBOR` or `FLIPBURN_DEPOT` and the direction from the
 /// station to it in scene axes.
 fn station_spot(game: &mut Game) -> Option<(State, DVec3)> {
-    let spots = [("FLIPBURN_HARBOR", Site::Harbor1), ("FLIPBURN_DEPOT", Site::Depot2)];
+    let spots = [
+        ("FLIPBURN_HARBOR", Site::Harbor1),
+        ("FLIPBURN_DEPOT", Site::Depot2),
+        ("FLIPBURN_CERES", Site::CeresPort),
+        ("FLIPBURN_VESTA", Site::VestaPost),
+    ];
     let (name, site, text) = spots
         .into_iter()
         .find_map(|(name, site)| std::env::var(name).ok().map(|text| (name, site, text)))?;
@@ -347,10 +353,15 @@ fn aside(toward: DVec3) -> DVec3 {
 fn chart_view(view: &mut View, game: &mut Game) {
     let focus = |name: &str| {
         let ship = name.eq_ignore_ascii_case("ship").then_some(Focus::Ship);
-        let station = [("harbor", Site::Harbor1), ("depot", Site::Depot2)]
-            .into_iter()
-            .find(|s| name.eq_ignore_ascii_case(s.0))
-            .map(|s| Focus::Station(s.1));
+        let station = [
+            ("harbor", Site::Harbor1),
+            ("depot", Site::Depot2),
+            ("ceresport", Site::CeresPort),
+            ("vestapost", Site::VestaPost),
+        ]
+        .into_iter()
+        .find(|s| name.eq_ignore_ascii_case(s.0))
+        .map(|s| Focus::Station(s.1));
         ship.or(station).or_else(|| body_named(name).map(Focus::Body))
     };
     let mut pose = view.cam.pose;

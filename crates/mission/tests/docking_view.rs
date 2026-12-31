@@ -74,8 +74,8 @@ impl At {
         ship["attitude"] = json!([w, x, y, z]);
         ship["rates"] = json!([0.0, 0.0, 0.0]);
         ship["docking"] = json!({ "port": self.port, "align": false });
-        if self.site == Site::Depot2 {
-            ship["docking"]["site"] = json!("Depot2");
+        if self.site != Site::Harbor1 {
+            ship["docking"]["site"] = json!(format!("{:?}", self.site));
         }
         Voyage::from_json(&json).unwrap()
     }
