@@ -1,4 +1,4 @@
-//! The four guns on the hull: `assets/pdc.glb` once per place of `mission::defence::mounts`, its
+//! The guns on the hull: `assets/pdc.glb` once per mounting place of the ship, in its size, its
 //! nodes `Turret`, `Cradle` and `Barrels` driven by `mission::defence::Turret`. They hang on the
 //! ship root, so they turn, shade and vanish with the ship, and their materials are treated like
 //! those of the hull.
@@ -13,10 +13,10 @@ use crate::{
 };
 use bevy::{prelude::*, world_serialization::WorldInstanceReady};
 use mission::{
-    defence::mounts::MOUNTS,
+    fleet::design,
     scene::{quat_to_scene, to_scene},
 };
-use sim::debris::TICK;
+use sim::{ShipId, debris::TICK};
 use std::f64::consts::{PI, TAU};
 
 /// Model file in `assets`.
@@ -45,7 +45,7 @@ impl GunModel {
     }
 }
 
-/// Root of one gun, index into [`MOUNTS`].
+/// Root of one gun, index into [`mission::fleet::Design::mounts`].
 #[derive(Component)]
 pub struct Gun(usize);
 
@@ -73,23 +73,32 @@ impl Plugin for GunsPlugin {
     }
 }
 
-/// Puts the four guns on the ship.
-fn setup(mut commands: Commands, assets: Res<AssetServer>, ship: Single<Entity, With<ShipRoot>>) {
-    let loader = Loader::new(&assets, FILE, "Gun model");
-    for (index, mount) in MOUNTS.iter().enumerate() {
+/// Loads the gun model and puts the guns on the ship.
+fn setup(
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    ship: Single<Entity, With<ShipRoot>>,
+    game: Res<Game>,
+) {
+    let model =
+        GunModel { loader: Loader::new(&assets, FILE, "Gun model"), glow: Vec::new(), lit: 1.0 };
+    mount(&mut commands, &model, *ship, game.ship_id());
+    commands.insert_resource(model);
+}
+
+/// Puts one gun at every mounting place of `id` below `ship`; also after a change of ship, with
+/// the model that is loaded already.
+pub fn mount(commands: &mut Commands, model: &GunModel, ship: Entity, id: ShipId) {
+    // Guns added later do not wait for the loading.
+    let shown = if model.loader.ready() { Visibility::Inherited } else { Visibility::Hidden };
+    for (index, mount) in design(id).mounts.iter().enumerate() {
         let place = Transform::from_translation(vec3(to_scene(mount.position)))
-            .with_rotation(quat(quat_to_scene(mount.frame())));
+            .with_rotation(quat(quat_to_scene(mount.frame())))
+            .with_scale(Vec3::splat(mount.scale as f32));
         commands
-            .spawn((
-                WorldAssetRoot(loader.scene()),
-                place,
-                Visibility::Hidden,
-                Gun(index),
-                ChildOf(*ship),
-            ))
+            .spawn((WorldAssetRoot(model.loader.scene()), place, shown, Gun(index), ChildOf(ship)))
             .observe(ready);
     }
-    commands.insert_resource(GunModel { loader, glow: Vec::new(), lit: 1.0 });
 }
 
 /// Observer, when one gun is instantiated: marks its moving nodes; the first also adjusts the
@@ -169,11 +178,11 @@ fn lights(
     }
 }
 
-/// Yaw and elevation of the four guns at one tick.
-#[derive(Clone, Copy, Default)]
+/// Yaw and elevation of the guns at one tick.
+#[derive(Clone, Default)]
 struct Pose {
     tick: f64,
-    angles: [(f64, f64); 4],
+    angles: Vec<(f64, f64)>,
 }
 
 /// The last two states seen and the drawn turn of the barrels.
@@ -181,7 +190,7 @@ struct Pose {
 struct History {
     before: Pose,
     now: Pose,
-    barrels: [f64; 4],
+    barrels: Vec<f64>,
     /// Clock of the last frame in ticks.
     seen: f64,
 }
@@ -197,25 +206,34 @@ fn drive(
     let tick = clock.ticks as f64;
     let at = tick + clock.remainder;
     let turrets = voyage.defence().turrets();
-    let angles = turrets.map(|t| (t.yaw, t.elevation));
+    let angles: Vec<(f64, f64)> = turrets.iter().map(|t| (t.yaw, t.elevation)).collect();
     let h = &mut *history;
     if tick != h.now.tick {
         // After a load or a long jump there is nothing to move from.
         let jump = !(0.0..=16.0).contains(&(tick - h.now.tick));
-        h.before = if jump { Pose { tick: tick - 1.0, angles } } else { h.now };
+        h.before =
+            if jump { Pose { tick: tick - 1.0, angles: angles.clone() } } else { h.now.clone() };
         h.now = Pose { tick, angles };
     } else {
         h.now.angles = angles;
+    }
+    // A first frame at tick 0, or another ship with other guns: nothing to move from.
+    if h.before.angles.len() != h.now.angles.len() {
+        h.before = Pose { tick: h.now.tick - 1.0, angles: h.now.angles.clone() };
     }
     let span = (h.now.tick - h.before.tick).max(1.0);
     let share = ((at - 1.0 - h.before.tick) / span).clamp(0.0, 1.0);
     let flown = (at - h.seen).clamp(0.0, 8.0) * TICK;
     h.seen = at;
+    h.barrels.resize(turrets.len(), 0.0);
     for (angle, turret) in h.barrels.iter_mut().zip(turrets) {
         *angle = (*angle + turret.spin * BARRELS * flown) % TAU;
     }
     for (&Joint { gun, part }, mut transform) in &mut joints {
-        let (before, now) = (h.before.angles[gun], h.now.angles[gun]);
+        // After a change of ship the old guns are still there for one frame.
+        let (Some(&before), Some(&now)) = (h.before.angles.get(gun), h.now.angles.get(gun)) else {
+            continue;
+        };
         let turn = match part {
             Moves::Yaw => {
                 // The shorter way round.

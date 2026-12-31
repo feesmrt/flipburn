@@ -28,6 +28,15 @@
 - A journey ends with the orbit data in 2050. Venus, Mercury and Jupiter have no
   station, so their legs end without a place to refuel.
 
+## Solar arrays
+
+- Unfolded arrays are not hit by rocks, do not collide with anything and do not
+  get in the way of the guns (they fold during an alarm).
+- They have no mass or inertia in the flight and throw no shadow on one another
+  in the power figures.
+- An empty battery has no effect but a warning.
+- The learning mode keeps them folded.
+
 ## Stations
 
 - [Docking](guide/docking.md) is the only contact with a station: it happens
@@ -56,6 +65,8 @@
 
 - There is **no external interface** (no network or ROS 2 API) for controlling
   the ship from outside.
+- The learning mode always flies the Kestrel.
+- The map marks every [ship](guide/ships.md) alike.
 - Windows and Linux have not been tested.
 - The 3D view has no ray tracing. The camera feel with a real mouse and some
   English texts still need more testing.

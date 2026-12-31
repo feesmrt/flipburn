@@ -178,7 +178,7 @@ row:
 |---|---|---|
 | Refuel | `5` | 5 t per second, a whole tank takes 50 s; press again to stop |
 | Repair hull | `6` | 2 % per second; only needed after [hits by rock](../physics/defence.md) |
-| Reload guns | `7` | 256 rounds per second, a full magazine holds 6,000 |
+| Reload guns | `7` | 256 rounds per second, a full magazine holds 3,000 to 9,000, [by ship](ships.md) |
 | Fly on | `Enter` | the row shows destination, flight time and propellant; `Z` and `G` / `F` change them |
 | Undock | `Shift`+`4` | the clamps open and push the ship off with 0.2 m/s |
 

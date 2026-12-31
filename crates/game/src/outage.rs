@@ -13,8 +13,8 @@
 //!
 //! - `FLIPBURN_SEQUENCE=A:2,H:6,5:6,-9:40`: key and that many seconds of flight time, one after the
 //!   other. `5` to `9` (with a minus: Shift), `A D W S V C` held, `H M B X` pressed once, `Z`
-//!   ignites or aborts (comma key), `drill` starts a practice against rocks (`Shift`+`B`), `ok`
-//!   dismisses a message.
+//!   ignites or aborts (comma key), `drill` starts a practice against rocks (`Shift`+`B`),
+//!   `exercise` the exercise of the arrays (`Shift`+`T`), `ok` dismisses a message.
 //! - `FLIPBURN_HINTS=<n>`: then reveal this many hints.
 //!
 //! [`OutagePlugin`] registers its setups and the terminal's at `Startup`. In `Update`, chained
@@ -40,6 +40,7 @@ use bord::{
 use lang::t;
 use mission::{
     Controls, Systems, Voyage,
+    array_control::ArrayProgram,
     burn::{self, End},
     defence::Gunner,
     hud,
@@ -109,6 +110,7 @@ pub fn systems(session: &Session) -> Systems {
         engine: session.is_unlocked(System::Engine),
         drill: session.is_unlocked(System::Defence),
         guns: session.is_done(System::Defence),
+        arrays: session.is_unlocked(System::Solar),
     }
 }
 
@@ -383,6 +385,8 @@ impl State {
     fn connect(&mut self, voyage: &mut Voyage) {
         // A new program takes over a running practice from the start.
         let mut renewed = false;
+        // Likewise for a running exercise of the arrays.
+        let mut new_arrays = false;
         // In order: a solved chapter unlocks the next one within the same frame.
         for system in System::ALL {
             if !self.session.is_unlocked(system) {
@@ -396,6 +400,7 @@ impl State {
                 if let Some(program) = computer.program() {
                     self.session.load_program(program);
                     renewed |= system == System::Defence;
+                    new_arrays |= system == System::Solar;
                 }
             }
         }
@@ -417,6 +422,23 @@ impl State {
         voyage.set_pilot(program(System::Attitude).map(|p| p as Arc<dyn Pilot>));
         let engine = program(System::Engine).map(|p| p as Arc<dyn burn::Program>);
         voyage.set_engine_program(engine, self.session.long_goal());
+        voyage.set_array_program(program(System::Solar).map(|p| p as Arc<dyn ArrayProgram>));
+        if voyage.exercise().is_some() {
+            let crashed =
+                self.station(System::Solar).program().is_none_or(|p| p.problem().is_some());
+            if crashed {
+                // The board shows what went wrong.
+                voyage.stop_exercise();
+            } else if new_arrays {
+                voyage.stop_exercise();
+                self.start_exercise(voyage);
+            }
+        }
+        self.session.set_exercise(voyage.exercise().map(|e| {
+            let now = voyage.vessel().ticks();
+            let left = (mission::array_control::EXERCISE_TIME - e.time(now)).ceil().max(0.0);
+            (e.phase(now), left as u32)
+        }));
         if voyage.defence().drilling() {
             let crashed =
                 self.station(System::Defence).program().is_none_or(|p| p.problem().is_some());
@@ -444,7 +466,39 @@ impl State {
         let Some(program) = self.station(System::Defence).program() else { return };
         self.drills += 1;
         self.retry = None;
+        voyage.stop_exercise();
         voyage.start_drill(self.drills, Some(program as Arc<dyn Gunner>));
+    }
+
+    /// Starts the exercise of the arrays with the player's program, if there is one.
+    fn start_exercise(&mut self, voyage: &mut Voyage) {
+        if !self.session.can_exercise() {
+            return;
+        }
+        if let Ok(computer) = &mut self.stations[System::Solar.number()].computer {
+            // Forgets an earlier crash.
+            computer.restart();
+        }
+        self.retry = None;
+        voyage.stop_drill();
+        if !voyage.start_exercise() {
+            self.session.notice_localized(|| {
+                t!(
+                    "Die Übung geht nur im freien Flug: nicht angedockt und ohne Schub.",
+                    "The exercise needs free flight: not docked and without thrust."
+                )
+                .into()
+            });
+        }
+    }
+
+    /// `Shift`+`T` and the button: start the exercise, or end the one that is running.
+    fn toggle_exercise(&mut self, voyage: &mut Voyage) {
+        if voyage.exercise().is_some() {
+            voyage.stop_exercise();
+        } else {
+            self.start_exercise(voyage);
+        }
     }
 
     /// `Shift`+`B` and the button: start a practice, or end the one that is running.
@@ -484,6 +538,9 @@ impl State {
         }
         let engine = voyage.engine();
         self.session.set_burn(engine.burning(), engine.temperature());
+        if let Some(report) = voyage.take_exercise_report() {
+            self.session.record_exercise(report);
+        }
         if let Some(report) = voyage.take_drill_report() {
             self.session.record_drill(report);
             let again = !report.passed && !self.session.is_done(System::Defence);
@@ -538,29 +595,82 @@ impl State {
     }
 
     /// The lines of the battery display; remaining time and warning are computed by the player's
-    /// program.
-    pub fn battery(&self) -> [(String, Tone); 4] {
-        let number = |x: f64| hud::decimal(x, 1);
-        // Rounded to tenths so that the question does not change every frame.
-        let charge = (self.charge * 10.0).floor() / 10.0;
-        let program = self.station(System::EmergencyPower).program();
-        let counted = self.session.is_solved(System::EmergencyPower, 1);
-        let hours = program.as_ref().filter(|_| counted);
-        // 0 hours with a charged battery cannot be right (fresh template with a solved task).
-        let hours = hours.and_then(|p| p.time_left(charge, CONSUMPTION)).filter(|&h| h != 0.0);
-        let warning = hours.zip(program).and_then(|(h, p)| p.warning(h)) == Some(true);
+    /// program. With the chapter about the arrays it shows the battery of the ship.
+    pub fn battery(&self, voyage: &Voyage) -> [(String, Tone); 4] {
+        if voyage.arrays_running() {
+            return self.ship_battery(voyage);
+        }
+        let charge = self.charge;
         let supply = if self.session.is_done(System::EmergencyPower) {
             (t!("Reaktor läuft", "Reactor running").into(), Tone::Good)
         } else {
-            let kw = number(CONSUMPTION);
+            let kw = hud::decimal(CONSUMPTION, 1);
             (t!(format!("Verbrauch {kw} kW"), format!("Usage {kw} kW")), Tone::Quiet)
         };
+        self.battery_lines(charge, supply, Some(CONSUMPTION))
+    }
+
+    /// The battery of the ship: the arrays and the drive fill it, `power` of chapter 7 works out
+    /// what the Sun gives.
+    fn ship_battery(&self, voyage: &Voyage) -> [(String, Tone); 4] {
+        let light = voyage.sunlight();
+        let power = voyage.power();
+        let charge = power.charge() * mission::power::CAPACITY / 3.6e6;
+        // What the battery loses, kW.
+        let drain = (mission::power::LOAD - light.solar) / 1e3;
+        let supply = if light.supplied {
+            (t!("Reaktor lädt", "Reactor charging").into(), Tone::Good)
+        } else if power.share() == 0.0 {
+            (t!("Solar: eingeklappt", "Solar: folded").into(), Tone::Caution)
+        } else if power.share() < 1.0 {
+            (t!("Solar: klappt …", "Solar: moving …").into(), Tone::Caution)
+        } else {
+            let solved = self.session.is_solved(System::Solar, 1);
+            let watts = self
+                .station(System::Solar)
+                .program()
+                .filter(|_| solved)
+                .and_then(|p| p.solar_power(&light.arrays, light.distance, light.shadow));
+            let kw = watts.map_or("?".into(), |w| format!("{:.0}", w / 1e3));
+            let tone = if drain < 0.0 { Tone::Good } else { Tone::Caution };
+            (format!("Solar {kw} kW"), tone)
+        };
+        let drains = !light.supplied && drain > 0.0;
+        self.battery_lines(charge, supply, drains.then_some(drain))
+    }
+
+    /// Charge, supply and, while the battery drains at `consumption` kW, how long it lasts.
+    fn battery_lines(
+        &self,
+        charge: f64,
+        supply: (String, Tone),
+        consumption: Option<f64>,
+    ) -> [(String, Tone); 4] {
+        let number = |x: f64| hud::decimal(x, 1);
+        // Rounded to tenths so that the question does not change every frame.
+        let charge = (charge * 10.0).floor() / 10.0;
+        let program = self.station(System::EmergencyPower).program();
+        let counted = self.session.is_solved(System::EmergencyPower, 1);
+        let program = program.filter(|_| counted);
+        let consumption = consumption.map(|c| (c * 10.0).round() / 10.0).filter(|&c| c > 0.0);
+        // 0 hours with a charged battery cannot be right (fresh template with a solved task).
+        let hours = consumption
+            .zip(program.as_ref())
+            .and_then(|(c, p)| p.time_left(charge, c))
+            .filter(|&h| h != 0.0);
+        let warning = hours.zip(program.as_ref()).and_then(|(h, p)| p.warning(h)) == Some(true);
         let charge = number(charge);
-        let hours = hours.map_or("?".into(), number);
+        let lasts = match consumption {
+            Some(_) => {
+                let hours = hours.map_or("?".into(), number);
+                t!(format!("Reicht: {hours} h"), format!("Lasts: {hours} h"))
+            }
+            None => t!("Lädt", "Charging").into(),
+        };
         [
             (t!(format!("BATTERIE {charge} kWh"), format!("BATTERY {charge} kWh")), Tone::Text),
             supply,
-            (t!(format!("Reicht: {hours} h"), format!("Lasts: {hours} h")), Tone::Text),
+            (lasts, Tone::Text),
             if warning {
                 (t!("WARNUNG: knapp!", "WARNING: low!").into(), Tone::Problem)
             } else {
@@ -645,6 +755,7 @@ impl State {
             "X" => voyage.set_throttle(0.0),
             "Z" => voyage.ignite(),
             "drill" => self.toggle_drill(voyage),
+            "exercise" => self.toggle_exercise(voyage),
             "ok" => self.session.dismiss_message(),
             _ => {
                 let Ok(number) = key.parse::<i32>() else { return };
@@ -1016,8 +1127,12 @@ fn keys(
         terminal.show();
     }
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-    if shift && keys.just_pressed(KeyCode::KeyB) || clicked(Knob::Drill) {
+    let arrays = state.session.current() == System::Solar;
+    if shift && keys.just_pressed(KeyCode::KeyB) || !arrays && clicked(Knob::Drill) {
         state.toggle_drill(game.voyage());
+    }
+    if shift && keys.just_pressed(KeyCode::KeyT) || arrays && clicked(Knob::Drill) {
+        state.toggle_exercise(game.voyage());
     }
 }
 
@@ -1152,8 +1267,8 @@ fn overlay(
     let message = state.session.message().filter(|_| calm);
     // In a practice the defence panel stands where the battery does.
     let quiet = !game.voyage().defence().drilling();
-    let battery =
-        (calm && quiet && power.on && screen.0.view == ViewKind::Ship).then(|| state.battery());
+    let battery = (calm && quiet && power.on && screen.0.view == ViewKind::Ship)
+        .then(|| state.battery(game.voyage()));
     // Below everything the performance display takes at the top right.
     let below = occupied.0.iter().filter(|r| r.min[1] <= 10.0 && r.min[0] > window_right(&l));
     let below = below.map(|r| r.min[1] + r.size[1]).fold(0.0, f64::max);
@@ -1316,7 +1431,8 @@ fn draw(
     let tip = next.filter(|_| state.tips_shown());
     // In a tiny window the long names do not fit side by side.
     let narrow = area.size[0] < 300.0 * s;
-    let practice = system == System::Defence && state.session.can_drill();
+    let exercise = system == System::Solar && state.session.can_exercise();
+    let practice = system == System::Defence && state.session.can_drill() || exercise;
     // Three buttons beside each other need the short names sooner.
     let narrow = narrow || practice && area.size[0] < 450.0 * s;
     let label = |knob| match knob {
@@ -1330,13 +1446,22 @@ fn draw(
         ),
         Knob::Open if narrow => "Code (.)".into(),
         Knob::Open => t!("Programmieren (.)", "Write code (.)").into(),
-        Knob::Drill if voyage.defence().drilling() => {
+        Knob::Drill if exercise && voyage.exercise().is_some() => {
+            if narrow {
+                t!("Abbrechen", "Stop").into()
+            } else {
+                t!("Abbrechen (Shift+T)", "Stop (Shift+T)").into()
+            }
+        }
+        Knob::Drill if !exercise && voyage.defence().drilling() => {
             if narrow {
                 t!("Abbrechen", "Stop").into()
             } else {
                 t!("Abbrechen (Shift+B)", "Stop (Shift+B)").into()
             }
         }
+        Knob::Drill if exercise && narrow => t!("Übung", "Exercise").into(),
+        Knob::Drill if exercise => t!("Übung (Shift+T)", "Exercise (Shift+T)").into(),
         Knob::Drill if narrow => t!("Probe", "Trial").into(),
         Knob::Drill => t!("Probe (Shift+B)", "Trial (Shift+B)").into(),
     };

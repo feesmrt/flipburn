@@ -19,6 +19,7 @@ use mission::{
         keys::{self as thruster_keys, Held, ThrusterKey},
         view,
     },
+    fleet::design,
     flight::date_in_range,
     scene::CameraMode,
     screen::{Click, ViewKind, zoom_steps},
@@ -27,7 +28,8 @@ use sim::{Aim, Vec3 as DVec3, time::DAY};
 
 /// One-shot keys, every frame:
 ///
-/// - 1 ship view (there while docking: hatch camera on / off), 2 map, T toggle; Tab cycle the map
+/// - 1 ship view (there while docking: hatch camera on / off), 2 map, T toggle (Shift+T: solar
+///   arrays open / folded); Tab cycle the map
 ///   focus (Shift: backwards), in the ship view while docking the next port instead.
 /// - Space pause, Up / Down faster / slower time.
 /// - M manual control, P autopilot, N coast, 4 orbit autopilot, Shift+4 docking mode.
@@ -58,11 +60,15 @@ pub fn keys(
     if keys.just_pressed(KeyCode::Digit2) {
         screen.0.view = ViewKind::Map;
     }
-    if keys.just_pressed(KeyCode::KeyT) {
+    let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    // With Shift, T belongs to the solar arrays.
+    if keys.just_pressed(KeyCode::KeyT) && !shift {
         screen.0.toggle_view();
     }
     let voyage = game.voyage();
-    let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    if keys.just_pressed(KeyCode::KeyT) && shift {
+        voyage.toggle_arrays();
+    }
     if keys.just_pressed(KeyCode::Space) {
         voyage.toggle_pause();
     }
@@ -151,10 +157,10 @@ pub fn keys(
         voyage.set_throttle(1.0);
     }
     if keys.just_pressed(KeyCode::KeyG) {
-        voyage.pending.g = step_g(voyage.pending.g, 1);
+        voyage.pending.g = step_g(voyage.pending.g, 1, voyage.ship_id());
     }
     if keys.just_pressed(KeyCode::KeyF) {
-        voyage.pending.g = step_g(voyage.pending.g, -1);
+        voyage.pending.g = step_g(voyage.pending.g, -1, voyage.ship_id());
     }
     let days = if shift { 30.0 } else { 1.0 };
     for (key, sign) in [(KeyCode::ArrowRight, 1.0), (KeyCode::ArrowLeft, -1.0)] {
@@ -269,7 +275,8 @@ pub fn mouse(
     ship.drag = held;
     // While docking the camera that hangs on the ship takes the input.
     let orbit = if ship.dock.active() { &mut ship.dock.orbit } else { &mut ship.orbit };
-    orbit.zoom(sensitivity * zoom_steps(f64::from(scroll.delta.y), pixels));
+    let closest = design(game.ship_id()).cameras.min_distance;
+    orbit.zoom(sensitivity * zoom_steps(f64::from(scroll.delta.y), pixels), closest);
     if let Some(d) = drag {
         orbit.drag(sensitivity * f64::from(d.x), sensitivity * f64::from(d.y));
     }

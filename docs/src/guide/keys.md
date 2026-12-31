@@ -12,6 +12,7 @@ where you type with your own layout. `Z` and `Y` both work for the next target.
 | `F3` (free flight also `3`) | performance display |
 | `Shift`+`3` / `Shift`+`F3` | VSync off / on, while the display is open (learning mode: `Shift`+`F3`) |
 | `1` / `2` / `T` | ship view / map / switch |
+| `Shift`+`T` | [solar arrays](solar.md) open / folded; in the learning mode start / stop the exercise of chapter 7 |
 | `1` (ship view while docking) | view out of the hatch on / off |
 | `.` (ship view while docking) | [arrows at the ship](docking.md#which-way-is-which) on / off |
 | `Space` | pause |

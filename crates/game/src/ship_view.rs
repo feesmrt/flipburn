@@ -3,7 +3,8 @@
 //! scene origin (floating origin), scene axes are those of `mission::scene::to_scene` (y = ecliptic
 //! north), lengths in m.
 //!
-//! [`setup`] runs at `Startup`. In the `Update` chain of `main`, after input and camera switch:
+//! [`setup`] runs at `Startup`; [`spawn_ship`] makes the parts of one ship, again after a change
+//! of ship (`refit`). In the `Update` chain of `main`, after input and camera switch:
 //! [`camera`] (computes [`Frame`], which everything later reads), [`ship`], [`plume`], [`puffs`],
 //! `planets::update`, [`sky`], [`light()`], [`shine`], [`engine`]; [`shadows`] follows after `light`.
 //! The module owns `Frame`; [`Place`] and [`Firing`] are inserted only by the picture helper.
@@ -28,13 +29,14 @@ use bevy::{
 use mission::{
     blast,
     docking::view as dock_view,
+    fleet::design,
     light,
     model::{self, MeshData},
     scene::{self, CameraMode, quat_to_scene, to_scene},
     screen::pixel_angle,
     thrusters,
 };
-use sim::{Quat as DQuat, State, Vec3 as DVec3};
+use sim::{Quat as DQuat, ShipId, State, Vec3 as DVec3};
 
 /// Vertical field of view of the ship camera in radians.
 pub const FOV_Y: f64 = 0.9;
@@ -50,7 +52,7 @@ const SEED: u64 = 1;
 /// Illuminance at 1 AU in lux. At Bevy's default exposure white stays below burning out and matt
 /// black stays dark.
 const SUNLIGHT: f64 = 7_500.0;
-/// Near plane of the ship camera in m,
+/// Near plane of the ship camera in m for the Kestrel; it grows with the closest camera distance,
 const NEAR: f32 = 0.5;
 /// and while it looks out of the hatch.
 const HATCH_NEAR: f32 = 0.05;
@@ -92,13 +94,14 @@ pub struct Place(pub State);
 /// The camera of the ship view (order 0, render layer 0).
 #[derive(Component)]
 pub struct ShipCamera;
-/// Parent of hull, plume, thrusters and engine lamps; carries the attitude.
+/// Parent of hull, plume, thrusters and engine lamps; carries the attitude. Holds the ship they
+/// were built for.
 #[derive(Component)]
-pub struct ShipRoot;
-/// Exhaust jet of the main engine.
+pub struct ShipRoot(pub ShipId);
+/// Exhaust jet of the main engine at this index in [`mission::fleet::Design::nozzles`].
 #[derive(Component)]
-pub struct Plume;
-/// Gas puff of the thruster at this index in [`thrusters::THRUSTERS`].
+pub struct Plume(usize);
+/// Gas puff of the thruster at this index in [`mission::fleet::Design::thrusters`].
 #[derive(Component)]
 pub struct Puff(usize);
 /// The star mesh.
@@ -182,7 +185,9 @@ pub fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     assets: Res<AssetServer>,
+    game: Res<Game>,
 ) {
+    let id = game.ship_id();
     let environment = environment::light(&mut commands, &mut images);
     commands.spawn((
         Camera3d::default(),
@@ -201,33 +206,7 @@ pub fn setup(
         ShipCamera,
     ));
 
-    // Ship: root, plume and one puff per thruster nozzle, then the model.
-    let plume = (meshes.add(mesh(model::plume())), materials.add(additive()));
-    let ship = commands.spawn((Transform::default(), Visibility::default(), ShipRoot)).id();
-    commands.spawn((
-        Mesh3d(plume.0),
-        MeshMaterial3d(plume.1),
-        Transform::default(),
-        Visibility::Hidden,
-        Plume,
-        NO_SHADOWS,
-        ChildOf(ship),
-    ));
-    let puff = (meshes.add(mesh(model::puff())), materials.add(additive()));
-    for (index, thruster) in thrusters::THRUSTERS.iter().enumerate() {
-        let along = Quat::from_rotation_arc(Vec3::NEG_X, vec3(to_scene(thruster.exhaust)));
-        commands.spawn((
-            Mesh3d(puff.0.clone()),
-            MeshMaterial3d(puff.1.clone()),
-            Transform::from_translation(vec3(to_scene(thruster.pos))).with_rotation(along),
-            Visibility::Hidden,
-            Puff(index),
-            NO_SHADOWS,
-            ChildOf(ship),
-        ));
-    }
-    ship_model::spawn(&mut commands, &assets, ship);
-
+    spawn_ship(&mut commands, &mut meshes, &mut materials, &assets, id);
     // Star size follows the window at start.
     let angle = pixel_angle(FOV_Y, f64::from(window.height()));
     let sky = model::star_mesh(&scene::stars(STARS, SEED), STAR_DISTANCE, angle);
@@ -254,13 +233,54 @@ pub fn setup(
             Shine(slot),
         ));
     }
+}
+
+/// Spawns everything that belongs to one ship: the root with plumes, thruster puffs, engine lamps
+/// and the model. Returns the root.
+pub fn spawn_ship(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    assets: &AssetServer,
+    id: ShipId,
+) -> Entity {
+    let ship_design = design(id);
+    // Ship: root, plume and one puff per thruster nozzle, then the model.
+    let plume = (meshes.add(mesh(model::plume())), materials.add(additive()));
+    let ship = commands.spawn((Transform::default(), Visibility::default(), ShipRoot(id))).id();
+    for index in 0..ship_design.nozzles.len() {
+        commands.spawn((
+            Mesh3d(plume.0.clone()),
+            MeshMaterial3d(plume.1.clone()),
+            Transform::default(),
+            Visibility::Hidden,
+            Plume(index),
+            NO_SHADOWS,
+            ChildOf(ship),
+        ));
+    }
+    let puff = (meshes.add(mesh(model::puff())), materials.add(additive()));
+    for (index, thruster) in ship_design.thrusters.iter().enumerate() {
+        let along = Quat::from_rotation_arc(Vec3::NEG_X, vec3(to_scene(thruster.exhaust)));
+        commands.spawn((
+            Mesh3d(puff.0.clone()),
+            MeshMaterial3d(puff.1.clone()),
+            Transform::from_translation(vec3(to_scene(thruster.pos))).with_rotation(along),
+            Visibility::Hidden,
+            Puff(index),
+            NO_SHADOWS,
+            ChildOf(ship),
+        ));
+    }
+    ship_model::spawn(commands, assets, ship, ship_design.model);
     // Lamps of the exhaust: without them the jet lights nothing.
+    let lamps = light::engine_light(id);
     for index in 0..3 {
-        let position = vec3(light::engine_position(index));
+        let position = vec3(lamps.position(index));
         commands.spawn((
             SpotLight {
                 color: linear(light::ENGINE_COLOR),
-                range: light::ENGINE_RANGE as f32,
+                range: lamps.range() as f32,
                 radius: 1.0,
                 intensity: 0.0,
                 // Without shadows the jet would shine through shield and tanks.
@@ -269,12 +289,13 @@ pub fn setup(
                 inner_angle: 0.6 * light::ENGINE_ANGLE as f32,
                 ..default()
             },
-            Transform::from_translation(position).looking_at(vec3(light::ENGINE_AIM), Vec3::X),
+            Transform::from_translation(position).looking_at(vec3(lamps.aim()), Vec3::X),
             Visibility::Hidden,
             EngineLamp,
             ChildOf(ship),
         ));
     }
+    ship
 }
 
 /// Linear RGB colour.
@@ -316,7 +337,9 @@ pub fn camera(
     match since {
         Some(t) => {
             // Pull back by a factor, so that the mouse keeps zooming.
-            let back = (blast::PULL_DISTANCE / *start.get_or_insert(orbit.distance)).max(1.0);
+            let size = design(game.ship_id()).blast_size;
+            let back =
+                (blast::PULL_DISTANCE * size / *start.get_or_insert(orbit.distance)).max(1.0);
             eased = blast::pull(t);
             orbit.distance *= 1.0 + (back - 1.0) * eased;
             shake = blast::shake(t);
@@ -325,18 +348,22 @@ pub fn camera(
     }
     // A crash and a new journey go there at once, so an explosion is seen by the free camera.
     let voyage = game.voyage();
+    let id = voyage.ship_id();
     let jump = voyage.crash().is_some() || voyage.journey() != *journey;
     *journey = voyage.journey();
+    view.dock.start = design(id).cameras.dock_distance;
     view.dock.step(voyage.dock_site().is_some(), jump, time.delta_secs_f64());
     let mut pose = match (view.mode, voyage.approach()) {
         (CameraMode::Hatch, Some((_, r))) => {
-            scene::hatch_pose(attitude, dock_view::hatch_eye(r.along))
+            scene::hatch_pose(id, attitude, dock_view::hatch_eye(r.along))
         }
-        (CameraMode::Orbit, _) => view.dock.pose(view.mode.pose(&orbit, attitude), attitude),
-        (mode, _) => mode.pose(&orbit, attitude),
+        (CameraMode::Orbit, _) => view.dock.pose(view.mode.pose(id, &orbit, attitude), attitude),
+        (mode, _) => mode.pose(id, &orbit, attitude),
     };
     // At the hatch the port comes closer than the usual near plane.
-    let near = if view.mode == CameraMode::Hatch { HATCH_NEAR } else { NEAR };
+    let cameras = &design(id).cameras;
+    let scale = (cameras.min_distance / scene::MIN_DISTANCE) as f32;
+    let near = if view.mode == CameraMode::Hatch { HATCH_NEAR } else { NEAR * scale };
     if let Projection::Perspective(lens) = projection.as_mut()
         && lens.near != near
     {
@@ -345,7 +372,9 @@ pub fn camera(
     if view.mode == CameraMode::Orbit {
         let body = scene::nearest_body(ship.pos, ship.t);
         let center = to_scene(body.position(ship.t) - ship.pos);
-        let margin = CLEARANCE + (BLAST_CLEARANCE - CLEARANCE) * eased;
+        let clearance = CLEARANCE * f64::from(scale);
+        let into = BLAST_CLEARANCE * design(id).blast_size;
+        let margin = clearance + (into - clearance) * eased;
         pose = scene::above_ground(pose, center, body.radius(), margin);
         // On the ground the horizon is level during the impact.
         if explosion.is_some_and(|b| b.normal.length() > 0.0) {
@@ -366,24 +395,25 @@ pub fn ship(frame: Res<Frame>, mut root: Single<&mut Transform, With<ShipRoot>>)
     root.rotation = quat(quat_to_scene(frame.attitude));
 }
 
-/// Shows the exhaust jet with length and width from the engine output.
-pub fn plume(
-    mut game: ResMut<Game>,
-    mut plume: Single<(&mut Transform, &mut Visibility), With<Plume>>,
-) {
-    let (transform, visibility) = &mut *plume;
-    let Some((root, length, radius)) = model::plume_shape(game.voyage().exhaust()) else {
-        **visibility = Visibility::Hidden;
-        return;
-    };
-    **visibility = Visibility::Inherited;
-    transform.translation = vec3(root);
-    transform.scale = Vec3::new(length as f32, radius as f32, radius as f32);
+/// Shows the exhaust jets with length and width from the engine output.
+pub fn plume(mut game: ResMut<Game>, mut plumes: Query<(&Plume, &mut Transform, &mut Visibility)>) {
+    let voyage = game.voyage();
+    let (nozzles, exhaust) = (design(voyage.ship_id()).nozzles, voyage.exhaust());
+    for (&Plume(index), mut transform, mut visibility) in &mut plumes {
+        let shape = nozzles.get(index).and_then(|n| model::plume_shape(n, exhaust));
+        let Some((root, length, radius)) = shape else {
+            *visibility = Visibility::Hidden;
+            continue;
+        };
+        *visibility = Visibility::Inherited;
+        transform.translation = vec3(to_scene(root));
+        transform.scale = Vec3::new(length as f32, radius as f32, radius as f32);
+    }
 }
 
 /// Forced thruster levels, only for the picture helper.
 #[derive(Resource)]
-pub struct Firing(pub [f64; thrusters::COUNT]);
+pub struct Firing(pub Vec<f64>);
 
 /// Thruster gas puffs, smoothed in real time.
 pub fn puffs(
@@ -391,22 +421,23 @@ pub fn puffs(
     menu: Option<Res<Menu>>,
     mut game: ResMut<Game>,
     firing: Option<Res<Firing>>,
-    mut shown: Local<Option<[f64; thrusters::COUNT]>>,
+    mut shown: Local<Vec<f64>>,
     mut puffs: Query<(&Puff, &mut Transform, &mut Visibility)>,
 ) {
-    let target = firing.map_or_else(|| game.voyage().thruster_levels(), |f| f.0);
-    let shown = shown.get_or_insert([0.0; thrusters::COUNT]);
+    let target = firing.map_or_else(|| game.voyage().thruster_levels(), |f| f.0.clone());
+    shown.resize(target.len(), 0.0);
+    let size = design(game.ship_id()).puff_size as f32;
     // With the menu open there is no afterglow: after loading it would otherwise show the old
     // voyage.
     let dt = if menu::closed(menu) { time.delta_secs_f64() } else { 1e3 };
-    thrusters::smooth(shown, &target, dt);
+    thrusters::smooth(&mut shown, &target, dt);
     for (&Puff(index), mut transform, mut visibility) in &mut puffs {
         let Some((length, radius)) = thrusters::puff_shape(shown[index]) else {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
         visibility.set_if_neq(Visibility::Inherited);
-        transform.scale = Vec3::new(length as f32, radius as f32, radius as f32);
+        transform.scale = Vec3::new(length as f32, radius as f32, radius as f32) * size;
     }
 }
 
@@ -453,7 +484,9 @@ pub fn engine(
 ) {
     // Bevy computes with lumens: I = Φ / 4π and E = I / d². The lux value is meant for 20 m
     // distance.
-    let lux = SUNLIGHT * light::engine_strength(game.voyage().exhaust());
+    // Lamps of a smaller cluster stand closer: their strength goes with the square.
+    let size = light::engine_light(game.voyage().ship_id()).size;
+    let lux = SUNLIGHT * light::engine_strength(game.voyage().exhaust()) * size * size;
     let lumen = (lux * 20.0 * 20.0 * 4.0 * std::f64::consts::PI) as f32;
     for (mut lamp, mut visibility) in &mut lamps {
         lamp.intensity = lumen;
@@ -464,6 +497,7 @@ pub fn engine(
 /// One shadow cascade tight around the ship per directional light; the Sun additionally gets one
 /// for a near station.
 pub fn shadows(
+    game: Res<Game>,
     frame: Res<Frame>,
     station: Res<StationShadow>,
     options: Res<Options>,
@@ -479,8 +513,9 @@ pub fn shadows(
     *last = Some(held);
     // The station depth also changes only in steps.
     let station = station.0.map(|(depth, radius)| ((depth / 10.0).round() * 10.0, radius + 10.0));
-    let ship = scene::shadow_cascades(held, None);
-    let both = scene::shadow_cascades(held, station);
+    let radius = design(game.ship_id()).radius;
+    let ship = scene::shadow_cascades(held, radius, None);
+    let both = scene::shadow_cascades(held, radius, station);
     for (mut light, mut cascades, sun) in &mut lights {
         let wanted = if sun { &both } else { &ship };
         light.shadow_maps_enabled = wanted.is_some() && options.settings.shadows;

@@ -12,16 +12,19 @@
 //! exit systems. Its `setup`s run in `PostStartup`. It owns [`Menu`], [`Store`], [`Options`] and
 //! [`LastState`].
 //!
+//! The choice of ship before a new journey is a page of the menu drawn by `ships`.
+//!
 //! - `FLIPBURN_SAVES=<folder>`: saves there instead of `spielstaende`.
 //! - `FLIPBURN_SETTINGS=<file>`: instead of `einstellungen.json`.
 //!
 //! Only for pictures (`FLIPBURN_SCREENSHOT`):
-//! `FLIPBURN_MENU=main|save|load|settings|restart`, `FLIPBURN_HELP=<tab number>`.
+//! `FLIPBURN_MENU=main|save|load|settings|restart|ships`, `FLIPBURN_HELP=<tab number>`.
 
 mod draw;
 mod help;
 mod options;
 mod saving;
+mod ships;
 
 pub use options::Options;
 
@@ -41,7 +44,7 @@ use mission::{
     help::{Click, Tab},
     menu::{self as logic, Action, Context, Page, Place, Screen, text},
 };
-use sim::Mode;
+use sim::{Mode, ShipId};
 use std::{
     collections::HashSet,
     path::PathBuf,
@@ -130,6 +133,11 @@ impl Menu {
     /// Title, text and rows of the current page.
     pub fn screen(&self, settings: &mission::settings::Settings) -> Screen {
         self.pages.screen(&self.context(settings))
+    }
+
+    /// The page shown.
+    pub fn page(&self) -> Page {
+        self.pages.page()
     }
 
     /// Selected row and column.
@@ -432,8 +440,13 @@ fn perform(world: &mut World, action: Action) {
             let problem = error.is_some();
             say(world, error.unwrap_or_default(), problem);
         }
-        Action::Restart => {
-            let result = saving::restart(world);
+        Action::Restart | Action::Start(_) => {
+            // A restart in the learning mode, a new journey with the chosen ship otherwise.
+            let ship = match action {
+                Action::Start(ship) => ship,
+                _ => ShipId::Kestrel,
+            };
+            let result = saving::restart(world, ship);
             let mut menu = world.resource_mut::<Menu>();
             menu.pages.home();
             (menu.waiting, menu.crashed) = (outage, false);
@@ -612,6 +625,7 @@ fn open_for_picture(mut menu: ResMut<Menu>) {
         "load" => Some(Page::Load),
         "settings" => Some(Page::Settings),
         "restart" => Some(Page::Restart),
+        "ships" => Some(Page::Ships),
         _ => None,
     };
 }
@@ -641,14 +655,16 @@ impl Plugin for MenuPlugin {
         // lie on top of each other.
         let pictures =
             (load_at_start, open_for_picture, help_for_picture).chain().after(screenshot::setup);
-        app.add_systems(PostStartup, (draw::setup, help::setup, pictures)).add_systems(
-            Update,
-            (
-                options::apply,
-                draw::draw.after(act).after(crate::input::advance).after(crate::ui::cameras),
-                help::draw.after(act).after(crate::input::advance).after(crate::ui::cameras),
-            ),
-        );
+        app.add_systems(PostStartup, (draw::setup, help::setup, ships::setup, pictures))
+            .add_systems(
+                Update,
+                (
+                    options::apply,
+                    draw::draw.after(act).after(crate::input::advance).after(crate::ui::cameras),
+                    help::draw.after(act).after(crate::input::advance).after(crate::ui::cameras),
+                    ships::draw.after(act).after(crate::input::advance).after(crate::ui::cameras),
+                ),
+            );
     }
 }
 

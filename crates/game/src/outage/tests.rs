@@ -88,7 +88,7 @@ fn hint(system: System, task: usize) -> &'static str {
     tip.split_once("durch: ").map_or(tip, |(_, code)| code)
 }
 
-fn open_tasks(state: &State) -> [Option<usize>; 6] {
+fn open_tasks(state: &State) -> [Option<usize>; 7] {
     System::ALL.map(|s| state.session.open_task(s))
 }
 
@@ -185,6 +185,52 @@ fn chapter_six(state: &mut State, v: &mut Voyage) {
     assert!(state.retry.is_none() && systems(&state.session).guns && v.armed());
 }
 
+fn chapter_seven(state: &mut State, v: &mut Voyage) {
+    let solar = System::Solar;
+    // The chapter is reached: the arrays obey the template, which says no.
+    state.connect(v);
+    assert!(v.arrays_running());
+    state.press(v, "ok", 20.0);
+    assert_eq!(v.arrays_shown().0, 0.0, "the template keeps them in");
+    let lines = state.battery(v).map(|l| l.0);
+    assert_eq!(lines[1], "Solar: eingeklappt", "{lines:?}");
+    assert!(lines[0].starts_with("BATTERIE 3"), "{lines:?}");
+
+    let mut source = solar.chapter().template.get().to_string();
+    let place = "    false\n}";
+    source = source.replacen(place, &format!("    {}\n}}", hint(solar, 0)), 1);
+    save(state, v, solar, &source);
+    assert_eq!(open_tasks(state)[6], Some(1));
+    state.press(v, "ok", 20.0);
+    assert_eq!(v.arrays_shown().0, 1.0);
+    assert_eq!(state.battery(v)[1].0, "Solar ? kW");
+
+    source = source.replacen("        0.0\n", &format!("{}\n", hint(solar, 1)), 1);
+    save(state, v, solar, &source);
+    assert_eq!(open_tasks(state)[6], Some(2));
+    assert_ne!(state.battery(v)[1].0, "Solar ? kW");
+
+    let comment = "    // Hier kommt deine Schleife hin.\n";
+    source = source.replacen(comment, &format!("{}\n", hint(solar, 2)), 1);
+    save(state, v, solar, &source);
+    assert_eq!(open_tasks(state)[6], Some(2), "only after the exercise");
+    state.toggle_exercise(v);
+    assert!(v.exercise().is_some());
+    // A second time ends it, and the ship lies as before.
+    state.toggle_exercise(v);
+    assert!(v.exercise().is_none());
+    state.toggle_exercise(v);
+    for _ in 0..2000 {
+        state.connect(v);
+        v.advance(0.1);
+        state.check(v);
+        if v.exercise().is_none() {
+            break;
+        }
+    }
+    assert_eq!(open_tasks(state)[6], None);
+}
+
 #[test]
 fn releases_follow_the_tasks() {
     let at = |not: usize, hand: usize| {
@@ -212,7 +258,7 @@ fn releases_follow_the_tasks() {
 }
 
 #[test]
-fn a_beginner_gets_through_all_six_chapters_from_fresh_templates() {
+fn a_beginner_gets_through_all_seven_chapters_from_fresh_templates() {
     let dir = Folder::new("weg");
     let mut outage = Outage::in_folder(dir.0.clone());
     let state = outage.state();
@@ -222,7 +268,7 @@ fn a_beginner_gets_through_all_six_chapters_from_fresh_templates() {
         let chapter = system.chapter();
         assert_eq!(fs::read_to_string(dir.0.join(chapter.file)).unwrap(), chapter.template.get());
     }
-    assert_eq!(open_tasks(state), [Some(0); 6]);
+    assert_eq!(open_tasks(state), [Some(0); 7]);
     assert!(!state.electricity(1.0).on);
 
     let not = System::EmergencyPower;
@@ -231,7 +277,7 @@ fn a_beginner_gets_through_all_six_chapters_from_fresh_templates() {
         source = with_body(&source, name, hint(not, task));
         save(state, &mut v, not, &source);
         assert_eq!(open_tasks(state)[0], (task < 2).then_some(task + 1));
-        let lines = state.battery().map(|l| l.0);
+        let lines = state.battery(&v).map(|l| l.0);
         assert_eq!(lines[2], if task == 0 { "Reicht: ? h" } else { "Reicht: 1,5 h" });
         assert_eq!(lines[3], if task < 2 { "" } else { "WARNUNG: knapp!" });
     }
@@ -247,7 +293,7 @@ fn a_beginner_gets_through_all_six_chapters_from_fresh_templates() {
     for _ in 0..100 {
         state.electricity(1.0);
     }
-    assert_eq!(state.battery().map(|l| l.0)[2..], ["Reicht: 12,0 h".to_string(), String::new()]);
+    assert_eq!(state.battery(&v).map(|l| l.0)[2..], ["Reicht: 12,0 h".to_string(), String::new()]);
 
     let hand = System::ManualControl;
     let mut source = hand.chapter().template.to_string();
@@ -290,12 +336,13 @@ fn a_beginner_gets_through_all_six_chapters_from_fresh_templates() {
     chapter_four(state, &mut v);
     chapter_five(state, &mut v);
     chapter_six(state, &mut v);
-    assert_eq!(open_tasks(state), [None; 6]);
+    chapter_seven(state, &mut v);
+    assert_eq!(open_tasks(state), [None; 7]);
 
     // At the next start everything is still there.
     state.save();
     let mut again = Outage::in_folder(dir.0.clone());
-    assert_eq!(open_tasks(again.state()), [None; 6]);
+    assert_eq!(open_tasks(again.state()), [None; 7]);
     assert_eq!(fs::read_to_string(dir.0.join("manual_control.rs")).unwrap(), source);
 }
 

@@ -7,6 +7,15 @@ The ship is `crates/game/assets/kestrel.glb` (see
 background and only then shows it. The exhaust plume and the 32 thruster puffs
 are meshes from `mission::model` and `mission::thrusters`.
 
+## Solar arrays
+
+`mission::arrays` gives the transform of every node of the three arrays for a
+fold share and a turn (the formula of `tools/ship/fold.py`, tested against
+`arrays.json`). `arrays.rs` in `game` finds the nodes by name when the model is
+ready and writes their transforms only when share or turns change. They cast
+shadows with the rest of the ship in the same passes; opened they reach 37 m
+from the axis, inside the ship's shadow range and the closest camera distance.
+
 ## Guns and swarms
 
 `guns.rs` puts four instances of `pdc.glb` on the ship and drives their nodes

@@ -72,7 +72,7 @@ desktop), and `Ctrl` with a click counts as a right click there. Fire with
 | medium | 20 | two small ones | 18 % |
 | large | 90 | three medium ones | 45 % |
 
-The ship carries 6,000 rounds; a swarm fought by the automatic takes about
+The Kestrel carries 6,000 rounds ([other ships](ships.md) 3,000 to 9,000); a swarm fought by the automatic takes about
 1,200. A hit shakes the view and costs hull. At 0 % the ship is destroyed, and
 `R` leads back to the last dock.
 

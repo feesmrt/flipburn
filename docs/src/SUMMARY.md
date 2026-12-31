@@ -9,10 +9,12 @@
 
 # Player guide
 
+- [The ships](guide/ships.md)
 - [Flying](guide/flying.md)
 - [Pointing the ship](guide/aiming.md)
 - [Docking at a station](guide/docking.md)
 - [Asteroid defence](guide/defence.md)
+- [Solar arrays and battery](guide/solar.md)
 - [The map](guide/map.md)
 - [Planning a flight](guide/planning.md)
 - [Menu, saves and settings](guide/menu-and-saves.md)
@@ -34,12 +36,14 @@
   - [Attitude control](physics/attitude.md)
   - [Orbits and impact](physics/orbits.md)
   - [Asteroid defence](physics/defence.md)
+  - [Solar arrays and power](physics/solar.md)
 - [Rendering](rendering/README.md)
   - [Cameras and layers](rendering/cameras.md)
   - [Planets, air and sky](rendering/planets-and-sky.md)
   - [Ship, station and blast](rendering/ship-station-blast.md)
 - [Learning mode internals](internals/learning-mode.md)
   - [Add a task or a chapter](internals/add-a-chapter.md)
+- [Add a ship](internals/add-a-ship.md)
 - [Models and textures](models.md)
 - [Contributing](contributing/index.md)
   - [Screenshots and scripted runs](contributing/screenshots.md)

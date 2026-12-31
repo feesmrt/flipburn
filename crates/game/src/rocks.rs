@@ -18,12 +18,13 @@ use bevy::{
 use mission::{
     defence::{
         effects::{Effects, drawn_radius, shape_of, tumble},
-        mounts::{MOUNTS, MUZZLE},
         shapes::{SHAPES, rock_mesh},
     },
+    fleet::design,
     scene::{self, to_scene},
     screen::pixel_angle,
 };
+use sim::ShipId;
 use sim::debris::{MAX_ROCKS, TICK};
 
 /// Rocks further away than this are not drawn, m.
@@ -75,6 +76,7 @@ impl Plugin for RocksPlugin {
 
 /// Makes the meshes, a pool of hidden entities and the muzzle lights.
 fn setup(
+    game: Res<Game>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -124,11 +126,17 @@ fn setup(
             NoFrustumCulling,
         ));
     }
-    for gun in 0..MOUNTS.len() {
+    muzzle_lights(&mut commands, game.ship_id());
+    commands.insert_resource(Meshes { rocks, glow, dust });
+}
+
+/// One light for the muzzle of every gun of `id`.
+pub fn muzzle_lights(commands: &mut Commands, id: ShipId) {
+    for (gun, mount) in design(id).mounts.iter().enumerate() {
         commands.spawn((
             PointLight {
                 color: Color::linear_rgb(1.0, 0.55, 0.2),
-                range: 45.0,
+                range: 45.0 * mount.scale as f32,
                 radius: 0.4,
                 intensity: 0.0,
                 shadow_maps_enabled: false,
@@ -139,7 +147,6 @@ fn setup(
             MuzzleLight(gun),
         ));
     }
-    commands.insert_resource(Meshes { rocks, glow, dust });
 }
 
 /// Takes what has happened from the voyage and lets the effects age.
@@ -164,6 +171,7 @@ pub fn feed(
     let destroyed = voyage.crash().is_some();
     fx.0.watch(voyage.defence().rocks());
     if !destroyed {
+        fx.0.ship = voyage.ship_id();
         fx.0.guns(voyage.defence().turrets());
     }
 }
@@ -261,8 +269,8 @@ pub fn draw(
         }
         visibility.set_if_neq(Visibility::Inherited);
         light.intensity = MUZZLE_LIGHT * strength as f32;
-        let mount = &MOUNTS[gun];
-        let muzzle = mount.pivot() + turrets[gun].direction(mount) * (MUZZLE + 0.5);
+        let Some(mount) = design(fx.0.ship).mounts.get(gun) else { continue };
+        let muzzle = mount.pivot() + turrets[gun].direction(mount) * (mount.muzzle() + 0.5);
         transform.translation = vec3(to_scene(frame.attitude.rotate(muzzle)));
     }
 }
