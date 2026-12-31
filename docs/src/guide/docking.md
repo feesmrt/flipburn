@@ -10,8 +10,8 @@ There are two stations:
 - **Depot 2** is a fuel depot around Mars: a long truss with tanks and two docks,
   without a ring. A flight to Depot 2 [ends 3 km behind it](planning.md#arriving).
 
-Press `Shift`+`4` within 5 km of a station; the mode takes the nearest one. You
-start about 1 km from Harbor 1, so this works right at the beginning of a flight. Press `Shift`+`4` again to leave;
+Press `G` within 5 km of a station; the mode takes the nearest one. You
+start about 1 km from Harbor 1, so this works right at the beginning of a flight. Press `G` again to leave;
 the ship stays in manual control. The learning mode has no docking mode.
 
 ## Speeds near a station
@@ -59,7 +59,7 @@ right-hand side of the ship): the nose is on the left, the top of the ship is up
   each time you enter the mode it starts from the same place.
 - **Six arrows** at the ship show where each thruster key pushes. A bright arrow
   leads towards the dock, a teal one is the key you hold. An arrow that points
-  almost straight at you or away is hidden. Docked there are none. `.` (or the
+  almost straight at you or away is hidden. Docked there are none. `Shift`+`G` (or the
   button *ARROWS* beside *HATCH*) switches them off and on; the game remembers
   it.
 - **The keys** act like arrow keys: `I` `J` `K` `L` for up, left, down and right,
@@ -72,20 +72,20 @@ Outside docking mode the thruster keys keep their
 
 | Key | Effect |
 |---|---|
-| `Shift`+`4` | docking mode on / off |
+| `G` | docking mode on / off |
 | `7` | turn the ship to fit the dock (again: stop) |
 | `I` / `K` | move up / down |
 | `J` / `L` | move left (towards the nose) / right |
 | `O` / `U` | closer to the dock / back, once the ship is lined up |
 | `Shift` (held) | full force, also for braking, and faster turns by hand |
 | `1` | view out of the hatch on / off (ship view) |
-| `.` | arrows at the ship on / off (outside view) |
+| `Shift`+`G` | arrows at the ship on / off (outside view) |
 | `Tab` / `Shift`+`Tab` | next / previous dock (ship view) |
 | click on a dock's mark | choose that dock |
 | `W` `S` `A` `D` `Q` `E` | turn by hand |
 | `H` | braking and rotation damping off / on |
 | `5` (docked) | start or stop refuelling |
-| `Shift`+`4` (docked) | undock |
+| `G` (docked) | undock |
 
 ## What you see
 
@@ -181,25 +181,25 @@ row:
 | Refuel | `5` | 5 t per second, the Kestrel's whole tank takes 50 s; press again to stop |
 | Repair hull | `6` | 2 % per second; only needed after [hits by rock](../physics/defence.md) |
 | Reload guns | `7` | 256 rounds per second, a full magazine holds 3,000 to 9,000, [by ship](ships.md) |
-| Fly on | `Enter` | the row shows destination, flight time and propellant; `Z` and `G` / `F` change them |
-| Undock | `Shift`+`4` | the clamps open and push the ship off with 0.2 m/s |
+| Fly on | `Enter` | the row shows destination, flight time and propellant; `Z` and `Shift`+`V` / `C` change them |
+| Undock | `G` | the clamps open and push the ship off with 0.2 m/s |
 
 **Fly on** leaves the dock by itself: the clamps push the ship off, the
 thrusters take it 1 km straight out, and then the
 [flight to your destination](planning.md#flying-on) begins. Any thruster or turn
-key, `M`, `N` or `Shift`+`4` cancels this.
+key, `P`, `N` or `G` cancels this.
 
 While docked the engine, the thrusters, the pointing aids and the autopilot do
 nothing. Time runs up to 100 times faster. Saving works as usual.
 
 After undocking, docking mode stays on. The ship drifts out and comes to rest
 about 10 m from the dock, or sooner when you press a thruster key. Press
-`Shift`+`4` again to leave docking mode, then `P` for the autopilot to plan your
+`G` again to leave docking mode, then `P` for the autopilot to plan your
 flight anew.
 
 ## Docking for the first time
 
-1. At the start of a flight press `Shift`+`4`. The top left now says *Docking*.
+1. At the start of a flight press `G`. The top left now says *Docking*.
 2. Press `7`. The ship turns until the ring is in the middle. With `↑` the time
    runs faster; `↓` slows it down again.
    Press `1` if you like to look out of the hatch.
@@ -212,7 +212,7 @@ flight anew.
    cross now and then. The closing speed is white while it is safe.
 6. The panel appears: you are docked. Press `5` to refuel.
 7. Choose a destination with `Z` and press `Enter`: the ship leaves the dock and
-   flies there. (`Shift`+`4` only undocks.)
+   flies there. (`G` only undocks.)
 
 The chosen dock is the nearest one you are on the right side of. If the display
 says *Behind the dock*, fly around the station first, or choose another dock with

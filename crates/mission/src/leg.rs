@@ -110,8 +110,8 @@ impl Refusal {
             Self::Fuel(Some(g)) => {
                 let g = hud::grouped(g, 2);
                 t!(
-                    format!("Treibstoff reicht nicht: höchstens {g} g (Taste F)"),
-                    format!("Not enough propellant: at most {g} g (key F)")
+                    format!("Treibstoff reicht nicht: höchstens {g} g (Umschalt+C)"),
+                    format!("Not enough propellant: at most {g} g (Shift+C)")
                 )
             }
             Self::Fuel(None) => {
@@ -211,13 +211,6 @@ pub(crate) struct Checkpoint {
     pub(crate) save: Value,
 }
 
-/// What a second press within [`CONFIRM_TIME`] does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Ask {
-    Restart,
-    Fresh,
-}
-
 /// Everything a voyage keeps for the legs.
 #[derive(Default)]
 pub(crate) struct Legs {
@@ -227,7 +220,7 @@ pub(crate) struct Legs {
     pub(crate) flown: bool,
     pub(crate) checkpoint: Option<Checkpoint>,
     /// What has been pressed once and the real time left to press it again, in s.
-    pub(crate) confirm: Option<(Ask, f64)>,
+    pub(crate) confirm: Option<f64>,
     /// The estimate shown and its age in s of real time.
     pub(crate) preview: Mutex<Option<(NextLeg, f64)>>,
     /// The date of the fresh journey as last seen, and how long its line is still shown.
@@ -815,7 +808,7 @@ impl Voyage {
     /// Once per frame: the guard's time, the fresh journey's date and the age of the preview.
     pub(crate) fn tend_legs(&mut self, dt: f64) {
         let legs = &mut self.legs;
-        legs.confirm = legs.confirm.map(|(a, left)| (a, left - dt)).filter(|c| c.1 > 0.0);
+        legs.confirm = legs.confirm.map(|left| left - dt).filter(|left| *left > 0.0);
         legs.date_left = (legs.date_left - dt).max(0.0);
         if legs.date != self.pending.date {
             legs.date = self.pending.date;
@@ -851,30 +844,24 @@ impl Voyage {
     }
 
     /// `true` on the second press within [`CONFIRM_TIME`], otherwise it shows the hint.
-    fn confirmed(&mut self, ask: Ask) -> bool {
-        if self.legs.confirm.is_some_and(|c| c.0 == ask) {
-            self.legs.confirm = None;
+    fn confirmed(&mut self) -> bool {
+        if self.legs.confirm.take().is_some() {
             return true;
         }
-        self.legs.confirm = Some((ask, CONFIRM_TIME));
-        self.show_hint(match ask {
-            Ask::Restart => RESTART_HINT,
-            Ask::Fresh => FRESH_HINT,
-        });
+        self.legs.confirm = Some(CONFIRM_TIME);
+        self.show_hint(FRESH_HINT);
         false
     }
 
-    /// The key R. After a crash back to the last dock, or else to the start. Otherwise the journey
-    /// starts over ([`Voyage::restart`]); with progress only on the second press.
+    /// The key R. After a crash back to the last dock, or else to the start; otherwise it only says
+    /// where to start over. In the learning mode always the start: the restart in the menu would
+    /// also delete the programs there.
     pub fn press_restart(&mut self) {
         if self.learning() {
-            return self.restart();
-        }
-        if self.crash.is_some() {
-            if !self.go_back() {
-                self.restart();
-            }
-        } else if !self.asks() || self.confirmed(Ask::Restart) {
+            self.restart();
+        } else if self.crash.is_none() {
+            self.show_hint(RESTART_HINT);
+        } else if !self.go_back() {
             self.restart();
         }
     }
@@ -884,7 +871,7 @@ impl Voyage {
     pub fn press_fresh(&mut self) {
         let asks = !self.learning()
             && if self.crash.is_some() { self.legs.checkpoint.is_some() } else { self.asks() };
-        if !asks || self.confirmed(Ask::Fresh) {
+        if !asks || self.confirmed() {
             self.plan_new();
         }
     }

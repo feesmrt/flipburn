@@ -48,12 +48,11 @@ While you fly by hand, the warp is limited to 100×.
 
 | Key | Mode |
 |---|---|
-| `P` | **Autopilot.** Follows the planned flight. If the plan no longer fits, it plans a new one first; time stands still while it does. |
-| `M` | **Manual** on / off. Off means drifting. |
-| `N` | **Drift.** All engines off. |
+| `P` | **Autopilot.** Follows the planned flight. If the plan no longer fits, it plans a new one first; time stands still while it does. Press `P` again to fly **by hand**; this also takes the ship from the orbit autopilot. |
+| `N` | **Drift.** All engines off. As soon as you turn, push or give thrust you fly by hand. |
 | `4` | **Orbit.** Settle into a circular orbit and hold it, see below. |
 | `Enter` | [Fly on](planning.md#flying-on) from here to the chosen destination. |
-| `R` | Start the journey over, with a full tank. |
+| `R` | After a crash: back to the last dock, or else to the start. |
 
 ## Flying by hand
 

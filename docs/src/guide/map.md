@@ -1,6 +1,6 @@
 # The map
 
-Press `2` for the map, `1` for the ship, `T` to switch between them. The flight
+Press `M` for the map and `M` again for the ship (`2` and `1` work too). The flight
 keys work the same in both views.
 
 ![The map with the planned route from Earth to Mars](../images/map.jpg)

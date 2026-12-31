@@ -1434,22 +1434,22 @@ impl Session {
                 out.paragraph(sun_flaw_text(flaw), Tone::Caution, 1.0);
                 let text = if done {
                     t!(
-                        "Passiert ist nichts. Noch einmal: Shift+T.",
+                        "Passiert ist nichts. Noch einmal: Taste T.",
                         "No harm done. Once more: \
-                     Shift+T."
+                     T."
                     )
                 } else {
                     t!(
-                        "Passiert ist nichts. Ändere den Code (.) und starte mit Shift+T neu.",
-                        "No harm done. Change the code (.) and start again with Shift+T."
+                        "Passiert ist nichts. Ändere den Code (.) und starte mit der Taste T neu.",
+                        "No harm done. Change the code (.) and start again with the T key."
                     )
                 };
                 out.paragraph(text, Tone::Quiet, 1.0);
             }
         } else if self.awaiting_flight[s] {
             let text = t!(
-                "Die Rechnung stimmt. Jetzt die Übung: Terminal schließen (Esc), dann Shift+T.",
-                "The math is right. Now the exercise: close the terminal (Esc), then Shift+T."
+                "Die Rechnung stimmt. Jetzt die Übung: Terminal schließen (Esc), dann Taste T.",
+                "The math is right. Now the exercise: close the terminal (Esc), then the T key."
             );
             out.paragraph(text, Tone::Good, 1.0);
         }

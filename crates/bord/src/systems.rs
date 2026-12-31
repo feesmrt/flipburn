@@ -366,10 +366,10 @@ static CHAPTERS: [Chapter; System::COUNT] = [
             yourself.",
         ),
         done_text: Text::new(
-            "Alle drei Aufgaben geschafft: Shift+B übt mit deinem Programm. Dabei feuert Strg \
+            "Alle drei Aufgaben geschafft: Shift+B übt mit deinem Programm. Dabei feuert F \
                     von Hand, Tab wählt, Shift+P schaltet dein Programm ab und an. Weiter mit den \
                     Solarzellen (Reiter im Terminal).",
-            "All three tasks done: Shift+B practises with your program. During it Ctrl fires by \
+            "All three tasks done: Shift+B practises with your program. During it F fires by \
             hand, Tab chooses, and Shift+P switches your program off and on. Next up are the \
             solar arrays (tab in the terminal).",
         ),
@@ -411,9 +411,9 @@ static CHAPTERS: [Chapter; System::COUNT] = [
             "Power from the Sun, and the battery is filling up. I could live like this.",
         ),
         done_text: Text::new(
-            "Alle drei Aufgaben geschafft: Die Solarzellen laufen mit deinem Programm. Shift+T \
+            "Alle drei Aufgaben geschafft: Die Solarzellen laufen mit deinem Programm. Taste T \
                     übt noch einmal. Weitere Kapitel kommen in einem späteren Stand.",
-            "All three tasks done: the solar arrays run on your program. Shift+T repeats the \
+            "All three tasks done: the solar arrays run on your program. The T key repeats the \
             exercise. More chapters will come in a later version.",
         ),
     },

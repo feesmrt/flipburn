@@ -74,16 +74,16 @@ pub(crate) const READINGS: usize = 4096;
 
 /// A second press within this many seconds of real time confirms starting over.
 pub const CONFIRM_TIME: f64 = 3.0;
-/// Hint: R again starts the journey over.
+/// Hint: outside a crash, starting over is in the menu.
 pub const RESTART_HINT: Text =
-    Text::new("Noch einmal R: Reise von vorn beginnen", "Press R again to start the journey over");
+    Text::new("Neu beginnen: im Menü (Esc)", "Start over: in the menu (Esc)");
 /// Hint: Shift+Enter again starts a fresh journey.
 pub const FRESH_HINT: Text = Text::new(
     "Noch einmal Umschalt+Enter: neue Reise von der Erde",
     "Press Shift+Enter again for a fresh journey from Earth",
 );
 /// Hint: the ship is not flown by hand yet.
-pub const HINT: Text = Text::new("Zum Steuern erst M drücken", "Press M to take the controls");
+pub const HINT: Text = Text::new("Zum Steuern erst P drücken", "Press P to take the controls");
 /// Hint: there is no orbit around the Sun.
 pub const SUN_HINT: Text =
     Text::new("Um die Sonne ist kein Orbit möglich", "No orbit possible around the Sun");
@@ -110,8 +110,7 @@ pub const LOCKED_HINT: Text =
 pub const SEVEN_HINT: Text =
     Text::new("Im Andockmodus richtet nur 7 aus", "In docking mode only 7 lines up");
 /// Hint: the clamps hold, so nothing flies.
-pub const DOCKED_HINT: Text =
-    Text::new("Angedockt: ablegen mit Umschalt+4", "Docked: undock with Shift+4");
+pub const DOCKED_HINT: Text = Text::new("Angedockt: ablegen mit G", "Docked: undock with G");
 /// Hint: the clamps have closed.
 pub const CAUGHT_HINT: Text = Text::new("Angedockt", "Docked");
 /// Hint after a bump: closing too fast.
@@ -799,7 +798,7 @@ impl Voyage {
         self.power.forced(&self.power_env(state, attitude))
     }
 
-    /// Shift+T: the player wants the arrays open, or folded.
+    /// The key T: the player wants the arrays open, or folded.
     pub fn toggle_arrays(&mut self) {
         if self.crash.is_some() {
             return;
@@ -1439,6 +1438,18 @@ impl Voyage {
         }
     }
 
+    /// The key P: takes the controls from the autopilot (also the one for orbits, a departure or a
+    /// running replanning), or hands them back to it. During a system outage there is no
+    /// autopilot, so it is [`Voyage::toggle_manual`] there.
+    pub fn toggle_pilot(&mut self) {
+        let flown = matches!(self.mode(), Mode::Autopilot | Mode::Orbit);
+        if self.learning() || flown || self.departing() || self.is_replanning() {
+            self.toggle_manual();
+        } else {
+            self.autopilot();
+        }
+    }
+
     fn enter_manual(&mut self) {
         self.cancel_planning();
         if self.vessel.state().t < self.flight.plan.start.t {
@@ -1455,8 +1466,7 @@ impl Voyage {
         self.set_mode(Mode::Manual);
     }
 
-    /// During a system outage one free key is enough to fly by hand: there is nothing to leave from
-    /// coasting there.
+    /// From coasting one key is enough to fly by hand: there is nothing to leave.
     fn take_over_by_hand(&mut self) -> bool {
         if self.mode() == Mode::Coast && !self.is_replanning() {
             self.enter_manual();
@@ -1669,7 +1679,7 @@ impl Voyage {
                 self.input.throttle = self.levered();
                 self.vessel.set_input(self.input);
             }
-        } else if self.mode() == Mode::Manual {
+        } else if self.mode() == Mode::Manual || throttle > 0.0 && self.take_over_by_hand() {
             self.input.throttle = throttle.clamp(0.0, 1.0);
             self.vessel.set_input(self.input);
         } else {
@@ -1715,11 +1725,14 @@ impl Voyage {
             self.drop_leg();
         }
         if self.mode() != Mode::Manual {
-            // The autopilot is never left on the side.
-            if (Controls { full: false, ..controls }) != Controls::default() {
-                self.show_hint(HINT);
+            let touched = (Controls { full: false, ..controls }) != Controls::default();
+            if !touched {
+                return;
             }
-            return;
+            // The autopilot is never left on the side.
+            if !self.take_over_by_hand() {
+                return self.show_hint(HINT);
+            }
         }
         self.input.rotate = controls.rotate;
         self.input.translate = controls.translate;

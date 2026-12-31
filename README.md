@@ -58,19 +58,19 @@ cargo run --release -p cli -- --g 0.3 --csv track.csv
 |---|---|
 | `0` or `F1` | **help** (all keys, by topic) |
 | `Esc` | menu: save, load, settings |
-| `1` / `2` | ship view / map |
-| `Shift`+`T` | [solar arrays](docs/src/guide/solar.md) open / folded |
+| `M` | map open / closed |
+| `T` | [solar arrays](docs/src/guide/solar.md) open / folded |
 | `Space`, `↑` / `↓` | pause, time warp |
 | mouse drag, wheel | rotate, zoom |
-| `M` / `P` | fly by hand / autopilot |
+| `P` | autopilot / fly by hand |
 | `W` `S` `A` `D` `Q` `E` | turn the ship |
 | `V` `C` `B` `X` | thrust more, less, full, off |
 | `5` to `9` | point the nose (prograde, retrograde, target ...) |
 | `,` | near a station: prograde and retrograde against the orbit or the station |
-| `Shift`+`4` | [docking mode](docs/src/guide/docking.md) near Harbor 1 or Depot 2 |
+| `G` | [docking mode](docs/src/guide/docking.md) near Harbor 1 or Depot 2 |
 | `1` (while docking) | view out of the hatch on / off |
-| `Ctrl` (hold), `Tab`, `Shift`+`P` | during a swarm: fire, next rock, automatic on / off |
-| `Z`, `G` `F`, `Enter` | choose destination and thrust, fly on from here |
+| `F` (hold), `Tab`, `Shift`+`P` | during a swarm: fire, next rock, automatic on / off |
+| `Z`, `Shift`+`V` `C`, `Enter` | choose destination and thrust of the autopilot, fly on from here |
 | `←` `→`, `Shift`+`Enter` | a fresh journey from Earth on another date |
 
 The complete list is in [All keys](docs/src/guide/keys.md).

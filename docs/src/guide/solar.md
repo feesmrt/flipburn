@@ -7,7 +7,7 @@ the Sun. They supply the ship and charge its battery while the main engine is of
 
 ## Opening and folding
 
-`Shift`+`T` opens or folds them. They are open by default. Unfolding takes 12 s;
+`T` opens or folds them. They are open by default. Unfolding takes 12 s;
 once they are fully out they turn after the Sun by up to 3° a second.
 
 They fold by themselves where they would be in the way, and go back to what you

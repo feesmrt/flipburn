@@ -990,9 +990,9 @@ pub(crate) const SOLAR: [Task; 3] = [
         title: Text::new("Zur Sonne drehen", "Turn to the Sun"),
         instruction: Text::new(
             "steer (steuern) setzt für jedes Feld array.motor: zur Sonne hin, auf dem kurzen Weg, \
-                  höchstens MOTOR_MAX, und 0.0, wenn es schon passt. Danach die Übung: Shift+T.",
+                  höchstens MOTOR_MAX, und 0.0, wenn es schon passt. Danach die Übung: Taste T.",
             "steer sets array.motor for every array: toward the Sun, the short way, at most \
-            MOTOR_MAX, and 0.0 when it already fits. Then the exercise: Shift+T.",
+            MOTOR_MAX, and 0.0 when it already fits. Then the exercise: the T key.",
         ),
         tips: [
             Text::new(

@@ -27,7 +27,7 @@ the ship: they start again with what you fly, only the menu asks.
 
 A flight needs the more Δv, the harder it pushes and the further it goes. The
 planner only offers what the full tank allows and says so otherwise: lower the
-thrust (`F`) or choose another destination. The highest thrust is for flying by hand
+thrust (`Shift`+`C`) or choose another destination. The highest thrust is for flying by hand
 and for short ways: from the Earth to Mars the full tank of the Kestrel allows a
 little more than 1 g, that of the Swift about 0.3 g. The **Swift** reaches Mercury, Venus
 and Mars from the Earth at low to middle thrust, depending on the date, but not

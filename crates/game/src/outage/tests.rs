@@ -442,10 +442,10 @@ impl Play {
 #[test]
 fn every_key_is_locked_until_its_chapter() {
     use KeyCode as K;
-    let manual = [K::KeyM, K::KeyA, K::KeyD, K::KeyW, K::KeyS, K::KeyQ, K::KeyE, K::KeyH];
+    let manual = [K::KeyP, K::KeyA, K::KeyD, K::KeyW, K::KeyS, K::KeyQ, K::KeyE, K::KeyH];
     let more = [K::KeyI, K::KeyJ, K::KeyK, K::KeyL, K::KeyU, K::KeyO, K::KeyV, K::KeyC, K::KeyB];
     let aims = [K::Digit5, K::Digit6, K::Digit7, K::Digit8, K::Digit9];
-    let auto = [K::KeyP, K::Digit4];
+    let auto = [K::Digit4];
     let works = [K::Comma];
     // Chapter 1: nothing works.
     let mut s = Play::new("zu", 1);
@@ -457,14 +457,14 @@ fn every_key_is_locked_until_its_chapter() {
     assert_eq!(s.tap(K::KeyX), (Mode::Coast, None));
     assert_eq!(s.tap(K::KeyN), (Mode::Coast, None));
     // Without power the map stays dark.
-    s.key(K::KeyT, true);
-    s.key(K::KeyT, false);
+    s.key(K::KeyM, true);
+    s.key(K::KeyM, false);
     assert_eq!(s.app.world().resource::<ScreenState>().0.view, ViewKind::Ship);
 
-    // Chapter 2, first task: M, A, D.
+    // Chapter 2, first task: P, A, D.
     let mut s = Play::new("turn", 2);
     for key in manual.into_iter().chain(more).chain(aims).chain(auto).chain(works) {
-        let open = [K::KeyM, K::KeyA, K::KeyD].contains(&key);
+        let open = [K::KeyP, K::KeyA, K::KeyD].contains(&key);
         assert_eq!(s.tap(key).0 == Mode::Manual, open, "{key:?}");
     }
 
@@ -499,7 +499,7 @@ fn comma_ignites_and_aborts_and_the_hand_takes_over() {
     assert!(burning(&mut s));
     press(&mut s, K::Comma);
     assert!(!burning(&mut s), "comma again aborts");
-    for key in [K::KeyX, K::KeyV, K::KeyC, K::KeyB, K::KeyN, K::KeyM, K::KeyR] {
+    for key in [K::KeyX, K::KeyV, K::KeyC, K::KeyB, K::KeyN, K::KeyP, K::KeyR] {
         press(&mut s, K::Comma);
         assert!(burning(&mut s), "{key:?}");
         press(&mut s, key);
@@ -507,7 +507,7 @@ fn comma_ignites_and_aborts_and_the_hand_takes_over() {
     }
     // Pointing and turning let the program keep running.
     press(&mut s, K::Comma);
-    for key in [K::Digit5, K::KeyA, K::KeyH, K::KeyP, K::Digit4] {
+    for key in [K::Digit5, K::KeyA, K::KeyH, K::KeyM, K::Digit4] {
         press(&mut s, key);
         assert!(burning(&mut s), "{key:?}");
     }

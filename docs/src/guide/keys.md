@@ -11,10 +11,11 @@ where you type with your own layout. `Z` and `Y` both work for the next target.
 | `0` / `F1` | help |
 | `F3` (free flight also `3`) | performance display |
 | `Shift`+`3` / `Shift`+`F3` | VSync off / on, while the display is open (learning mode: `Shift`+`F3`) |
-| `1` / `2` / `T` | ship view / map / switch |
-| `Shift`+`T` | [solar arrays](solar.md) open / folded; in the learning mode start / stop the exercise of chapter 7 |
+| `M` | map open / closed |
+| `1` / `2` | ship view / map |
+| `T` | [solar arrays](solar.md) open / folded; in the learning mode start / stop the exercise of chapter 7 |
 | `1` (ship view while docking) | view out of the hatch on / off |
-| `.` (ship view while docking) | [arrows at the ship](docking.md#which-way-is-which) on / off |
+| `Shift`+`G` (ship view while docking) | [arrows at the ship](docking.md#which-way-is-which) on / off |
 | `Space` | pause |
 | `↑` / `↓` | time warp |
 | mouse wheel | zoom |
@@ -28,24 +29,24 @@ where you type with your own layout. `Z` and `Y` both work for the next target.
 | Key | Effect |
 |---|---|
 | `Z` / `Y` | next destination |
-| `G` / `F` | more / less thrust for the next flight |
+| `Shift`+`V` / `Shift`+`C` | more / less thrust of the autopilot, for the next flight |
 | `Enter` | [fly on](planning.md#flying-on) from here to the destination; docked: leave the dock first |
 | `←` / `→` (with `Shift`) | date of a fresh journey ±1 day (±30) |
 | `Shift`+`Enter` | [fresh journey](planning.md#a-fresh-journey) from Earth on that date, full tank |
-| `R` | start over; after a crash back to the last dock |
+| `R` | after a crash back to the last dock (learning mode: start over at any time) |
 
-`R` and `Shift`+`Enter` ask for a second press once there is progress. In the
+`Shift`+`Enter` asks for a second press once there is progress. To start over
+without a crash use the [menu](menu-and-saves.md) (`Esc`). In the
 learning mode `Enter` starts a fresh journey on the chosen date.
 
 ## Control
 
 | Key | Effect |
 |---|---|
-| `P` | autopilot |
-| `M` | manual on / off |
+| `P` | autopilot / fly by hand (learning mode: fly by hand on / off) |
 | `N` | drift |
 | `4` | orbit autopilot |
-| `Shift`+`4` | [docking mode](docking.md) near a station; docked: undock |
+| `G` | [docking mode](docking.md) near a station; docked: undock |
 | `5` … `9`, `Shift`+`7` … `9` | [pointing aids](aiming.md); while docking only `7` |
 | `5` … `7` (docked) | [station actions](docking.md#docked): refuel, repair, reload |
 | `W` `S` `A` `D` `Q` `E` | turn |
@@ -62,7 +63,7 @@ In the learning mode these keys belong to
 
 | Key | Effect |
 |---|---|
-| `Ctrl` (hold) | fire |
+| `F` (hold) | fire |
 | `Tab` / `Shift`+`Tab` | next / previous rock during a swarm |
 | click on a rock's mark | choose that rock |
 | `Shift`+`P` | automatic defence on / off |

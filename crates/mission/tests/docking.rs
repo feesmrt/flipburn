@@ -638,7 +638,7 @@ fn docked_nothing_flies() {
         assert_eq!(v.hint(), None);
         let before = seen(&v);
         command(&mut v);
-        said(&v, DOCKED_HINT, "Angedockt: ablegen mit Umschalt+4", "Docked: undock with Shift+4");
+        said(&v, DOCKED_HINT, "Angedockt: ablegen mit G", "Docked: undock with G");
         assert_eq!(seen(&v), before, "{name}");
     }
     pass(&mut v, 3.5);

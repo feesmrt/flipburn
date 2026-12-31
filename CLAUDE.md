@@ -182,7 +182,7 @@ to date with every change), the next steps in `PLAN.md`.
   motion and clicking with a real mouse still to be judged. The station hangs on
   the flight start (`voyage.origin`); `hafen1_glb.rs` checks the docks against the
   model.
-- Docking steps 1 and 2 (`sim::docking`, `mission::docking`, `Shift`+`4`): mode,
+- Docking steps 1 and 2 (`sim::docking`, `mission::docking`, `G`): mode,
   braking, display, contact (docked, bump, crash), refuelling, undocking, saves;
   tests green, checked on screenshots and scripted runs. Real keyboard, mouse,
   feel of the approach and understandability still to be judged. Contact only in
@@ -211,7 +211,7 @@ to date with every change), the next steps in `PLAN.md`.
 - Docking controls (`mission::docking::keys`, `scene::DockCamera`,
   `game/src/arrows.rs`): in docking mode I K J L are up, down, left, right and O/U
   closer/back, the outside camera hangs on the ship (nose left, +Z up) and six
-  arrows show the keys (`.` or the button beside HATCH switches them, saved as
+  arrows show the keys (`Shift`+`G` or the button beside HATCH switches them, saved as
   `arrows` in the settings). `docking::keys` is the only source of what a key
   does; input, rim letters, arrows and texts use it. Tests green, checked on
   screenshots and a scripted run; real mouse, keyboard and understandability
@@ -234,7 +234,7 @@ to date with every change), the next steps in `PLAN.md`.
   (`defence_hull.rs`), `mounts` and `tools/pdc/mounts.json` too.
 - Asteroid defence (spec `docs/superpowers/specs/2026-12-31-defence-design.md`):
   `sim::debris`, `mission::defence`, shown by `game/src/{guns,rocks,defence_hud}.rs`;
-  keys held `Ctrl` fire, `Tab` rocks, `Shift`+`P` automatic, `Shift`+`B` practice
+  keys held `F` fire, `Tab` rocks, `Shift`+`P` automatic, `Shift`+`B` practice
   alarm, setting off / rare / often. Looks only live in `mission::defence::effects`.
   Tests green, checked on screenshots and scripted runs; real keyboard, mouse,
   feel, motion of tracers and balance still to be judged. No rocks on the map yet.
@@ -246,12 +246,12 @@ to date with every change), the next steps in `PLAN.md`.
   acceleration (`DRILL_THRUST`), otherwise rocks on course need no lead. Orbit
   is chapter 8.
 - Solar arrays (`sim::solar`, `mission::power`, `mission::arrays`,
-  `game/src/arrays.rs`, `Shift`+`T`): power, shadow, battery, folding by itself at
+  `game/src/arrays.rs`, `T`): power, shadow, battery, folding by itself at
   docking, thrust and alarm; tests green, checked on screenshots and scripted
   runs. Real keyboard, looks in motion and understandability still to be judged.
   The learning mode keeps them folded until chapter 7.
 - Chapter 7 "Solar arrays" of the learning mode (`bord` `frame/solar.rs`,
-  `mission::array_control`, `Shift`+`T` exercise): tests green; understandability
+  `mission::array_control`, `T` exercise): tests green; understandability
   still to be judged.
 - Four ships (`sim::fleet`, `mission::fleet`, `mission::shipyard`,
   `game/src/{refit,menu/ships}.rs`): Swift, Kestrel, Heron, Albatross, chosen at a

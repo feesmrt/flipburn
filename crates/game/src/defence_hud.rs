@@ -21,7 +21,6 @@ use bevy::{prelude::*, text::FontSize, ui::FocusPolicy};
 use lang::t;
 use mission::{
     defence::{Display as Shown, Mark},
-    help::Input,
     scene::{project_marker, to_scene},
     screen::{
         Click, Rect, ViewKind, edge_arrow, ndc_to_pixel, pixel_angle, place_mark, place_name,
@@ -159,7 +158,7 @@ fn setup(mut commands: Commands) {
     ));
 }
 
-/// Keys, buttons and clicks: held Ctrl (or the FIRE button) fires, Shift+P switches the automatic
+/// Keys, buttons and clicks: held F (or the FIRE button) fires, Shift+P switches the automatic
 /// defence, Shift+B calls a practice alarm, a click on a bracket chooses the rock. In the learning
 /// mode only once the chapter is done; there Shift+B is the practice of `outage`.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -182,8 +181,8 @@ pub fn controls(
         return;
     }
     let ship = screen.0.view == ViewKind::Ship;
-    let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
-    voyage.set_fire(ship && (ctrl || fire.iter().any(|&i| i == Interaction::Pressed)));
+    let held = keys.pressed(KeyCode::KeyF);
+    voyage.set_fire(ship && (held || fire.iter().any(|&i| i == Interaction::Pressed)));
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     if shift && keys.just_pressed(KeyCode::KeyP) {
         voyage.toggle_automatic();
@@ -314,8 +313,7 @@ pub fn panel(
     let shares = [d.hull_share, d.rounds_share];
     let gauges = [&d.hull, &d.rounds];
     let low = [d.hull_share < 0.5, d.rounds_share < 0.2];
-    let ctrl = Input::Control.label();
-    let fire = format!("{} · {ctrl}", t!("FEUER", "FIRE"));
+    let fire = format!("{} · F", t!("FEUER", "FIRE"));
     let auto = if d.automatic {
         t!("AUTO AN · Shift+P", "AUTO ON · Shift+P")
     } else {

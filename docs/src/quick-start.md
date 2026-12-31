@@ -49,9 +49,9 @@ This book uses the English names of buttons and messages.
 1. The autopilot is already flying to Mars. Drag with the mouse to look around;
    the wheel zooms.
 2. Press `↑` a few times to speed up time, `Space` to pause.
-3. Press `2` to see the [map](guide/map.md), `1` to return to the ship.
+3. Press `M` to see the [map](guide/map.md), `M` again to return to the ship.
 4. Press `0` (or `F1`) for the in-game help. The flight rests while it is open.
-5. Press `M` to take the controls, `P` to give them back.
+5. Press `P` to take the controls, `P` again to give them back.
 
 ## The learning mode
 

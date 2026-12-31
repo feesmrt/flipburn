@@ -28,21 +28,21 @@ use sim::{Aim, Vec3 as DVec3, time::DAY};
 
 /// One-shot keys, every frame:
 ///
-/// - 1 ship view (there while docking: hatch camera on / off), 2 map, T toggle (Shift+T: solar
-///   arrays open / folded); Tab cycle the map
+/// - M map and back, 1 ship view (there while docking: hatch camera on / off), 2 map; T solar
+///   arrays open / folded; Tab cycle the map
 ///   focus (Shift: backwards), in the ship view while docking the next port instead.
 /// - Space pause, Up / Down faster / slower time.
-/// - M manual control, P autopilot, N coast, 4 orbit autopilot, Shift+4 docking mode.
+/// - P autopilot or manual control, N coast, 4 orbit autopilot, G docking mode (docked: undock).
 /// - 5 to 9 pointing aids (Shift on 7 to 9: opposite direction); docked, the services of the
 ///   station.
-/// - Period, in the ship view while docking: arrows at the ship on / off (remembered in the
+/// - Shift+G, in the ship view while docking: arrows at the ship on / off (remembered in the
 ///   settings).
 /// - Comma switch the reference of speed, prograde and retrograde between orbit and station;
 ///   in the learning mode start or abort the engine program. H attitude hold, X throttle 0, B full throttle.
-/// - G / F raise / lower the planned acceleration, Right / Left move the departure date by 1 day
+/// - Shift+V / Shift+C raise / lower the acceleration of the autopilot, Right / Left move the departure date by 1 day
 ///   (Shift: 30), Z (or Y) next destination, Enter fly on from here to it, Shift+Enter a fresh
-///   journey from the Earth on that date, R start over (after a crash back to the last dock). Once
-///   there is progress, R and Shift+Enter ask for a second press.
+///   journey from the Earth on that date (asks for a second press once there is progress), R after
+///   a crash back to the last dock (learning mode: always start over).
 pub fn keys(
     keys: Res<ButtonInput<KeyCode>>,
     mut game: ResMut<Game>,
@@ -61,12 +61,11 @@ pub fn keys(
         screen.0.view = ViewKind::Map;
     }
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-    // With Shift, T belongs to the solar arrays.
-    if keys.just_pressed(KeyCode::KeyT) && !shift {
+    if keys.just_pressed(KeyCode::KeyM) {
         screen.0.toggle_view();
     }
     let voyage = game.voyage();
-    if keys.just_pressed(KeyCode::KeyT) && shift {
+    if keys.just_pressed(KeyCode::KeyT) {
         voyage.toggle_arrays();
     }
     if keys.just_pressed(KeyCode::Space) {
@@ -95,24 +94,21 @@ pub fn keys(
         // An open info panel follows the focus.
         view.selected = view.selected.and(Some(focus));
     }
-    if keys.just_pressed(KeyCode::KeyM) {
-        voyage.toggle_manual();
-    }
     // With Shift, P and B belong to the defence (`defence_hud::controls`).
     let practice = voyage.systems().is_some_and(|s| s.drill);
     let taken = shift && (!voyage.learning() || practice);
     if keys.just_pressed(KeyCode::KeyP) && !taken {
-        voyage.autopilot();
+        voyage.toggle_pilot();
     }
     if keys.just_pressed(KeyCode::KeyN) {
         voyage.coast();
     }
-    if keys.just_pressed(KeyCode::Digit4) {
-        if shift {
-            voyage.toggle_docking();
-        } else {
-            voyage.orbit();
-        }
+    // Not with Shift, which once was the docking mode.
+    if keys.just_pressed(KeyCode::Digit4) && !shift {
+        voyage.orbit();
+    }
+    if keys.just_pressed(KeyCode::KeyG) && !shift {
+        voyage.toggle_docking();
     }
     // Pointing aids; with Shift 7 to 9 aim the opposite way. Docked, the same digits are the
     // services of the station.
@@ -135,7 +131,8 @@ pub fn keys(
             voyage.aim(if shift { opposite } else { aim });
         }
     }
-    if keys.just_pressed(KeyCode::Period)
+    if keys.just_pressed(KeyCode::KeyG)
+        && shift
         && screen.0.view == ViewKind::Ship
         && thruster_keys::switchable(voyage, ship.mode)
     {
@@ -156,11 +153,10 @@ pub fn keys(
     if keys.just_pressed(KeyCode::KeyB) && !taken {
         voyage.set_throttle(1.0);
     }
-    if keys.just_pressed(KeyCode::KeyG) {
-        voyage.pending.g = step_g(voyage.pending.g, 1, voyage.ship_id());
-    }
-    if keys.just_pressed(KeyCode::KeyF) {
-        voyage.pending.g = step_g(voyage.pending.g, -1, voyage.ship_id());
+    for (key, step) in [(KeyCode::KeyV, 1), (KeyCode::KeyC, -1)] {
+        if shift && keys.just_pressed(key) {
+            voyage.pending.g = step_g(voyage.pending.g, step, voyage.ship_id());
+        }
     }
     let days = if shift { 30.0 } else { 1.0 };
     for (key, sign) in [(KeyCode::ArrowRight, 1.0), (KeyCode::ArrowLeft, -1.0)] {
@@ -201,10 +197,12 @@ pub fn thrusters(keys: &ButtonInput<KeyCode>) -> Held {
 }
 
 /// Held keys of manual control, handed to the voyage every frame: Q/E roll, S/W pitch, D/A yaw,
-/// I J K L U O thrusters (`mission::docking::keys`), C/V less/more throttle.
+/// I J K L U O thrusters (`mission::docking::keys`), C/V less/more throttle (with Shift they set
+/// the autopilot in [`keys`] and leave the throttle alone).
 pub fn steering(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut game: ResMut<Game>) {
     let axis =
         |plus, minus| f64::from(i8::from(keys.pressed(plus)) - i8::from(keys.pressed(minus)));
+    let full = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     let controls = Controls {
         rotate: DVec3::new(
             axis(KeyCode::KeyE, KeyCode::KeyQ),
@@ -213,10 +211,10 @@ pub fn steering(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut game: ResM
         ),
         translate: DVec3::ZERO,
         thrusters: thrusters(&keys),
-        throttle: axis(KeyCode::KeyV, KeyCode::KeyC),
+        throttle: if full { 0.0 } else { axis(KeyCode::KeyV, KeyCode::KeyC) },
         left: keys.pressed(KeyCode::KeyA),
         right: keys.pressed(KeyCode::KeyD),
-        full: keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]),
+        full,
     };
     game.voyage().control(controls, time.delta_secs_f64());
 }

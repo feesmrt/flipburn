@@ -1131,7 +1131,7 @@ fn keys(
     if shift && keys.just_pressed(KeyCode::KeyB) || !arrays && clicked(Knob::Drill) {
         state.toggle_drill(game.voyage());
     }
-    if shift && keys.just_pressed(KeyCode::KeyT) || arrays && clicked(Knob::Drill) {
+    if keys.just_pressed(KeyCode::KeyT) || arrays && clicked(Knob::Drill) {
         state.toggle_exercise(game.voyage());
     }
 }
@@ -1450,7 +1450,7 @@ fn draw(
             if narrow {
                 t!("Abbrechen", "Stop").into()
             } else {
-                t!("Abbrechen (Shift+T)", "Stop (Shift+T)").into()
+                t!("Abbrechen (T)", "Stop (T)").into()
             }
         }
         Knob::Drill if !exercise && voyage.defence().drilling() => {
@@ -1461,7 +1461,7 @@ fn draw(
             }
         }
         Knob::Drill if exercise && narrow => t!("Übung", "Exercise").into(),
-        Knob::Drill if exercise => t!("Übung (Shift+T)", "Exercise (Shift+T)").into(),
+        Knob::Drill if exercise => t!("Übung (T)", "Exercise (T)").into(),
         Knob::Drill if narrow => t!("Probe", "Trial").into(),
         Knob::Drill => t!("Probe (Shift+B)", "Trial (Shift+B)").into(),
     };

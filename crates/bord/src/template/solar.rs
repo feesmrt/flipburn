@@ -4,7 +4,7 @@
 // selbst. Bei abgeschaltetem Triebwerk liefern nur sie und die
 // Batterie Strom.
 // Speichern: Cmd+S (Strg+S).
-// Übung: Shift+T. Dabei rollt das Schiff, fliegt durch einen
+// Übung: Taste T. Dabei rollt das Schiff, fliegt durch einen
 // Schatten und tut so, als ob das Triebwerk zündet.
 
 use crate::*;

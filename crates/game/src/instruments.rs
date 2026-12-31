@@ -317,7 +317,7 @@ impl Switch {
     fn place(self) -> (usize, &'static str) {
         match self {
             Self::Hatch => (layout::HATCH_BUTTON, "1"),
-            Self::Arrows => (layout::ARROWS_BUTTON, "."),
+            Self::Arrows => (layout::ARROWS_BUTTON, "⇧G"),
         }
     }
 }
@@ -1183,7 +1183,9 @@ pub fn update(
                 place(&mut node, [29.0 * s, y], None);
             } else if key.is_some() {
                 tint.set_if_neq(TextColor(DIM.with_alpha(0.8 * alpha)));
-                place(&mut node, [(layout::BUTTON[0] - 9.0) * s, 1.0 * s], None);
+                // Against the right edge, however many characters.
+                let width = 5.1 * text.0.chars().count() as f64;
+                place(&mut node, [(layout::BUTTON[0] - 3.9 - width) * s, 1.0 * s], None);
             } else if let Some(&Pill(index)) = parent.and_then(|p| pills.get(p).ok()) {
                 let (wanted, severity) = pill_texts.get(index).cloned().unwrap_or_default();
                 if text.0 != wanted {

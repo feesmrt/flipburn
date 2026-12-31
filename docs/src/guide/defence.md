@@ -45,7 +45,7 @@ instrument has none until it shows again.
 
 | Key or mouse | Effect |
 |---|---|
-| hold `Ctrl` (or the FIRE button) | fire |
+| hold `F` (or the FIRE button) | fire |
 | `Tab` / `Shift`+`Tab` | choose the next / previous rock, most urgent first |
 | click on a mark | choose that rock |
 | `Shift`+`P` (or the AUTO button) | automatic defence on / off |
@@ -59,10 +59,6 @@ ahead by themselves. With no rock chosen they take the most urgent one. They
 open fire within 3 km; a chosen rock further away says **out of range**, and the
 guns wait for it. Holding fire also works while the automatic defence is on; you
 take over for as long as you hold the key.
-
-On a Mac, `Ctrl` with an arrow key belongs to the system (it switches the
-desktop), and `Ctrl` with a click counts as a right click there. Fire with
-`Ctrl` alone and choose rocks without it.
 
 ## Rocks, hits and repair
 

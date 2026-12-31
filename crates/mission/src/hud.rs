@@ -563,8 +563,8 @@ fn next_leg_text() -> &'static str {
 
 fn departing_text() -> &'static str {
     t!(
-        "Abflug: erst 1 km weg vom Dock, dann beginnt der Flug (M: abbrechen)",
-        "Departing: 1 km away from the dock first, then the flight begins (M: cancel)"
+        "Abflug: erst 1 km weg vom Dock, dann beginnt der Flug (P: abbrechen)",
+        "Departing: 1 km away from the dock first, then the flight begins (P: cancel)"
     )
 }
 
@@ -1086,7 +1086,7 @@ mod tests {
         voyage.set_throttle(1.0);
         voyage.plan_new();
         let out = text(&voyage);
-        assert!(out.contains("Plane neuen Flug ...") && out.contains("erst M"), "{out}");
+        assert!(out.contains("Plane neuen Flug ...") && out.contains("erst P"), "{out}");
         safe(&out);
         voyage.toggle_manual();
         assert!(text(&voyage).contains("Modus: Handsteuerung\n"));

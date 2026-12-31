@@ -260,7 +260,7 @@ fn nothing_moves_and_no_key_gets_through_while_open() {
     let (flight, clock) = (s.flight(), s.clock());
     let screen = s.app.world().resource::<ScreenState>().0;
     space(&mut s);
-    for (code, c) in [(KeyCode::KeyT, "t"), (KeyCode::KeyM, "m"), (KeyCode::Digit0, "0")] {
+    for (code, c) in [(KeyCode::KeyP, "p"), (KeyCode::KeyM, "m"), (KeyCode::Digit0, "0")] {
         s.tap(code, character(c));
     }
     s.app.world_mut().resource_mut::<AccumulatedMouseScroll>().delta = Vec2::new(0.0, 3.0);
@@ -297,7 +297,7 @@ fn zero_and_f1_open_the_help_and_the_flight_rests() {
     let (flight, clock) = (s.flight(), s.clock());
     let view = s.app.world().resource::<ScreenState>().0.view;
     space(&mut s);
-    for (code, c) in [(KeyCode::KeyT, "t"), (KeyCode::KeyM, "m"), (KeyCode::Digit2, "2")] {
+    for (code, c) in [(KeyCode::KeyP, "p"), (KeyCode::KeyM, "m"), (KeyCode::Digit2, "2")] {
         s.tap(code, character(c));
     }
     s.down(KeyCode::KeyV, character("v"));
@@ -353,7 +353,7 @@ fn keys_and_clicks_switch_the_tabs() {
 #[test]
 fn the_help_opens_on_the_fitting_tab() {
     let mut s = Play::new("passend", false);
-    s.tap(KeyCode::KeyM, character("m"));
+    s.tap(KeyCode::KeyP, character("p"));
     zero(&mut s);
     assert_eq!(tab(&s), Some(Tab::Fly));
     zero(&mut s);
@@ -518,7 +518,7 @@ fn saving_and_loading_brings_everything_back() {
     s.app.world_mut().resource_mut::<Game>().voyage().toggle_pause();
     s.app.world_mut().resource_mut::<Game>().voyage().toggle_pause();
     s.typed("// gemerkt\n");
-    s.tap(KeyCode::KeyT, character("t"));
+    s.tap(KeyCode::KeyM, character("m"));
     s.fly(20);
     s.esc();
     let (flight, learning, code) = (s.flight(), s.learning(), s.text());
@@ -645,7 +645,7 @@ fn closing_the_window_saves_only_what_is_worth_keeping() {
     s.app.update();
     assert!(matches!(s.slot(false, Slot::Auto), SlotState::Empty));
     let mut s = Play::new("frei", false);
-    s.tap(KeyCode::KeyM, character("m"));
+    s.tap(KeyCode::KeyP, character("p"));
     s.choose(Action::Quit);
     assert!(!s.app.world().resource::<Messages<AppExit>>().is_empty());
     assert!(matches!(s.slot(false, Slot::Auto), SlotState::Used(_)));
@@ -785,18 +785,20 @@ fn a_forced_language_is_only_saved_once_the_player_switches() {
 }
 
 #[test]
-fn the_point_switches_the_arrows_while_docking() {
+fn shift_g_switches_the_arrows_while_docking() {
     let mut s = Play::new("arrows", false);
-    let point = |s: &mut Play| s.tap(KeyCode::Period, Key::Character(".".into()));
+    let point = |s: &mut Play| {
+        s.down(KeyCode::ShiftLeft, Key::Shift);
+        s.tap(KeyCode::KeyG, Key::Character("G".into()));
+        s.up(KeyCode::ShiftLeft, Key::Shift);
+    };
     let arrows = |s: &Play| s.app.world().resource::<Options>().settings.arrows;
     let file = |s: &Play| Settings::load(&s.dir.0.join("einstellungen.json")).arrows;
     // Outside docking mode the key does nothing.
     point(&mut s);
     assert!(arrows(&s));
 
-    s.down(KeyCode::ShiftLeft, Key::Shift);
-    s.tap(KeyCode::Digit4, Key::Character("4".into()));
-    s.up(KeyCode::ShiftLeft, Key::Shift);
+    s.tap(KeyCode::KeyG, Key::Character("g".into()));
     let flight = |s: &mut Play| {
         let mut game = s.app.world_mut().resource_mut::<Game>();
         let translate = game.voyage().vessel().input().translate;

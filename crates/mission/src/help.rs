@@ -114,8 +114,6 @@ pub enum Input {
     Shift,
     /// Cmd or Ctrl.
     Command,
-    /// Ctrl, on the Mac too.
-    Control,
     /// Cursor up.
     Up,
     /// Cursor down.
@@ -164,7 +162,7 @@ impl Input {
             Self::F3 => "F3",
             Self::Digit(n) => return Some(format!("Digit{n}")),
             Self::Letter(c) => return Some(format!("Key{c}")),
-            Self::Command | Self::Control | Self::Wheel | Self::Drag | Self::Click => return None,
+            Self::Command | Self::Wheel | Self::Drag | Self::Click => return None,
         };
         Some(fixed.into())
     }
@@ -180,8 +178,6 @@ impl Input {
             Self::Shift => "Shift".into(),
             Self::Command if cfg!(target_os = "macos") => "Cmd".into(),
             Self::Command => t!("Strg", "Ctrl").into(),
-            Self::Control if cfg!(target_os = "macos") => "Ctrl".into(),
-            Self::Control => t!("Strg", "Ctrl").into(),
             Self::Up => "↑".into(),
             Self::Down => "↓".into(),
             Self::Left => "←".into(),
@@ -545,19 +541,19 @@ impl Sheet {
         );
         self.step(
             &mut c,
-            &[I::Digit(2), I::Digit(1)],
+            &[I::Letter('M')],
             t!(
-                "2 zeigt die Karte mit der ganzen Reise, 1 bringt dich zurück zum Schiff.",
-                "2 shows the map with the whole journey, 1 takes you back to the ship."
+                "M zeigt die Karte mit der ganzen Reise. Noch einmal M bringt dich zurück zum Schiff.",
+                "M shows the map with the whole journey. M again takes you back to the ship."
             ),
         );
         if !self.context.outage {
             self.step(
                 &mut c,
-                &[I::Letter('M'), I::Letter('P')],
+                &[I::Letter('P')],
                 t!(
-                    "Selbst fliegen: M gibt dir das Steuer, P gibt es dem Autopiloten zurück.",
-                    "Fly yourself: M gives you the controls, P hands them back to the autopilot."
+                    "Selbst fliegen: P gibt dir das Steuer. Noch einmal P gibt es dem Autopiloten zurück.",
+                    "Fly yourself: P gives you the controls. P again hands them back to the autopilot."
                 ),
             );
         }
@@ -574,13 +570,17 @@ impl Sheet {
         let right = 306.0;
         let mut c = Column::new(PAD, INNER - right - COLUMN_GAP, 90.0);
         self.heading(&mut c, t!("Wer steuert?", "Who is flying?"));
-        for (keys, text, need) in [
-            (I::Letter('M'), t!("Selbst steuern an / aus", "Fly by hand on / off"), N::Manual),
+        let pilot = if self.context.outage {
+            (I::Letter('P'), t!("Selbst steuern an / aus", "Fly by hand on / off"), N::Manual)
+        } else {
             (
                 I::Letter('P'),
-                t!("Der Autopilot fliegt weiter", "Autopilot takes over"),
-                N::Autopilot,
-            ),
+                t!("Autopilot / selbst steuern", "Autopilot / fly by hand"),
+                N::Nothing,
+            )
+        };
+        for (keys, text, need) in [
+            pilot,
             (I::Letter('N'), t!("Antrieb aus, nur treiben", "Engines off, just drift"), N::Nothing),
             (
                 I::Digit(4),
@@ -606,13 +606,13 @@ impl Sheet {
         self.row(&mut c, &[I::Letter('X')], t!("Schub aus", "thrust off"), N::Nothing);
         if self.context.outage {
             let text = t!("Übung der Solarzellen an / aus", "Solar array exercise on / off");
-            self.row(&mut c, &[I::Shift, I::Letter('T')], text, N::Arrays);
+            self.row(&mut c, &[I::Letter('T')], text, N::Arrays);
         } else {
             // Their names say enough without a heading of their own.
             c.y += 8.0;
             self.time(&mut c);
             let text = t!("Solarzellen aus- / einklappen", "Solar arrays open / fold");
-            self.row(&mut c, &[I::Shift, I::Letter('T')], text, N::Nothing);
+            self.row(&mut c, &[I::Letter('T')], text, N::Nothing);
         }
 
         let mut c = Column::new(PAD + INNER - right, right, 0.0);
@@ -785,7 +785,7 @@ impl Sheet {
         r.keys = 0.0;
         self.heading(&mut l, t!("Tasten", "Keys"));
         for (keys, text) in [
-            (vec![I::Shift, I::Digit(4)], t!("Andocken an/aus, ablegen", "docking on/off, undock")),
+            (vec![I::Letter('G')], t!("Andocken an/aus, ablegen", "docking on/off, undock")),
             (
                 vec![I::Digit(5), I::Digit(6), I::Digit(7)],
                 t!("angedockt: Stationsdienste", "docked: station services"),
@@ -802,7 +802,10 @@ impl Sheet {
                 t!("halten: volle Kraft, schneller drehen", "hold: full force, faster turns"),
             ),
             (vec![I::Digit(1)], t!("Blick aus der Luke an / aus", "view from the hatch on / off")),
-            (vec![I::Period], t!("Pfeile am Schiff an / aus", "arrows at the ship on / off")),
+            (
+                vec![I::Shift, I::Letter('G')],
+                t!("Pfeile am Schiff an / aus", "arrows at the ship on / off"),
+            ),
             (vec![I::Tab], t!("nächstes Dock; Shift: voriges", "next dock; Shift: previous")),
             (vec![I::Letter('H')], t!("Bremsen an / aus", "braking on / off")),
             (vec![I::Enter], t!("angedockt: weiterfliegen", "docked: fly on")),
@@ -875,7 +878,7 @@ impl Sheet {
             (t!("Übungsalarm", "practice alarm"), free)
         };
         for (keys, text, need) in [
-            (vec![I::Control], t!("halten: feuern", "hold: fire"), guns),
+            (vec![I::Letter('F')], t!("halten: feuern", "hold: fire"), guns),
             (vec![I::Tab], t!("nächsten Brocken wählen", "choose the next rock"), guns),
             (vec![I::Shift, I::Tab], t!("vorigen wählen", "choose the previous one"), guns),
             (vec![I::Click], t!("auf eine Marke: wählen", "on a mark: choose it"), guns),
@@ -948,14 +951,9 @@ impl Sheet {
         use Need::Nothing as free;
         let [mut l, mut r] = Self::columns(104.0);
         self.heading(&mut l, t!("Ansicht wechseln", "Switch view"));
+        self.row(&mut l, &[I::Letter('M')], t!("Karte auf / zu", "map open / closed"), free);
         self.row(&mut l, &[I::Digit(1)], t!("Schiffsansicht", "ship view"), free);
         self.row(&mut l, &[I::Digit(2)], t!("Karte", "map"), free);
-        self.row(
-            &mut l,
-            &[I::Letter('T')],
-            t!("zwischen beiden wechseln", "switch between them"),
-            free,
-        );
         self.heading(&mut l, t!("Mit der Maus", "With the mouse"));
         self.row(
             &mut l,
@@ -1024,7 +1022,7 @@ impl Sheet {
         let target = t!("Ziel (Z oder Y, egal)", "target (Z or Y)");
         self.row(&mut l, &[I::Letter('Z'), I::Letter('Y')], target, free);
         let thrust = t!("Schub des Autopiloten", "thrust of the autopilot");
-        self.row(&mut l, &[I::Letter('G'), I::Letter('F')], thrust, free);
+        self.row(&mut l, &[I::Shift, I::Letter('V'), I::Letter('C')], thrust, free);
         self.row(&mut l, &[I::Enter], t!("losfliegen", "set off"), free);
         self.paragraph(
             &mut l,
@@ -1038,8 +1036,8 @@ impl Sheet {
         self.paragraph(
             &mut l,
             t!(
-                "Die Zeile wird rot. Weniger Schub (F) spart Treibstoff, dauert aber länger. Sonst an einer Station auftanken.",
-                "The line turns red. Less thrust (F) saves propellant but takes longer. Otherwise refuel at a station."
+                "Die Zeile wird rot. Weniger Schub (Shift+C) spart Treibstoff, dauert aber länger. Sonst an einer Station auftanken.",
+                "The line turns red. Less thrust (Shift+C) saves propellant but takes longer. Otherwise refuel at a station."
             ),
             Tone::Dim,
         );
@@ -1051,14 +1049,14 @@ impl Sheet {
         self.row(&mut r, &[I::Shift, I::Left, I::Right], month, free);
         let fresh = t!("neue Reise von der Erde", "new journey from Earth");
         self.row(&mut r, &[I::Shift, I::Enter], fresh, free);
-        let over = t!("Reise von vorn", "start over");
+        let over = t!("nach einem Absturz: zurück", "after a crash: back");
         self.row(&mut r, &[I::Letter('R')], over, free);
         r.y += 6.0;
         self.paragraph(
             &mut r,
             t!(
-                "R und Shift+Enter fragen nach: zweimal drücken. Nach einem Absturz führt R zum letzten Dock zurück.",
-                "R and Shift+Enter ask: press twice. After a crash R returns to the last dock."
+                "Shift+Enter fragt nach: zweimal drücken. R führt zum letzten Dock zurück. Von vorn beginnen: im Menü (Esc).",
+                "Shift+Enter asks: press twice. R returns to the last dock. Starting over: in the menu (Esc)."
             ),
             Tone::Dim,
         );
@@ -1098,15 +1096,12 @@ impl Sheet {
         let month = t!("Start 30 Tage früher / später", "start 30 days earlier / later");
         self.row(&mut l, &[I::Shift, I::Left, I::Right], month, free);
         let thrust = t!("mehr / weniger Schub (g)", "more / less thrust (g)");
-        self.row(&mut l, &[I::Letter('G'), I::Letter('F')], thrust, free);
+        self.row(&mut l, &[I::Shift, I::Letter('V'), I::Letter('C')], thrust, free);
         self.row(&mut l, &[I::Enter], t!("planen und losfliegen", "plan and go"), free);
 
         self.heading(&mut r, t!("Laufender Flug", "Current flight"));
         let again = t!("derselbe Flug von vorn, voller Tank", "same flight again, full tank");
         self.row(&mut r, &[I::Letter('R')], again, free);
-        let resume =
-            t!("Autopilot: weiter oder neu planen", "autopilot: resume or replan the flight");
-        self.row(&mut r, &[I::Letter('P')], resume, Need::Autopilot);
         r.y += 6.0;
         self.paragraph(
             &mut r,

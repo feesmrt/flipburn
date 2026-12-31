@@ -38,7 +38,7 @@ pub struct Settings {
     pub mouse: u16,
     /// Show the performance panel.
     pub performance: bool,
-    /// Show the arrows at the ship while docking; the key `.` switches them.
+    /// Show the arrows at the ship while docking; `Shift`+`G` switches them.
     pub arrows: bool,
     /// How often swarms of asteroids come.
     pub asteroids: Frequency,

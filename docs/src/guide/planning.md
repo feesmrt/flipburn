@@ -17,7 +17,7 @@ time and propellant. It is counted from now and follows your ship.
 | Key | Choice |
 |---|---|
 | `Z` or `Y` | next destination: Harbor 1 (Earth), Earth, Depot 2 (Mars), Mars, Venus, Mercury, Jupiter |
-| `G` / `F` | more / less thrust, from 0.05 g up to what the [ship](ships.md) can do (5 g for the Kestrel), in steps of 0.05 g, above 1 g of 0.25 g and above 3 g of 0.5 g. The autopilot never uses more than this; only by hand the throttle reaches the full thrust of the ship |
+| `Shift`+`V` / `C` | more / less thrust, from 0.05 g up to what the [ship](ships.md) can do (5 g for the Kestrel), in steps of 0.05 g, above 1 g of 0.25 g and above 3 g of 0.5 g. The autopilot never uses more than this; only by hand the throttle reaches the full thrust of the ship |
 | `Enter` | fly on from here |
 
 A station and its planet are two destinations. You can also choose on the
@@ -43,7 +43,7 @@ autopilot first waits on its orbit until it has come round, for up to one orbit
 Docked, `Enter` first takes the ship away from the dock: the clamps push it off,
 the thrusters take it 1 km straight out along the dock's line (about four minutes
 of flight time, up to 100× time warp), then the flight begins. Any thruster or
-turn key, `M`, `N` or `Shift`+`4` cancels this and leaves the ship to you.
+turn key, `P`, `N` or `G` cancels this and leaves the ship to you.
 
 ### When a flight is refused
 
@@ -51,7 +51,7 @@ Nothing changes then, and a message says why:
 
 | Message | What to do |
 |---|---|
-| *Not enough propellant: at most 0.15 g (key F)* | press `F` until the line shows that thrust, then `Enter` |
+| *Not enough propellant: at most 0.15 g (Shift+C)* | press `Shift`+`C` until the line shows that thrust, then `Enter` |
 | *Out of range for the …* | even a full tank is too small at any thrust: choose another destination or another [ship](ships.md) |
 | *Not enough propellant: refuel first* | dock at Harbor 1 or Depot 2 and [refuel](docking.md#docked) |
 | *The way leads through Earth* | wait a while, or choose another destination |
@@ -79,10 +79,10 @@ The game starts with a flight on 10 September 2035 to Depot 2 at Mars at 0.3 g
 
 | Key | Effect |
 |---|---|
-| `R` | the journey from its start again, full tank |
-| `P` | autopilot: resume the plan, or plan again from where you are |
+| menu (`Esc`), *Full Restart* | a new journey from the start, full tank, with a ship of your choice |
+| `P` | flying by hand: back to the autopilot, which resumes the plan, or plans again from where you are |
 
-Once you have flown a leg, docked or arrived, `R` and `Shift`+`Enter` ask first:
+Once you have flown a leg, docked or arrived, `Shift`+`Enter` asks first:
 press the key a second time within three seconds. After a crash `R` takes you
 back to the last dock, or else to the start.
 

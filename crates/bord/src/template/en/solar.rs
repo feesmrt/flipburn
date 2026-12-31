@@ -3,7 +3,7 @@
 // The three arrays no longer follow the Sun by themselves. With
 // the engine off they and the battery are all the power there is.
 // Save: Cmd+S (Ctrl+S).
-// Exercise: Shift+T. The ship then rolls, passes through a
+// Exercise: the T key. The ship then rolls, passes through a
 // shadow and pretends a burn.
 //
 

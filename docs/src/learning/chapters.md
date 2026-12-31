@@ -76,7 +76,7 @@ The board computer asks your program eight times per second of flight time. A
 program that never finishes is stopped with a message, and the game goes on.
 
 After the chapter `Shift`+`B` still starts trials with your program; during them
-`Ctrl` fires by hand, `Tab` chooses a rock and `Shift`+`P` switches your program
+`F` fires by hand, `Tab` chooses a rock and `Shift`+`P` switches your program
 off and on. The lessons have no swarms of their own.
 
 ## The arrays in chapter 7
@@ -103,13 +103,13 @@ degrees about its mast) and `motor` (degrees per second, at most
 408.3 W/m² * area * cos(angle), not below 0, / distance² * (1 - shadow)
 ```
 
-The third task needs an **exercise**: press `Shift`+`T` (or the **Exercise**
+The third task needs an **exercise**: press `T` (or the **Exercise**
 button). For 75 seconds the ship rolls slowly, passes through a practice shadow
 and pretends to burn with 0.3 g; only the drive is pretended, the arrays do
 exactly what your code says. It is passed with at least 97 % of the possible
 power while the arrays should face the Sun, and with the arrays folded during the
 burn. Otherwise the board says why (not out, out during the burn, not turned,
-turned away, too slow). Nothing can break, and `Shift`+`T` starts again. It does
+turned away, too slow). Nothing can break, and `T` starts again. It does
 not run while docking or burning.
 
 The battery starts with the 36 kWh of chapter 1. In this mode it never drops
@@ -124,8 +124,8 @@ below 4.5 kWh: a wrong program leaves the ship dim, not dead.
 - A key belonging to an open task is already unlocked so you can try it.
 - Your own code really flies the ship. In chapters 3 and 4 one function
   computes a value the ship reads, so a bug there has effects in flight.
-- `X` (thrust off) always works. The autopilot (`P`) and the orbit autopilot
-  (`4`) do not come back.
+- `X` (thrust off) always works. The autopilot and the orbit autopilot (`4`)
+  do not come back; `P` switches flying by hand on and off.
 
 ## The engine in chapter 4
 

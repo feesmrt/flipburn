@@ -573,7 +573,7 @@ fn the_player_can_end_a_departure() {
         ("rotation", turn, Mode::Manual, true),
         ("M", Voyage::toggle_manual, Mode::Manual, false),
         ("N", Voyage::coast, Mode::Coast, false),
-        ("Shift+4", Voyage::toggle_docking, Mode::Manual, true),
+        ("G", Voyage::toggle_docking, Mode::Manual, true),
         ("4", Voyage::orbit, Mode::Orbit, false),
         ("P", Voyage::autopilot, Mode::Autopilot, false),
     ];
@@ -820,7 +820,7 @@ fn an_empty_tank_and_the_thrust_that_suffices() {
         let Some(Refusal::Fuel(Some(g))) = v.refusal() else { panic!("{:?}", v.refusal()) };
         assert!(g < 1.0 && !v.departing() && v.docked() == from_dock);
         let german =
-            format!("Treibstoff reicht nicht: höchstens {} g (Taste F)", hud::grouped(g, 2));
+            format!("Treibstoff reicht nicht: höchstens {} g (Umschalt+C)", hud::grouped(g, 2));
         assert_eq!(v.error(), Some(german));
         v.pending.g = g;
         assert_eq!(v.next_leg().outlook, Outlook::Ready);
@@ -1037,24 +1037,18 @@ fn after_a_crash_without_a_dock() {
 fn starting_over_asks_first_once_there_is_progress() {
     // Nothing done yet: at once.
     let mut v = usual();
-    pass(&mut v, 10.0);
-    v.press_restart();
-    assert_eq!((v.journey(), v.clock().ticks(), v.hint()), (1, 0, None));
     v.press_fresh();
     assert!(v.is_planning());
 
     let start = docked_at_harbor();
     let mut v = Voyage::from_json(&start).unwrap();
     let journey = v.journey();
-    v.press_restart();
-    assert_eq!((v.journey(), v.hint()), (journey, Some(RESTART_HINT)));
+    v.press_fresh();
+    assert!(!v.is_planning() && v.hint() == Some(FRESH_HINT) && v.journey() == journey);
     // Too late.
     for _ in 0..13 {
         v.advance(0.25);
     }
-    v.press_restart();
-    assert_eq!(v.journey(), journey);
-    // The other key does not confirm.
     v.press_fresh();
     assert!(!v.is_planning() && v.hint() == Some(FRESH_HINT) && v.journey() == journey);
     for _ in 0..11 {
@@ -1065,23 +1059,84 @@ fn starting_over_asks_first_once_there_is_progress() {
     wait(&mut v);
     assert!(!v.docked() && v.journey() == journey + 1);
 
-    let mut v = Voyage::from_json(&start).unwrap();
-    v.press_restart();
-    v.press_restart();
-    assert!(!v.docked() && v.clock().ticks() == 0);
     // A leg flown counts too, also after loading.
     let mut v = at(date(0), DEPOT);
     set_out(&mut v, HARBOR).unwrap();
     let mut v = reload(&v);
-    v.press_restart();
-    assert_eq!(v.hint(), Some(RESTART_HINT));
+    v.press_fresh();
+    assert_eq!(v.hint(), Some(FRESH_HINT));
     // And the first flight once it has arrived.
     let mut v = usual();
     let end = v.flight().track.end().t;
     fly_to(&mut v, end + 60.0);
     v.coast();
-    v.press_restart();
-    assert_eq!(v.hint(), Some(RESTART_HINT));
+    v.press_fresh();
+    assert_eq!(v.hint(), Some(FRESH_HINT));
+}
+
+/// Outside a crash R changes nothing, however often it is pressed.
+#[test]
+fn restarting_on_the_way_is_only_in_the_menu() {
+    let mut v = usual();
+    pass(&mut v, 10.0);
+    let ticks = v.clock().ticks();
+    for _ in 0..3 {
+        v.press_restart();
+        assert_eq!((v.journey(), v.clock().ticks(), v.hint()), (0, ticks, Some(RESTART_HINT)));
+    }
+}
+
+/// P takes the controls from whatever flies the ship and hands them back.
+#[test]
+fn one_key_switches_between_autopilot_and_manual() {
+    let mut v = usual();
+    pass(&mut v, 10.0);
+    assert_eq!(v.mode(), Mode::Autopilot);
+    v.toggle_pilot();
+    assert_eq!(v.mode(), Mode::Manual);
+    v.toggle_pilot();
+    wait(&mut v);
+    assert_eq!(v.mode(), Mode::Autopilot);
+    v.orbit();
+    assert_eq!(v.mode(), Mode::Orbit);
+    v.toggle_pilot();
+    assert_eq!(v.mode(), Mode::Manual);
+    v.coast();
+    v.toggle_pilot();
+    // While it still plans anew, P takes over again.
+    if v.is_replanning() {
+        v.toggle_pilot();
+        assert!(!v.is_replanning() && v.mode() == Mode::Manual);
+    }
+    // A departing ship becomes the player's too.
+    let mut v = Voyage::from_json(&docked_at_harbor()).unwrap();
+    v.depart();
+    wait(&mut v);
+    pass(&mut v, 60.0);
+    assert!(v.departing());
+    v.toggle_pilot();
+    assert!(!v.departing() && v.mode() == Mode::Manual);
+}
+
+/// From coasting one touch of the controls is enough; X alone changes nothing.
+#[test]
+fn steering_takes_over_from_coasting() {
+    type Touch = fn(&mut Voyage);
+    let touches: [(&str, Touch); 4] = [
+        ("turn", |v| v.control(Controls { rotate: Vec3::Z, ..Controls::default() }, 0.1)),
+        ("push", |v| v.control(Controls { translate: Vec3::Z, ..Controls::default() }, 0.1)),
+        ("V", |v| v.control(Controls { throttle: 1.0, ..Controls::default() }, 0.1)),
+        ("B", |v| v.set_throttle(1.0)),
+    ];
+    for (name, touch) in touches {
+        let mut v = usual();
+        v.coast();
+        v.set_throttle(0.0);
+        v.control(Controls { full: true, ..Controls::default() }, 0.1);
+        assert_eq!(v.mode(), Mode::Coast, "{name}");
+        touch(&mut v);
+        assert_eq!(v.mode(), Mode::Manual, "{name}");
+    }
 }
 
 #[test]
