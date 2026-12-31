@@ -70,6 +70,8 @@ pub fn load(
     frame: Res<Frame>,
     mut game: ResMut<Game>,
     models: Option<ResMut<StationModels>>,
+    // The warp mode needs both stations before a jump arrives.
+    warp: Option<Res<crate::warp::Warp>>,
 ) {
     if !ship.settled() {
         return;
@@ -81,7 +83,8 @@ pub fn load(
     for site in Site::ALL {
         let slot = slot(site);
         let there = game.voyage().station(site).state(frame.ship.t).pos;
-        if models.0[slot].is_some() || !station::wants_model((there - frame.ship.pos).length()) {
+        let wanted = warp.is_some() || station::wants_model((there - frame.ship.pos).length());
+        if models.0[slot].is_some() || !wanted {
             continue;
         }
         let what = match site {

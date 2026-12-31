@@ -61,6 +61,8 @@ distant bodies are brought closer in an angle-preserving way (`mission::scene`).
 - [ ] Open after the visual comparison: own ray tracing for the ship
       (route 2 of the lighting spec); planets in the reflection environment, so
       that even bare metal shows their light
+- [ ] Warp gates: proof of concept of look and feel (`--features warp -- warp`, book page `physics/warp.md`); to be
+  judged before it becomes part of the game
 - [ ] Later: view from the cockpit (`CameraMode::Cockpit`), then first person
       with a switch to the exterior view
 

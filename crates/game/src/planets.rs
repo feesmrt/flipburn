@@ -238,6 +238,8 @@ struct Map {
     fade: f32,
     /// Screen radius in pixels in the last frame.
     pixels: f64,
+    /// Kept loaded whatever its size.
+    held: bool,
 }
 
 /// Loading state per body, in the order of `Body::ALL`.
@@ -245,6 +247,19 @@ struct Map {
 pub struct Maps([Map; Body::ALL.len()]);
 
 impl Maps {
+    /// Loads the maps of `body` and keeps them, however small it is.
+    pub fn hold(&mut self, body: Body) {
+        self.0[index(body)].held = true;
+    }
+
+    /// A loaded map of `body`, by its slot in the material.
+    pub fn image(&self, body: Body, slot: usize) -> Option<Handle<Image>> {
+        match &self.0[index(body)].stage {
+            Stage::Ready(set) => set.images.get(slot)?.clone(),
+            _ => None,
+        }
+    }
+
     /// Nothing is loading and everything is faded in.
     pub fn settled(&self) -> bool {
         self.0.iter().all(|m| match m.stage {
@@ -322,7 +337,7 @@ fn read(slot: usize, name: &str, kind: TextureKind) -> Result<Image, String> {
 fn load(time: Res<Time<Real>>, mut maps: ResMut<Maps>, mut images: ResMut<Assets<Image>>) {
     let dt = time.delta_secs_f64();
     for (body, map) in Body::ALL.into_iter().zip(&mut maps.0) {
-        let wanted = map.demand.update(map.pixels, dt);
+        let wanted = map.demand.update(map.pixels, dt) || map.held;
         match &mut map.stage {
             Stage::Flat if wanted => {
                 map.stage = Stage::Loading(AsyncComputeTaskPool::get().spawn(async move {

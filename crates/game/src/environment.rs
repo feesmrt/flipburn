@@ -116,7 +116,7 @@ fn filter_once(
 }
 
 /// Cube map image from six faces of `data`.
-fn cube(size: u32, data: Vec<u8>, format: TextureFormat) -> Image {
+pub fn cube(size: u32, data: Vec<u8>, format: TextureFormat) -> Image {
     let extent = Extent3d { width: size, height: size, depth_or_array_layers: 6 };
     let mut image =
         Image::new(extent, TextureDimension::D2, data, format, RenderAssetUsages::RENDER_WORLD);

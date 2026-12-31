@@ -125,6 +125,16 @@ impl SimClock {
         *self = Self { level: self.level, paused: self.paused, ..Self::new(epoch) };
     }
 
+    /// Sets the clock forward to `ticks` (never back), at once: the time a jump takes. The limit
+    /// still holds; pause and warp stay.
+    pub fn skip_to(&mut self, ticks: u64) {
+        let end = self.limit.map_or(ticks, |l| ticks.min(l));
+        if end > self.ticks {
+            self.ticks = end;
+            self.remainder = 0.0;
+        }
+    }
+
     /// Takes the clock back to `ticks` (never forward) and holds it there until
     /// [`SimClock::reset`] or a new limit.
     pub fn stop_at(&mut self, ticks: u64) {

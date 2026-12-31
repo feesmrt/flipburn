@@ -137,7 +137,7 @@ pub fn ship_orbit_pose(orbit: &OrbitCamera, ship_attitude: Quat) -> (Vec3, Quat)
 }
 
 /// Between two rotations on the shortest way, `share` from 0 to 1.
-fn slerp(a: Quat, b: Quat, share: f64) -> Quat {
+pub(crate) fn slerp(a: Quat, b: Quat, share: f64) -> Quat {
     let turn = b * a.inverse();
     let sign = if turn.w < 0.0 { -1.0 } else { 1.0 };
     let axis = Vec3::new(turn.x, turn.y, turn.z) * sign;

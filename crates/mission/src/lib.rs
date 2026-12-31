@@ -49,6 +49,7 @@ pub mod texture;
 pub mod thrusters;
 pub mod trail;
 pub mod voyage;
+pub mod warp;
 
 pub use control::Focus;
 pub use destination::{DESTINATIONS, Destination};

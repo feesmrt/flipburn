@@ -57,6 +57,8 @@
 //!   see `menu`.
 //! - `FLIPBURN_THRUSTERS=x,y,z,rx,ry,rz`: thruster command for push and turn in the body frame,
 //!   each -1 to 1.
+//! - `FLIPBURN_WARP=<s>`: in the warp mode (argument `warp`), the jump held at that time; see
+//!   [`warp`](crate::warp).
 //! - `FLIPBURN_WITHOUT=ship,guns,text,rings`: hide the ship, only its guns, the writing or the
 //!   docking rings.
 //! - `FLIPBURN_EXPLOSION=<s>`: the explosion this many seconds after contact, frozen; while
@@ -493,9 +495,10 @@ pub fn take(
     surroundings: Res<Surroundings>,
     time: Res<Time<Real>>,
     outage: Option<Res<Outage>>,
+    warp: Option<Res<crate::warp::Warp>>,
 ) {
     let Some(mut shot) = shot else { return };
-    let waiting = outage.is_some_and(|o| !o.settled());
+    let waiting = outage.is_some_and(|o| !o.settled()) || warp.is_some_and(|w| !w.settled());
     let station = station.is_some_and(|s| s.settled());
     let guns = guns.is_some_and(|g| g.settled());
     if waiting

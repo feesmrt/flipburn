@@ -62,6 +62,7 @@ FLIPBURN_SCREENSHOT=$PWD/saturn.png FLIPBURN_PLACE=saturn FLIPBURN_RADII=6 \
 | `FLIPBURN_ADVANCE=<s>`, `FLIPBURN_CUTOFF=<s>` | fly this long before the picture; cut thrust after this long |
 | `FLIPBURN_EXPLOSION=<s>` | the explosion this many seconds after contact |
 | `FLIPBURN_MEASURE=<frames>` | also measure frame times without VSync, then exit |
+| `FLIPBURN_WARP=<s>` and more | the warp mode (feature and argument `warp`), see [Warp gates](../physics/warp.md) |
 
 A save in docking mode shows the camera that hangs on the ship;
 `FLIPBURN_AZIMUTH`, `FLIPBURN_ELEVATION` and `FLIPBURN_DISTANCE` only move the

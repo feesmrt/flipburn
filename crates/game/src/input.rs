@@ -278,8 +278,16 @@ pub fn mouse(
 /// Advances the voyage by the real frame time; the voyage applies time warp and pause and steps in
 /// fixed ticks, so the result does not depend on the frame rate. How often swarms come is the
 /// player's setting.
-pub fn advance(time: Res<Time>, mut game: ResMut<Game>, options: Res<Options>) {
+pub fn advance(
+    time: Res<Time>,
+    mut game: ResMut<Game>,
+    options: Res<Options>,
+    warp: Option<Res<crate::warp::Warp>>,
+) {
     let voyage = game.voyage();
-    voyage.set_swarms(options.settings.asteroids);
+    // No swarms around the warp gates.
+    let swarms =
+        if warp.is_some() { mission::defence::Frequency::Off } else { options.settings.asteroids };
+    voyage.set_swarms(swarms);
     voyage.advance(time.delta_secs_f64());
 }

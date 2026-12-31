@@ -5,6 +5,9 @@
 //! the scene origin and scene axes are those of `mission::scene::to_scene` (x = ecliptic x, y =
 //! ecliptic north, z = minus ecliptic y).
 //!
+//! With the argument `warp` the proof of concept of the warp gates is added ([`warp`]); its
+//! systems hook in between those of the chain.
+//!
 //! `main` builds the voyage and the initial look, then registers:
 //!
 //! - `Startup`: the `setup` of `map`, `ship_view`, `planets`, `blast`, `ui`, `instruments`,
@@ -57,6 +60,7 @@ mod station;
 mod terminal;
 mod textures;
 mod ui;
+mod warp;
 
 use bevy::prelude::*;
 use mission::{
@@ -224,12 +228,12 @@ fn main() {
             Update,
             (
                 (
-                    input::keys.run_if(menu::closed),
-                    input::steering.run_if(menu::closed),
-                    input::mouse.run_if(menu::closed),
-                    map::mouse.run_if(menu::closed),
-                    defence_hud::controls.run_if(menu::closed),
-                    input::advance.run_if(menu::closed),
+                    input::keys.run_if(menu::closed).run_if(warp::idle),
+                    input::steering.run_if(menu::closed).run_if(warp::idle),
+                    input::mouse.run_if(menu::closed).run_if(warp::idle),
+                    map::mouse.run_if(menu::closed).run_if(warp::idle),
+                    defence_hud::controls.run_if(menu::closed).run_if(warp::idle),
+                    input::advance.run_if(menu::closed).run_if(warp::idle),
                     rocks::feed.run_if(menu::closed),
                 )
                     .chain(),
@@ -283,6 +287,10 @@ fn main() {
     // The learning mode adds its systems, resources and terminal only when requested.
     if failure {
         app.add_plugins(outage::OutagePlugin);
+    }
+    // The proof of concept of the warp gates, only when asked for.
+    if warp::requested() {
+        app.add_plugins(warp::WarpPlugin);
     }
     app.run();
 }

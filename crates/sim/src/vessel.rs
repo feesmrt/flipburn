@@ -863,6 +863,36 @@ impl Vessel {
         }
     }
 
+    /// Puts the ship somewhere else at once, at the tick `ticks` (never an earlier one than now):
+    /// heliocentric `pos` and `vel`, `attitude` without rotation. Every autopilot, plan, aiming
+    /// aid and docking is dropped; the ship coasts. Fuel, hull and programs stay. For the jump of a
+    /// warp gate; `false`, and nothing happens, after an impact or while docked.
+    pub fn jump(&mut self, ticks: u64, pos: Vec3, vel: Vec3, attitude: Quat) -> bool {
+        if self.core.impact.is_some() || self.core.docked.is_some() {
+            return false;
+        }
+        self.core.ticks = ticks.max(self.core.ticks);
+        let t = self.time(self.core.ticks);
+        let bodies = positions(t);
+        self.core.state = State { t, pos, vel };
+        self.core.gravity = gravity_from(&bodies, pos);
+        self.core.bodies = bodies;
+        self.core.attitude = attitude.normalize();
+        self.core.rates = Vec3::ZERO;
+        self.core.thrust = Vec3::ZERO;
+        self.core.hold = None;
+        self.core.orbit = None;
+        self.core.axis = None;
+        self.core.touch = None;
+        self.core.anchor = Anchor::default();
+        self.mode = Mode::Coast;
+        self.input = ManualInput::default();
+        self.assist = None;
+        self.route = None;
+        self.end_docking();
+        true
+    }
+
     fn time(&self, ticks: u64) -> f64 {
         self.epoch + ticks as f64 / f64::from(TICKS_PER_SECOND)
     }

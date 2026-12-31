@@ -636,7 +636,9 @@ pub struct MenuPlugin;
 impl Plugin for MenuPlugin {
     fn build(&self, app: &mut App) {
         let folder = std::env::var_os("FLIPBURN_SAVES").map_or(FOLDER.into(), PathBuf::from);
-        add(app, Store { folder, auto: !picture() }, Options::from_env());
+        // The warp mode moves the ship about; its journey is not saved by itself.
+        let auto = !picture() && !crate::warp::requested();
+        add(app, Store { folder, auto }, Options::from_env());
         // Only after `Startup`: another system there would change the order in which HUD and marks
         // lie on top of each other.
         let pictures =

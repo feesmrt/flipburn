@@ -44,14 +44,14 @@ const STAR_DISTANCE: f64 = 2e7;
 /// atmosphere rims, otherwise they would shine through. Their mesh is centred on the camera.
 const STARS_FIRST: f32 = -4e6;
 /// Number of stars.
-const STARS: usize = 8000;
+pub const STARS: usize = 8000;
 /// Seed of the star field.
-const SEED: u64 = 1;
+pub const SEED: u64 = 1;
 /// Illuminance at 1 AU in lux. At Bevy's default exposure white stays below burning out and matt
 /// black stays dark.
 const SUNLIGHT: f64 = 7_500.0;
 /// Near plane of the ship camera in m,
-const NEAR: f32 = 0.5;
+pub const NEAR: f32 = 0.5;
 /// and while it looks out of the hatch.
 const HATCH_NEAR: f32 = 0.05;
 /// Fill light in cd/m², colourless: just enough that the outline does not vanish.
