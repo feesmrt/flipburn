@@ -890,6 +890,10 @@ fn crash(v: &mut Voyage) {
         pass(v, 120.0);
     }
     v.coast();
+    // Against the orbit, not a station beside the ship.
+    if v.speed_station().is_some() {
+        v.toggle_reference();
+    }
     v.aim(Aim::Retrograde);
     for _ in 0..100 {
         v.advance(0.25);

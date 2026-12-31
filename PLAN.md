@@ -32,7 +32,9 @@ Done when: the arrival is at the same place at every time warp. Proven by
       thrusters 0.5 m/s²
 - [x] Attitude thrusters visible: eight blocks on the model, distribution in
       `mission::thrusters`; effect in motion still to be judged
-- [ ] Change frame of reference: near the target, calculate relative to the planet or station
+- [x] Change frame of reference: near a station speed, prograde and retrograde refer to it or to
+      the orbit, `,` switches (`docs/superpowers/specs/2026-12-31-station-reference-design.md`);
+      real mouse and keyboard still to be judged
 
 Done when: a disturbed flight still arrives in the target orbit.
 

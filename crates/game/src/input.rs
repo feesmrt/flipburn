@@ -35,7 +35,8 @@ use sim::{Aim, Vec3 as DVec3, time::DAY};
 ///   station.
 /// - Period, in the ship view while docking: arrows at the ship on / off (remembered in the
 ///   settings).
-/// - Comma start or abort the engine program, H attitude hold, X throttle 0, B full throttle.
+/// - Comma switch the reference of speed, prograde and retrograde between orbit and station;
+///   in the learning mode start or abort the engine program. H attitude hold, X throttle 0, B full throttle.
 /// - G / F raise / lower the planned acceleration, Right / Left move the departure date by 1 day
 ///   (Shift: 30), Z (or Y) next destination, Enter fly on from here to it, Shift+Enter a fresh
 ///   journey from the Earth on that date, R start over (after a crash back to the last dock). Once
@@ -125,9 +126,11 @@ pub fn keys(
     {
         options.change(|s| s.arrows = !s.arrows);
     }
-    // Engine program; all letters are taken. It only has an effect in the learning mode.
+    // All letters are taken. In the learning mode the engine program, otherwise orbit or station
+    // as the reference of the speed; each does nothing in the other mode.
     if keys.just_pressed(KeyCode::Comma) {
         voyage.ignite();
+        voyage.toggle_reference();
     }
     if keys.just_pressed(KeyCode::KeyH) {
         voyage.toggle_hold();

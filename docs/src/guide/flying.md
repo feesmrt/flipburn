@@ -7,7 +7,8 @@ the camera circles it: drag with the left mouse button, zoom with the wheel. The
 north of the ecliptic (the plane of Earth's orbit) is up.
 
 Markers show **prograde** (the direction you move in) and **retrograde**,
-relative to the body whose sphere of influence you are in, and your **target**.
+relative to the body whose sphere of influence you are in or, near a station,
+[relative to the station](aiming.md#orbit-or-station), and your **target**.
 If a marker is outside the picture, it sits at the edge on the side you would
 have to turn to.
 
@@ -30,6 +31,9 @@ delta-v (how much you can still change your speed with the fuel on board).
 Beside the lens you find speed, thrust, the angle to the active pointing aid and
 the rotation on the left, and altitude, delta-v and your orbit (lowest point,
 highest point, period) on the right.
+
+The rotation line ends in *H: on* or *H: off* (off in amber): whether the ship
+stops spinning by itself. The learning mode shows it once `H` works again.
 
 ## Time
 

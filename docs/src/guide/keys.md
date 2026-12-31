@@ -49,6 +49,7 @@ learning mode `Enter` starts a fresh journey on the chosen date.
 | `5` … `9` (docked) | [station actions](docking.md#docked); for now only `5`, refuel |
 | `W` `S` `A` `D` `Q` `E` | turn |
 | `H` | stop spinning on / off |
+| `,` | prograde and retrograde: [orbit or station](aiming.md#orbit-or-station) |
 | `V` `C` `B` `X` | throttle up, down, full, off |
 | `I` `K` `J` `L` `U` `O` | thrusters; while docking [like arrow keys](docking.md#which-way-is-which) |
 

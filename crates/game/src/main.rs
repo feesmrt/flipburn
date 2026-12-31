@@ -237,6 +237,7 @@ fn main() {
                     instruments::click.run_if(menu::closed),
                     dock_panel::click.run_if(menu::closed),
                     instruments::update,
+                    instruments::hold_note,
                     dock_panel::update,
                 )
                     .chain(),

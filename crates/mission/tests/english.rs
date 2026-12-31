@@ -159,6 +159,8 @@ fn hud_and_map_speak_english() {
         // By hand into the Earth: collision course, impact.
         let mut v = voyage(2036);
         v.coast();
+        // Against the orbit, not the station beside the start.
+        v.toggle_reference();
         v.aim(Aim::Retrograde);
         shown(&v);
         for _ in 0..100 {

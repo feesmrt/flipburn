@@ -433,10 +433,15 @@ pub fn markers(
             ),
         };
         let along = |aim| directions.iter().find(|m| m.aim == aim && m.visible);
+        // Near a station prograde and retrograde say what they refer to.
+        let beside = |word: &str| match voyage.mark_reference() {
+            Some(name) => format!("{word} · {name}"),
+            None => word.into(),
+        };
         for (mark, aim, label) in [
             (Mark::Target, Aim::Target, target),
-            (Mark::Prograde, Aim::Prograde, t!("prograd", "prograde").into()),
-            (Mark::Retrograde, Aim::Retrograde, t!("retrograd", "retrograde").into()),
+            (Mark::Prograde, Aim::Prograde, beside(t!("prograd", "prograde"))),
+            (Mark::Retrograde, Aim::Retrograde, beside(t!("retrograd", "retrograde"))),
         ] {
             let Some(found) = along(aim) else { continue };
             // The target mark points from the camera at the body.

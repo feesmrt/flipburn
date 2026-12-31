@@ -23,8 +23,8 @@ use crate::{
 };
 use lang::Text;
 use sim::{
-    AU, Aim, Assist, Body, G0, Helm, Impact, ManualInput, Mode, Obstacle, Pilot, Quat, SimClock,
-    State, Station, Vec3, Vessel,
+    AU, Aim, Anchor, Assist, Body, Choice, G0, Helm, Impact, ManualInput, Mode, Near, Obstacle,
+    Pilot, Quat, SimClock, State, Station, Vec3, Vessel,
     attitude::NOSE,
     autopilot::{Target, replan, replan_moving},
     clock::TICKS_PER_SECOND,
@@ -158,6 +158,28 @@ pub struct Reading {
     pub stick: bool,
 }
 
+/// Comma while docking.
+pub const DOCK_REFERENCE_HINT: Text =
+    Text::new("Beim Docken gilt immer die Station", "While docking it is always the station");
+/// Comma without a station near.
+pub const NO_STATION_HINT: Text = Text::new("Keine Station in Reichweite", "No station in range");
+/// Retrograde has brought the ship to rest beside Harbor 1.
+pub const REST_HARBOR_HINT: Text =
+    Text::new("Steht relativ zu Hafen 1", "At rest relative to Harbor 1");
+/// The same beside Depot 2.
+pub const REST_DEPOT_HINT: Text =
+    Text::new("Steht relativ zu Depot 2", "At rest relative to Depot 2");
+
+/// What the speed on the left, prograde and retrograde refer to, see
+/// [`Voyage::speed_reference`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reference {
+    /// The orbit around the body ([`Voyage::reference`]).
+    Orbit,
+    /// A station.
+    Station(Site),
+}
+
 /// What already works by hand again during a system outage. X (engine off) always works, autopilot
 /// and orbit never.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -268,6 +290,9 @@ pub struct Voyage {
     pub(crate) long_burn: bool,
     /// The next leg, the guard against starting over and the state to return to.
     pub(crate) legs: Legs,
+    /// Retrograde holds the ship at rest beside a station; only for the
+    /// message at the time.
+    pub(crate) rested: bool,
 }
 
 impl Voyage {
@@ -279,7 +304,7 @@ impl Voyage {
         engage(&mut vessel, &flight, &flight);
         let mut clock = SimClock::new(start.t);
         clock.set_limit(Some(from_date(2050, 1, 1) - start.t));
-        Self {
+        let mut voyage = Self {
             pending: flight.config,
             error: None,
             plan_path: plan_path(&flight),
@@ -315,7 +340,103 @@ impl Voyage {
             program: None,
             long_burn: false,
             legs: Legs { date: flight_date, ..Legs::default() },
+            rested: false,
+        };
+        voyage.sync_reference();
+        voyage
+    }
+
+    /// The stations that can be the reference, with their ranges: a station
+    /// counts by itself within [`docking::RANGE`], at the destination of the
+    /// flight or the chosen next one within [`station::ARROW_RANGE`]. The one
+    /// at the destination can be chosen up to [`station::MARK_RANGE`]. None in
+    /// the learning mode.
+    fn anchor(&self) -> Anchor {
+        let choice = self.vessel.anchor().choice;
+        if self.learning() {
+            return Anchor::default();
         }
+        let destination = self.flight.config.destination;
+        let goals = [destination, self.pending.destination];
+        let near = Site::ALL.map(|site| {
+            let auto =
+                if goals.contains(&site.body()) { station::ARROW_RANGE } else { docking::RANGE };
+            let choose = if site.body() == destination { station::MARK_RANGE } else { auto };
+            Some(Near { station: self.station(site), auto, choose })
+        });
+        Anchor { choice, near }
+    }
+
+    /// Hands the ranges to the ship, which decides by its own state what
+    /// counts.
+    pub(crate) fn sync_reference(&mut self) {
+        let anchor = self.anchor();
+        if anchor != self.vessel.anchor() {
+            self.vessel.set_anchor(anchor);
+        }
+    }
+
+    /// The station that prograde and retrograde refer to outside of docking.
+    fn beside(&self, ship: State, attitude: Quat) -> Option<Station> {
+        match self.vessel.docking() {
+            Some(docking) => Some(docking.station),
+            None => self.anchor().station(ship, attitude),
+        }
+    }
+
+    /// What the speed on the left, the marks of prograde and retrograde and the
+    /// aids 5 and 6 refer to. While docking it is always the station.
+    pub fn speed_reference(&self) -> Reference {
+        if self.crash.is_some() {
+            return Reference::Orbit;
+        }
+        let (ship, attitude) = self.render_state();
+        match self.beside(ship, attitude) {
+            Some(station) => Reference::Station(Site::of(&station)),
+            None => Reference::Orbit,
+        }
+    }
+
+    /// Whether Comma switches between orbit and station here.
+    pub fn switchable(&self) -> bool {
+        let (ship, attitude) = self.render_state();
+        self.crash.is_none()
+            && self.vessel.docking().is_none()
+            && self.anchor().switchable(ship, attitude)
+    }
+
+    /// Switches between orbit and station; the choice holds until no station is
+    /// in range. Nothing in the learning mode.
+    pub fn toggle_reference(&mut self) {
+        if self.crash.is_some() || self.learning() {
+            return;
+        }
+        if self.vessel.docking().is_some() {
+            return self.show_hint(DOCK_REFERENCE_HINT);
+        }
+        if !self.switchable() {
+            return self.show_hint(NO_STATION_HINT);
+        }
+        let choice = match self.speed_reference() {
+            Reference::Orbit => Choice::Station,
+            Reference::Station(_) => Choice::Orbit,
+        };
+        self.vessel.set_anchor(Anchor { choice, ..self.anchor() });
+    }
+
+    /// The name that the marks of prograde and retrograde carry: the station,
+    /// or the body while a station could be chosen instead; otherwise `None`.
+    pub fn mark_reference(&self) -> Option<&'static str> {
+        match self.speed_reference() {
+            Reference::Station(site) => Some(site.name()),
+            Reference::Orbit => self.switchable().then(|| crate::hud::body_name(self.reference())),
+        }
+    }
+
+    /// The direction of the aiming aid that is on, as the ship flies it.
+    pub fn assist_direction(&self) -> Option<Vec3> {
+        let (ship, attitude) = self.render_state();
+        self.assist()?.direction_in(ship, self.beside(ship, attitude))
     }
 
     /// Start of the mode "Systemausfall" (system outage): coasting on the initial orbit with
@@ -325,6 +446,7 @@ impl Voyage {
         self.outage = true;
         self.legs.checkpoint = None;
         self.set_attitude_failure(true);
+        self.sync_reference();
         let ship = self.vessel.state();
         let toward = |aim: Aim| aim.direction(ship, Body::Earth);
         if let (Some(out), Some(forward), Some(normal)) =
@@ -343,6 +465,7 @@ impl Voyage {
             self.vessel.set_input(self.input);
         }
         self.systems = systems;
+        self.sync_reference();
     }
 
     /// The locked and free keys; `None` in the normal game.
@@ -632,16 +755,12 @@ impl Voyage {
         self.station_within(site, station::MARK_RANGE)
     }
 
-    /// The station whose speed the display shows: one within [`docking::RANGE`], or within
-    /// [`station::ARROW_RANGE`] at the destination of the flight or the chosen next one. None in
-    /// the learning mode.
+    /// The station whose speed the display shows, see [`Voyage::speed_reference`].
     pub fn speed_station(&self) -> Option<Site> {
-        let goals = [self.flight.config.destination, self.pending.destination];
-        Site::ALL.into_iter().find(|&site| {
-            let range =
-                if goals.contains(&site.body()) { station::ARROW_RANGE } else { docking::RANGE };
-            self.station_within(site, range).is_some()
-        })
+        match self.speed_reference() {
+            Reference::Station(site) => Some(site),
+            Reference::Orbit => None,
+        }
     }
 
     /// `site` if the hatch is at most `range` m from its centre, in free flight.
@@ -666,7 +785,8 @@ impl Voyage {
         };
         let beacon = station.map(|s| Assist { aim: Aim::Target, body: target, station: Some(s) });
         let aim = self.assist().map(|a| a.aim);
-        lens::marks(ship, attitude, self.reference(), target, aim, beacon)
+        let beside = self.beside(ship, attitude);
+        lens::marks(ship, attitude, self.reference(), beside, target, aim, beacon)
     }
     /// Body and time left in s if the ship, flown as it is now, hits something.
     pub fn collision(&self) -> Option<(Body, f64)> {
@@ -774,6 +894,7 @@ impl Voyage {
         self.hint = (self.hint - dt).max(0.0);
         self.poll();
         self.tend_legs(dt);
+        self.sync_reference();
         if let Some(crash) = &mut self.crash {
             crash.since += dt;
             return;
@@ -845,7 +966,32 @@ impl Voyage {
                 stick: input.rotate != Vec3::ZERO,
             });
         }
+        // Retrograde can bring the ship to rest; step by step, so that the lever goes back at
+        // that control step whatever the frames are.
+        while self.vessel.assist().is_some_and(|a| a.aim == Aim::Retrograde)
+            && self.mode() == Mode::Manual
+            && self.vessel.impact().is_none()
+            && self.vessel.ticks() + self.vessel.step_ticks() <= ticks
+        {
+            self.vessel.advance_to(self.vessel.ticks() + self.vessel.step_ticks());
+            self.note_rest();
+        }
         self.vessel.advance_to(ticks);
+        self.note_rest();
+    }
+
+    /// Newly at rest beside a station: the throttle lever goes to 0 and a message says so.
+    fn note_rest(&mut self) {
+        let rest = self.vessel.at_rest();
+        if let Some(station) = rest.filter(|_| !self.rested) {
+            self.input.throttle = 0.0;
+            self.vessel.set_input(self.input);
+            self.show_hint(match Site::of(&station) {
+                Site::Harbor1 => REST_HARBOR_HINT,
+                Site::Depot2 => REST_DEPOT_HINT,
+            });
+        }
+        self.rested = rest.is_some();
     }
 
     /// Sets clock and ship to the tick of the contact.
@@ -1114,6 +1260,7 @@ impl Voyage {
             Mode::Coast if !self.is_replanning() => self.toggle_manual(),
             _ => return self.show_hint(HINT),
         }
+        self.sync_reference();
         let ship = self.vessel.state();
         let body = if aim.is_target() {
             self.flight.config.destination

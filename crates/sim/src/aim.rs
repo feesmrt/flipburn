@@ -5,10 +5,13 @@
 //! All directions are unit vectors in world coordinates (heliocentric ecliptic
 //! J2000), and all but the target ones are relative to a reference body.
 
-use crate::{Body, State, Station, Vec3};
+use crate::{Body, Quat, State, Station, Vec3, docking};
 
 /// Below this relative speed (m/s) the velocity has no usable direction.
 const MIN_SPEED: f64 = 1.0;
+/// Beside a station the direction holds down to this relative speed (m/s);
+/// below it aid 6 no longer uses the main engine, see [`crate::vessel`].
+pub const STOP_SPEED: f64 = 0.5;
 /// Smallest sine of the angle between position and velocity at which there is
 /// an orbital plane.
 const MIN_PLANE: f64 = 1e-3;
@@ -51,6 +54,26 @@ impl Aim {
     /// body.
     pub fn is_target(self) -> bool {
         matches!(self, Self::Target | Self::AntiTarget)
+    }
+
+    /// Like [`Aim::direction`], but with a station `beside` prograde and
+    /// retrograde mean the velocity relative to it instead of the orbit.
+    pub fn direction_beside(
+        self,
+        ship: State,
+        body: Body,
+        beside: Option<Station>,
+    ) -> Option<Vec3> {
+        let along = matches!(self, Self::Prograde | Self::Retrograde);
+        let Some(station) = beside.filter(|_| along) else {
+            return self.direction(ship, body);
+        };
+        let v = ship.vel - station.state(ship.t).vel;
+        if v.length() < STOP_SPEED {
+            return None;
+        }
+        let forward = v.normalize();
+        Some(if self == Self::Prograde { forward } else { -forward })
     }
 
     /// Unit vector in the world for a ship in the state `ship`. `body` is the
@@ -102,6 +125,16 @@ pub struct Assist {
 }
 
 impl Assist {
+    /// The direction to hold if prograde and retrograde refer to the station
+    /// `beside` (that of the [`Anchor`]), see [`Aim::direction_beside`].
+    pub fn direction_in(&self, ship: State, beside: Option<Station>) -> Option<Vec3> {
+        if self.aim.is_target() {
+            self.direction(ship)
+        } else {
+            self.aim.direction_beside(ship, self.body, beside)
+        }
+    }
+
     /// The direction to hold for a ship in the state `ship`, see
     /// [`Aim::direction`].
     pub fn direction(&self, ship: State) -> Option<Vec3> {
@@ -111,6 +144,72 @@ impl Assist {
         let to = (station.state(ship.t).pos - ship.pos).normalize();
         let to = if self.aim == Aim::Target { to } else { -to };
         (to != Vec3::ZERO).then_some(to)
+    }
+}
+
+/// What prograde and retrograde refer to, as chosen by the player.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Choice {
+    /// The station if it is near ([`Near::auto`]), otherwise the orbit.
+    #[default]
+    Auto,
+    /// The orbit around the body, also beside a station.
+    Orbit,
+    /// The station, up to [`Near::choose`].
+    Station,
+}
+
+/// A station that can be the reference, with its two ranges. Both are measured
+/// from the hatch of the ship to the centre of the station, in m.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Near {
+    /// The station.
+    pub station: Station,
+    /// Up to here [`Choice::Auto`] takes it.
+    pub auto: f64,
+    /// Up to here it can be chosen; at least `auto`.
+    pub choose: f64,
+}
+
+/// The reference of prograde and retrograde. The station that counts follows
+/// from the state of the ship alone, so never from frames or time warp.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Anchor {
+    /// The player's choice. Once no station can be chosen any more, the vessel
+    /// sets it back to [`Choice::Auto`].
+    pub choice: Choice,
+    /// The stations that count.
+    pub near: [Option<Near>; 2],
+}
+
+impl Anchor {
+    /// The station the ship's velocity refers to; `None`: the orbit.
+    pub fn station(&self, ship: State, attitude: Quat) -> Option<Station> {
+        let range = |n: &Near| match self.choice {
+            Choice::Auto => n.auto,
+            Choice::Orbit => -1.0,
+            Choice::Station => n.choose,
+        };
+        self.near
+            .iter()
+            .flatten()
+            .find(|n| docking::distance(&n.station, ship, attitude) <= range(n))
+            .map(|n| n.station)
+    }
+
+    /// Whether a station is near enough to choose between it and the orbit.
+    pub fn switchable(&self, ship: State, attitude: Quat) -> bool {
+        self.near
+            .iter()
+            .flatten()
+            .any(|n| docking::distance(&n.station, ship, attitude) <= n.choose)
+    }
+
+    /// Back to [`Choice::Auto`] where there is nothing left to choose.
+    pub(crate) fn settle(&mut self, ship: State, attitude: Quat) {
+        if self.choice != Choice::Auto && !self.switchable(ship, attitude) {
+            self.choice = Choice::Auto;
+        }
     }
 }
 

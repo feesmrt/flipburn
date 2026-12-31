@@ -263,7 +263,7 @@ fn what_is_on_the_side_of_a_key_appears_there() {
         let aside = station.attitude(t).inverse().rotate(attitude.rotate(offset * -8.0));
         let moved = At { aside, ..START }.moving(Vec3::ZERO);
         let (_, r) = moved.approach().unwrap();
-        let shown = docking::display(0, &r, 0.0, false);
+        let shown = docking::display(0, &r, 0.0, false, true);
         assert!(shown.keys[key], "{key} {:?}", shown.keys);
         let port = seen(&moved, view::marks(&r).port);
         let [axis, sign] = [[0.0, -1.0], [0.0, 1.0], [1.0, 1.0], [1.0, -1.0]][key];

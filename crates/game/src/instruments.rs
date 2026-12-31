@@ -318,6 +318,14 @@ impl Switch {
     }
 }
 
+/// The words under the left speed; a click switches between orbit and station, as Comma does.
+#[derive(Component)]
+pub struct ReferenceButton;
+
+/// The state of H behind the rotation or, while docking, the propellant; amber when off.
+#[derive(Component)]
+pub struct HoldNote;
+
 /// Name on such a button.
 #[derive(Component)]
 pub struct SwitchText(Switch);
@@ -416,7 +424,19 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
             (first, 13.0, 0.0, 25.0, ICE),
             (second, 11.5, 0.0, 2.0, DIM),
         ] {
-            commands.spawn((text(label, size, spacing, gap, color), ChildOf(parent)));
+            let mut entity =
+                commands.spawn((text(label, size, spacing, gap, color), ChildOf(parent)));
+            if matches!(label, L::Turn | L::Low) {
+                entity.with_child((
+                    TextSpan::new(""),
+                    TextFont::default(),
+                    TextColor(DIM),
+                    HoldNote,
+                ));
+            }
+            if label == L::SpeedName {
+                entity.insert((Button, ReferenceButton));
+            }
         }
     }
 
@@ -506,11 +526,38 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
     }
 }
 
+/// Writes the state of H, which decides whether the ship stops turning (and while docking moving)
+/// by itself. Runs after [`update`], which sets the text before it.
+pub fn hold_note(
+    mut game: ResMut<Game>,
+    lines: Query<(&Field, &TextFont, &TextColor), Without<HoldNote>>,
+    mut notes: Query<(&mut TextSpan, &mut TextFont, &mut TextColor, &ChildOf), With<HoldNote>>,
+) {
+    let instruments = hud::instruments(game.voyage());
+    for (mut span, mut font, mut color, line) in &mut notes {
+        let Ok((&field, of_line, tint)) = lines.get(line.parent()) else { continue };
+        let note = match (field, &instruments.docking) {
+            (Field::Low, Some(d)) => Some((d.braking, d.braking_on)),
+            (Field::Turn, None) => instruments.hold_note.map(|n| (n, instruments.hold)),
+            _ => None,
+        };
+        let (wanted, on) = note.map_or((String::new(), true), |(n, on)| (format!(" · {n}"), on));
+        if span.0 != wanted {
+            span.0 = wanted;
+        }
+        color.set_if_neq(if on { *tint } else { TextColor(AMBER) });
+        if font.font_size != of_line.font_size {
+            *font = of_line.clone();
+        }
+    }
+}
+
 /// A click acts like the key, with Shift on the opposite direction.
 pub fn click(
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Query<(&Interaction, &AssistButton), Changed<Interaction>>,
     switches: Query<(&Interaction, &Switch), Changed<Interaction>>,
+    references: Query<&Interaction, (With<ReferenceButton>, Changed<Interaction>)>,
     mut game: ResMut<Game>,
     mut ship: ResMut<ShipView>,
     mut options: ResMut<Options>,
@@ -525,6 +572,10 @@ pub fn click(
             }
             Switch::Hatch | Switch::Arrows => {}
         }
+    }
+    // Where nothing can be switched, the words are only words.
+    if references.iter().any(|i| *i == Interaction::Pressed) && game.voyage().switchable() {
+        game.voyage().toggle_reference();
     }
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     for (interaction, &AssistButton(index)) in &buttons {
@@ -602,6 +653,7 @@ fn content(label: Field, i: &Instruments, mode: Mode) -> (String, Option<Color>)
             t!(format!("{} relativ", i.target.speed), format!("{} relative", i.target.speed))
         }
         L::Speed => return (i.speed.clone(), Some(ICE)),
+        L::SpeedName if i.speed_switch => format!("{}  [,]", i.speed_label.to_uppercase()),
         L::SpeedName => i.speed_label.to_uppercase(),
         L::Thrust => return (i.engine.text.clone(), Some(ICE)),
         L::ThrustName if mode == Mode::Manual && i.engine != i.throttle => {
@@ -619,10 +671,7 @@ fn content(label: Field, i: &Instruments, mode: Mode) -> (String, Option<Color>)
         }
         L::Turn => match assist.and_then(|a| a.remaining.as_ref()) {
             Some(left) => format!("{} · {left}", i.rotation),
-            None if i.hold => i.rotation.clone(),
-            None => {
-                t!(format!("{} · Halten aus", i.rotation), format!("{} · Hold off", i.rotation))
-            }
+            None => i.rotation.clone(),
         },
         L::Height => {
             return (orbit.map(|o| o.altitude.clone()).unwrap_or_default(), Some(ICE));

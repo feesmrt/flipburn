@@ -18,17 +18,18 @@ use crate::{
     station::Site,
     trail::{TRAIL_POINTS, Trail},
     voyage::{
-        ASIDE_HINT, AUTOPILOT_HINT, CAUGHT_HINT, DOCKED_HINT, DOCKING_RANGE_HINT, DRIFT_HINT,
-        ENGINE_HINT, FAST_HINT, FRESH_HINT, HAND_HINT, HINT, HINT_TIME, HOT_HINT, LEVER,
-        LOCKED_HINT, OUTAGE_HINT, PROBE_CHUNK, READINGS, RESTART_HINT, Reading, SUN_HINT,
+        ASIDE_HINT, AUTOPILOT_HINT, CAUGHT_HINT, DOCK_REFERENCE_HINT, DOCKED_HINT,
+        DOCKING_RANGE_HINT, DRIFT_HINT, ENGINE_HINT, FAST_HINT, FRESH_HINT, HAND_HINT, HINT,
+        HINT_TIME, HOT_HINT, LEVER, LOCKED_HINT, NO_STATION_HINT, OUTAGE_HINT, PROBE_CHUNK,
+        READINGS, REST_DEPOT_HINT, REST_HARBOR_HINT, RESTART_HINT, Reading, SEVEN_HINT, SUN_HINT,
         TILTED_HINT, TRAIL_TICKS, hit_on, plan_path, port_index, station_of,
     },
 };
 use lang::{Text, t};
 use serde_json::{Value, json};
 use sim::{
-    Aim, Assist, Body, ClockSnapshot, Insertion, Keeping, ManualInput, Mode, Quat, SimClock, State,
-    Track, Vec3, Vessel, VesselSnapshot,
+    Aim, Anchor, Assist, Body, Choice, ClockSnapshot, Insertion, Keeping, ManualInput, Mode, Quat,
+    SimClock, State, Track, Vec3, Vessel, VesselSnapshot,
     autopilot::{Plan, Target},
     clock::TICKS_PER_SECOND,
     docking::{DOCK_ANGLE, Docked, Docking},
@@ -56,7 +57,7 @@ const MAX_VEL: f64 = 1e8;
 const MAX_ACCEL: f64 = 1e3;
 
 // Saved as index: new hints go to the end.
-const HINTS: [Text; 17] = [
+const HINTS: [Text; 22] = [
     HINT,
     SUN_HINT,
     OUTAGE_HINT,
@@ -74,6 +75,11 @@ const HINTS: [Text; 17] = [
     TILTED_HINT,
     RESTART_HINT,
     FRESH_HINT,
+    DOCK_REFERENCE_HINT,
+    NO_STATION_HINT,
+    REST_HARBOR_HINT,
+    REST_DEPOT_HINT,
+    SEVEN_HINT,
 ];
 const MODES: [Mode; 4] = [Mode::Coast, Mode::Manual, Mode::Autopilot, Mode::Orbit];
 const ENDS: [End; 3] = [End::Done, End::Abort, End::Overheat];
@@ -119,6 +125,7 @@ impl Voyage {
             program: _,
             long_burn,
             legs,
+            rested: _, // follows from the ship
         } = self;
         if crash.is_some() || vessel.impact().is_some() {
             return None;
@@ -278,7 +285,10 @@ impl Voyage {
                 date: pending.date,
                 ..Legs::default()
             },
+            rested: false,
         };
+        voyage.sync_reference();
+        voyage.rested = voyage.vessel.at_rest().is_some();
         if boolean(v, "replanning")? {
             voyage.start_replan();
         }
@@ -388,6 +398,7 @@ fn ship_state(s: VesselSnapshot) -> Value {
         mode,
         input,
         assist,
+        anchor,
         route,
         keeping,
         docking,
@@ -442,6 +453,11 @@ fn ship_state(s: VesselSnapshot) -> Value {
         "route": route,
         "failed": failed,
     });
+    // The stations follow from the flight; the choice is written only if made, so that other saves
+    // stay as they were.
+    if anchor.choice != Choice::Auto {
+        out["reference"] = json!(name(anchor.choice));
+    }
     // The station follows from the flight the journey began with.
     if let Some(d) = docking {
         out["docking"] = json!({ "port": port_index(d), "align": d.align });
@@ -783,6 +799,13 @@ fn read_vessel(v: &Value, origin: &Flight) -> Result<VesselSnapshot, String> {
         mode,
         input: read_controls(field(v, "input")?)?,
         assist: optional(v, "assist")?.map(assist).transpose()?,
+        anchor: Anchor {
+            choice: match v.get("reference") {
+                Some(_) => named(v, "reference", &[Choice::Auto, Choice::Orbit, Choice::Station])?,
+                None => Choice::Auto,
+            },
+            ..Anchor::default()
+        },
         route: optional(v, "route")?.map(route).transpose()?,
         keeping: None,
         docking: v.get("docking").filter(|x| !x.is_null()).map(docking).transpose()?,

@@ -18,6 +18,14 @@
 //! autopilot holding that place; any other plan holds the orbit of its final
 //! state.
 //!
+//! Prograde and retrograde of the pointing assist refer to the orbit, or
+//! beside a station to the velocity relative to it, as the [`Anchor`] says.
+//! Retrograde relative to a station ends at rest: the main engine never gives
+//! more in a step than takes out the remaining speed and only fires near the
+//! wanted direction; below [`STOP_SPEED`] it stays off and the thrusters take
+//! out the rest, difference of gravity included, and hold the ship there on
+//! every axis without a thruster key. Nothing of this is remembered.
+//!
 //! In docking mode ([`Vessel::set_docking`], part of manual control) the main
 //! engine stays off, the thrusters are fine ([`DOCK_ACCEL`]) unless
 //! [`ManualInput::full`] is held, and the ship turns the slower
@@ -38,7 +46,8 @@
 //! what follows starts at that control step whatever the frames are.
 
 use crate::{
-    Assist, Body, State, Station, Track, Vec3,
+    Aim, Anchor, Assist, Body, State, Station, Track, Vec3,
+    aim::STOP_SPEED,
     attitude::{self, Limits, NOSE, Quat, angle_between},
     autopilot::{PLAN_MARGIN, Plan, Target},
     clock::TICKS_PER_SECOND,
@@ -64,6 +73,9 @@ pub const RCS_ACCEL: f64 = 0.05;
 /// Acceleration of the thrusters by hand in m/s²: stronger, so that one feels
 /// the motion. The autopilot stays with [`RCS_ACCEL`].
 pub const RCS_MANUAL: f64 = 0.5;
+/// Below this speed (m/s) relative to the station a ship held by retrograde
+/// counts as at rest, see [`Vessel::at_rest`].
+pub const REST_SPEED: f64 = 0.02;
 
 /// Share of the closing speed with which a bump throws the ship back.
 const BOUNCE: f64 = 0.4;
@@ -240,6 +252,8 @@ pub struct VesselSnapshot {
     pub input: ManualInput,
     /// Pointing assist.
     pub assist: Option<Assist>,
+    /// What prograde and retrograde refer to.
+    pub anchor: Anchor,
     /// Plan and target being followed.
     pub route: Option<(Plan, Target)>,
     /// The place beside a station held after that plan.
@@ -294,6 +308,8 @@ struct Core {
     touch: Option<(u64, Touch)>,
     /// The pilot's axis of rotation in the body frame, across the nose.
     axis: Option<Vec3>,
+    /// The reference of prograde and retrograde.
+    anchor: Anchor,
 }
 
 /// What the engines do in the next control step.
@@ -365,6 +381,7 @@ impl Vessel {
             departed: false,
             touch: None,
             axis: None,
+            anchor: Anchor::default(),
         };
         Self {
             core,
@@ -416,6 +433,7 @@ impl Vessel {
             departed: _, // handled at once by whoever asked for the departure
             touch: _,    // only for the message at the time
             axis,
+            anchor,
         } = *core;
         VesselSnapshot {
             epoch: *epoch,
@@ -432,6 +450,7 @@ impl Vessel {
             mode: *mode,
             input: *input,
             assist: *assist,
+            anchor,
             route: route.as_ref().map(|r| {
                 let Route { plan, target, track: _, end: _, keep: _ } = r;
                 (*plan, *target)
@@ -477,6 +496,7 @@ impl Vessel {
             departed: false,
             touch: None,
             axis: s.axis,
+            anchor: s.anchor,
         };
         Some(Self {
             core,
@@ -545,6 +565,41 @@ impl Vessel {
     pub fn assist(&self) -> Option<Assist> {
         self.assist
     }
+    /// What prograde and retrograde refer to.
+    pub fn anchor(&self) -> Anchor {
+        self.core.anchor
+    }
+    /// Takes effect from the next control step; a switched-on assist follows.
+    pub fn set_anchor(&mut self, anchor: Anchor) {
+        self.core.anchor = anchor;
+    }
+    /// Whether retrograde relative to a station flies the ship, which brings
+    /// it to rest there.
+    pub fn stopping(&self) -> bool {
+        self.stop_station(&self.core).is_some()
+    }
+    /// The station relative to which the ship is held at rest: [`Vessel::stopping`],
+    /// no thruster key and slower than [`REST_SPEED`].
+    pub fn at_rest(&self) -> Option<Station> {
+        let station = self.stop_station(&self.core)?;
+        let now = self.core.state;
+        let speed = (now.vel - station.state(now.t).vel).length();
+        (self.input.translate == Vec3::ZERO && speed < REST_SPEED).then_some(station)
+    }
+    fn stop_station(&self, core: &Core) -> Option<Station> {
+        let active = self.mode == Mode::Manual
+            && self.docking.is_none()
+            && !self.failed
+            && core.impact.is_none()
+            && self.input.rotate == Vec3::ZERO
+            && self.assist.is_some_and(|a| a.aim == Aim::Retrograde);
+        active.then(|| core.anchor.station(core.state, core.attitude)).flatten()
+    }
+    /// The direction of `assist` for a ship in the state `at`, with the
+    /// reference that holds for `core`.
+    fn direction(&self, assist: Assist, core: &Core, at: State) -> Option<Vec3> {
+        assist.direction_in(at, core.anchor.station(core.state, core.attitude))
+    }
     /// The docking mode, if on.
     pub fn docking(&self) -> Option<Docking> {
         self.docking
@@ -597,7 +652,7 @@ impl Vessel {
             && self.input.rotate == Vec3::ZERO
             && core.impact.is_none();
         let assist = self.assist.filter(|_| active)?;
-        let dir = assist.direction(core.state)?;
+        let dir = self.direction(assist, core, core.state)?;
         let d = core.attitude.inverse().rotate(dir);
         let (_, angle, rate) = sensors(core, d);
         Some((angle, rate))
@@ -882,6 +937,7 @@ impl Vessel {
             _ => self.fly(core, control, part, &bodies),
         }
         core.bodies = bodies;
+        core.anchor.settle(core.state, core.attitude);
         self.check_orbit(core);
         // After the end of the plan the reference is the place beside the
         // station, or an orbit of its own: the final target state, carried
@@ -1150,12 +1206,16 @@ impl Vessel {
 
     /// Manual control: thrust as given; rotation from the assist or from the
     /// sticks, which change the rates by at most the angular acceleration.
+    /// Retrograde beside a station limits the thrust, see [`Vessel::stop`].
     fn manual(&self, core: &Core, h: f64) -> Command {
         let input = &self.input;
         let main = input.throttle.clamp(0.0, 1.0) * self.max_accel;
         let rcs_body = clamp_length(input.translate, 1.0) * RCS_MANUAL;
         let action = Action::Direct { main, rcs_body };
         if let Some(assist) = self.assist.filter(|_| input.rotate == Vec3::ZERO) {
+            if let Some(station) = self.stop_station(core) {
+                return self.stop(assist, station, core, (main, rcs_body), h);
+            }
             let thrust = core.attitude.rotate(NOSE * main + rcs_body);
             if self.failed {
                 return self.piloted(assist, core, thrust, action, h);
@@ -1163,6 +1223,50 @@ impl Vessel {
             return Command { rates: self.follow(assist, core, thrust, h), action, axis: None };
         }
         Command { rates: self.sticks(core, h), action, axis: None }
+    }
+
+    /// Retrograde relative to `station`: the nose follows, and the engines
+    /// only ever take speed out, see the module docs. `asked` is what the
+    /// lever (m/s²) and the thruster keys (body frame) ask for.
+    fn stop(
+        &self,
+        assist: Assist,
+        station: Station,
+        core: &Core,
+        asked: (f64, Vec3),
+        h: f64,
+    ) -> Command {
+        let (lever, keys) = asked;
+        let t = core.state.t;
+        let relative = core.state.vel - station.state(t).vel;
+        let slow = relative.length() < STOP_SPEED;
+        // What brings the velocity at the end of the step to that of the
+        // station.
+        let need = (station.state(t + h).vel - core.state.vel) * (1.0 / h) - core.gravity;
+        // The main engine with the nose along `nose`: only near the direction
+        // against the motion, and no more than the need along the nose.
+        let limited = |nose: Vec3| {
+            let aligned = !slow && angle_between(nose, -relative) < THRUST_CONE;
+            if aligned { lever.min(need.dot(nose).max(0.0)) } else { 0.0 }
+        };
+        let expected = core.attitude.rotate(NOSE * limited(core.attitude.rotate(NOSE)) + keys);
+        let rates = self.follow(assist, core, expected, h);
+        let middle = attitude::integrate(
+            core.attitude,
+            core.rates,
+            core.rates + (rates - core.rates) * 0.5,
+            0.5 * h,
+        );
+        let mut rcs_body = keys;
+        if slow {
+            let need = middle.inverse().rotate(need);
+            let held = self.input.translate;
+            let free = |key: f64, value: f64| if key == 0.0 { value } else { 0.0 };
+            let brake = Vec3::new(free(held.x, need.x), free(held.y, need.y), free(held.z, need.z));
+            rcs_body += clamp_length(brake, RCS_MANUAL);
+        }
+        let main = limited(middle.rotate(NOSE));
+        Command { rates, action: Action::Direct { main, rcs_body }, axis: None }
     }
 
     /// Rotation rates from the sticks and from holding.
@@ -1245,7 +1349,7 @@ impl Vessel {
     /// [`attitude::steer`] controls in the co-rotating frame.
     fn follow(&self, assist: Assist, core: &Core, thrust: Vec3, h: f64) -> Vec3 {
         let now = core.state;
-        let Some(dir) = assist.direction(now) else {
+        let Some(dir) = self.direction(assist, core, now) else {
             return attitude::steer(core.attitude, core.rates, Vec3::ZERO, self.limits, h);
         };
         let drift = self.drift(assist, core, thrust, dir, h);
@@ -1266,7 +1370,7 @@ impl Vessel {
             pos: now.pos + now.vel * h + accel * (0.5 * h * h),
             vel: now.vel + accel * h,
         };
-        assist.direction(next).map_or(Vec3::ZERO, |to| {
+        self.direction(assist, core, next).map_or(Vec3::ZERO, |to| {
             let angle = angle_between(dir, to);
             // A jump, for instance when passing through zero speed, is not a
             // rotation.
@@ -1290,7 +1394,7 @@ impl Vessel {
         h: f64,
     ) -> Command {
         let idle = |action, axis| Command { rates: core.rates, action, axis };
-        let Some(dir) = assist.direction(core.state) else {
+        let Some(dir) = self.direction(assist, core, core.state) else {
             return idle(action, None);
         };
         let d = core.attitude.inverse().rotate(dir).normalize();

@@ -302,6 +302,8 @@ fn replanning_starts_again_after_loading() {
 fn nothing_is_saved_after_a_crash() {
     let mut v = voyage();
     v.coast();
+    // Against the orbit, not the station beside the start.
+    v.toggle_reference();
     v.aim(Aim::Retrograde);
     frames(&mut v, 300);
     v.set_throttle(1.0);

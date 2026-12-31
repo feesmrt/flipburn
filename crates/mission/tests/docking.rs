@@ -357,7 +357,7 @@ fn lined_up(keys: Controls, seconds: f64) -> Display {
     hold_key(&mut v, Controls::default(), 200.0);
     assert!(v.docking().unwrap().1.turn.length() < 1e-3);
     hold_key(&mut v, keys, seconds);
-    display(0, &v.docking().unwrap().1, 250e3, true)
+    display(0, &v.docking().unwrap().1, 250e3, true, true)
 }
 
 /// The keys on the rim: J left, L right, I top, K bottom. Each moves the cross away from its side,
@@ -390,7 +390,7 @@ fn the_ring_answers_to_the_turning_keys() {
         v.aim(Aim::Target);
         hold_key(&mut v, Controls::default(), 200.0);
         hold_key(&mut v, Controls { rotate, ..Controls::default() }, 8.0);
-        display(0, &v.docking().unwrap().1, 250e3, false)
+        display(0, &v.docking().unwrap().1, 250e3, false, true)
     };
     // A (nose left) moves the ring right, D left; so A brings back a ring on the left.
     assert!(turn(0.0, 0.0, 1.0).ring[0] > 0.1 && turn(0.0, 0.0, -1.0).ring[0] < -0.1);
@@ -416,7 +416,7 @@ fn the_ring_matches_the_port_axis() {
         let radius = lens::radius(angle);
         let flat = into.x.hypot(into.z);
         let at = [-into.x / flat * radius, into.z / flat * radius];
-        let ring = display(port, &r, 0.0, false).ring;
+        let ring = display(port, &r, 0.0, false, true).ring;
         assert!((ring[0] - at[0]).hypot(ring[1] - at[1]) < 1e-9, "{ring:?} {at:?}");
         hold_key(&mut v, Controls { rotate: Vec3::new(1.0, 0.5, 0.3), ..Controls::default() }, 9.0);
     }
@@ -439,10 +439,10 @@ fn the_speed_colour_follows_the_braking_distance() {
     assert_eq!(at(9.9, 0.29), Closing::Safe);
     assert_eq!(at(10.1, 0.31), Closing::Safe);
     let lined = |along: f64| Relative { along, turn: Vec3::ZERO, ..base };
-    assert_eq!(display(0, &lined(9.9), 0.0, false).approach, "höchstens 0,3 m/s");
-    assert_eq!(display(0, &lined(10.1), 0.0, false).approach, "O: näher · U: zurück");
+    assert_eq!(display(0, &lined(9.9), 0.0, false, true).approach, "höchstens 0,3 m/s");
+    assert_eq!(display(0, &lined(10.1), 0.0, false, true).approach, "O: näher · U: zurück");
     lang::with(Lang::English, || {
-        assert_eq!(display(0, &lined(9.9), 0.0, false).approach, "at most 0.3 m/s");
+        assert_eq!(display(0, &lined(9.9), 0.0, false, true).approach, "at most 0.3 m/s");
     });
 }
 
@@ -451,12 +451,12 @@ fn the_display_speaks_both_languages() {
     let v = docked_mode();
     let r = v.docking().unwrap().1;
     let r = Relative { offset: Vec3::new(0.0, -20.0, 0.0), closing: -0.3, ..r };
-    let de = display(1, &r, 250e3, false);
+    let de = display(1, &r, 250e3, false, true);
     assert_eq!(de.distance_name, "ABSTAND · DOCK 2");
     assert_eq!((de.distance.as_str(), de.closing.as_str()), ("20,0 m", "-0,30 m/s"));
     assert_eq!((de.closing_name.as_str(), de.button), ("ANNÄHERUNG", "DOCK"));
     lang::with(Lang::English, || {
-        let en = display(1, &r, 250e3, true);
+        let en = display(1, &r, 250e3, true, true);
         assert_eq!(en.distance_name, "DISTANCE · DOCK 2");
         assert_eq!((en.closing_name.as_str(), en.align.as_str()), ("CLOSING", "7: lining up"));
     });

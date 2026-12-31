@@ -135,11 +135,13 @@ fn elsewhere_aid_7_aims_at_the_planet() {
 }
 
 #[test]
-fn prograde_stays_that_of_the_orbit() {
+fn prograde_beside_a_station_is_relative_to_it() {
     let mut v = beside(Body::Mars, Site::Harbor1, 800.0, 1.0);
     v.aim(Aim::Prograde);
     let assist = v.assist().unwrap();
+    // The aid itself is the usual one; the reference decides its direction.
     assert_eq!((assist.body, assist.station), (Body::Earth, None));
+    assert!(v.assist_direction().unwrap().dot(Vec3::Z) > 0.999_999);
 }
 
 #[test]

@@ -205,6 +205,12 @@ to date with every change), the next steps in `PLAN.md`.
   does; input, rim letters, arrows and texts use it. Tests green, checked on
   screenshots and a scripted run; real mouse, keyboard and understandability
   still to be judged.
+- Orbit or station (`sim::Anchor`, `Voyage::speed_reference`): left speed,
+  prograde/retrograde (marks, lens, aids 5/6) share one reference, `,` switches,
+  docking mode always means the station; the range limits are decided in `sim`
+  from the ship state. Aid 6 beside a station ends at rest and holds. Tests green,
+  checked on screenshots and scripted runs; real mouse, keyboard and
+  understandability still to be judged.
 - Documentation: book in `docs/src`, English throughout.
 - Later: first-person view in the cockpit that switches to the ship view
   (`CameraMode::Cockpit` is prepared).

@@ -22,6 +22,10 @@ Near a station the display counts from the station, also outside docking mode:
   it, and within 100 km if its planet is the destination of your flight or the
   one chosen with `Z`. Altitude and orbit on the right stay those around the
   planet.
+- Prograde and retrograde follow that speed, so `6` with thrust stops you beside
+  the station. `,` switches between station and orbit, see
+  [orbit or station](aiming.md#orbit-or-station). In docking mode it is always
+  the station.
 - Within 100,000 km of the station at your flight's destination, the readout at
   the top right and the target mark mean the station, and so does
   [aid `7`](aiming.md).
@@ -35,7 +39,8 @@ In docking mode is locked,
 - the ship turns more slowly close to the dock: as fast as ever beyond 50 m, 1° per
   second within 5 m. `Shift` held allows 3° per second there when you turn by hand,
 - **without a thruster key the ship brakes by itself** and comes to rest next to
-  the dock; `H` switches this off and on,
+  the dock; `H` switches this off and on. The line below the distance on the right
+  says which it is: *H: braking on* or *off* (off in amber),
 - time runs at most 10 times faster,
 - everything you see refers to the chosen dock.
 

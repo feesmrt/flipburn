@@ -681,6 +681,8 @@ pub struct Instruments {
     pub speed: String,
     /// The words that say what `speed` is relative to.
     pub speed_label: String,
+    /// Whether Comma, or a click on `speed_label`, switches what that is.
+    pub speed_switch: bool,
     /// Throttle.
     pub throttle: Gauge,
     /// What the main engine really does.
@@ -699,6 +701,8 @@ pub struct Instruments {
     pub rotation: String,
     /// Braking the rotation (key H).
     pub hold: bool,
+    /// "H: an" ("H: on") or "H: aus"; `None` while the learning mode has H locked.
+    pub hold_note: Option<&'static str>,
     /// Collision course first. After the impact empty except for errors.
     pub alerts: Vec<Alert>,
     /// Message after the impact.
@@ -793,6 +797,7 @@ pub fn instruments(voyage: &Voyage) -> Instruments {
         speed: station_speed
             .unwrap_or_else(|| speed((ship.vel - reference.state(ship.t).vel).length())),
         speed_label,
+        speed_switch: voyage.switchable(),
         throttle: percent(voyage.throttle()),
         engine: percent(voyage.exhaust()),
         delta_v: gauge(
@@ -804,7 +809,8 @@ pub fn instruments(voyage: &Voyage) -> Instruments {
             vessel.ship().propellant / full.propellant,
         ),
         docking: voyage.docking().map(|(port, r)| {
-            docking::display(port, &r, vessel.ship().propellant, voyage.dock_aligned())
+            let (fuel, aligning) = (vessel.ship().propellant, voyage.dock_aligned());
+            docking::display(port, &r, fuel, aligning, voyage.hold())
         }),
         orbit: orbit_now(voyage).filter(|_| crash.is_none() && voyage.docking().is_none()).map(
             |(body, o)| OrbitInfo {
@@ -825,6 +831,10 @@ pub fn instruments(voyage: &Voyage) -> Instruments {
             t!(format!("Drehung {rate} °/s"), format!("Rotation {rate}°/s"))
         },
         hold: voyage.hold(),
+        hold_note: voyage
+            .systems()
+            .is_none_or(|s| s.hold)
+            .then(|| if voyage.hold() { t!("H: an", "H: on") } else { t!("H: aus", "H: off") }),
         alerts: alerts(voyage),
         destroyed: crash.map(|c| {
             let line = destroyed_line(c.obstacle, c.velocity.length(), speed);
@@ -838,10 +848,17 @@ pub fn instruments(voyage: &Voyage) -> Instruments {
 
 fn assist_info(voyage: &Voyage) -> Option<AssistInfo> {
     let assist = voyage.assist()?;
-    let (ship, attitude) = voyage.render_state();
+    let (_, attitude) = voyage.render_state();
     let name = aim_name(assist.aim);
-    let Some(dir) = assist.direction(ship) else {
-        let angle = t!(format!("{name}: keine Richtung"), format!("{name}: no direction"));
+    let Some(dir) = voyage.assist_direction() else {
+        let vessel = voyage.vessel();
+        let angle = if vessel.at_rest().is_some() {
+            t!(format!("{name}: steht"), format!("{name}: at rest"))
+        } else if vessel.stopping() {
+            t!(format!("{name}: Düsen bremsen"), format!("{name}: thrusters braking"))
+        } else {
+            t!(format!("{name}: keine Richtung"), format!("{name}: no direction"))
+        };
         return Some(AssistInfo { aim: assist.aim, angle, remaining: None });
     };
     let angle = lens::angle_to_nose(dir, attitude);
@@ -1009,6 +1026,8 @@ mod tests {
         assert!(!i.next_flight_short);
 
         voyage.coast();
+        // Against the orbit, not the station beside the start.
+        voyage.toggle_reference();
         voyage.aim(Aim::Retrograde);
         let i = instruments(&voyage);
         let assist = i.assist.clone().unwrap();
@@ -1034,6 +1053,7 @@ mod tests {
         assert!(!instruments(&voyage).alerts.is_empty());
         // Braking out of the start orbit: the orbit leads into the Earth.
         voyage.coast();
+        voyage.toggle_reference();
         voyage.aim(Aim::Retrograde);
         for _ in 0..100 {
             voyage.advance(0.25);

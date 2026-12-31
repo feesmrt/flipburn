@@ -27,6 +27,8 @@ use std::cmp::Ordering;
 pub mod keys;
 pub mod view;
 
+pub use sim::docking::distance;
+
 pub use view::Heading;
 
 /// Docking mode can be switched on up to this distance from the hatch to the centre of the
@@ -41,11 +43,6 @@ const FINAL: f64 = 10.0;
 const CROSS_RIM: f64 = 500.0;
 /// The hatch counts as behind the port when it is this far behind it, in m.
 const BEHIND: f64 = 1.0;
-/// Distance from the hatch of the ship to the centre of the station in m.
-pub fn distance(station: &Station, ship: State, attitude: Quat) -> f64 {
-    (ship.pos + attitude.rotate(HATCH.position) - station.state(ship.t).pos).length()
-}
-
 /// The port (index into [`Site::ports`]) of the station closest to the hatch. Ports whose front
 /// side the hatch is on come first.
 pub fn nearest(site: Site, station: &Station, ship: State, attitude: Quat) -> usize {
@@ -174,6 +171,10 @@ pub struct Display {
     pub drift_name: String,
     /// "Treibstoff 250 t".
     pub propellant: String,
+    /// "H: Bremsen an": whether the ship brakes by itself without a thruster key.
+    pub braking: &'static str,
+    /// Whether it does.
+    pub braking_on: bool,
     /// The keys towards the port and back, once the ship is lined up.
     pub approach: String,
     /// Label of aid button 7.
@@ -194,8 +195,14 @@ pub(crate) fn metres(value: f64) -> String {
 }
 
 /// The display for the port with index `port`; `propellant` in kg, `aligning`: the ship turns
-/// itself.
-pub fn display(port: usize, r: &Relative, propellant: f64, aligning: bool) -> Display {
+/// itself, `braking`: it brakes by itself (H).
+pub fn display(
+    port: usize,
+    r: &Relative,
+    propellant: f64,
+    aligning: bool,
+    braking: bool,
+) -> Display {
     let (aside, angle) = (r.aside.length(), r.turn.length());
     let ring_good = angle <= DOCK_ANGLE;
     let speed = station::speed_text(r.closing.abs());
@@ -239,6 +246,12 @@ pub fn display(port: usize, r: &Relative, propellant: f64, aligning: bool) -> Di
         drift: station::speed_text(r.drift),
         drift_name: t!("SEITLICH", "SIDEWAYS").into(),
         propellant: t!(format!("Treibstoff {tons} t"), format!("Propellant {tons} t")),
+        braking: if braking {
+            t!("H: Bremsen an", "H: braking on")
+        } else {
+            t!("H: Bremsen aus", "H: braking off")
+        },
+        braking_on: braking,
         approach,
         button: "DOCK",
         hatch: t!("LUKE", "HATCH"),

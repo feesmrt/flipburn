@@ -729,11 +729,21 @@ impl Sheet {
             c.y += 27.0;
         }
         c.y += 6.0;
+        if !self.context.outage {
+            self.caps(c.x, c.y, &[I::Comma], false);
+            let text = t!(
+                "Prograd und Retrograd: gegen die Bahn oder eine nahe Station",
+                "Prograde and retrograde: the orbit or a station near you"
+            );
+            let r = rect(c.x + 112.0, c.y + 1.0, c.w - 112.0, 18.0);
+            self.text(r, text, BODY, Tone::Text, false);
+            c.y += 27.0;
+        }
         self.paragraph(
             &mut c,
             t!(
-                "Prograd und Retrograd meinen deine Bahn um den Körper, auch neben einer Station. Taste 7 zielt nahe der Station am Flugziel auf die Station.",
-                "Prograde and retrograde mean your orbit around the body, also beside a station. Near the station at your destination, key 7 aims at the station."
+                "Sie meinen immer die Geschwindigkeit links: nahe einer Station relativ zu ihr, dann bremst Retrograd mit Schub bis 0 und hält dich dort. Beim Docken immer die Station.",
+                "They mean the speed on the left: near a station relative to it, then retrograde with thrust brakes to 0 and holds you there. While docking always the station."
             ),
             Tone::Dim,
         );

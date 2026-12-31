@@ -1194,6 +1194,8 @@ mod tests {
             "{:?}",
             texts(&chart)
         );
+        // Against the orbit, not the station beside the start.
+        voyage.toggle_reference();
         voyage.aim(sim::Aim::Retrograde);
         for _ in 0..100 {
             voyage.advance(0.25);

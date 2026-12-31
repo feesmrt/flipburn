@@ -151,6 +151,11 @@ pub struct Hatch {
 pub const HATCH: Hatch =
     Hatch { position: Vec3::new(27.0, -9.4, 0.2), axis: Vec3::new(0.0, -1.0, 0.0) };
 
+/// Distance from the hatch of the ship to the centre of the station in m.
+pub fn distance(station: &Station, ship: State, attitude: Quat) -> f64 {
+    (ship.pos + attitude.rotate(HATCH.position) - station.state(ship.t).pos).length()
+}
+
 /// The state of hatch relative to port. "Ship frame" means body axes of the
 /// ship.
 #[derive(Clone, Copy, Debug, PartialEq)]

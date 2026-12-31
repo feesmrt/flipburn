@@ -24,11 +24,48 @@ Notes:
   station's actions there.
 - If you are drifting, pressing an aid switches to manual control with zero
   thrust. The autopilot and the orbit autopilot are never left by accident.
-- Prograde, normal and radial are relative to the body in whose sphere of
-  influence you were when you switched the aid on: they describe your orbit, also
-  beside a station, where the speeds on the display are
-  [relative to the station](docking.md#speeds-near-a-station).
+- Normal and radial are relative to the body in whose sphere of influence you
+  were when you switched the aid on: they describe your orbit, also beside a
+  station.
+- Prograde and retrograde always belong to the speed shown on the left, see
+  [orbit or station](#orbit-or-station).
 - Within 100,000 km of the station at your flight's destination, *Target* and
   *Antitarget* mean the station instead of the planet.
 - A direction can be undefined, for example prograde when you hardly move
   relative to that body. Then the ship just stops turning.
+
+## Orbit or station
+
+*Prograde* and *retrograde* mean the movement that the big speed on the left
+shows: your **orbit** around the body (*relative to the Earth*) or your movement
+against a **station** (*relative to Harbor 1*). This holds for the aids `5` and
+`6`, for the marks in the picture and for the course lens.
+
+- At first the game chooses: the station within 5 km of it, and within 100 km if
+  its planet is your destination or the one chosen with `Z`; otherwise the orbit.
+- `,` (or a click on the words under the left speed) switches. The words end in
+  `[,]` when there is something to switch. An aid that is on follows at once.
+- The station of your flight's destination can be chosen from up to 100,000 km.
+- Your choice holds until no station is in range; then the game chooses again.
+  A new journey starts that way too.
+- [Docking mode](docking.md) always means the station.
+- Near a station the marks say what they mean, for example *retrograde · Harbor 1*
+  or *retrograde · Earth*.
+
+The learning mode always means the orbit; there `,` runs your engine program.
+
+### Stopping beside a station
+
+With the station as the reference, `6` can bring you to a full stop:
+
+1. Press `6`. The nose turns against your movement relative to the station.
+2. Give thrust with `V` or `B`. The engine only fires while the nose points the
+   right way, and never more than it takes to stop.
+3. Below 0.5 m/s the main engine stays off and the attitude thrusters take out
+   the rest. The lever goes back to zero and the game says *At rest relative to
+   Harbor 1*.
+4. While `6` stays on, the thrusters hold you there. A thruster key moves you
+   along its axis as usual.
+
+Braking takes distance: from 200 m/s at 0.3 g you need about 7 km and the time to
+turn. Nothing keeps you from flying into the station, so start early.
