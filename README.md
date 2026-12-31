@@ -65,6 +65,7 @@ cargo run --release -p cli -- --g 0.3 --csv track.csv
 | `P` | autopilot / fly by hand |
 | `W` `S` `A` `D` `Q` `E` | turn the ship |
 | `V` `C` `B` `X` | thrust more, less, full, off |
+| `Shift`+`X` | thrust that the flight preview asks for |
 | `5` to `9` | point the nose (prograde, retrograde, target ...) |
 | `,` | near a station: prograde and retrograde against the orbit or the station |
 | `G` | [docking mode](docs/src/guide/docking.md) near Harbor 1 or Depot 2 |

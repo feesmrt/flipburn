@@ -80,7 +80,8 @@ pub fn preview(voyage: &Voyage) -> Option<Panel> {
             let g = hud::grouped(preview.g, 2);
             let percent = hud::grouped(100.0 * preview.throttle, 0);
             let thrust = t!(format!("{g} g · {percent} %"), format!("{g} g · {percent}%"));
-            rows.push(row(t!("Schub", "Thrust"), thrust));
+            // With the key that sets it.
+            rows.push(row(t!("Schub ⇧X", "Thrust ⇧X"), thrust));
             rows.push(row(t!("Tiefster", "Low"), low));
             rows.push(row(t!("Höchster", "High"), high));
             let tons = hud::grouped(braking.propellant / 1e3, 0);

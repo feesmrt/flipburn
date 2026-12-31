@@ -1709,6 +1709,14 @@ impl Voyage {
         }
     }
 
+    /// Sets the throttle to what the flight preview asks for; nothing without a burn to fly.
+    pub fn set_preview_throttle(&mut self) {
+        let wanted = self.preview().filter(|p| p.plan.is_ok()).map(|p| p.throttle);
+        if let Some(throttle) = wanted {
+            self.set_throttle(throttle);
+        }
+    }
+
     /// The throttle for the lever according to the player's program.
     fn levered(&self) -> f64 {
         let helm = self.vessel.helm();

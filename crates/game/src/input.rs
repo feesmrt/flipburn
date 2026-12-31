@@ -39,6 +39,7 @@ use sim::{Aim, Vec3 as DVec3, time::DAY};
 ///   settings).
 /// - Comma switch the reference of speed, prograde and retrograde between orbit and station;
 ///   in the learning mode start or abort the engine program. H attitude hold, X throttle 0, B full throttle.
+/// - X thrust off, Shift+X the throttle that the flight preview asks for.
 /// - Shift+V / Shift+C raise / lower the acceleration of the autopilot, Right / Left move the departure date by 1 day
 ///   (Shift: 30), Z (or Y) next destination, Enter fly on from here to it, Shift+Enter a fresh
 ///   journey from the Earth on that date (asks for a second press once there is progress), R after
@@ -144,7 +145,11 @@ pub fn keys(
         voyage.toggle_hold();
     }
     if keys.just_pressed(KeyCode::KeyX) {
-        voyage.set_throttle(0.0);
+        if shift {
+            voyage.set_preview_throttle();
+        } else {
+            voyage.set_throttle(0.0);
+        }
     }
     if keys.just_pressed(KeyCode::KeyB) && !taken {
         voyage.set_throttle(1.0);

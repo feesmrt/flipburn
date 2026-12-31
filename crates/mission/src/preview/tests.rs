@@ -75,7 +75,7 @@ fn by_hand_the_map_shows_the_preview_and_not_the_old_plan() {
             "Bis dahin",
             "Bremsen in",
             "Brenndauer",
-            "Schub",
+            "Schub ⇧X",
             "Tiefster",
             "Höchster",
             "Rest im Tank"
@@ -246,6 +246,25 @@ fn while_braking_the_preview_counts_from_now_and_ends_in_the_orbit() {
         v.advance(0.25);
         assert!(v.preview().is_none(), "in orbit the orbit is shown as always");
     }
+}
+
+/// Shift+X gives exactly the shown acceleration, also from coasting, and nothing without a burn.
+#[test]
+fn the_key_sets_the_shown_throttle() {
+    let mut v = voyage();
+    stage(&mut v, Body::Mars, 40e3, 1.5e7, 5e9);
+    v.set_preview_throttle();
+    v.advance(1.0);
+    assert_eq!(v.mode(), Mode::Manual);
+    let g = v.vessel.main_engine() / G0;
+    assert!((g / 0.3 - 1.0).abs() < 1e-9, "{g} g, full {}", v.vessel.max_accel() / G0);
+    // Too late: there is nothing to set.
+    let mut v = voyage();
+    stage(&mut v, Body::Mars, 300e3, 1.5e7, 5e9);
+    assert!(v.preview().unwrap().plan.is_err());
+    v.set_preview_throttle();
+    v.advance(1.0);
+    assert_eq!(v.vessel.main_engine(), 0.0);
 }
 
 /// Before the moment to brake the time warp falls to 1x, with time left to turn the ship, and once

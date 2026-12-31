@@ -231,6 +231,9 @@ to date with every change), the next steps in `PLAN.md`.
   with `planet` (without it the station). Tests green, checked on screenshots and
   scripted runs; real mouse, keyboard and understandability still to be judged.
   At 0.05 g flights to the low orbits from far away often find no way.
+- Looks of space (`mission::space`, `game/src/space.rs`, `space.wgsl`): lens flare, dust,
+  invented nebulae, bloom, cool tint; setting `effects`. Checked on screenshots on the Mac; motion
+  and Windows still to be judged. `saving::memory` frees the haze.
 - Asteroid defence, logic (`sim::debris`, `sim::hull`, `mission::defence`, book
   page `physics/defence.md`): saves, station repair and reload, balance test;
   tests green. `sim::hull` and `kestrel.glb` change together

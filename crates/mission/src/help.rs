@@ -604,6 +604,8 @@ impl Sheet {
         self.row(&mut c, &[I::Letter('V'), I::Letter('C')], more, N::Throttle);
         self.row(&mut c, &[I::Letter('B')], t!("voller Schub", "full thrust"), N::Boost);
         self.row(&mut c, &[I::Letter('X')], t!("Schub aus", "thrust off"), N::Nothing);
+        let text = t!("Bremsschub der Vorschau", "thrust of the preview");
+        self.row(&mut c, &[I::Shift, I::Letter('X')], text, N::Boost);
         if self.context.outage {
             let text = t!("Übung der Solarzellen an / aus", "Solar array exercise on / off");
             self.row(&mut c, &[I::Letter('T')], text, N::Arrays);

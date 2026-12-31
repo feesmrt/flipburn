@@ -53,6 +53,7 @@ learning mode `Enter` starts a fresh journey on the chosen date.
 | `H` | stop spinning on / off |
 | `,` | prograde and retrograde: [orbit or station](aiming.md#orbit-or-station) |
 | `V` `C` `B` `X` | throttle up, down, full, off |
+| `Shift`+`X` | exactly the throttle that the [preview](map.md#the-preview-by-hand) asks for |
 | `I` `K` `J` `L` `U` `O` | thrusters; while docking [like arrow keys](docking.md#which-way-is-which) |
 
 ## Asteroid defence

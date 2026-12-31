@@ -100,8 +100,8 @@ To stop at a planet on your own, open the [map](map.md#the-preview-by-hand) with
    *Passes ... away*, correct your course first: aid `7`, a little thrust.
 2. Press `6` early. On the way to the destination retrograde means the planet, so
    the nose is ready.
-3. When the mark says **Brake now**, give the throttle shown in the panel
-   (`V` / `C`, the left arc of the lens). `100 %` is `B`.
+3. When the mark says **Brake now**, press `Shift`+`X`: it sets exactly
+   the throttle shown in the panel. The burn itself stays yours.
 4. The preview now counts from the present: **Cut-off in ...** and the orbit you
    would get. Cut the engine with `X` when the time is up.
 
