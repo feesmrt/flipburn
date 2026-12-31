@@ -42,7 +42,9 @@ stops spinning by itself. The learning mode shows it once `H` works again.
 | `Space` | pause |
 | `↑` / `↓` | time warp: 1×, 10×, 100×, 1,000×, 10,000×, 100,000× |
 
-While you fly by hand, the warp is limited to 100×.
+While you fly by hand, the warp is limited to 100×. It falls to 1× by itself
+90 seconds before the [preview](map.md) says that you have to brake, and shortly
+before the end of that burn.
 
 ## Who is flying?
 
@@ -81,6 +83,26 @@ The Kestrel turns with at most 2°/s² and 10°/s, so a half turn takes about 23
 seconds, and its small thrusters push with 0.5 m/s² when you fly by hand; the
 [other ships](ships.md) are quicker or slower. Turning
 costs no fuel; the main engine and the thrusters do.
+
+## Braking by hand
+
+To stop at a planet on your own, open the [map](map.md#the-preview-by-hand) with
+`M` and choose the planet with `Z`:
+
+1. Head for the planet. The preview shows how close you will pass. If it says
+   *Passes ... away*, correct your course first: aid `7`, a little thrust.
+2. Press `6` early. On the way to the destination retrograde means the planet, so
+   the nose is ready.
+3. When the mark says **Brake now**, give the throttle shown in the panel
+   (`V` / `C`, the left arc of the lens). `100 %` is `B`.
+4. The preview now counts from the present: **Cut-off in ...** and the orbit you
+   would get. Cut the engine with `X` when the time is up.
+
+The shown start is the latest one that keeps the lowest point clear of the planet
+by a quarter of its radius (less if your path passes closer anyway). Starting a
+little earlier works. A little later the orbit dips lower, and soon it hits.
+If you have missed the start by so much that the usual orbit is out of reach, the
+preview offers a wider one as long as there is one.
 
 ## Orbit autopilot
 

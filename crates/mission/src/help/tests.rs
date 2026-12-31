@@ -16,6 +16,7 @@ fn contexts() -> Vec<Context> {
         drill: true,
         guns: true,
         arrays: true,
+        repaired: true,
     };
     let mut list = vec![Context::default(), Context { from_menu: true, ..Context::default() }];
     for systems in [locked, part, all] {

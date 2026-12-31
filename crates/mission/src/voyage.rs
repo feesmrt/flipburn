@@ -21,6 +21,7 @@ use crate::{
     leg::{self, Legs, Refusal},
     lens,
     power::{self, Power},
+    preview::{self, Preview},
     scene::reference_body,
     station::{self, BESIDE, Site},
     thrusters,
@@ -63,6 +64,11 @@ const REACTION_TIME: f64 = 10.0;
 /// The last this many seconds before the autopilot arrives at the end of its plan run at 1x; every
 /// faster step before them is watched about as long.
 const ARRIVAL_TIME: f64 = 5.0;
+/// By hand the time warp is down to 1x this many seconds before a previewed burn begins: enough to
+/// turn the ship around.
+const TURN_LEAD: f64 = 90.0;
+/// The same before the burn ends.
+const CUT_LEAD: f64 = 15.0;
 /// The preview reaches this many seconds of real time ahead, more than one frame and its age
 /// together.
 const LOOKAHEAD: f64 = 1.0;
@@ -213,6 +219,8 @@ pub struct Systems {
     pub guns: bool,
     /// The solar arrays run on the player's program (that chapter is reached).
     pub arrays: bool,
+    /// The chapter about the engine is solved: the flight preview works again.
+    pub repaired: bool,
 }
 
 impl Systems {
@@ -271,6 +279,10 @@ pub struct Voyage {
     pub(crate) trail: Trail,
     pub(crate) next_trail: u64,
     pub(crate) prediction: Vec<State>,
+    /// What flying by hand would lead to, computed with the preview of the path.
+    pub(crate) preview: Option<Preview>,
+    /// What that was computed for.
+    pub(crate) preview_key: Option<preview::Key>,
     /// Age of the preview in s of real time; `None` means recompute.
     pub(crate) prediction_age: Option<f64>,
     /// End of the preview and its first impact.
@@ -357,6 +369,8 @@ impl Voyage {
             trail: Trail::new(start.pos),
             next_trail: TRAIL_TICKS,
             prediction: Vec::new(),
+            preview: None,
+            preview_key: None,
             prediction_age: None,
             prediction_end: start.t,
             coast_hit: None,
@@ -872,7 +886,7 @@ impl Voyage {
     pub fn reference(&self) -> Body {
         let ship = self.render_state().0;
         let kept = self.assist().filter(|a| !a.aim.is_target()).map(|a| a.body);
-        kept.unwrap_or_else(|| reference_body(ship.pos, ship.t))
+        kept.unwrap_or_else(|| self.course_body(ship))
     }
     /// The station that stands for the destination: the one at the flight's destination within
     /// [`station::MARK_RANGE`]. Target readout, target marks and target aids mean it then. None
@@ -1202,16 +1216,15 @@ impl Voyage {
     }
 
     /// Highest time warp step that leaves [`REACTION_TIME`] until the impact, otherwise 1x.
-    /// Before the autopilot arrives a step falls as soon as less than [`ARRIVAL_TIME`] would be
+    /// Before the autopilot arrives, and by hand before the previewed burn begins or ends, a step falls as soon as less than [`ARRIVAL_TIME`] would be
     /// left at the next lower one; once there the player may speed up again.
     fn brake_warp(&mut self) {
         self.hold_for_swarm();
         let impact = self.collision().map(|(_, left)| (left, REACTION_TIME));
         // A step is a tenth of the next, hence the tenth.
-        for (left, spare) in [impact, self.arrival_in().map(|left| (left, ARRIVAL_TIME / 10.0))]
-            .into_iter()
-            .flatten()
-        {
+        let planned = [self.arrival_in(), self.burn_in()];
+        let planned = planned.into_iter().flatten().map(|left| (left, ARRIVAL_TIME / 10.0));
+        for (left, spare) in impact.into_iter().chain(planned) {
             while self.clock.warp() > 1 && left / f64::from(self.clock.warp()) < spare {
                 self.clock.slower();
             }
@@ -1226,6 +1239,15 @@ impl Voyage {
             && self.vessel.ship().propellant > 0.0;
         let end = self.vessel.plan().filter(|_| flying)?.phases()[2].0;
         Some(end - self.clock.time()).filter(|&left| left > 0.0)
+    }
+
+    /// Time in s until the pilot has to act on the flight preview: turn the ship before the burn,
+    /// or cut the engine at its end.
+    fn burn_in(&self) -> Option<f64> {
+        let preview = self.preview()?;
+        let burn = preview.plan.as_ref().ok()?.burns.first()?;
+        let act = if preview.burning { burn.end - CUT_LEAD } else { burn.start - TURN_LEAD };
+        Some(act - self.clock.time()).filter(|&left| left > 0.0)
     }
 
     fn update_probe(&mut self) {
@@ -1502,7 +1524,7 @@ impl Voyage {
         let body = if aim.is_target() {
             self.flight.config.destination.body()
         } else {
-            reference_body(ship.pos, ship.t)
+            self.course_body(ship)
         };
         let off = self.vessel.assist().is_some_and(|a| a.aim == aim);
         // Near the destination's station the target aids mean the station, as the marks do.
@@ -1802,7 +1824,13 @@ impl Voyage {
         if self.on_plan() {
             self.prediction_age = None;
             self.coast_hit = None;
+            self.preview = None;
             return;
+        }
+        let key = self.preview_key();
+        if key != self.preview_key {
+            self.preview_key = key;
+            self.prediction_age = None;
         }
         let age = self.prediction_age.map(|a| a + dt);
         let ahead = f64::from(self.clock.warp()) * LOOKAHEAD;
@@ -1813,6 +1841,7 @@ impl Voyage {
             self.prediction = self.vessel.predict_coast(duration);
             self.prediction_end = state.t + duration;
             self.coast_hit = find_impact(&self.prediction, |_| Vec3::ZERO);
+            self.preview = key.and_then(|key| self.look_ahead(key));
             self.prediction_age = Some(0.0);
         } else {
             self.prediction_age = age;
@@ -2823,6 +2852,7 @@ mod tests {
         drill: false,
         guns: false,
         arrays: false,
+        repaired: false,
     };
 
     /// Every key and every button that could change something on the ship.
@@ -2957,6 +2987,7 @@ mod tests {
             drill: true,
             guns: true,
             arrays: true,
+            repaired: true,
         };
         let mut v = outage(all);
         let up = Controls { throttle: 1.0, ..Controls::default() };

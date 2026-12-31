@@ -29,6 +29,10 @@ Notes:
   station.
 - Prograde and retrograde always belong to the speed shown on the left, see
   [orbit or station](#orbit-or-station).
+- Outside every planet's sphere of influence, while you head for your destination
+  (within about 25°), the speed on the left, prograde and retrograde refer to the
+  destination's planet instead of the Sun, so that `6` brakes for it. See
+  [braking by hand](flying.md#braking-by-hand).
 - Within 100,000 km of the station at your flight's destination, *Target* and
   *Antitarget* mean the station instead of the planet.
 - A direction can be undefined, for example prograde when you hardly move

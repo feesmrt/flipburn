@@ -13,12 +13,16 @@ use super::{
 use crate::{
     Focus, Voyage, hud,
     orbit::{self, period},
+    preview::{NOW, Preview},
     scene::{reference_body, soi_radius},
     screen::{LARGE_DISC, Rect, place_name},
     station::Site,
 };
 use lang::t;
-use sim::{AU, Body, Mode, State, Vec3};
+use sim::{
+    AU, Body, Mode, State, Vec3,
+    preview::{self as path, Braking},
+};
 use std::f64::consts::{PI, TAU};
 
 const ICE: Color = [0.863, 0.922, 0.949, 1.0];
@@ -32,7 +36,6 @@ pub const FLIP: Color = [0.93, 0.90, 1.0, 1.0];
 pub const SHIP: Color = [0.42, 1.0, 0.56, 1.0];
 /// The predicted coasting path.
 pub const PREDICTION: Color = [1.0, 0.88, 0.32, 1.0];
-const PLAN: Color = [0.64, 0.58, 0.96, 1.0];
 /// A station: orbit, dot and name.
 pub const HARBOR: Color = [0.98, 0.76, 0.42, 1.0];
 const RED: Color = [1.0, 0.30, 0.37, 1.0];
@@ -333,18 +336,13 @@ fn orbit_point(body: Body, t: f64, s: f64) -> Vec3 {
     }
 }
 
-/// Cubic Hermite interpolation between two states.
-fn hermite(a: State, b: State, t: f64) -> Vec3 {
-    let h = b.t - a.t;
-    if h < 1e-2 {
-        return a.pos + (b.pos - a.pos) * ((t - a.t) / h.max(f64::MIN_POSITIVE));
+/// The place `p` of the time `s` in the frame of a body, as strongly as its weight says, seen from
+/// the time `t`.
+fn framed(frame: Option<(Body, f64)>, t: f64, p: Vec3, s: f64) -> Vec3 {
+    match frame {
+        Some((body, weight)) => p - (body.position(s) - body.position(t)) * weight,
+        None => p,
     }
-    let u = (t - a.t) / h;
-    let (u2, u3) = (u * u, u * u * u);
-    a.pos
-        + (b.pos - a.pos) * (3.0 * u2 - 2.0 * u3)
-        + a.vel * (h * (u3 - 2.0 * u2 + u))
-        + b.vel * (h * (u3 - u2))
 }
 
 fn pixels(line: &[Point]) -> Vec<[f64; 2]> {
@@ -493,10 +491,7 @@ impl Painter<'_> {
 
     /// Offset of a position at time `s` in the frame of the nearby body.
     fn framed(&self, p: Vec3, s: f64) -> Vec3 {
-        match self.frame {
-            Some((body, weight)) => p - (body.position(s) - body.position(self.t)) * weight,
-            None => p,
-        }
+        framed(self.frame, self.t, p, s)
     }
 
     fn trail(&mut self) {
@@ -521,23 +516,20 @@ impl Painter<'_> {
         );
     }
 
-    /// The planned flight with flip, arrival and destination.
+    /// The flight the autopilot is on, with flip, arrival and destination. By hand its old plan
+    /// means nothing and is not shown.
     fn route(&mut self) {
-        if self.style.lesson || self.voyage.crash().is_some() || self.voyage.vessel().arrived() {
+        if self.style.lesson || !en_route(self.voyage) {
             return;
         }
         let flight = &self.voyage.flight;
         let (track, plan) = (&flight.track, &flight.plan);
         let [(boost, _), (flip, _), (end, _)] = plan.phases();
         let now = self.t;
-        if now >= end {
-            return;
-        }
-        let flying = en_route(self.voyage);
         let from = now.max(plan.start.t);
         // The ship deviates a little from the plan: the line starts at the ship and runs into the
         // plan.
-        let off = if flying { self.ship.pos - track.sample(from).pos } else { Vec3::ZERO };
+        let off = self.ship.pos - track.sample(from).pos;
         let blend = 0.05 * (end - from);
         let at = |s: f64| {
             let decay = (1.0 - (s - from) / blend.max(1.0)).max(0.0);
@@ -561,15 +553,9 @@ impl Painter<'_> {
             let s = self.scale();
             for line in lines {
                 let points = pixels(&line);
-                if flying {
-                    // Soft glow under the line.
-                    self.chart.shapes.line(&points, 7.0 * s, |_| faded(tint, 0.13));
-                    self.chart.shapes.line(&points, 2.4 * s, |_| tint);
-                } else {
-                    self.chart
-                        .shapes
-                        .dashed(&points, 1.6 * s, (7.0 * s, 5.0 * s), |_| faded(PLAN, 0.8));
-                }
+                // Soft glow under the line.
+                self.chart.shapes.line(&points, 7.0 * s, |_| faded(tint, 0.13));
+                self.chart.shapes.line(&points, 2.4 * s, |_| tint);
             }
         }
 
@@ -590,7 +576,7 @@ impl Painter<'_> {
                 self.chart.shapes.line(&arc, 1.3 * s, |_| color(dest, 0.9));
             }
         }
-        let tint = if flying { AMBER } else { PLAN };
+        let tint = AMBER;
         let arrival = self.seen(self.framed(track.end().pos, end));
         if let Some(px) = arrival {
             self.diamond(px, 5.0, tint);
@@ -625,7 +611,7 @@ impl Painter<'_> {
         if boost > from
             && let Some(px) = self.seen(self.framed(at(boost), boost))
         {
-            let tint = if flying { FLIP } else { PLAN };
+            let tint = FLIP;
             self.diamond(px, 5.0, tint);
             let date = hud::date(boost);
             let text = t!(format!("Wende {date}"), format!("Flip {date}"));
@@ -641,9 +627,16 @@ impl Painter<'_> {
         self.dots.push(Rect { min: [x - r, y - r], size: [2.0 * r, 2.0 * r] });
     }
 
-    /// The path without engine in free space.
+    /// The path without engine: the preview by hand, or else wherever the ship is not on a closed
+    /// orbit, also when leaving a planet.
     fn prediction(&mut self) {
-        if bound(self.voyage).is_some() || en_route(self.voyage) || self.voyage.crash().is_some() {
+        if en_route(self.voyage) || self.voyage.crash().is_some() {
+            return;
+        }
+        if let Some(preview) = self.voyage.preview() {
+            return self.preview(preview);
+        }
+        if bound(self.voyage).is_some() && !self.escaping() {
             return;
         }
         let states = self.voyage.prediction_states();
@@ -652,15 +645,167 @@ impl Painter<'_> {
         }
         let knots: Vec<f64> = states.iter().map(|s| s.t).collect();
         let (first, last) = (knots[0], knots[knots.len() - 1]);
+        let (frame, t) = (self.frame, self.t);
         self.dashed(
             &knots,
-            |t| {
-                let i = states.partition_point(|s| s.t <= t).clamp(1, states.len() - 1);
-                hermite(states[i - 1], states[i], t)
-            },
+            |s| framed(frame, t, path::sample(&states, s).pos, s),
             1.8,
-            |t| faded(PREDICTION, 1.0 - 0.7 * (t - first) / (last - first).max(1.0)),
+            |s| faded(PREDICTION, 1.0 - 0.7 * (s - first) / (last - first).max(1.0)),
         );
+    }
+
+    /// Whether the ship leaves the body of [`bound`] for good, so that its orbit does not close.
+    fn escaping(&self) -> bool {
+        let Some(body) = bound(self.voyage) else { return false };
+        if self.voyage.mode() == Mode::Orbit {
+            return false;
+        }
+        let center = body.state(self.ship.t);
+        let extent =
+            path::extent(self.ship.pos - center.pos, self.ship.vel - center.vel, body.mu());
+        extent.is_none_or(|o| soi_radius(body).is_some_and(|r| o.high >= r))
+    }
+
+    /// How far the preview is drawn relative to the destination instead of the Sun: fully while
+    /// the camera looks at it, or at a ship close to it, from near enough.
+    fn destination_weight(&self, body: Body) -> f64 {
+        let Some(soi) = soi_radius(body) else { return 0.0 };
+        let away = (self.eye.center - body.position(self.t)).length();
+        let close = smooth((40.0 * soi - away) / (10.0 * soi));
+        close * smooth((60.0 * soi - self.eye.distance) / (30.0 * soi))
+    }
+
+    /// The preview by hand: the coast past the closest approach, the braking burn and the orbit
+    /// after it, or in red why there is none.
+    fn preview(&mut self, preview: &Preview) {
+        let s = self.scale();
+        let (body, t, frame) = (preview.body, self.t, self.frame);
+        let weight = self.destination_weight(body);
+        let here = body.position(t);
+        // Relative to the destination where one looks at it, otherwise as the other lines.
+        let place = move |p: Vec3, at: f64| {
+            let around = p - (body.position(at) - here) * weight;
+            framed(frame, t, p, at) * (1.0 - weight) + around * weight
+        };
+        let now = self.ship.t;
+        let knots = |states: &[State], a: f64, b: f64| {
+            let mut out = vec![a];
+            out.extend(states.iter().map(|s| s.t).filter(|&s| s > a && s < b));
+            out.push(b);
+            out
+        };
+        let coast = &preview.coast;
+        let end = coast[coast.len() - 1].t;
+        let braking = preview.plan.as_ref().ok();
+        let split = braking.map_or(end, |b| b.burns[0].start).clamp(now, end.max(now));
+        let on_coast = |at: f64| place(path::sample(coast, at).pos, at);
+        if split > now {
+            let fade = (split - now).max(1.0);
+            let tint = |at: f64| faded(PREDICTION, 1.0 - 0.3 * (at - now) / fade);
+            self.dashed(&knots(coast, now, split), on_coast, 1.8, tint);
+        }
+        if end > split {
+            // Without braking; faint beside the burn.
+            let strength = if braking.is_some() { 0.3 } else { 0.8 };
+            let fade = (end - split).max(1.0);
+            let tint = |at: f64| faded(PREDICTION, strength * (1.0 - 0.7 * (at - split) / fade));
+            self.dashed(&knots(coast, split, end), on_coast, 1.4, tint);
+        }
+
+        let red = preview.plan.is_err();
+        let approach = preview.approach;
+        let ahead = !approach.receding && approach.t > now;
+        // Where the body will be then, while the lines are around the Sun.
+        let then = braking.map_or(approach.t, |b| b.end().t);
+        if ahead && weight < 0.5 {
+            let goal = framed(frame, t, body.position(then), then);
+            self.outline(body, goal);
+        }
+        if ahead && let Some(px) = self.seen(place(approach.state.pos, approach.t)) {
+            let tint = if red { RED } else { PREDICTION };
+            self.diamond(px, 5.0, tint);
+            self.name(2, preview.approach_text(now), px, 6.0 * s, tint);
+        }
+        let ship = self.seen(self.ship.pos);
+        if let Some(why) = preview.refusal_text() {
+            let at = ahead.then(|| self.seen(place(approach.state.pos, approach.t))).flatten();
+            if let Some(px) = at.or(ship) {
+                self.name(1, why, px, 8.0 * s, RED);
+            }
+        }
+        let Some(braking) = braking else { return };
+        let burn = braking.burns[0];
+        let on_burn = |at: f64| place(path::sample(&braking.path, at).pos, at);
+        let from = now.max(burn.start);
+        if burn.end > from {
+            let width = 3.2;
+            self.line(&knots(&braking.path, from, burn.end), on_burn, width, |_| AMBER);
+        }
+        self.resulting_orbit(preview, braking, place);
+        let text = preview.burn_text(t).unwrap_or_default();
+        // A burn that is due or being flown is marked at the ship.
+        let due = burn.start <= now + NOW;
+        let at = if due { ship } else { self.seen(on_burn(burn.start)) };
+        if let Some(px) = at {
+            if !due {
+                self.diamond(px, 6.0, AMBER);
+            }
+            self.name(0, text, px, 9.0 * s, AMBER);
+        }
+    }
+
+    /// The dashed outline of the destination where it will be.
+    fn outline(&mut self, body: Body, center: Vec3) {
+        let Some(px) = self.seen(center) else { return };
+        let s = self.scale();
+        let radius = self.eye.radius(center, body.radius()).max(9.0 * s);
+        for piece in 0..24 {
+            let arc: Vec<[f64; 2]> = (0..=6)
+                .map(|i| {
+                    let a = TAU * (f64::from(piece) + 0.6 * f64::from(i) / 6.0) / 24.0;
+                    [px[0] + radius * a.cos(), px[1] + radius * a.sin()]
+                })
+                .collect();
+            self.chart.shapes.line(&arc, 1.3 * s, |_| color(body, 0.9));
+        }
+        let name = hud::body_name(body);
+        let text = t!(format!("{name} bei Ankunft"), format!("{name} at arrival"));
+        self.name(4, text, px, radius, color(body, 0.95));
+    }
+
+    /// The orbit after the braking burn with its lowest and highest point.
+    fn resulting_orbit(
+        &mut self,
+        preview: &Preview,
+        braking: &Braking,
+        place: impl Fn(Vec3, f64) -> Vec3,
+    ) {
+        let body = preview.body;
+        let end = braking.end();
+        let center = body.state(end.t);
+        let Some(conic) = Conic::new(end.pos - center.pos, end.vel - center.vel, body.mu()) else {
+            return;
+        };
+        let middle = place(center.pos, end.t);
+        let s = self.scale();
+        // Smaller on screen it would only be clutter.
+        if self.eye.radius(middle, braking.orbit.high) < 8.0 * s {
+            return;
+        }
+        let knots: Vec<f64> = (0..=96).map(|i| TAU * f64::from(i) / 96.0).collect();
+        let at = |nu: f64| middle + conic.point(nu);
+        self.dashed(&knots, at, 1.8, |_| SHIP);
+        let Some([low, high]) = preview.heights() else { return };
+        let marks = [
+            (0.0, t!(format!("tief {low}"), format!("low {low}"))),
+            (PI, t!(format!("hoch {high}"), format!("high {high}"))),
+        ];
+        for (nu, text) in marks {
+            if let Some(px) = self.seen(at(nu)) {
+                self.diamond(px, 4.0, SHIP);
+                self.name(2, text, px, 5.0 * s, SHIP);
+            }
+        }
     }
 
     /// Orbit around the nearby body with its lowest and highest point.
@@ -684,7 +829,11 @@ impl Painter<'_> {
         let doomed = conic.descends_to(radius).is_some();
         let tint = if doomed { RED } else { SHIP };
         let at = |nu: f64| center.pos + conic.point(nu);
-        self.line(&knots, at, 2.0, |nu| faded(tint, 1.0 - 0.6 * (nu - conic.now) / span.max(1e-6)));
+        // An escape is drawn by the path, which goes on beyond the sphere of influence.
+        if !self.escaping() {
+            let fade = |nu: f64| faded(tint, 1.0 - 0.6 * (nu - conic.now) / span.max(1e-6));
+            self.line(&knots, at, 2.0, fade);
+        }
 
         let data = orbit::around(body, self.ship);
         let height = |m: f64| hud::distance(m);

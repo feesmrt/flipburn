@@ -12,7 +12,7 @@
 
 use crate::{
     Game, ScreenState, View,
-    instruments::{Covered, DIM, GROUND, ICE, MapInset, TEAL},
+    instruments::{Covered, DIM, GROUND, ICE, MapInset, RED, TEAL},
     menu::Options,
     outage::Outage,
     saving::Saving,
@@ -52,7 +52,7 @@ const LINE_LAYER: usize = 3;
 const SKY_DIM: f32 = 0.35;
 /// Name labels created in advance.
 const LABELS: usize = 64;
-/// Info panels: flight, orbit, selected object, ship.
+/// Info panels: flight or preview, orbit, selected object, ship.
 const PANELS: usize = 4;
 /// Rows per panel.
 const ROWS: usize = 9;
@@ -625,7 +625,8 @@ pub fn panels(
     });
     let color = chosen.as_ref().map(|c| c.1);
     let mut contents = [
-        info::flight(voyage, lesson),
+        // By hand the preview stands where the autopilot shows its flight.
+        info::flight(voyage, lesson).or_else(|| info::preview(voyage)),
         info::orbit_panel(voyage),
         chosen.map(|c| c.0),
         voyage.crash().is_none().then(|| info::ship(voyage)),
@@ -651,14 +652,19 @@ pub fn panels(
         top - foot
     };
     let orbit_at = foot + over(&contents, 0);
-    let ship_at = orbit_at + over(&contents, 1);
     // The open terminal lies over the left side.
     if covered.0.is_some() {
         [0, 1, SHIP].into_iter().for_each(|index| contents[index] = None);
     }
-    // In a small window the last rows of the ship give way to the block at the top.
+    // In a small window the orbit gives way to the preview, and then the last rows of the ship
+    // to the block at the top.
     let top = layout.top_left();
-    let room = window[1] - ship_at - (top.min[1] + top.size[1] + gap);
+    let above = |at: f64| window[1] - at - (top.min[1] + top.size[1] + gap);
+    if height(&contents, 1) > above(orbit_at) && voyage.preview().is_some() {
+        contents[1] = None;
+    }
+    let ship_at = orbit_at + over(&contents, 1);
+    let room = above(ship_at);
     while height(&contents, SHIP) > room
         && let Some(ship) = &mut contents[SHIP]
         && ship.rows.pop().is_some()
@@ -718,6 +724,9 @@ pub fn panels(
             }
             (contents[index].as_ref().map(|p| p.title.clone()), 12.0)
         } else if let Some(&PanelCell(index, row, value)) = cell {
+            let red = contents[index].as_ref().and_then(|p| p.red).is_some_and(|r| row >= r);
+            let usual = if value { ICE } else { DIM };
+            tint.set_if_neq(TextColor(if red { RED } else { usual }));
             let found = contents[index].as_ref().and_then(|p| p.rows.get(row));
             (found.map(|r| if value { r.1.clone() } else { r.0.clone() }), 12.0)
         } else if button {

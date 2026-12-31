@@ -768,8 +768,8 @@ impl Sheet {
         self.paragraph(
             &mut c,
             t!(
-                "Sie meinen immer die Geschwindigkeit links: nahe einer Station relativ zu ihr, dann bremst Retrograd mit Schub bis 0 und hält dich dort. Beim Docken immer die Station.",
-                "They mean the speed on the left: near a station relative to it, then retrograde with thrust brakes to 0 and holds you there. While docking always the station."
+                "Sie meinen die Geschwindigkeit links: auf dem Weg durchs All zum Ziel relativ zu ihm; nahe einer Station relativ zu ihr, dann bremst Retrograd bis 0. Beim Docken immer die Station.",
+                "They mean the speed on the left: on your way through space relative to the destination; near a station relative to it, then retrograde brakes to 0. While docking the station."
             ),
             Tone::Dim,
         );

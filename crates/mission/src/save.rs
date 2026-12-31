@@ -114,6 +114,8 @@ impl Voyage {
             trail,
             next_trail,
             prediction,
+            preview: _,     // from the prediction
+            preview_key: _, // as the preview
             prediction_age,
             prediction_end,
             coast_hit: _, // from the prediction
@@ -298,6 +300,8 @@ impl Voyage {
             trail: Trail { points },
             next_trail,
             prediction,
+            preview: None,
+            preview_key: None,
             prediction_age,
             prediction_end,
             coast_hit,
@@ -327,6 +331,11 @@ impl Voyage {
             rested: false,
         };
         voyage.sync_reference();
+        // Without a saved path both are computed with the next one.
+        if !voyage.prediction.is_empty() {
+            voyage.preview_key = voyage.preview_key();
+            voyage.preview = voyage.preview_key.and_then(|key| voyage.look_ahead(key));
+        }
         voyage.rested = voyage.vessel.at_rest().is_some();
         if boolean(v, "replanning")? {
             voyage.start_replan();
@@ -598,7 +607,19 @@ fn reading(r: Reading) -> Value {
 }
 
 fn free_keys(s: Systems) -> Value {
-    let Systems { yaw, thrusters, hold, throttle, boost, aim, engine, drill, guns, arrays } = s;
+    let Systems {
+        yaw,
+        thrusters,
+        hold,
+        throttle,
+        boost,
+        aim,
+        engine,
+        drill,
+        guns,
+        arrays,
+        repaired,
+    } = s;
     let mut keys = json!({
         "yaw": yaw,
         "thrusters": thrusters,
@@ -609,7 +630,8 @@ fn free_keys(s: Systems) -> Value {
         "engine": engine,
     });
     // Only when set, so that saves from before stay as they were.
-    for (key, on) in [("drill", drill), ("guns", guns), ("arrays", arrays)] {
+    for (key, on) in [("drill", drill), ("guns", guns), ("arrays", arrays), ("repaired", repaired)]
+    {
         if on {
             keys[key] = true.into();
         }
@@ -1058,6 +1080,7 @@ fn read_keys(v: &Value) -> Result<Systems, String> {
         drill: v.get("drill").is_some() && boolean(v, "drill")?,
         guns: v.get("guns").is_some() && boolean(v, "guns")?,
         arrays: v.get("arrays").is_some() && boolean(v, "arrays")?,
+        repaired: v.get("repaired").is_some() && boolean(v, "repaired")?,
     })
 }
 

@@ -155,12 +155,13 @@ own design, is built and then tried by the user.
 - [x] 1. Map as a saving mode: far less graphics, the terminal works in it
       (`docs/superpowers/specs/2026-12-31-saving-map-design.md`), all state information and
       the defence on the map
-- [ ] 1b. Flight prediction by hand with a braking preview (variant B,
+- [x] 1b. Flight prediction by hand with a braking preview (variant B,
       `docs/superpowers/specs/2026-12-31-flight-preview-design.md`): one unbroken
       line, closest approach with distance, speed and time, path relative to the destination,
       where to start braking and how hard, the orbit that results, propellant left, red when it is
       impossible or too late; the autopilot's old plan disappears by hand. Built so that manoeuvre
-      points (variant C, also set by programs) fit in later
+      points (variant C, also set by programs) fit in later; book `guide/map.md`, `physics/preview.md`;
+      feel and understandability still to be judged
 - [ ] 1c. (proposal) Evading rocks as a real tactic: today cutting the engine makes every aimed rock
       miss, because all of them are aimed at the thrust of that moment. A swarm as a wide
       stream instead: evading avoids part of it, the guns do the rest

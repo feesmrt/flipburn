@@ -3,16 +3,51 @@
 Press `M` for the map and `M` again for the ship (`2` and `1` work too). The flight
 keys work the same in both views.
 
-![The map with the planned route from Earth to Mars](../images/map.jpg)
+![The map with the autopilot's route from Earth to Mars](../images/map.jpg)
 
 The map is three-dimensional. It shows:
 
 - a grid in the ecliptic with labelled distance rings,
 - the Sun, planets, the Moon, Harbor 1 and Depot 2,
-- your route: thrust phase, flip and braking phase, with dates,
-- where the target will be when you arrive,
+- while the autopilot flies, its route: thrust phase, flip and braking phase, with
+  dates, and where the target will be when you arrive,
+- while you fly by hand, the [preview](#the-preview-by-hand),
 - your own orbit with its lowest and highest point,
 - the point of impact if you are on a collision course.
+
+By hand the autopilot's old plan is not shown: it no longer says anything about
+where you go.
+
+## The preview by hand
+
+While you fly by hand or drift, the map looks ahead towards the destination chosen
+with `Z` (of a station: towards its planet):
+
+- one yellow line from the ship to beyond the **closest approach**, also while you
+  are still leaving a planet;
+- at the closest approach a mark with the distance from the centre, the speed
+  relative to the planet and the time left;
+- a mark **Brake in 6 h 12 min · 0.30 g** where to start braking, with the braking
+  burn in amber behind it;
+- the **orbit** this ends in, with its lowest and highest point, and a dashed
+  outline of the planet where it will be then;
+- in red the reason if it cannot work: *Too late to brake*, *Not enough
+  propellant*, *Passes 4,000,000 km away* or *Hits Mars*.
+
+The panel **PREVIEW** on the left gives the same figures and also the throttle
+that matches the thrust, the burn time and the propellant left afterwards. The
+thrust is the one chosen for the autopilot (`Shift`+`V` / `Shift`+`C`), at most
+the ship's own.
+
+Far from the planet the lines are drawn as the ship flies them around the Sun.
+Look at the planet (click it or `Tab`) and zoom in, or come close: then the path
+is drawn relative to the planet, so that you see the approach, the burn and the
+orbit around it.
+
+To fly it, see [braking by hand](flying.md#braking-by-hand). Turning and thrusting
+change the preview at once. There is none in an orbit around a body, while
+docking, with the autopilot, and in the learning mode before the engine is
+repaired (chapter 4).
 
 ## It saves your computer
 

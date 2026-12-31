@@ -26,6 +26,7 @@ const EVERYTHING: Systems = Systems {
     drill: false,
     guns: false,
     arrays: false,
+    repaired: false,
 };
 
 /// With the sensor corrected.

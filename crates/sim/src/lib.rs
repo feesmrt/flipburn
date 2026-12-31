@@ -11,12 +11,14 @@
 //! turned. [`integrator`] advances a state, [`autopilot`] plans a flight that
 //! accelerates, flips and brakes, [`track`] keeps the planned path. [`vessel`]
 //! flies the ship in fixed control steps with the help of [`attitude`], [`aim`]
-//! and [`ship`], [`fleet`] describes the ships, [`solar`] is the light on its arrays, and [`impact`] finds where it strikes a body. [`debris`] is loose rock close
-//! to the ship and the rounds fired at it, [`hull`] the shapes of a ship they can strike. [`station`] is
-//! a space station on its orbit and [`docking`] the way to its ports, contact
-//! and the docked state. [`clock`] counts simulation time in whole ticks. The
-//! result of a flight depends on the
-//! simulation time only, never on frame rate or time warp.
+//! and [`ship`], [`preview`] looks ahead without flying, [`fleet`] describes
+//! the ships, [`solar`] is the light on its arrays, and [`impact`] finds where
+//! it strikes a body. [`debris`] is loose rock close to the ship and the rounds
+//! fired at it, [`hull`] the shapes of a ship they can strike. [`station`] is a
+//! space station on its orbit and [`docking`] the way to its ports, contact and
+//! the docked state. [`clock`] counts simulation time in whole ticks. The
+//! result of a flight depends on the simulation time only, never on frame rate
+//! or time warp.
 //!
 //! Left out are relativity, atmospheric drag, landing, the flattening of the
 //! bodies and the mutual motion of anything but the ship: planets move on
@@ -35,6 +37,7 @@ pub mod fleet;
 pub mod hull;
 pub mod impact;
 pub mod integrator;
+pub mod preview;
 pub mod rotation;
 pub mod ship;
 pub mod solar;

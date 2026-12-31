@@ -268,6 +268,12 @@ to date with every change), the next steps in `PLAN.md`.
   defence with close-range display (`mission::defence::radar`) and terminal on the map; setting
   `saving_map`. Measured at rest: 0.1 cores and 1.4 GB. Checked on screenshots and scripted runs;
   real mouse, keyboard and understandability still to be judged.
+- Flight preview by hand (`sim::preview`, `mission::preview`, book `physics/preview.md`): unbroken
+  coast, closest approach, latest braking burn for the `Z` destination and the orbit it ends in,
+  red refusals; aids 5/6 and the speed mean the destination on the way there in open space; the old
+  autopilot plan is no longer shown by hand. Tests green, checked on screenshots; real mouse,
+  keyboard, feel and understandability still to be judged. Learning mode: from chapter 4 solved
+  (`Systems::repaired`).
 - Warp gates: proof of concept only (`mission::warp`, `game/src/warp`), needs the
   feature `warp` and the argument `warp`; not part of the game.
 - Documentation: book in `docs/src`, English throughout.

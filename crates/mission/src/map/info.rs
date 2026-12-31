@@ -3,7 +3,8 @@
 
 use super::chart::{bound, en_route};
 use crate::{
-    DESTINATIONS, Destination, Focus, Voyage, hud, leg::Outlook, orbit, station, station::Site,
+    DESTINATIONS, Destination, Focus, Voyage, hud, leg::Outlook, orbit, preview::NOW, station,
+    station::Site,
 };
 use lang::t;
 use sim::{Body, C};
@@ -15,6 +16,8 @@ pub struct Panel {
     pub title: String,
     /// Name and value per row.
     pub rows: Vec<(String, String)>,
+    /// From this row on the rows are a warning, drawn red.
+    pub red: Option<usize>,
 }
 
 fn row(label: &str, value: impl Into<String>) -> (String, String) {
@@ -30,30 +33,68 @@ pub fn name(focus: Focus) -> &'static str {
     }
 }
 
-/// The flight plan; `None` in learning mode, after arrival and after an impact.
+/// The flight the autopilot is on; `None` by hand, in learning mode, after arrival and after an
+/// impact.
 pub fn flight(voyage: &Voyage, lesson: bool) -> Option<Panel> {
     let now = voyage.clock().time();
     let flight = voyage.flight();
     let [(boost, _), _, (end, _)] = flight.plan.phases();
-    if lesson || voyage.crash().is_some() || voyage.vessel().arrived() || now >= end {
+    if lesson || !en_route(voyage) {
         return None;
     }
     let goal = flight.config.destination.towards().to_uppercase();
-    let flying = en_route(voyage);
-    let title = if flying {
-        t!(format!("FLUG {goal}"), format!("FLIGHT {goal}"))
-    } else {
-        t!("PLAN · AUTOPILOT AUS", "PLAN · AUTOPILOT OFF").into()
-    };
+    let title = t!(format!("FLUG {goal}"), format!("FLIGHT {goal}"));
     let mut rows = Vec::new();
     if boost > now {
         rows.push(row(t!("Wende", "Flip"), hud::date(boost)));
     }
     rows.push(row(t!("Ankunft", "Arrival"), hud::date(end)));
-    if flying {
-        rows.push(row(t!("Noch", "Left"), hud::span(end - now)));
+    rows.push(row(t!("Noch", "Left"), hud::span(end - now)));
+    Some(Panel { title, rows, red: None })
+}
+
+/// The flight preview by hand: closest approach, braking burn and the orbit after it.
+pub fn preview(voyage: &Voyage) -> Option<Panel> {
+    let preview = voyage.preview()?;
+    let now = voyage.clock().time();
+    let name = hud::body_name(preview.body).to_uppercase();
+    let title = t!(format!("VORSCHAU · {name}"), format!("PREVIEW · {name}"));
+    let approach = preview.approach;
+    let mut rows = vec![
+        row(t!("Abstand", "Closest"), hud::distance(approach.distance)),
+        row(t!("Tempo dort", "Speed there"), hud::speed(approach.speed)),
+        row(t!("Bis dahin", "Time to it"), hud::span((approach.t - now).max(0.0))),
+    ];
+    let mut red = None;
+    match (&preview.plan, preview.heights()) {
+        (Ok(braking), Some([low, high])) => {
+            let burn = braking.burns[0];
+            if preview.burning {
+                rows.push(row(t!("Brennschluss", "Cut-off"), hud::span((burn.end - now).max(0.0))));
+            } else {
+                let left = burn.start - now;
+                let when = if left <= NOW { t!("jetzt", "now").into() } else { hud::span(left) };
+                rows.push(row(t!("Bremsen in", "Brake in"), when));
+                rows.push(row(t!("Brenndauer", "Burn time"), hud::span(burn.end - burn.start)));
+            }
+            let g = hud::grouped(preview.g, 2);
+            let percent = hud::grouped(100.0 * preview.throttle, 0);
+            let thrust = t!(format!("{g} g · {percent} %"), format!("{g} g · {percent}%"));
+            rows.push(row(t!("Schub", "Thrust"), thrust));
+            rows.push(row(t!("Tiefster", "Low"), low));
+            rows.push(row(t!("Höchster", "High"), high));
+            let tons = hud::grouped(braking.propellant / 1e3, 0);
+            rows.push(row(t!("Rest im Tank", "Fuel left"), format!("{tons} t")));
+        }
+        _ => {
+            let g = hud::grouped(preview.g, 2);
+            rows.push(row(t!("Schub", "Thrust"), format!("{g} g")));
+            red = Some(rows.len());
+            rows.extend(preview.refusal_text().map(|text| row(&text, "")));
+            rows.extend(preview.remedy_text().map(|text| row(&text, "")));
+        }
     }
-    Some(Panel { title, rows })
+    Some(Panel { title, rows, red })
 }
 
 /// The state of the ship: everything the ship view shows left and right of the lens. The most
@@ -86,7 +127,7 @@ pub fn ship(voyage: &Voyage) -> Panel {
         let rate = hud::grouped(voyage.vessel().rates().length().to_degrees(), 1);
         t!(format!("{rate} °/s"), format!("{rate}°/s"))
     }));
-    Panel { title: t!("SCHIFF", "SHIP").into(), rows }
+    Panel { title: t!("SCHIFF", "SHIP").into(), rows, red: None }
 }
 
 /// The orbit around the nearby body.
@@ -106,7 +147,8 @@ pub fn orbit_panel(voyage: &Voyage) -> Option<Panel> {
     }
     let period = o.period.map_or_else(|| t!("Fluchtbahn", "Escape").into(), hud::span);
     rows.push(row(t!("Umlauf", "Period"), period));
-    Some(Panel { title: t!(format!("BAHN · {name}"), format!("ORBIT · {name}")), rows })
+    let title = t!(format!("BAHN · {name}"), format!("ORBIT · {name}"));
+    Some(Panel { title, rows, red: None })
 }
 
 /// The clicked body. Without `scan` the measurements are still locked.
@@ -125,7 +167,7 @@ pub fn body(voyage: &Voyage, body: Body, scan: bool) -> Panel {
         row(t!("Funklaufzeit", "Signal delay"), value(delay)),
     ];
     rows.extend(cost(voyage, Focus::Body(body)));
-    Panel { title: hud::body_name(body).to_uppercase(), rows }
+    Panel { title: hud::body_name(body).to_uppercase(), rows, red: None }
 }
 
 /// The clicked station. Without `scan` the measurements are still locked.
@@ -140,7 +182,7 @@ pub fn station(voyage: &Voyage, site: Site, scan: bool) -> Panel {
         row(t!("Tempo relativ", "Relative speed"), value(speed)),
     ];
     rows.extend(cost(voyage, Focus::Station(site)));
-    Panel { title: site.name().to_uppercase(), rows }
+    Panel { title: site.name().to_uppercase(), rows, red: None }
 }
 
 /// The destination a clicked object stands for: the station itself, or the planet itself.
@@ -324,6 +366,6 @@ mod tests {
         let orbit = orbit_panel(&voyage).unwrap();
         assert_eq!(orbit.title, "BAHN · ERDE");
         assert_eq!(orbit.rows[0].1, "35.793 km");
-        assert_eq!(flight(&voyage, false).unwrap().title, "PLAN · AUTOPILOT AUS");
+        assert_eq!(flight(&voyage, false), None, "by hand the old plan is gone");
     }
 }

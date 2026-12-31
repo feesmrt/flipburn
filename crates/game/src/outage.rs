@@ -111,6 +111,7 @@ pub fn systems(session: &Session) -> Systems {
         drill: session.is_unlocked(System::Defence),
         guns: session.is_done(System::Defence),
         arrays: session.is_unlocked(System::Solar),
+        repaired: session.is_done(System::Engine),
     }
 }
 

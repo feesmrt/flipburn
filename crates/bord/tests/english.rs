@@ -329,6 +329,7 @@ fn engine_flight(s: &mut Session, source: &str, lines: &mut Vec<String>) {
         drill: false,
         guns: false,
         arrays: false,
+        repaired: false,
     };
     let hot = with_body_of(source, "thrust", "1.0");
     let weak = with_body_of(source, "thrust", "if e.speed < 2.0 { 0.2 } else { 0.0 }");

@@ -1,7 +1,6 @@
 # Flight preview by hand
 
-Step 1b of the living system (`PLAN.md`). Status: variant B chosen by the user on 2026-12-31; this
-write-up is a draft, waiting for the user's approval.
+Step 1b of the living system (`PLAN.md`). Status: approved by the user on 2026-12-31 (variant B).
 
 ## Why
 The user finds the map useless when flying by hand: the path is not shown properly, and nothing
