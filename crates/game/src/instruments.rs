@@ -212,6 +212,8 @@ pub enum Field {
     Mode,
     /// The flight selected next.
     Next,
+    /// Solar arrays and battery, only while there is something to tell.
+    Solar,
     /// Help key hint.
     Help,
     /// Text of the menu button.
@@ -393,6 +395,7 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
     }
     commands.spawn((text(L::Mode, 12.0, 1.5, 4.0, DIM), Detail, ChildOf(top)));
     commands.spawn((text(L::Next, 11.0, 0.0, 9.0, DIM), Detail, ChildOf(top)));
+    commands.spawn((text(L::Solar, 11.0, 0.0, 5.0, DIM), Detail, ChildOf(top)));
     let row = Node { column_gap: Val::Px(12.0), align_items: AlignItems::FlexEnd, ..default() };
     let row = commands.spawn((row, ChildOf(top))).id();
     commands.spawn((text(L::Help, 10.0, 0.0, 3.0, DIM.with_alpha(0.7)), Detail, ChildOf(row)));
@@ -637,6 +640,10 @@ fn content(label: Field, i: &Instruments, mode: Mode) -> (String, Option<Color>)
         L::Mode => match i.phase {
             Some(phase) => format!("{} · {phase}", i.mode).to_uppercase(),
             None => i.mode.to_uppercase(),
+        },
+        L::Solar => match &i.solar {
+            Some((line, low)) => return (line.clone(), Some(if *low { AMBER } else { DIM })),
+            None => String::new(),
         },
         L::Next => {
             let tint = if i.next_flight_short { RED } else { DIM };
@@ -1090,8 +1097,10 @@ pub fn update(
             continue;
         };
         if own {
+            // A line without anything to tell takes no room.
+            let empty = label == Some(&Field::Solar) && i.solar.is_none();
             let mut new = node.clone();
-            new.display = detail;
+            new.display = if empty { Display::None } else { detail };
             node.set_if_neq(new);
         }
         let mut size = l.font(f64::from(style.size)) as f32;

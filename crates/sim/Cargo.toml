@@ -4,4 +4,10 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
+[features]
+# A second ship with other counts and sizes, for tests only: it proves that nothing assumes the
+# Kestrel. Only the tests of `mission` switch it on (with its feature of the same name), never the
+# game.
+test-ship = []
+
 [dependencies]

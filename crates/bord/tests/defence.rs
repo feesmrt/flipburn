@@ -55,7 +55,7 @@ fn passed() -> DrillReport {
 
 #[test]
 fn the_defence_is_chapter_six_and_the_template_solves_nothing() {
-    assert_eq!((System::COUNT, GUNS.number()), (6, 5));
+    assert_eq!(GUNS.number(), 5);
     let mut s = session(0);
     s.load_program(load(GUNS, &template()));
     assert_eq!(s.open_task(GUNS), Some(0));

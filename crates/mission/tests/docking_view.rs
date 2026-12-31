@@ -13,7 +13,8 @@ use mission::{
 };
 use serde_json::json;
 use sim::{
-    Aim, Body, Quat, Vec3, attitude::NOSE, docking::Docking, docking::HATCH, time::from_date,
+    Aim, Body, Quat, ShipId, Vec3, attitude::NOSE, docking::Docking, docking::HATCH,
+    time::from_date,
 };
 
 fn voyage() -> Voyage {
@@ -62,7 +63,7 @@ impl At {
         let port = self.site.ports()[self.port];
         let t = v.render_state().0.t;
         let turn = station.attitude(t);
-        let attitude = Docking { station, port, align: false }.attitude(t);
+        let attitude = Docking { station, port, align: false, ship: ShipId::Kestrel }.attitude(t);
         let pos = station.state(t).pos + turn.rotate(port.position + self.hatch())
             - attitude.rotate(HATCH.position);
         let mut json = v.to_json().unwrap();
@@ -217,7 +218,7 @@ fn moving_away_shows_retrograde_and_sideways_the_rim() {
 /// Screen position (NDC) of a point of the body frame for the hatch camera.
 fn seen(v: &Voyage, point: Vec3) -> [f64; 2] {
     let (_, attitude) = v.render_state();
-    let pose = CameraMode::Hatch.pose(&OrbitCamera::default(), attitude);
+    let pose = CameraMode::Hatch.pose(ShipId::Kestrel, &OrbitCamera::default(), attitude);
     let marker = project_marker(to_scene(attitude.rotate(point)) - pose.0, pose, 0.9, 16.0 / 9.0);
     assert!(marker.on_screen, "{point:?} {marker:?}");
     marker.ndc
@@ -240,7 +241,7 @@ fn the_hatch_camera_looks_out_of_the_hatch() {
     assert!(port[0].abs() < 0.01 && port[1].abs() < 0.01, "{port:?}");
     // The eye is outside the hatch.
     let (_, attitude) = v.render_state();
-    let eye = CameraMode::Hatch.pose(&OrbitCamera::default(), attitude).0;
+    let eye = CameraMode::Hatch.pose(ShipId::Kestrel, &OrbitCamera::default(), attitude).0;
     let body = attitude.inverse().rotate(from_scene(eye));
     assert!((body - (HATCH.position + HATCH.axis * 0.5)).length() < 1e-9, "{body:?}");
 }

@@ -127,6 +127,7 @@ fn swarm(voyage: &mut Voyage, fx: &mut Effects, seconds: f64) {
             fx.add(event, attitude);
         }
         fx.watch(voyage.defence().rocks());
+        fx.ship = voyage.ship_id();
         fx.guns(voyage.defence().turrets());
         if let Some(wait) = hit
             && !struck

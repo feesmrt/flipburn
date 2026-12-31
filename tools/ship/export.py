@@ -1,7 +1,8 @@
 """Builds the Kestrel, bakes the surfaces and writes the .glb.
 
-The result has one mesh and one material per atlas, with baked colour, ORM, normal
-and emission textures. Metres; Blender nose +X, up +Z, starboard -Y; exported with
+The result has one mesh and one material per atlas of the ship, with baked colour,
+ORM, normal and emission textures, and the three solar arrays as node trees of a
+few shared meshes with a third atlas (see `fold`), folded. Metres; Blender nose +X, up +Z, starboard -Y; exported with
 +Y up: gltf = (blender.x, blender.z, -blender.y).
 
 Run: blender -b --factory-startup -P tools/ship/export.py --
@@ -20,6 +21,7 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import array_bake
 import atlas
 import kestrel
 import surface
@@ -76,7 +78,8 @@ def bake_ship(size, folder, only=None):
     for o in list(bpy.data.objects):
         bpy.data.objects.remove(o)
     t0 = time.time()
-    collection = kestrel.build()
+    collection = kestrel.build(paired=False)
+    moving = collection.children[kestrel.ARRAYS]
     atlas.shell_attributes(collection)
     trees = surface.materials()
     surface.markings(trees, collection)
@@ -84,20 +87,29 @@ def bake_ship(size, folder, only=None):
     print("ATLAS", json.dumps(values), f"{time.time() - t0:.0f} s", flush=True)
     objects = atlas.join_groups(collection)
     files = surface.bake(objects, trees, size, folder, only)
+    files.update(array_bake.bake(moving, trees, size, folder, only))
     return objects, values, files
 
 
+def finish(mesh, material):
+    """One baked material on the whole mesh, without the helper attributes."""
+    mesh.materials.clear()
+    mesh.materials.append(material)
+    mesh.polygons.foreach_set("material_index", [0] * len(mesh.polygons))
+    for a in ("shell_random", "shell_size", "shell_width", "uv_copy"):
+        mesh.attributes.remove(mesh.attributes[a])
+
+
 def export_glb(objects, files, target):
-    """Give each atlas object its baked material, drop the helper attributes and write the .glb."""
+    """Give each mesh its baked material and write the .glb."""
     for name, obj in objects.items():
-        mesh = obj.data
-        mesh.materials.clear()
-        mesh.materials.append(final_material(name, files[name]))
-        mesh.polygons.foreach_set("material_index", [0] * len(mesh.polygons))
-        for a in ("shell_random", "shell_size", "shell_width", "uv_copy"):
-            mesh.attributes.remove(mesh.attributes[a])
+        finish(obj.data, final_material(name, files[name]))
+    moving = bpy.data.collections[kestrel.ARRAYS].objects
+    sail = final_material(array_bake.NAME, files[array_bake.NAME])
+    for mesh in {o.data for o in moving}:
+        finish(mesh, sail)
     bpy.ops.object.select_all(action="DESELECT")
-    for obj in objects.values():
+    for obj in list(objects.values()) + list(moving):
         obj.select_set(True)
     os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
     bpy.ops.export_scene.gltf(

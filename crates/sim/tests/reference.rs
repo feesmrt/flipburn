@@ -3,8 +3,8 @@
 //! ship.
 
 use sim::{
-    Aim, Anchor, Assist, Body, Choice, G0, ManualInput, Mode, Near, Quat, State, Station, Vec3,
-    Vessel,
+    Aim, Anchor, Assist, Body, Choice, G0, ManualInput, Mode, Near, Quat, ShipId, State, Station,
+    Vec3, Vessel,
     autopilot::Target,
     clock::TICKS_PER_SECOND,
     docking,
@@ -199,12 +199,13 @@ fn the_ship_decides_at_the_range_limit() {
         v.set_anchor(anchor(station, 5e3, 5e3, Choice::Auto));
         v
     };
-    let beside = |v: &Vessel| v.anchor().station(v.state(), v.attitude()).is_some();
+    let beside =
+        |v: &Vessel| v.anchor().station(ShipId::Kestrel, v.state(), v.attitude()).is_some();
     let mut v = fresh();
     assert!(!beside(&v) && !v.stopping());
     v.advance_to(60 * SECOND);
     assert!(beside(&v) && v.stopping());
-    assert!(docking::distance(&station, v.state(), v.attitude()) <= 5e3);
+    assert!(docking::distance(ShipId::Kestrel, &station, v.state(), v.attitude()) <= 5e3);
     let mut other = fresh();
     for t in 1..=60 * 64 {
         other.advance_to(t);

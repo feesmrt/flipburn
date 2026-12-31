@@ -46,6 +46,19 @@ Done when: a disturbed flight still arrives in the target orbit.
 - [ ] Asteroid defence, later: a chapter of the learning mode (`Gunner`), sound,
       swarms on the map
 
+## Solar arrays and fleet (`docs/superpowers/specs/2026-12-31-solar-and-fleet-design.md`)
+- [x] Stage 1: folding arrays and short radiators in the Kestrel, sunlight and
+      shadow, battery, `Shift`+`T`, display; keys, mouse, looks in motion still to be
+      judged
+- [x] Stage 2: one description per ship (`sim::fleet`, `mission::fleet`), the
+      Kestrel unchanged, a test ship proves other counts and sizes
+- [x] Stage 3: models of Swift, Albatross and Heron (`tools/fleet`)
+- [x] Stage 4: the ships in the game, choice of ship, battery, toughness and
+      rounds per ship (book `guide/ships.md`)
+- [x] Stage 5: learning mode chapter 7 "Solar arrays" (`match` on an `enum`, a
+      method, `&mut` in a loop, exercise with `Shift`+`T`); real keyboard, mouse,
+      understandability and balance still to be judged
+
 ## 4. 3D view
 The exterior view of the ship is the main view; the map is secondary.
 `big_space` is currently unnecessary: the scene is centred on the ship, and
@@ -100,7 +113,7 @@ The game teaches Rust: failed ship systems are restarted with your own code.
 - [x] Chapter 6 "Defence": the player programs the fire control of the guns,
       with practice rocks; real keyboard, mouse and understandability still to
       be judged
-- [ ] Then radio message (text) and chapter 7 sequence and orbit (`enum`)
+- [ ] Then radio message (text) and chapter 8 sequence and orbit (states)
 - [x] Program code in English: names in player code (functions, fields, files)
       and in `bord`; existing player files converted, with a backup copy
 - [ ] Board computer with an LLM: first locally (e.g. Gemma), then also

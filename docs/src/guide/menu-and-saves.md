@@ -34,8 +34,16 @@ flight or a change, and an untouched learning mode never overwrites it.
 
 After a crash no flight is saved; loading such a save starts the flight again.
 
-**Full Restart** starts over. In the learning mode it deletes your programs and
+A save names the ship only if it is not the Kestrel (`"ship"` in the part
+`vessel`); without the name it is the Kestrel. A save of a ship this version does
+not know is refused with a message.
+
+**Full Restart** starts over. In free flight **Start over** first shows the
+[choice of ship](ships.md). In the learning mode it deletes your programs and
 progress for good, so save first. Saved games are kept.
+
+Loading a save of another ship swaps the ship at once; its model may take a
+moment to appear.
 
 ## Settings
 

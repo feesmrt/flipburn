@@ -13,14 +13,16 @@ use crate::{
     DESTINATIONS, Destination, Flight, FlightConfig, Planner, Systems, Voyage,
     burn::{Burn, End, Engine},
     defence::{self, ALARM_HINT, EMPTY_HINT, HIT_HINT, NO_PRACTICE_HINT, OVER_HINT},
+    fleet::design,
     flight::{date_in_range, orbit_target},
     hud::{Cause, PlanFailure},
     leg::{Checkpoint, Legs, Refusal, STAGES},
     look,
+    power::{FOLD_TICKS, Power},
     station::Site,
     trail::{TRAIL_POINTS, Trail},
     voyage::{
-        ASIDE_HINT, AUTOPILOT_HINT, CAUGHT_HINT, DOCK_REFERENCE_HINT, DOCKED_HINT,
+        ARRAYS_HINT, ASIDE_HINT, AUTOPILOT_HINT, CAUGHT_HINT, DOCK_REFERENCE_HINT, DOCKED_HINT,
         DOCKING_RANGE_HINT, DRIFT_HINT, ENGINE_HINT, FAST_HINT, FRESH_HINT, HAND_HINT, HINT,
         HINT_TIME, HOT_HINT, LEVER, LOCKED_HINT, NO_STATION_HINT, OUTAGE_HINT, PROBE_CHUNK,
         READINGS, REST_DEPOT_HINT, REST_HARBOR_HINT, RESTART_HINT, Reading, SEVEN_HINT, SUN_HINT,
@@ -31,15 +33,16 @@ use lang::{Text, t};
 use serde_json::{Value, json};
 use sim::{
     Aim, Anchor, Assist, Body, Choice, ClockSnapshot, Insertion, Keeping, ManualInput, Mode, Quat,
-    SimClock, State, Track, Vec3, Vessel, VesselSnapshot,
+    ShipId, SimClock, State, Track, Vec3, Vessel, VesselSnapshot,
     autopilot::{Plan, Target},
     clock::TICKS_PER_SECOND,
     docking::{DOCK_ANGLE, Docked, Docking},
     impact::find_impact,
-    ship::{Ship, TANK},
+    ship::Ship,
     time::from_date,
     vessel::{Activity, STEP_AUTO, coast_path},
 };
+use std::f64::consts::PI;
 
 /// Step attempts per computation from the file; a real flight needs a few thousand.
 const ATTEMPTS: u64 = 100_000;
@@ -59,7 +62,7 @@ const MAX_VEL: f64 = 1e8;
 const MAX_ACCEL: f64 = 1e3;
 
 // Saved as index: new hints go to the end.
-const HINTS: [Text; 27] = [
+const HINTS: [Text; 28] = [
     HINT,
     SUN_HINT,
     OUTAGE_HINT,
@@ -87,6 +90,7 @@ const HINTS: [Text; 27] = [
     OVER_HINT,
     EMPTY_HINT,
     NO_PRACTICE_HINT,
+    ARRAYS_HINT,
 ];
 const MODES: [Mode; 4] = [Mode::Coast, Mode::Manual, Mode::Autopilot, Mode::Orbit];
 const ENDS: [End; 3] = [End::Done, End::Abort, End::Overheat];
@@ -134,6 +138,11 @@ impl Voyage {
             legs,
             rested: _, // follows from the ship
             defence,
+            power,
+            array_program: _,
+            // Loading ends an exercise.
+            exercise: _,
+            exercise_report: _,
         } = self;
         if crash.is_some() || vessel.impact().is_some() {
             return None;
@@ -182,6 +191,9 @@ impl Voyage {
         }
         if let Some(defence) = defence::write(defence) {
             out["defence"] = defence;
+        }
+        if let Some(power) = power_state(power) {
+            out["power"] = power;
         }
         Some(out)
     }
@@ -256,11 +268,21 @@ impl Voyage {
         };
 
         let defence = match v.get("defence") {
-            Some(d) => defence::read(d, clock.ticks)?,
-            None => defence::Defence::at(clock.ticks),
+            Some(d) => defence::read(d, clock.ticks, vessel.ship().id)?,
+            None => defence::Defence::at(vessel.ship().id, clock.ticks),
         };
 
+        let mut power = match v.get("power") {
+            Some(p) => read_power(p, vessel.ship().id)?,
+            None => Power::new(vessel.ship().id),
+        };
+        power.ticks = vessel.ticks();
+
         let mut voyage = Voyage {
+            power,
+            array_program: None,
+            exercise: None,
+            exercise_report: None,
             defence,
             pending,
             error,
@@ -341,6 +363,52 @@ impl Voyage {
 }
 
 // Writing
+
+/// Arrays and battery; written only when something differs from a fresh ship, so that other saves
+/// stay as they were.
+fn power_state(p: &Power) -> Option<Value> {
+    let Power {
+        ship,
+        open,
+        out,
+        ref turns,
+        energy,
+        thrust,
+        reactor,
+        ticks: _,
+        notice: _,
+        command: _,
+    } = *p;
+    let fresh =
+        Power { ticks: p.ticks, notice: p.notice, command: p.command.clone(), ..Power::new(ship) };
+    (*p != fresh).then(|| {
+        json!({
+            "open": open,
+            "out": out,
+            "turns": turns,
+            "energy": energy,
+            "thrust": thrust,
+            "reactor": reactor,
+        })
+    })
+}
+
+fn read_power(v: &Value, ship: ShipId) -> Result<Power, String> {
+    let arrays = ship.spec().arrays.len();
+    let turns = list(v, "turns", arrays)?;
+    if turns.len() != arrays {
+        return Err(bad("turns"));
+    }
+    Ok(Power {
+        open: boolean(v, "open")?,
+        out: int(v, "out", u64::from(FOLD_TICKS))? as u32,
+        turns: turns.iter().map(|t| within(t, "turns", -PI, PI)).collect::<Result<_, _>>()?,
+        energy: num(v, "energy", 0.0, design(ship).battery.capacity)?,
+        thrust: boolean(v, "thrust")?,
+        reactor: boolean(v, "reactor")?,
+        ..Power::new(ship)
+    })
+}
 
 pub(crate) fn vec3(v: Vec3) -> Value {
     let Vec3 { x, y, z } = v;
@@ -428,7 +496,7 @@ fn ship_state(s: VesselSnapshot) -> Value {
         failed,
     } = s;
     let Quat { w, x, y, z } = attitude;
-    let Ship { dry_mass, propellant, exhaust_velocity } = ship;
+    let Ship { id, dry_mass, propellant, exhaust_velocity } = ship;
     let orbit = orbit.map(|o| {
         let Insertion { body, normal, radius } = o;
         json!({ "body": name(body), "normal": vec3(normal), "radius": radius })
@@ -472,6 +540,11 @@ fn ship_state(s: VesselSnapshot) -> Value {
         "route": route,
         "failed": failed,
     });
+    // Written only for another ship, so that other saves stay as they were: without it the ship
+    // is the Kestrel.
+    if id != ShipId::Kestrel {
+        out["ship"] = json!(id.code());
+    }
     // The stations follow from the flight; the choice is written only if made, so that other saves
     // stay as they were.
     if anchor.choice != Choice::Auto {
@@ -525,7 +598,7 @@ fn reading(r: Reading) -> Value {
 }
 
 fn free_keys(s: Systems) -> Value {
-    let Systems { yaw, thrusters, hold, throttle, boost, aim, engine, drill, guns } = s;
+    let Systems { yaw, thrusters, hold, throttle, boost, aim, engine, drill, guns, arrays } = s;
     let mut keys = json!({
         "yaw": yaw,
         "thrusters": thrusters,
@@ -536,7 +609,7 @@ fn free_keys(s: Systems) -> Value {
         "engine": engine,
     });
     // Only when set, so that saves from before stay as they were.
-    for (key, on) in [("drill", drill), ("guns", guns)] {
+    for (key, on) in [("drill", drill), ("guns", guns), ("arrays", arrays)] {
         if on {
             keys[key] = true.into();
         }
@@ -579,6 +652,7 @@ fn refusal(r: Refusal) -> Value {
     let kind = |kind: &str| json!({ "kind": kind });
     match r {
         Refusal::Fuel(g) => json!({ "kind": "fuel", "g": g }),
+        Refusal::Range(ship) => json!({ "kind": "range", "ship": ship.code() }),
         Refusal::Through(body) => json!({ "kind": "through", "body": name(body) }),
         Refusal::Here(destination) => {
             let mut out = kind("here");
@@ -601,9 +675,13 @@ fn refusal(r: Refusal) -> Value {
 fn read_refusal(v: &Value) -> Result<Refusal, String> {
     Ok(match field(v, "kind")?.as_str() {
         Some("fuel") => Refusal::Fuel(match optional(v, "g")? {
-            Some(_) => Some(num(v, "g", 0.05, 1.0)?),
+            // The strongest of the ships.
+            Some(_) => Some(num(v, "g", 0.05, 1.5)?),
             None => None,
         }),
+        Some("range") => Refusal::Range(
+            field(v, "ship")?.as_str().and_then(ShipId::from_code).ok_or_else(|| bad("refusal"))?,
+        ),
         Some("through") => Refusal::Through(named(v, "body", &Body::ALL)?),
         Some("here") => Refusal::Here(match v.get("site") {
             Some(_) => Destination::Station(named(v, "site", &Site::ALL)?),
@@ -811,8 +889,10 @@ fn read_vessel(v: &Value, origin: &Flight) -> Result<VesselSnapshot, String> {
         };
         let ports = site.ports();
         let port = ports[int(d, "port", ports.len() as u64 - 1)? as usize];
-        Ok(Docking { station: station_of(origin, site), port, align: boolean(d, "align")? })
+        let station = station_of(origin, site);
+        Ok(Docking { station, port, align: boolean(d, "align")?, ship: read_ship(v)? })
     };
+    let id = read_ship(v)?;
     let mut snapshot = VesselSnapshot {
         epoch,
         max_accel: num(v, "max_accel", 1e-3, MAX_ACCEL)?,
@@ -822,6 +902,7 @@ fn read_vessel(v: &Value, origin: &Flight) -> Result<VesselSnapshot, String> {
         attitude,
         rates: vector(v, "rates", 100.0)?,
         ship: Ship {
+            id,
             dry_mass: num(v, "dry_mass", 1.0, 1e12)?,
             propellant: num(v, "propellant", 0.0, 1e12)?,
             exhaust_velocity: num(v, "exhaust_velocity", 1.0, sim::C)?,
@@ -898,10 +979,24 @@ fn read_clamps(d: &Value, docking: Docking, s: &mut VesselSnapshot) -> Result<()
     }
     // Only a secured ship takes on propellant, and only while there is room.
     let secured = s.docked.is_some_and(|d| s.ticks - d.since >= sim::docking::PULL_IN);
-    if s.refuelling && !(secured && s.ship.propellant < TANK) {
+    if s.refuelling && !(secured && s.ship.propellant < s.ship.id.spec().tank) {
         return Err(bad("refuelling"));
     }
     Ok(())
+}
+
+/// The ship of the save: the Kestrel where nothing is said.
+fn read_ship(v: &Value) -> Result<ShipId, String> {
+    let Some(x) = v.get("ship") else { return Ok(ShipId::Kestrel) };
+    let code = x.as_str().ok_or_else(|| bad("ship"))?;
+    ShipId::from_code(code).ok_or_else(|| {
+        // Foreign input: not more than a few characters of it are shown.
+        let name: String = code.chars().filter(|c| !c.is_control()).take(24).collect();
+        t!(
+            format!("Spielstand: unbekanntes Schiff „{name}“"),
+            format!("Save: unknown ship \"{name}\"")
+        )
+    })
 }
 
 fn read_clock(v: &Value) -> Result<ClockSnapshot, String> {
@@ -962,6 +1057,7 @@ fn read_keys(v: &Value) -> Result<Systems, String> {
         // Saves from before the chapter about the guns have neither.
         drill: v.get("drill").is_some() && boolean(v, "drill")?,
         guns: v.get("guns").is_some() && boolean(v, "guns")?,
+        arrays: v.get("arrays").is_some() && boolean(v, "arrays")?,
     })
 }
 

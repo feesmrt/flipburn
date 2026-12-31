@@ -29,6 +29,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "ship"))
 
+import fold
 import model
 import thrusters
 
@@ -62,6 +63,7 @@ def load_ship():
     for o in list(bpy.data.objects):
         bpy.data.objects.remove(o)
     bpy.ops.import_scene.gltf(filepath=SHIP)
+    bpy.context.view_layer.update()
     points, faces = [], []
     for o in sorted(bpy.data.objects, key=lambda o: o.name):
         if o.type != "MESH":
@@ -141,10 +143,10 @@ def forbidden(tree, mount):
     for d in thrusters.table():
         if (d["pos"] - p).length < 4.0 + BODY:
             return "at a thruster block"
-    if -18 < p.x < 17 and math.hypot(p.y, p.z) > 5.0:
-        for a in (90, 210, 330):
-            if p.yz.normalized().dot(outward(a).yz) > math.cos(math.radians(25)):
-                return "on a radiator"
+    if fold.X0 - 6 < p.x < fold.X0 + 6 and math.hypot(p.y, p.z) > 4.0:
+        for a in fold.AZIMUTHS:
+            if p.yz.normalized().dot(outward(a).yz) > math.cos(math.radians(45)):
+                return "where a solar array turns"
     # nothing may stand where turret and drum turn
     u = Vector((1, 0, 0)) - up * up.x
     u.normalize()

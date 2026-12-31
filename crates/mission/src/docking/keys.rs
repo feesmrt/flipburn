@@ -251,6 +251,7 @@ mod tests {
 
     fn relative(aside: Vec3, turn: f64, along: f64, closing: f64) -> Relative {
         Relative {
+            ship: sim::ShipId::Kestrel,
             offset: Vec3::ZERO,
             along,
             aside,

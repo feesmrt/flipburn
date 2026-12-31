@@ -12,12 +12,14 @@ or in [`docs/src`](docs/src/introduction.md).
 
 A prototype under development. It runs: flight with autopilot or by hand, 3D
 ship view and 3D map, one unbroken journey between Earth, Mars, Venus, Mercury,
-Jupiter and two stations with the propellant on board, saves, German and English, and a learning mode with six chapters in which you
+Jupiter and two stations with the propellant on board, saves, German and English, and a learning mode with seven chapters in which you
 write the ship's systems in Rust. You can dock by hand and refuel at Harbor 1 around the
 Earth and at Depot 2, a fuel depot around Mars, with prograde marks, rings along
 the way in and a camera at the hatch. On long flights swarms of (invented)
-asteroids cross your way: four guns defend the ship, on their own or by your
-hand ([Asteroid defence](docs/src/guide/defence.md)).
+asteroids cross your way: its guns defend the ship, on their own or by your
+hand ([Asteroid defence](docs/src/guide/defence.md)). A new journey starts with the choice of
+[four ships](docs/src/guide/ships.md), from the 30 m Swift to the 180 m Albatross. While the engine is off,
+folding [solar arrays](docs/src/guide/solar.md) supply the ship.
 Not there yet: collision with the rest of the station, an external interface, air
 drag and landing. See [Known limits](docs/src/known-limits.md).
 
@@ -54,6 +56,7 @@ cargo run --release -p cli -- --g 0.3 --csv track.csv
 | `0` or `F1` | **help** (all keys, by topic) |
 | `Esc` | menu: save, load, settings |
 | `1` / `2` | ship view / map |
+| `Shift`+`T` | [solar arrays](docs/src/guide/solar.md) open / folded |
 | `Space`, `↑` / `↓` | pause, time warp |
 | mouse drag, wheel | rotate, zoom |
 | `M` / `P` | fly by hand / autopilot |
@@ -87,6 +90,7 @@ explains but does not solve. No Rust knowledge needed.
 - Player guide: [flying](docs/src/guide/flying.md),
   [pointing](docs/src/guide/aiming.md), [map](docs/src/guide/map.md),
   [planning](docs/src/guide/planning.md),
+  [solar arrays](docs/src/guide/solar.md),
   [menu and saves](docs/src/guide/menu-and-saves.md)
 - Learning mode: [chapters](docs/src/learning/chapters.md),
   [terminal](docs/src/learning/terminal.md),

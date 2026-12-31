@@ -4,8 +4,9 @@
 use mission::{
     Destination, Flight, FlightConfig, Voyage,
     defence::{AMMUNITION, Defence, DrillReport, Env, Flaw, Gunner, HULL, RockView},
+    fleet::design,
 };
-use sim::{Body, G0, Quat, Vec3, attitude::NOSE, debris::Rng, time::from_date};
+use sim::{Body, G0, Quat, ShipId, Vec3, attitude::NOSE, debris::Rng, time::from_date};
 use std::sync::Arc;
 
 const RUNS: u64 = 200;
@@ -214,6 +215,97 @@ fn balance_of_two_hundred_practices() {
             Player::Latest | Player::AnyTime => assert!(passed * 100 <= 35 * RUNS, "{passed}"),
             // The tests of the task catch it; in flight it only does worse.
             Player::First => assert!(passed * 100 <= 92 * RUNS, "{passed}"),
+        }
+    }
+}
+
+/// How the player holds the ship while the automatic defence fires.
+#[derive(Clone, Copy, PartialEq)]
+enum Helm {
+    /// Not touched.
+    Still,
+    /// The nose goes after the most urgent rock, as fast as the ship turns.
+    Turned,
+}
+
+/// `nose` turned towards `target` by one tick with the limits of the ship; `rate` is the turning
+/// speed so far.
+fn steer(attitude: Quat, target: Vec3, rate: &mut f64, ship: ShipId) -> Quat {
+    let limits = ship.spec().limits;
+    let nose = attitude.rotate(NOSE);
+    let axis = nose.cross(target);
+    let angle = axis.length().atan2(nose.dot(target));
+    if angle < 1e-3 || axis.length() < 1e-9 {
+        *rate = 0.0;
+        return attitude;
+    }
+    // As a pilot would: brake in time.
+    let wanted = (1.5 * limits.accel * angle).sqrt().min(limits.rate);
+    *rate += (wanted - *rate).clamp(-limits.accel / 64.0, limits.accel / 64.0);
+    let step = (*rate / 64.0).min(angle);
+    Quat::from_axis_angle(axis * (1.0 / axis.length()), step) * attitude
+}
+
+/// Share of the swarms survived, mean hull lost in percent and mean rounds spent.
+fn defend(ship: ShipId, helm: Helm, g: f64) -> (f64, f64, f64) {
+    let (mut survived, mut lost, mut rounds) = (0_u32, 0.0, 0.0);
+    for run in 0..RUNS {
+        let mut rng = Rng(run + 1000);
+        let mut attitude = Quat::look_along(rng.direction(), rng.direction());
+        // A burn holds its direction only while nobody turns the ship.
+        let thrust = attitude.rotate(NOSE) * (g * G0);
+        let mut d = Defence::new(ship);
+        d.start_swarm(run, 0, thrust, attitude);
+        let full = d.ammunition();
+        let (mut ticks, mut rate) = (0_u64, 0.0);
+        while d.running() && d.hull() > 0 {
+            let from = attitude;
+            if helm == Helm::Turned {
+                let urgent = d
+                    .rocks()
+                    .iter()
+                    .filter_map(|r| Some((d.time_to_hit(r.id)?, r.pos)))
+                    .min_by(|a, b| a.0.total_cmp(&b.0));
+                if let Some((_, at)) = urgent {
+                    attitude = steer(attitude, at * (1.0 / at.length()), &mut rate, ship);
+                }
+            }
+            let thrust = attitude.rotate(NOSE) * (g * G0);
+            d.tick(Env { thrust, from, to: attitude });
+            ticks += 1;
+            assert!(ticks < 300 * 64, "run {run} does not end");
+        }
+        survived += u32::from(d.hull() > 0);
+        lost += f64::from(HULL - d.hull());
+        rounds += f64::from(full - d.ammunition());
+    }
+    let runs = RUNS as f64;
+    (f64::from(survived) / runs, lost / runs, rounds / runs)
+}
+
+/// The automatic defence of every ship, left alone and helped by turning. The Swift's guns see
+/// ahead only: alone it is in danger, turned towards the rocks it wins.
+#[test]
+fn balance_of_every_ship() {
+    println!("ship       helm    thrust  survived  hull lost  rounds");
+    for ship in [ShipId::Swift, ShipId::Kestrel, ShipId::Heron, ShipId::Albatross] {
+        for helm in [Helm::Still, Helm::Turned] {
+            for g in [0.3, 0.0] {
+                let (survived, lost, rounds) = defend(ship, helm, g);
+                let how = if helm == Helm::Still { "still" } else { "turned" };
+                println!(
+                    "{:<10} {how:<7} {g:>4} g  {:>7.1}%  {lost:>8.1}%  {rounds:>6.0}",
+                    ship.code(),
+                    100.0 * survived
+                );
+                let full = f64::from(design(ship).ammunition);
+                // A full magazine lasts for several swarms.
+                assert!(rounds < full / 2.5, "{ship:?}: {rounds}");
+                if ship != ShipId::Swift || helm == Helm::Turned {
+                    assert!(survived >= 0.99, "{ship:?} {g}: {survived}");
+                    assert!(lost < 15.0, "{ship:?} {g}: {lost}");
+                }
+            }
         }
     }
 }

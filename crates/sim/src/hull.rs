@@ -1,39 +1,52 @@
-//! The ship as a few convex shapes in the body frame (nose +X, up +Z, starboard -Y; metres): what
+//! A ship as a few convex shapes in the body frame (nose +X, up +Z, starboard -Y; metres): what
 //! a rock can strike and what a gun must not fire through.
 //!
-//! The hull is a row of slices along the nose axis, each an octagon across it, and three flat
-//! radiator fins. The numbers enclose the mesh of the game's ship model `kestrel.glb`; a test in
-//! `mission` checks that. Where a shape is grown by a radius its faces are moved out, so corners
-//! are a little generous.
+//! The hull is a row of slices along the nose axis, each an octagon across it. The numbers enclose
+//! the mesh of the ship's model with the solar arrays folded; a test in `mission` checks that.
+//! Every ship has its own [`Hull`] (see
+//! [`crate::fleet`]); [`KESTREL`] is the one of the Kestrel. Unfolded arrays are not part of it: rocks pass them and guns fire through
+//! them. Where a shape is grown by a radius its faces are moved out, so corners are a little
+//! generous.
 
 use crate::Vec3;
-use std::f64::consts::{FRAC_1_SQRT_2, TAU};
+use std::f64::consts::FRAC_1_SQRT_2;
 use std::sync::OnceLock;
 
 /// Slack added to every face, m.
 const SLACK: f64 = 0.05;
-/// No part of the ship is further from the origin than this, m.
-pub const REACH: f64 = 52.0;
-
 /// One slice: from `x0` to `x1`, with the largest extent of the hull in the eight directions
 /// across the axis, starting at +Y and turning towards +Z in steps of 45°.
-type Slice = (f64, f64, [f64; 8]);
+pub type Slice = (f64, f64, [f64; 8]);
+
+/// The shapes of one ship.
+#[derive(Debug)]
+pub struct Hull {
+    slices: &'static [Slice],
+    reach: f64,
+    /// The faces, worked out at the first use.
+    shapes: OnceLock<Vec<Vec<Face>>>,
+}
+
+/// The hull of the Kestrel.
+pub static KESTREL: Hull = Hull::new(&KESTREL_SLICES, 52.0);
 
 #[rustfmt::skip]
-const SLICES: [Slice; 21] = [
+const KESTREL_SLICES: [Slice; 22] = [
     (-50.0, -46.0, [7.5; 8]),
     (-46.0, -44.0, [6.0; 8]),
     (-44.0, -40.0, [5.43; 8]),
     (-40.0, -38.0, [7.66, 10.61, 7.66, 10.61, 7.66, 10.61, 7.66, 10.61]),
     (-38.0, -33.0, [11.21, 12.2, 11.21, 12.2, 11.21, 12.2, 11.21, 12.2]),
-    (-33.0, -31.0, [8.41, 8.12, 7.93, 8.12, 8.41, 8.12, 7.93, 8.12]),
+    (-33.0, -31.0, [8.8, 8.83, 8.41, 8.83, 8.8, 8.83, 8.35, 8.83]),
     (-31.0, -22.0, [9.68, 10.36, 10.58, 10.36, 9.68, 10.36, 10.58, 10.36]),
     (-22.0, -16.0, [9.68, 10.36, 10.58, 10.36, 9.68, 10.36, 10.58, 10.36]),
-    (-16.0, 0.0, [9.68, 10.36, 10.8, 10.36, 9.68, 10.44, 10.58, 10.44]),
-    (0.0, 8.0, [9.49, 7.87, 10.77, 7.87, 9.49, 10.48, 5.72, 10.48]),
-    (8.0, 12.0, [9.44, 7.76, 10.8, 7.76, 9.44, 10.47, 5.55, 10.47]),
-    (12.0, 14.0, [7.37, 6.07, 8.46, 6.07, 7.37, 8.19, 4.47, 8.19]),
-    (14.0, 16.0, [8.42, 6.51, 6.27, 6.8, 6.7, 6.16, 5.06, 6.72]),
+    (-16.0, -10.0, [9.68, 10.37, 10.58, 10.37, 9.68, 10.37, 10.58, 10.37]),
+    (-10.0, -4.0, [7.22, 7.92, 8.15, 7.92, 7.22, 7.92, 8.15, 7.92]),
+    // The stowage boxes of the solar arrays.
+    (-4.0, 6.0, [6.81, 5.92, 7.19, 5.92, 6.81, 7.23, 5.1, 7.23]),
+    (6.0, 12.0, [4.7, 4.55, 4.56, 4.55, 4.7, 4.68, 4.24, 4.68]),
+    (12.0, 14.0, [5.36, 5.42, 4.46, 5.76, 5.64, 5.09, 4.48, 5.58]),
+    (14.0, 16.0, [8.42, 6.54, 5.29, 6.85, 6.71, 6.16, 5.06, 6.84]),
     (16.0, 22.0, [9.94, 7.85, 7.5, 7.62, 7.43, 7.28, 5.88, 8.34]),
     (22.0, 24.0, [9.84, 7.82, 8.68, 7.62, 8.1, 7.28, 5.88, 8.31]),
     (24.0, 30.0, [9.94, 7.68, 8.68, 8.63, 10.15, 8.29, 5.75, 8.24]),
@@ -44,61 +57,73 @@ const SLICES: [Slice; 21] = [
     (44.0, 50.0, [3.02, 2.57, 1.94, 2.9, 2.87, 3.03, 2.54, 3.45]),
 ];
 
-/// Azimuths of the radiator fins about the nose axis, in degrees from +Y towards +Z.
-const FIN_AZIMUTHS: [f64; 3] = [90.0, 210.0, 330.0];
-/// Half thickness of a fin, m.
-const FIN_HALF: f64 = 0.45;
-/// Outline of a fin as (x, distance from the axis), counter-clockwise.
-const FIN: [(f64, f64); 6] =
-    [(-16.0, 26.55), (-15.62, 25.82), (-4.43, 10.8), (9.7, 10.8), (2.57, 17.12), (-9.41, 26.55)];
-
 /// A face: the points `p` with `normal · p <= offset` are inside.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Face {
     normal: Vec3,
     offset: f64,
 }
 
-/// The convex shapes, each as its faces.
-fn shapes() -> &'static [Vec<Face>] {
-    static SHAPES: OnceLock<Vec<Vec<Face>>> = OnceLock::new();
-    SHAPES.get_or_init(|| {
-        let face = |normal: Vec3, offset: f64| Face { normal, offset: offset + SLACK };
-        let slices = SLICES.iter().map(|&(x0, x1, support)| {
-            let h = FRAC_1_SQRT_2;
-            let across = [
-                (1.0, 0.0),
-                (h, h),
-                (0.0, 1.0),
-                (-h, h),
-                (-1.0, 0.0),
-                (-h, -h),
-                (0.0, -1.0),
-                (h, -h),
-            ];
-            let mut faces =
-                vec![face(Vec3::new(-1.0, 0.0, 0.0), -x0), face(Vec3::new(1.0, 0.0, 0.0), x1)];
-            faces.extend(
-                across.iter().zip(support).map(|(&(y, z), d)| face(Vec3::new(0.0, y, z), d)),
-            );
-            faces
-        });
-        let fins = FIN_AZIMUTHS.iter().map(|azimuth| {
-            let (s, c) = (azimuth * TAU / 360.0).sin_cos();
-            let (out, side) = (Vec3::new(0.0, c, s), Vec3::new(0.0, -s, c));
-            let mut faces = vec![face(side, FIN_HALF), face(-side, FIN_HALF)];
-            for (i, &(x, r)) in FIN.iter().enumerate() {
-                let (x1, r1) = FIN[(i + 1) % FIN.len()];
-                // Outward normal of a counter-clockwise edge.
-                let (nx, nr) = (r1 - r, x - x1);
-                let length = f64::hypot(nx, nr);
-                let normal = Vec3::new(nx / length, 0.0, 0.0) + out * (nr / length);
-                faces.push(face(normal, (nx * x + nr * r) / length));
-            }
-            faces
-        });
-        slices.chain(fins).collect()
-    })
+impl Hull {
+    /// A hull of these slices, along the nose axis. No part of the ship is further than `reach`
+    /// m from the origin.
+    pub const fn new(slices: &'static [Slice], reach: f64) -> Self {
+        Self { slices, reach, shapes: OnceLock::new() }
+    }
+
+    /// The slices.
+    pub fn slices(&self) -> &'static [Slice] {
+        self.slices
+    }
+
+    /// No part of the ship is further from the origin than this, m.
+    pub fn reach(&self) -> f64 {
+        self.reach
+    }
+
+    /// The convex shapes, each as its faces.
+    fn shapes(&self) -> &[Vec<Face>] {
+        self.shapes.get_or_init(|| {
+            let face = |normal: Vec3, offset: f64| Face { normal, offset: offset + SLACK };
+            let slices = self.slices.iter().map(|&(x0, x1, support)| {
+                let h = FRAC_1_SQRT_2;
+                let across = [
+                    (1.0, 0.0),
+                    (h, h),
+                    (0.0, 1.0),
+                    (-h, h),
+                    (-1.0, 0.0),
+                    (-h, -h),
+                    (0.0, -1.0),
+                    (h, -h),
+                ];
+                let mut faces =
+                    vec![face(Vec3::new(-1.0, 0.0, 0.0), -x0), face(Vec3::new(1.0, 0.0, 0.0), x1)];
+                faces.extend(
+                    across.iter().zip(support).map(|(&(y, z), d)| face(Vec3::new(0.0, y, z), d)),
+                );
+                faces
+            });
+            slices.collect()
+        })
+    }
+
+    /// Where a ball of `radius` m moving straight from `a` to `b` (body frame) first touches the
+    /// ship, as a fraction of the way; `None` if it passes.
+    pub fn sweep(&self, a: Vec3, b: Vec3, radius: f64) -> Option<f64> {
+        // Nothing of the ship is further out than the reach.
+        let way = b - a;
+        let along = (-a.dot(way) / way.dot(way).max(f64::MIN_POSITIVE)).clamp(0.0, 1.0);
+        if (a + way * along).length() > self.reach + 2.0 * radius {
+            return None;
+        }
+        self.shapes().iter().filter_map(|s| enter(s, a, b, radius)).min_by(f64::total_cmp)
+    }
+
+    /// Whether the point lies inside the shapes.
+    pub fn contains(&self, point: Vec3) -> bool {
+        self.shapes().iter().any(|s| s.iter().all(|f| f.normal.dot(point) <= f.offset))
+    }
 }
 
 /// Where the segment from `a` to `b` first lies inside one shape with its faces moved out by
@@ -123,22 +148,124 @@ fn enter(faces: &[Face], a: Vec3, b: Vec3, grow: f64) -> Option<f64> {
     Some(first)
 }
 
-/// Where a ball of `radius` m moving straight from `a` to `b` (body frame) first touches the
-/// ship, as a fraction of the way; `None` if it passes.
-pub fn sweep(a: Vec3, b: Vec3, radius: f64) -> Option<f64> {
-    // Nothing of the ship is further out than [`REACH`].
-    let way = b - a;
-    let along = (-a.dot(way) / way.dot(way).max(f64::MIN_POSITIVE)).clamp(0.0, 1.0);
-    if (a + way * along).length() > REACH + 2.0 * radius {
-        return None;
-    }
-    shapes().iter().filter_map(|s| enter(s, a, b, radius)).min_by(f64::total_cmp)
-}
+/// The hull of the Swift (`tools/fleet/swift.json`).
+pub static SWIFT: Hull = Hull::new(&SWIFT_SLICES, 17.0);
 
-/// Whether the point lies inside the shapes.
-pub fn contains(point: Vec3) -> bool {
-    shapes().iter().any(|s| s.iter().all(|f| f.normal.dot(point) <= f.offset))
-}
+// A measure of the model that happens to be close to pi.
+#[allow(clippy::approx_constant)]
+#[rustfmt::skip]
+const SWIFT_SLICES: [Slice; 20] = [
+    (-15.0, -13.0, [2.98, 2.49, 1.35, 2.5, 2.96, 2.5, 1.35, 2.49]),
+    (-13.0, -11.0, [2.64, 2.17, 1.08, 2.23, 2.64, 2.17, 1.08, 2.23]),
+    (-11.0, -10.0, [2.82, 2.35, 1.21, 2.35, 2.82, 2.35, 1.21, 2.35]),
+    (-10.0, -9.0, [3.0, 2.76, 2.15, 2.83, 3.0, 2.76, 2.15, 2.83]),
+    (-9.0, -8.0, [3.1, 3.67, 2.61, 3.67, 3.1, 3.67, 2.61, 3.67]),
+    (-8.0, -7.0, [3.49, 4.24, 3.08, 4.24, 3.49, 4.24, 3.08, 4.24]),
+    (-7.0, -6.5, [3.19, 3.81, 3.21, 3.81, 3.19, 3.81, 3.21, 3.81]),
+    (-6.5, -4.0, [3.19, 3.29, 3.28, 3.29, 3.19, 3.29, 3.28, 3.29]),
+    (-4.0, -0.5, [3.18, 3.29, 3.28, 3.37, 3.35, 3.37, 3.28, 3.29]),
+    (-0.5, 1.0, [3.19, 3.19, 3.05, 3.22, 3.19, 3.23, 2.91, 3.23]),
+    (1.0, 2.5, [3.19, 3.19, 3.31, 3.14, 3.19, 3.21, 2.54, 3.21]),
+    (2.5, 5.0, [3.19, 3.22, 3.44, 3.22, 3.19, 3.06, 2.59, 3.08]),
+    (5.0, 6.5, [3.35, 3.45, 3.2, 2.96, 3.34, 3.44, 2.49, 2.9]),
+    (6.5, 7.5, [3.29, 3.41, 2.72, 2.51, 3.28, 3.4, 2.43, 2.56]),
+    (7.5, 9.0, [2.39, 2.45, 2.33, 2.22, 2.41, 2.56, 2.06, 2.52]),
+    (9.0, 10.0, [2.33, 2.79, 2.02, 2.79, 2.33, 3.1, 2.46, 3.1]),
+    (10.0, 11.0, [1.95, 2.33, 1.64, 2.33, 1.95, 2.64, 2.08, 2.64]),
+    (11.0, 12.5, [1.36, 1.26, 0.91, 1.19, 1.36, 1.65, 1.47, 1.59]),
+    (12.5, 14.0, [1.13, 0.81, 0.43, 0.86, 1.13, 1.3, 1.13, 1.36]),
+    (14.0, 15.0, [0.64, 0.38, -0.1, 0.38, 0.64, 0.96, 0.72, 0.96]),
+];
+
+/// The hull of the Heron (`tools/fleet/heron.json`).
+pub static HERON: Hull = Hull::new(&HERON_SLICES, 74.0);
+
+#[rustfmt::skip]
+const HERON_SLICES: [Slice; 40] = [
+    (-50.0, -47.5, [5.81, 5.78, 5.81, 5.78, 5.81, 5.78, 5.81, 5.78]),
+    (-47.5, -43.0, [5.12, 5.12, 5.12, 5.12, 5.12, 5.12, 5.12, 5.12]),
+    (-43.0, -38.5, [4.43, 4.43, 4.43, 4.43, 4.43, 4.43, 4.43, 4.43]),
+    (-38.5, -32.5, [6.0, 6.0, 6.0, 6.0, 6.0, 6.0, 6.0, 6.0]),
+    (-32.5, -27.0, [3.79, 3.79, 3.79, 3.79, 3.79, 3.79, 3.79, 3.79]),
+    (-27.0, -24.0, [7.73, 10.48, 7.73, 10.48, 7.73, 10.48, 7.73, 10.48]),
+    (-24.0, -21.5, [8.44, 11.38, 8.44, 11.38, 8.44, 11.38, 8.44, 11.38]),
+    (-21.5, -20.0, [5.02, 6.19, 5.47, 6.19, 5.02, 6.19, 5.47, 6.19]),
+    (-20.0, -8.5, [5.02, 7.13, 8.62, 7.13, 5.02, 7.13, 8.62, 7.13]),
+    (-8.5, -5.0, [5.88, 8.73, 8.33, 6.19, 5.88, 8.73, 8.33, 6.19]),
+    (-5.0, -3.5, [5.59, 8.59, 8.12, 3.7, 5.59, 8.59, 8.12, 3.7]),
+    (-3.5, 9.0, [4.35, 4.36, 4.38, 4.36, 4.36, 4.18, 4.3, 4.18]),
+    (9.0, 11.0, [2.89, 3.06, 3.02, 3.06, 2.89, 3.06, 3.02, 3.06]),
+    (11.0, 12.5, [3.75, 3.78, 3.7, 8.22, 10.7, 8.22, 3.75, 3.91]),
+    (12.5, 17.0, [4.18, 4.16, 5.1, 9.62, 11.76, 9.57, 4.09, 4.11]),
+    (17.0, 18.5, [4.18, 4.86, 4.12, 8.76, 11.28, 8.76, 4.12, 4.86]),
+    (18.5, 19.0, [7.0, 9.48, 7.0, 9.48, 9.16, 9.48, 7.0, 9.48]),
+    (19.0, 21.5, [7.73, 10.39, 7.73, 10.39, 7.73, 10.39, 7.73, 10.39]),
+    (21.5, 23.0, [6.47, 8.95, 6.47, 8.95, 6.47, 8.95, 6.47, 8.95]),
+    (23.0, 25.5, [4.12, 4.11, 3.84, 3.85, 3.84, 3.85, 3.97, 4.11]),
+    (25.5, 27.5, [1.76, 2.0, 1.76, 2.0, 1.76, 2.0, 1.76, 2.0]),
+    (27.5, 29.0, [8.82, 13.9, 10.84, 9.94, 3.22, 1.7, 2.12, 1.7]),
+    (29.0, 31.0, [11.65, 15.9, 10.84, 11.94, 6.05, 2.18, 2.77, 1.96]),
+    (31.0, 33.0, [13.4, 17.04, 10.85, 13.08, 8.46, 6.11, 7.46, 5.41]),
+    (33.0, 35.0, [14.56, 17.86, 12.12, 13.9, 8.96, 1.47, 0.86, 2.84]),
+    (35.0, 36.5, [15.15, 18.28, 13.06, 14.32, 9.55, 1.47, 0.86, 3.45]),
+    (36.5, 38.5, [15.63, 18.72, 14.33, 14.76, 10.03, 1.47, 0.86, 3.78]),
+    (38.5, 42.5, [15.81, 18.84, 15.9, 14.88, 10.2, 1.47, 0.86, 3.71]),
+    (42.5, 44.5, [15.63, 18.72, 14.33, 14.76, 10.03, 1.47, 0.86, 3.78]),
+    (44.5, 46.5, [15.15, 18.28, 13.06, 14.32, 9.55, 1.47, 0.86, 3.45]),
+    (46.5, 48.5, [14.31, 17.68, 11.8, 13.72, 8.71, 1.47, 0.86, 2.66]),
+    (48.5, 52.0, [13.04, 16.78, 10.84, 12.82, 7.44, 1.72, 2.05, 1.82]),
+    (52.0, 53.0, [8.82, 13.9, 10.84, 9.94, 3.27, 2.66, 3.76, 2.66]),
+    (53.0, 54.0, [6.36, 12.16, 10.84, 8.2, 5.26, 4.29, 6.07, 4.29]),
+    (54.0, 55.5, [7.53, 7.53, 7.53, 7.53, 7.53, 7.53, 7.53, 7.53]),
+    (55.5, 56.0, [8.85, 8.85, 8.85, 8.85, 8.85, 8.85, 8.85, 8.85]),
+    (56.0, 57.5, [7.36, 7.36, 7.36, 7.36, 7.36, 7.36, 7.36, 7.36]),
+    (57.5, 62.5, [1.93, 2.03, 1.48, 1.5, 1.36, 1.72, 2.05, 1.72]),
+    (62.5, 70.0, [2.85, 3.32, 3.2, 3.32, 2.85, 2.78, 2.43, 2.78]),
+    (70.0, 72.5, [2.3, 5.17, 6.25, 5.17, 2.3, -0.87, -2.55, -0.87]),
+];
+
+/// The hull of the Albatross (`tools/fleet/albatross.json`).
+pub static ALBATROSS: Hull = Hull::new(&ALBATROSS_SLICES, 93.0);
+
+#[rustfmt::skip]
+const ALBATROSS_SLICES: [Slice; 36] = [
+    (-90.0, -86.5, [11.4, 14.01, 11.4, 14.01, 11.4, 14.01, 11.4, 14.01]),
+    (-86.5, -82.5, [10.59, 13.2, 10.86, 13.47, 10.59, 13.2, 10.86, 13.47]),
+    (-82.5, -78.5, [9.96, 12.57, 10.19, 12.8, 9.96, 12.57, 10.19, 12.8]),
+    (-78.5, -73.5, [11.31, 13.91, 11.31, 13.91, 11.31, 13.91, 11.31, 13.91]),
+    (-73.5, -70.5, [9.61, 12.22, 9.61, 12.22, 9.61, 12.22, 9.61, 12.22]),
+    (-70.5, -67.5, [12.57, 12.57, 12.57, 12.57, 12.57, 12.57, 12.57, 12.57]),
+    (-67.5, -66.5, [10.4, 10.4, 10.4, 10.4, 10.4, 10.4, 10.4, 10.4]),
+    (-66.5, -65.0, [9.11, 8.55, 9.11, 8.55, 9.11, 8.55, 9.11, 8.55]),
+    (-65.0, -59.5, [9.35, 11.5, 9.36, 11.5, 9.36, 11.5, 9.35, 11.5]),
+    (-59.5, -58.0, [9.34, 11.4, 10.04, 11.4, 9.34, 11.4, 10.04, 11.4]),
+    (-58.0, -56.5, [11.01, 15.31, 11.01, 15.31, 11.01, 15.31, 11.01, 15.31]),
+    (-56.5, -52.5, [12.61, 17.14, 12.61, 17.14, 12.61, 17.14, 12.61, 17.14]),
+    (-52.5, -49.5, [9.24, 11.24, 9.36, 11.24, 9.47, 11.24, 9.32, 11.24]),
+    (-49.5, -46.0, [9.93, 9.71, 11.04, 9.71, 9.93, 9.62, 9.93, 9.62]),
+    (-46.0, -11.0, [9.75, 10.23, 11.04, 10.23, 9.75, 10.23, 9.75, 10.23]),
+    (-11.0, -0.5, [10.17, 12.91, 11.04, 12.91, 14.76, 12.91, 10.17, 12.91]),
+    (-0.5, 1.0, [9.73, 10.23, 11.04, 10.23, 9.73, 10.23, 9.73, 10.23]),
+    (1.0, 9.5, [4.73, 10.2, 11.04, 10.2, 9.75, 10.2, 9.75, 10.2]),
+    (9.5, 11.5, [6.71, 12.82, 16.9, 12.26, 9.73, 10.23, 9.73, 10.23]),
+    (11.5, 20.5, [9.75, 12.28, 16.46, 11.82, 9.75, 10.23, 9.75, 10.23]),
+    (20.5, 28.0, [9.74, 11.27, 15.52, 11.83, 9.74, 10.23, 9.74, 10.23]),
+    (28.0, 46.5, [9.75, 10.23, 11.04, 10.23, 9.75, 10.23, 9.75, 10.23]),
+    (46.5, 47.5, [6.71, 9.71, 11.04, 9.71, 6.71, 8.24, 6.71, 8.24]),
+    (47.5, 50.0, [3.58, 9.71, 11.04, 9.71, 3.58, 4.92, 3.58, 4.92]),
+    (50.0, 52.0, [6.09, 6.7, 7.37, 6.91, 6.31, 6.51, 6.23, 6.93]),
+    (52.0, 54.0, [7.36, 8.09, 7.4, 8.29, 7.58, 7.92, 7.63, 8.33]),
+    (54.0, 58.0, [9.0, 9.7, 9.24, 9.43, 9.0, 9.76, 9.47, 9.52]),
+    (58.0, 65.5, [9.0, 10.9, 14.0, 11.02, 9.0, 9.8, 9.96, 9.96]),
+    (65.5, 67.0, [9.36, 11.69, 12.23, 11.69, 9.36, 11.69, 9.96, 11.69]),
+    (67.0, 71.0, [12.61, 17.14, 12.61, 17.14, 12.61, 17.14, 12.61, 17.14]),
+    (71.0, 72.5, [11.01, 15.31, 11.68, 15.31, 11.01, 15.31, 11.01, 15.31]),
+    (72.5, 76.0, [8.95, 9.96, 11.31, 9.96, 8.95, 9.82, 9.47, 9.82]),
+    (76.0, 81.5, [9.08, 8.97, 10.34, 8.97, 9.08, 9.23, 8.76, 8.83]),
+    (81.5, 84.5, [6.96, 7.02, 5.97, 7.26, 7.18, 8.62, 7.19, 8.71]),
+    (84.5, 87.5, [5.93, 5.85, 4.9, 5.43, 5.93, 6.91, 6.17, 6.66]),
+    (87.5, 90.0, [3.41, 2.76, 1.65, 2.76, 3.41, 4.25, 3.75, 4.25]),
+];
 
 #[cfg(test)]
 mod tests {
@@ -147,13 +274,25 @@ mod tests {
     #[test]
     fn a_ball_touches_where_it_should() {
         // Straight down onto the top of the hull at x = -27: the face is at z = 10.58.
-        let t = sweep(Vec3::new(-27.0, 0.0, 30.0), Vec3::new(-27.0, 0.0, 0.0), 1.0).unwrap();
+        let t =
+            KESTREL.sweep(Vec3::new(-27.0, 0.0, 30.0), Vec3::new(-27.0, 0.0, 0.0), 1.0).unwrap();
         assert!((30.0 * (1.0 - t) - (10.58 + SLACK + 1.0)).abs() < 1e-9, "{t}");
         // Past the nose.
-        assert_eq!(sweep(Vec3::new(60.0, -30.0, 0.0), Vec3::new(60.0, 30.0, 0.0), 2.0), None);
-        // A fin is thin, but there.
-        assert!(sweep(Vec3::new(-8.0, 10.0, 20.0), Vec3::new(-8.0, -10.0, 20.0), 0.0).is_some());
-        assert!(contains(Vec3::ZERO));
-        assert!(!contains(Vec3::new(0.0, 0.0, 30.0)));
+        assert_eq!(
+            KESTREL.sweep(Vec3::new(60.0, -30.0, 0.0), Vec3::new(60.0, 30.0, 0.0), 2.0),
+            None
+        );
+        // The stowage box of the upper array ends at z = 7.19.
+        assert!(
+            KESTREL.contains(Vec3::new(1.0, 0.0, 7.1))
+                && !KESTREL.contains(Vec3::new(1.0, 0.0, 7.4))
+        );
+        // Where the blades of the radiators stood there is nothing any more.
+        assert_eq!(
+            KESTREL.sweep(Vec3::new(-8.0, 10.0, 20.0), Vec3::new(-8.0, -10.0, 20.0), 1.0),
+            None
+        );
+        assert!(KESTREL.contains(Vec3::ZERO));
+        assert!(!KESTREL.contains(Vec3::new(0.0, 0.0, 30.0)));
     }
 }

@@ -11,12 +11,14 @@
 use crate::{
     Check, Object, Problem, Program, Progress, RunState, System,
     program::{call_text, value},
+    solar,
     source_text::SourceText,
     systems::Kind,
     tasks::{BrakeCheck, CODE_LEAD, Case, Expect, TestRock},
 };
 use lang::{Lang, Text, t};
 use mission::{
+    array_control::{Flaw as SunFlaw, Phase, Report as ExerciseReport},
     burn::{self, Burn, End},
     defence::{DrillReport, Flaw, PASS_HULL, RockView},
 };
@@ -195,6 +197,10 @@ pub struct Session {
     drill: Option<(usize, u32)>,
     /// How the last practice went.
     drill_report: Option<DrillReport>,
+    /// The exercise of the arrays that is running: its phase and seconds left.
+    exercise: Option<(Phase, u32)>,
+    /// How the last exercise went.
+    exercise_report: Option<ExerciseReport>,
 }
 
 /// Speed of a round, as the player's program has it, m/s.
@@ -395,7 +401,7 @@ fn rock_mismatch(case: &Case, is: f64, point: Vec3) -> Option<String> {
             }
             Some(text)
         }
-        Expect::Negative | Expect::Positive => None,
+        Expect::Negative | Expect::Positive | Expect::Watts(_) | Expect::Motors => None,
     }
 }
 
@@ -441,6 +447,35 @@ fn flaw_text(flaw: Flaw) -> &'static str {
     }
 }
 
+/// Why an exercise of the arrays was not passed.
+fn sun_flaw_text(flaw: SunFlaw) -> &'static str {
+    match flaw {
+        SunFlaw::NotOpen => t!(
+            "Die Felder waren nicht draußen, obwohl nichts im Weg war. Sieh dir may_open an.",
+            "The arrays were not out although nothing was in the way. Look at may_open."
+        ),
+        SunFlaw::OpenInBurn => t!(
+            "Beim Zünden waren die Felder noch draußen. Sieh dir Thrust in may_open an.",
+            "During the burn the arrays were still out. Look at Thrust in may_open."
+        ),
+        SunFlaw::NotTurned => t!(
+            "Die Motoren standen still. steer muss für jedes Feld array.motor setzen.",
+            "The motors stood still. steer has to set array.motor for every array."
+        ),
+        SunFlaw::Away => t!(
+            "Die Felder haben sich von der Sonne weggedreht. Stimmt das Vorzeichen? Es ist \
+             sun - turn.",
+            "The arrays turned away from the Sun. Is the sign right? It is sun - turn."
+        ),
+        SunFlaw::Lagging => t!(
+            "Die Felder kamen nicht nach. Gib dem Motor mindestens den ganzen Weg, begrenzt \
+             auf MOTOR_MAX, und setze ihn für jedes Feld.",
+            "The arrays did not keep up. Give the motor at least the whole way, limited to \
+             MOTOR_MAX, and set it for every array."
+        ),
+    }
+}
+
 /// A distance in millions of km, rounded, but always with a decimal point.
 fn format_distance(x: f64) -> String {
     let factor = match x.abs() {
@@ -477,7 +512,7 @@ fn list_mismatch(system: System, case: &Case, objects: &[Object], is: f64) -> Op
             (is == expected, object_name(objects, expected), object_name(objects, is))
         }
         Expect::Equals(x) => ((is - x).abs() <= 0.01, value(f.returns, x), value(f.returns, is)),
-        Expect::Negative | Expect::Positive | Expect::Aim => return None,
+        _ => return None,
     };
     if fits {
         return None;
@@ -517,6 +552,8 @@ struct Finding {
     is: f64,
     /// The point aimed at, for the defence.
     point: Vec3,
+    /// The motor speeds, for the arrays.
+    motors: [f64; 3],
     returns_inside_loop: bool,
     /// The task had already been solved.
     warning: bool,
@@ -531,7 +568,9 @@ impl std::fmt::Debug for Finding {
 impl Finding {
     fn text(&self) -> String {
         let Self { system, case, is, point, .. } = *self;
-        let mut text = if system == System::Defence {
+        let mut text = if system == System::Solar {
+            solar::mismatch(case, is, &self.motors[..case.arrays.len()]).unwrap_or_default()
+        } else if system == System::Defence {
             rock_mismatch(case, is, point).unwrap_or_default()
         } else if system == System::Scanner {
             let mut text = list_mismatch(system, case, &objects_of(case), is).unwrap_or_default();
@@ -551,7 +590,7 @@ impl Finding {
                 Expect::Equals(x) => value(kind, x),
                 Expect::Negative => t!("eine Zahl unter 0.0", "a number below 0.0").into(),
                 Expect::Positive => t!("eine Zahl über 0.0", "a number above 0.0").into(),
-                Expect::Object(_) | Expect::Aim => String::new(),
+                _ => String::new(),
             };
             let call = call_text(system, case.function, case.args);
             let is = value(kind, is);
@@ -578,9 +617,16 @@ fn check_cases(system: System, number: usize, program: &Program) -> Result<(), O
     let chapter = system.chapter();
     for case in chapter.tasks[number].cases {
         let finding = |is, returns_inside_loop| {
-            let point = Vec3::ZERO;
-            Some(Finding { system, case, is, point, returns_inside_loop, warning: false })
+            let (point, motors) = (Vec3::ZERO, [0.0; 3]);
+            Some(Finding { system, case, is, point, motors, returns_inside_loop, warning: false })
         };
+        if system == System::Solar {
+            let (is, motors) = solar::answer(case, program).ok_or(None)?;
+            if solar::mismatch(case, is, &motors[..case.arrays.len()]).is_none() {
+                continue;
+            }
+            return Err(finding(is, false).map(|f| Finding { motors, ..f }));
+        }
         if system == System::Defence {
             let rocks = views(case.rocks);
             let (is, point) = match case.expected {
@@ -610,7 +656,7 @@ fn check_cases(system: System, number: usize, program: &Program) -> Result<(), O
             Expect::Equals(x) => (is - x).abs() <= 0.01,
             Expect::Negative => is < 0.0,
             Expect::Positive => is > 0.0,
-            Expect::Object(_) | Expect::Aim => continue,
+            _ => continue,
         };
         if !fits {
             return Err(finding(is, false));
@@ -777,6 +823,9 @@ impl Session {
         if system == System::Defence {
             self.drill_report = None;
         }
+        if system == System::Solar {
+            self.exercise_report = None;
+        }
         if system == System::Engine {
             self.report = None;
         }
@@ -914,6 +963,31 @@ impl Session {
         }
     }
 
+    /// Whether the player's program can be tried in the exercise of the arrays now.
+    pub fn can_exercise(&self) -> bool {
+        let system = System::Solar;
+        self.is_unlocked(system) && self.programs[system.number()].is_some()
+    }
+
+    /// Once per frame: the exercise that is running, as its phase and the seconds left.
+    pub fn set_exercise(&mut self, exercise: Option<(Phase, u32)>) {
+        self.exercise = exercise;
+    }
+
+    /// An exercise has ended. Passed, it is the check in flight of the last task.
+    pub fn record_exercise(&mut self, report: ExerciseReport) {
+        let system = System::Solar;
+        self.exercise = None;
+        self.exercise_report = Some(report);
+        if report.passed
+            && self.awaiting_flight[system.number()]
+            && let Some(n) = self.open_task(system)
+        {
+            self.awaiting_flight[system.number()] = false;
+            self.solve(system, n);
+        }
+    }
+
     /// A reading for manual control: flight time in s, turn rate in °/s, whether
     /// H is on and whether a turn key is held.
     pub fn record_rotation(&mut self, time_at: f64, rotation: f64, hold: bool, key_down: bool) {
@@ -931,6 +1005,7 @@ impl Session {
     /// New program or restart: attempts under way expire, solved tasks stay.
     pub fn new_attempt(&mut self) {
         (self.drill, self.drill_report) = (None, None);
+        (self.exercise, self.exercise_report) = (None, None);
         self.attitude_check.new_attempt();
         self.brake_check = BrakeCheck::default();
         (self.burn, self.report) = (None, None);
@@ -1102,14 +1177,18 @@ impl Session {
         let missing = matches!(a.status, Some(RunState::MissingTool(..)) | None);
         let open_task = self.open_task(system);
         // While rocks are coming the board stays small: they are what to watch.
-        let drilling = self.drill.filter(|_| system == System::Defence && !a.terminal);
+        let drilling = self.drill.is_some() && system == System::Defence
+            || self.exercise.is_some() && system == System::Solar;
+        let drilling = drilling && !a.terminal;
         // Once the trial is what it is about, it comes without the text before it, which on a
         // small board would push it out of sight.
-        let trial = system == System::Defence
-            && !a.terminal
-            && (self.drill.is_some()
-                || self.drill_report.is_some()
-                || self.awaiting_flight[system.number()]);
+        let tried = match system {
+            System::Defence => self.drill.is_some() || self.drill_report.is_some(),
+            System::Solar => self.exercise.is_some() || self.exercise_report.is_some(),
+            _ => false,
+        };
+        let flies = matches!(system, System::Defence | System::Solar);
+        let trial = flies && !a.terminal && (tried || self.awaiting_flight[system.number()]);
         match open_task {
             _ if trial => {}
             Some(n) => {
@@ -1136,7 +1215,7 @@ impl Session {
             out.gap();
             self.readings(a, level, &mut out);
         }
-        if drilling.is_some() && problem.is_none() {
+        if drilling && problem.is_none() {
             return out.lines;
         }
 
@@ -1214,6 +1293,9 @@ impl Session {
         }
         if a.system == System::Defence {
             self.practice(a, out);
+        }
+        if a.system == System::Solar {
+            self.sun_practice(out);
         }
         if let Some(findings) = &self.findings[s] {
             out.paragraph(&findings.text(), Tone::Caution, 1.0);
@@ -1315,6 +1397,61 @@ impl Session {
                 "Shift+B: practice rocks. The guns do exactly what your code says."
             );
             out.paragraph(text, Tone::Quiet, 1.0);
+        }
+    }
+
+    /// The exercise of the arrays: running, over, or still to come.
+    fn sun_practice(&self, out: &mut Page) {
+        let s = System::Solar.number();
+        let done = self.is_done(System::Solar);
+        if let Some((phase, left)) = self.exercise {
+            let what = match phase {
+                Phase::Start => t!("Felder raus und zur Sonne", "arrays out and to the Sun"),
+                Phase::Roll => t!("das Schiff rollt", "the ship rolls"),
+                Phase::Shadow => t!("Übungsschatten", "practice shadow"),
+                Phase::Burn => t!(
+                    "Triebwerk tut so, als ob es mit 0.3 g zündet",
+                    "the drive pretends to burn with 0.3 g"
+                ),
+            };
+            let text = t!(
+                format!("ÜBUNG LÄUFT, noch {left} s: {what}."),
+                format!("EXERCISE RUNNING, {left} s left: {what}.")
+            );
+            out.paragraph(&text, Tone::Caution, 1.0);
+        } else if let Some(report) = self.exercise_report {
+            let ExerciseReport { percent, passed, flaw } = report;
+            let text = if passed {
+                t!(
+                    format!("Übung bestanden: {percent} % vom möglichen Strom."),
+                    format!("Exercise passed: {percent}% of the possible power.")
+                )
+            } else {
+                t!("Übung nicht bestanden.", "Exercise not passed.").to_string()
+            };
+            out.paragraph(&text, if passed { Tone::Good } else { Tone::Problem }, 1.0);
+            if let Some(flaw) = flaw {
+                out.paragraph(sun_flaw_text(flaw), Tone::Caution, 1.0);
+                let text = if done {
+                    t!(
+                        "Passiert ist nichts. Noch einmal: Shift+T.",
+                        "No harm done. Once more: \
+                     Shift+T."
+                    )
+                } else {
+                    t!(
+                        "Passiert ist nichts. Ändere den Code (.) und starte mit Shift+T neu.",
+                        "No harm done. Change the code (.) and start again with Shift+T."
+                    )
+                };
+                out.paragraph(text, Tone::Quiet, 1.0);
+            }
+        } else if self.awaiting_flight[s] {
+            let text = t!(
+                "Die Rechnung stimmt. Jetzt die Übung: Terminal schließen (Esc), dann Shift+T.",
+                "The math is right. Now the exercise: close the terminal (Esc), then Shift+T."
+            );
+            out.paragraph(text, Tone::Good, 1.0);
         }
     }
 

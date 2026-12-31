@@ -8,6 +8,7 @@ are ordinary files. They are not embedded in the program.
 | File in `crates/game/assets` | Built by |
 |---|---|
 | `kestrel.glb` | `tools/ship` |
+| `swift.glb`, `albatross.glb`, `heron.glb`, `dock_adapter.glb` | `tools/fleet` (measures in `tools/fleet/<ship>.json`, copied into `mission::fleet` and compared by `mission/tests/fleet_models.rs`) |
 | `hafen1.glb`, `depot2.glb` | `tools/station` |
 | `pdc.glb` | `tools/pdc` |
 | `planets/*` | downloaded, see [`LIZENZ.md`](https://github.com/feesmrt/flipburn/blob/main/crates/game/assets/planets/LIZENZ.md) |
@@ -26,7 +27,9 @@ Note that `git push`, even with `--dry-run`, uploads LFS files through the hook.
 
 ## Ship: the Kestrel
 
-The ship has its nose at +X, in metres.
+The ship has its nose at +X, in metres. What the game knows about a model (nozzles,
+guns, arrays, sizes) is its description, see [Add a ship](internals/add-a-ship.md);
+`tests/kestrel_glb.rs` checks the two against each other.
 
 ```sh
 blender -b --factory-startup -P tools/ship/export.py        # build, bake, export
@@ -37,18 +40,71 @@ cargo test -p mission --test kestrel_glb                    # sizes fit the game
 
 | Script | Job |
 |---|---|
-| `kestrel.py` | builds the ship from the parts (`drive.py`, `nose.py`, `hull.py`, `spine.py`, `thrusters.py`, `geo.py`) |
+| `kestrel.py` | builds the ship from the parts (`drive.py`, `nose.py`, `hull.py`, `spine.py`, `thrusters.py`, `geo.py`) and leaves out shells that are hidden from every side |
+| `arrays.py` | the moving parts of the solar arrays and their mounts on the spine |
+| `fold.py` | measures of the arrays and every node's transform; writes `arrays.json` |
+| `array_bake.py` | the third atlas, for the arrays |
 | `atlas.py` | UV atlases |
 | `surface.py` | paint and wear |
 | `export.py` | `--size` (texture size, default 4096), `--out`, `--work` |
 | `check.py` | checks fixed requirements; `--empty` must fail |
-| `render.py` | Cycles pictures; `--views`, `--size`, `--samples`, `--prefix`; `--game` uses the game's light and tones (needs `--glb`) |
+| `render.py` | Cycles pictures; `--views`, `--size`, `--samples`, `--prefix`; `--fold`, `--turn` pose the arrays; `--game` uses the game's light and tones (needs `--glb`) |
 
 Thruster positions exist twice, in `tools/ship/thrusters.py` and in
 `mission::thrusters`. Change them together.
 
 The paint glints only through the partial metalness in the texture's ORM map,
 because the material's reflectance is very small.
+
+The ship has at most 200,000 triangles, counting every use of a shared mesh, and
+is close to that limit.
+
+### Solar arrays and radiators
+
+Three solar arrays stand on turntables on the spine, at azimuths 90, 210 and 330
+degrees (from port towards up). Each is a stowage box with two lids, a lattice
+mast, two guide wires, an ochre end bar and 16 pairs of panels hinged like a
+concertina.
+
+| Measure | Value |
+|---|---|
+| box | 9.4 × 2.4 × 2.0 m, underside 5.15 m from the axis |
+| folded | 8.5 m from the axis at most |
+| panel | 4.0 × 1.9 m, two side by side with the mast between them |
+| blanket, out | 233 m² per array, about 700 m² in all; folds stay at 16° to the mast |
+| tip, out | 36 m from the axis |
+
+The heat radiators are six short packs of finned plates between the tanks, just
+ahead of the shield, within 8.8 m of the axis.
+
+#### Nodes of the arrays
+
+The file holds the arrays folded. The game folds them by setting node
+transforms; there is no baked animation. `Array1` to `Array3` are roots of their
+own (azimuth 90, 210, 330), each with the children `DoorA`, `DoorB`, `Mast`,
+`Bar` and `Panel01` to `Panel16` (named `Array1DoorA` and so on). All panel
+nodes share one mesh.
+
+All transforms are glTF node coordinates. In the frame of `Array{n}`, +X runs
+along the ship, +Y along the mast and +Z is the side with the cells. With a fold
+share `s` (0 stowed, 1 out) and a turn `t` about the mast:
+
+```text
+door = clamp(s / 0.15)              u = clamp((s - 0.15) / 0.85)
+fold = acos(u · cos 16°)            rise = 1.9 · u · cos 16°        p = rise + 0.09
+a    = 90°, 210°, 330°              Y0 = 0.23                      k = 1 … 16
+
+Array{n}         T = (1, 5.15·sin a, -5.15·cos a)   R = Qx(a - 90°) · Qy(t)
+DoorA / DoorB    T = (0, 1.96, ±1.19)               R = Qx(±110° · door)
+Mast             T = (0, Y0, 0)                     S = (1, p / p(u = 1), 1)
+Bar              T = (0, Y0 + 16p, 0)
+Panel k          T = (0, Y0 + (k-1)·p + rise/2, 0)  R = Qx(+fold) for odd k, Qx(-fold) for even k
+```
+
+`tools/ship/fold.py` is the source of these numbers; `tools/ship/arrays.json`
+holds the constants and sample poses, and `kestrel_glb.rs` compares the file with
+them. `check.py` poses the arrays at ten fold shares and seven turns and looks for
+parts that run through each other or through the ship.
 
 ## Stations: Harbor 1 and Depot 2
 
@@ -142,5 +198,6 @@ body frame of the ship (nose +X, up +Z, starboard -Y), measured on the mesh of
 | ventral | 21.0, 0.0, -5.9 | -Z |
 
 With an elevation of -10 to 85 degrees above its mounting plane, at least one gun
-sees every direction and at least two see 99 % of the sphere. This counts rays
-from the trunnions against the ship without the guns themselves.
+sees every direction and at least two see 99.9 % of the sphere. This counts rays
+from the trunnions against the ship without the guns themselves, the solar arrays
+folded.

@@ -37,6 +37,7 @@ use bevy::{
 };
 use mission::{
     blast::{self, Glow, Site},
+    fleet::design,
     globe,
     scene::{self, quat_to_scene, to_scene},
     screen::ViewKind,
@@ -474,6 +475,7 @@ pub fn ship(
     guns: Option<Res<GunModel>>,
     parts: Res<Parts>,
     frame: Res<Frame>,
+    ship: Res<Game>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut root: Single<(&mut Transform, &mut Visibility), With<ShipRoot>>,
     mut off: Query<
@@ -514,7 +516,7 @@ pub fn ship(
             }
         }
         let axis = to_scene(frame.attitude.rotate(NOSE));
-        transform.translation = vec3(blast::jitter(t) + blast::lift(axis, up));
+        transform.translation = vec3(blast::jitter(t) + blast::lift(ship.ship_id(), axis, up));
     } else {
         for (id, before) in saved.drain(..) {
             if let Some(mut material) = materials.get_mut(id) {
@@ -534,11 +536,12 @@ pub fn ship(
 }
 
 /// The circumstances in scene axes and the body hit (the nearest).
-fn site(blast: &Blast, frame: &Frame) -> (Site, Body) {
+fn site(blast: &Blast, frame: &Frame, size: f64) -> (Site, Body) {
     let body = scene::nearest_body(frame.ship.pos, frame.ship.t);
     let axis = quat_to_scene(frame.attitude).rotate(DVec3::new(1.0, 0.0, 0.0));
     let gravity = body.mu() / body.radius().powi(2);
     let site = Site::new(to_scene(blast.normal), to_scene(blast.velocity), axis, gravity);
+    let site = site.sized(size);
     (site, body)
 }
 
@@ -555,6 +558,7 @@ pub fn update(
     frame: Res<Frame>,
     screen: Res<ScreenState>,
     parts: Res<Parts>,
+    game: Res<Game>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut clouds: ResMut<Assets<CloudMaterial>>,
@@ -593,12 +597,14 @@ pub fn update(
     };
     *active = true;
     let t = blast.since.max(0.0);
-    let (site, body) = site(&blast, &frame);
+    let size = design(game.ship_id()).blast_size;
+    let (site, body) = site(&blast, &frame, size);
     let eye = frame.pose.0;
     let lobes = blast::lobes(&site, t);
     let flashes = blast::flashes(&site, t);
     let (ground_radius, ground_strength) = blast::ground_glow(t);
-    let shock = blast::shock(t);
+    let ground_radius = ground_radius * size;
+    let shock = blast::shock(t).map(|(radius, strength)| (radius * size, strength));
 
     for (&part, mut transform, mut visibility, mut material, cloud, show, light) in &mut query {
         let mut shown = false;

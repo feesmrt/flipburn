@@ -8,13 +8,10 @@
 //! [`Glow`]: Effects::glow
 //! [`Dust`]: Effects::dust
 
-use super::{
-    Rock, Size,
-    mounts::{MOUNTS, MUZZLE},
-    shapes::SHAPES,
-    turret::Turret,
-};
+use super::{Rock, Size, shapes::SHAPES, turret::Turret};
+use crate::fleet::design;
 use crate::{model::MeshData, noise::hash, scene::to_scene};
+use sim::ShipId;
 use sim::{
     Quat, Vec3,
     debris::{Event, Rng, Round, TICK},
@@ -101,11 +98,13 @@ pub fn shape_of(id: u32) -> usize {
 /// State of all effects.
 #[derive(Clone, Debug, Default)]
 pub struct Effects {
+    /// Whose guns flash.
+    pub ship: ShipId,
     /// Seconds that have passed, the clock of the particles.
     time: f64,
     particles: Vec<Particle>,
     /// When each gun last fired.
-    fired: [Option<f64>; 4],
+    fired: Vec<Option<f64>>,
     /// The rocks of the last call, to see which ones are gone.
     rocks: Vec<Rock>,
     /// Rocks on their way out of the picture, with the time they were dropped.
@@ -118,7 +117,7 @@ pub struct Effects {
 impl Effects {
     /// Forgets everything, for a new journey.
     pub fn clear(&mut self) {
-        *self = Self::default();
+        *self = Self { ship: self.ship, ..Self::default() };
     }
 
     /// `dt` seconds pass (0 while paused).
@@ -233,7 +232,8 @@ impl Effects {
     }
 
     /// Notes which guns have just fired.
-    pub fn guns(&mut self, turrets: &[Turret; 4]) {
+    pub fn guns(&mut self, turrets: &[Turret]) {
+        self.fired.resize(turrets.len(), None);
         for (fired, turret) in self.fired.iter_mut().zip(turrets) {
             if turret.flash {
                 *fired = Some(self.time);
@@ -243,7 +243,7 @@ impl Effects {
 
     /// How bright the muzzle flash of a gun is now, 0 to 1, with a little flicker.
     pub fn muzzle_flash(&self, gun: usize) -> f64 {
-        let Some(fired) = self.fired[gun] else { return 0.0 };
+        let Some(&Some(fired)) = self.fired.get(gun) else { return 0.0 };
         let left = 1.0 - (self.time - fired) / FLASH_FADE;
         let step = (self.time * 40.0) as i64;
         let flicker = 0.65 + 0.35 * (hash(step, gun as i64, 0, 5) % 1000) as f64 / 1000.0;
@@ -284,7 +284,7 @@ impl Effects {
         &self,
         rounds: &[Round],
         ahead: f64,
-        turrets: &[Turret; 4],
+        turrets: &[Turret],
         attitude: Quat,
         eye: Vec3,
         pixel: f64,
@@ -305,30 +305,38 @@ impl Effects {
             let width = thin(head, 0.1).max(1.7 * pixel * (head - eye).length());
             stroke(&mut mesh, eye, [tail, head], width, TRACER, 0.0);
         }
-        for (gun, (turret, mount)) in turrets.iter().zip(&MOUNTS).enumerate() {
+        for (gun, (turret, mount)) in turrets.iter().zip(design(self.ship).mounts).enumerate() {
             let strength = self.muzzle_flash(gun);
             if strength <= 0.0 {
                 continue;
             }
             let way = turret.direction(mount);
-            let muzzle = to_scene(attitude.rotate(mount.pivot() + way * MUZZLE));
+            let muzzle = to_scene(attitude.rotate(mount.pivot() + way * mount.muzzle()));
             let way = to_scene(attitude.rotate(way));
+            let size = mount.scale;
             let color = [9.0, 4.2, 1.1].map(|c| c * strength);
-            let long = 1.6 + 1.8 * strength;
-            stroke(&mut mesh, eye, [muzzle, muzzle + way * long], thin(muzzle, 0.26), color, 0.15);
+            let long = (1.6 + 1.8 * strength) * size;
+            stroke(
+                &mut mesh,
+                eye,
+                [muzzle, muzzle + way * long],
+                thin(muzzle, 0.26 * size),
+                color,
+                0.15,
+            );
             // A soft glow around the mouth, so that the flame has no hard shape.
-            let mouth = muzzle + way * 0.35;
-            glow_disc(&mut mesh, eye, mouth, 1.3 + 0.6 * strength, color.map(|c| 0.5 * c));
+            let mouth = muzzle + way * (0.35 * size);
+            glow_disc(&mut mesh, eye, mouth, (1.3 + 0.6 * strength) * size, color.map(|c| 0.5 * c));
             let side = way.cross((eye - muzzle).normalize()).normalize();
             for turn in [1.0, -1.0] {
-                let out = muzzle + (way * 0.5 + side * turn) * (0.9 * strength);
-                stroke(&mut mesh, eye, [muzzle, out], thin(muzzle, 0.18), color, 0.7);
+                let out = muzzle + (way * 0.5 + side * turn) * (0.9 * strength * size);
+                stroke(&mut mesh, eye, [muzzle, out], thin(muzzle, 0.18 * size), color, 0.7);
             }
             glow_disc(
                 &mut mesh,
                 eye,
-                muzzle + way * 0.3,
-                1.1 * strength + 0.3,
+                muzzle + way * (0.3 * size),
+                (1.1 * strength + 0.3) * size,
                 color.map(|c| 0.3 * c),
             );
         }
@@ -377,7 +385,7 @@ impl Effects {
     pub fn quiet(&self) -> bool {
         self.particles.is_empty()
             && self.leaving.is_empty()
-            && (0..4).all(|gun| self.muzzle_flash(gun) == 0.0)
+            && (0..self.fired.len()).all(|gun| self.muzzle_flash(gun) == 0.0)
     }
 }
 

@@ -4,6 +4,9 @@
 // Only parts of the shared reader are used here.
 #[allow(dead_code)]
 mod common;
+#[allow(dead_code)]
+#[path = "common/ship_model.rs"]
+mod ship_model;
 
 use common::Json;
 use mission::defence::{
@@ -11,49 +14,21 @@ use mission::defence::{
     mounts::{ELEVATION, MOUNTS, MUZZLE, PIVOT_HEIGHT},
 };
 use sim::{Quat, Vec3, attitude::NOSE, debris::Rng, hull};
-use std::{
-    collections::HashMap,
-    io::{Read, Seek, SeekFrom},
-};
+use std::collections::HashMap;
 
 struct Mesh {
     points: Vec<Vec3>,
     triangles: Vec<[usize; 3]>,
 }
 
-/// The mesh of the ship in the body frame.
+/// The mesh of the ship in the body frame, the solar arrays folded as in the file.
 fn ship() -> Mesh {
-    let mut glb = common::open("kestrel.glb");
-    let (json, binary, file) = (&glb.json, glb.binary, &mut glb.file);
-    let mut bytes = |index: f64, size: usize| {
-        let accessor = &json.at("accessors").list()[index as usize];
-        let view = &json.at("bufferViews").list()[accessor.at("bufferView").number() as usize];
-        let offset = view.get("byteOffset").map_or(0.0, Json::number) as u64;
-        let kind = accessor.at("componentType").number() as u32;
-        // 5123: u16, 5125: u32, 5126: f32.
-        let width = if kind == 5123 { 2 } else { 4 };
-        let mut data = vec![0; accessor.at("count").number() as usize * size * width];
-        file.seek(SeekFrom::Start(binary + offset)).unwrap();
-        file.read_exact(&mut data).unwrap();
-        (data, width)
-    };
     let mut mesh = Mesh { points: Vec::new(), triangles: Vec::new() };
-    for part in json.at("meshes").list().iter().flat_map(|m| m.at("primitives").list()) {
+    for node in ship_model::read("kestrel.glb") {
         let base = mesh.points.len();
-        let (data, _) = bytes(part.at("attributes").at("POSITION").number(), 3);
-        mesh.points.extend(data.chunks(12).map(|p| {
-            let [x, y, z]: [f64; 3] = std::array::from_fn(|i| {
-                f64::from(f32::from_le_bytes(p[4 * i..4 * i + 4].try_into().unwrap()))
-            });
-            // From the axes of the scene to the body frame.
-            Vec3::new(x, -z, y)
-        }));
-        let (data, width) = bytes(part.at("indices").number(), 1);
-        let index: Vec<usize> = data
-            .chunks(width)
-            .map(|b| b.iter().rev().fold(0, |n, &b| n << 8 | usize::from(b)) + base)
-            .collect();
-        mesh.triangles.extend(index.chunks(3).map(|t| [t[0], t[1], t[2]]));
+        // From the axes of the scene to the body frame.
+        mesh.points.extend(node.points.iter().map(|p| Vec3::new(p.x, -p.z, p.y)));
+        mesh.triangles.extend(node.triangles.iter().map(|t| t.map(|i| i + base)));
     }
     mesh
 }
@@ -108,7 +83,7 @@ fn the_shapes_enclose_the_ship() {
                 let p = a
                     + (b - a) * f64::from(i) * (1.0 / f64::from(n))
                     + (c - a) * f64::from(k) * (1.0 / f64::from(n));
-                if !hull::contains(p) {
+                if !hull::KESTREL.contains(p) {
                     outside.push((p.x, p.y, p.z));
                 }
             }
@@ -134,10 +109,10 @@ fn the_guns_together_see_almost_everywhere_and_rest_free() {
     assert!(share(1) > 0.99, "{}", share(1));
     assert!(share(2) > 0.90, "{}", share(2));
     for mount in MOUNTS {
-        assert!(!hull::contains(mount.pivot()), "{}", mount.name);
+        assert!(!hull::KESTREL.contains(mount.pivot()), "{}", mount.name);
         // At rest the barrels lie along the hull, pointing aft, and do not touch it.
         let muzzle = mount.pivot() + mount.direction(std::f64::consts::PI, 0.0) * MUZZLE;
-        assert_eq!(hull::sweep(mount.pivot(), muzzle, 0.3), None, "{}", mount.name);
+        assert_eq!(hull::KESTREL.sweep(mount.pivot(), muzzle, 0.3), None, "{}", mount.name);
     }
 }
 

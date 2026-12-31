@@ -16,11 +16,9 @@ use crate::{
 };
 use lang::t;
 use sim::{
-    Quat, State, Station, Vec3,
+    Quat, ShipId, State, Station, Vec3,
     attitude::NOSE,
-    docking::{DOCK_ACCEL, DOCK_ANGLE, DOCK_ASIDE, DOCK_CLOSING, Docking, HATCH, Relative},
-    ship::TANK,
-    vessel::RCS_MANUAL,
+    docking::{DOCK_ANGLE, DOCK_ASIDE, DOCK_CLOSING, Docking, HATCH_AXIS, Relative},
 };
 use std::cmp::Ordering;
 
@@ -45,9 +43,9 @@ const CROSS_RIM: f64 = 500.0;
 const BEHIND: f64 = 1.0;
 /// The port (index into [`Site::ports`]) of the station closest to the hatch. Ports whose front
 /// side the hatch is on come first.
-pub fn nearest(site: Site, station: &Station, ship: State, attitude: Quat) -> usize {
+pub fn nearest(id: ShipId, site: Site, station: &Station, ship: State, attitude: Quat) -> usize {
     let rank = |port| {
-        let docking = Docking { station: *station, port, align: false };
+        let docking = Docking { station: *station, port, align: false, ship: id };
         let r = docking.relative(ship, attitude, Vec3::ZERO);
         (r.along < 0.0, r.offset.length())
     };
@@ -75,9 +73,11 @@ pub fn closing(r: &Relative) -> Closing {
     let braking = |accel: f64| r.closing * r.closing / (2.0 * accel);
     if r.closing <= 0.0 || r.along < 0.0 {
         Closing::Safe
-    } else if braking(RCS_MANUAL) > r.along {
+    } else if braking(r.ship.spec().rcs_manual) > r.along {
         Closing::Collision
-    } else if braking(DOCK_ACCEL) > r.along || r.along <= FINAL && r.closing > DOCK_CLOSING {
+    } else if braking(r.ship.spec().dock_accel) > r.along
+        || r.along <= FINAL && r.closing > DOCK_CLOSING
+    {
         Closing::Brake
     } else {
         Closing::Safe
@@ -111,9 +111,9 @@ fn turned(turn: Vec3, v: Vec3) -> Vec3 {
 /// The ring: where the hatch has to look, as a mark of the course lens. In the middle means the
 /// hatch looks straight at the port.
 pub fn ring(turn: Vec3) -> [f64; 2] {
-    let wanted = turned(turn, HATCH.axis);
+    let wanted = turned(turn, HATCH_AXIS);
     let flat = wanted.x.hypot(wanted.z);
-    let angle = flat.atan2(wanted.dot(HATCH.axis));
+    let angle = flat.atan2(wanted.dot(HATCH_AXIS));
     // Exactly backwards there is no direction: the bottom of the rim.
     if flat < 1e-9 && angle > 1.0 { [0.0, -1.0] } else { in_disc(wanted, lens::radius(angle)) }
 }
@@ -301,9 +301,14 @@ impl Service {
     pub fn state(self, voyage: &Voyage) -> RowState {
         let (vessel, defence) = (voyage.vessel(), voyage.defence());
         let (running, done) = match self {
-            Self::Refuel => (vessel.refuelling(), vessel.ship().propellant >= TANK),
+            Self::Refuel => {
+                (vessel.refuelling(), vessel.ship().propellant >= vessel.ship().id.spec().tank)
+            }
             Self::Repair => (defence.repairing(), defence.hull() >= defence::HULL),
-            Self::Reload => (defence.reloading(), defence.ammunition() >= defence::AMMUNITION),
+            Self::Reload => {
+                let full = crate::fleet::design(voyage.ship_id()).ammunition;
+                (defence.reloading(), defence.ammunition() >= full)
+            }
         };
         match (running, done) {
             (true, _) => RowState::Running,
@@ -458,15 +463,15 @@ pub fn panel(voyage: &Voyage) -> Option<Panel> {
         status: status(t!("bereit", "ready")),
         state: RowState::Ready,
     });
-    let propellant = vessel.ship().propellant;
-    let (now, full) = (hud::grouped(propellant / 1e3, 0), hud::grouped(TANK / 1e3, 0));
+    let (propellant, tank) = (vessel.ship().propellant, vessel.ship().id.spec().tank);
+    let (now, full) = (hud::grouped(propellant / 1e3, 0), hud::grouped(tank / 1e3, 0));
     Some(Panel {
         title: t!(format!("Angedockt · Dock {number}"), format!("Docked · Dock {number}")),
         tank: t!(
             format!("Treibstoff {now} t von {full} t"),
             format!("Propellant {now} t of {full} t")
         ),
-        share: (propellant / TANK).clamp(0.0, 1.0),
+        share: (propellant / tank).clamp(0.0, 1.0),
         rows,
     })
 }

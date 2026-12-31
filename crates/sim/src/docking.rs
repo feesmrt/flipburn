@@ -6,13 +6,13 @@
 //! contact, pull-in and undocking are in [`crate::vessel`]; [`judge`] says what
 //! a contact leads to. Everything here is a function of the simulation time.
 
-use crate::{Quat, State, Station, Vec3, attitude, clock::TICKS_PER_SECOND};
+use crate::{Quat, State, Station, Vec3, attitude, clock::TICKS_PER_SECOND, fleet::ShipId};
 
 /// Acceleration of the fine thrusters while docking, in m/s².
 pub const DOCK_ACCEL: f64 = 0.05;
 /// Largest rotation rate right at the port, in rad/s (1°/s).
 pub const DOCK_RATE: f64 = std::f64::consts::PI / 180.0;
-/// The same by hand with full force, in rad/s (3°/s). The hatch is 27 m from
+/// The same by hand with full force for the Kestrel, in rad/s (3°/s). The hatch is 27 m from
 /// the centre of mass and swings with 1.4 m/s then, below [`CRASH_SPEED`].
 pub const DOCK_RATE_FULL: f64 = 3.0 * DOCK_RATE;
 /// Up to this distance of the hatch from the port, in m, [`DOCK_RATE`] holds.
@@ -122,7 +122,7 @@ impl Docked {
             (docking.attitude(t) * Quat::from_axis_angle(turn, turn.length())).normalize();
         let station = docking.station.state(t);
         let hatch = docking.station.attitude(t).rotate(docking.port.position + self.offset * k);
-        let pos = station.pos + (hatch - attitude.rotate(HATCH.position));
+        let pos = station.pos + (hatch - attitude.rotate(docking.hatch_of_ship().position));
         (State { t, pos, vel: station.vel }, attitude)
     }
 }
@@ -147,19 +147,24 @@ pub struct Hatch {
     pub axis: Vec3,
 }
 
-/// The airlock on the -Y side of the ship (`tools/ship/hull.py`, `airlock`).
-pub const HATCH: Hatch =
-    Hatch { position: Vec3::new(27.0, -9.4, 0.2), axis: Vec3::new(0.0, -1.0, 0.0) };
+/// Direction out of the hatch of every ship: all hatches are on the -Y side.
+pub const HATCH_AXIS: Vec3 = Vec3::new(0.0, -1.0, 0.0);
 
-/// Distance from the hatch of the ship to the centre of the station in m.
-pub fn distance(station: &Station, ship: State, attitude: Quat) -> f64 {
-    (ship.pos + attitude.rotate(HATCH.position) - station.state(ship.t).pos).length()
+/// The airlock of the Kestrel (`tools/ship/hull.py`, `airlock`).
+pub const HATCH: Hatch = Hatch { position: Vec3::new(27.0, -9.4, 0.2), axis: HATCH_AXIS };
+
+/// Distance from the hatch of the ship `id` to the centre of the station in m.
+pub fn distance(id: ShipId, station: &Station, ship: State, attitude: Quat) -> f64 {
+    let hatch = id.spec().hatch.position;
+    (ship.pos + attitude.rotate(hatch) - station.state(ship.t).pos).length()
 }
 
 /// The state of hatch relative to port. "Ship frame" means body axes of the
 /// ship.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Relative {
+    /// The ship whose hatch it is.
+    pub ship: ShipId,
     /// From hatch to port, ship frame, m.
     pub offset: Vec3,
     /// Distance of the hatch in front of the port along the port axis, m;
@@ -191,9 +196,16 @@ pub struct Docking {
     pub port: Port,
     /// The ship turns itself into the docked attitude.
     pub align: bool,
+    /// The ship that docks. [`crate::Vessel::set_docking`] sets it.
+    pub ship: ShipId,
 }
 
 impl Docking {
+    /// The hatch of the docking ship.
+    pub fn hatch_of_ship(&self) -> Hatch {
+        self.ship.spec().hatch
+    }
+
     /// Attitude of the docked ship at time `t`: nose along the port's `nose`,
     /// -Y against its `axis`.
     pub fn attitude(&self, t: f64) -> Quat {
@@ -213,7 +225,7 @@ impl Docking {
         let t = ship.t;
         let (center, _) = self.station.relative(t);
         let body = self.station.body().state(t).pos;
-        let hatch = (ship.pos - body) - center + attitude.rotate(HATCH.position);
+        let hatch = (ship.pos - body) - center + attitude.rotate(self.hatch_of_ship().position);
         self.station.attitude(t).inverse().rotate(hatch) - self.port.position
     }
 
@@ -227,15 +239,16 @@ impl Docking {
         let (center, velocity) = self.station.relative(t);
         let station = self.station.attitude(t);
         let port = center + station.rotate(self.port.position);
-        let hatch = (ship.pos - home.pos) + attitude.rotate(HATCH.position);
+        let hatch = (ship.pos - home.pos) + attitude.rotate(self.hatch_of_ship().position);
         let to = port - hatch;
         let axis = station.rotate(self.port.axis);
         let centre = (ship.vel - home.vel) - velocity;
-        let speed = centre + attitude.rotate(rates.cross(HATCH.position));
+        let speed = centre + attitude.rotate(rates.cross(self.hatch_of_ship().position));
         let closing = -speed.dot(axis);
         let body = attitude.inverse();
         let offset = body.rotate(to);
         Relative {
+            ship: self.ship,
             offset,
             along: -to.dot(axis),
             aside: body.rotate(to - axis * to.dot(axis)),

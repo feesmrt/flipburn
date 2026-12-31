@@ -21,6 +21,7 @@ Each chapter has three tasks, and every task has three hints.
 | 4 | Engine | `engine.rs` | conditions, a second bug hunt | `,` runs your engine program |
 | 5 | Scanner | `scanner.rs` | lists, `for` loops, `Option` | celestial bodies on the board |
 | 6 | Defence | `defence.rs` | `match`, places in a list, values bundled in a `struct` | the four guns, in practices and by hand |
+| 7 | Solar Arrays | `solar.rs` | your own `enum` with `match`, a method, changing values through `&mut` | the three arrays, the battery of the ship |
 
 The tasks, by name:
 
@@ -32,6 +33,7 @@ The tasks, by name:
 | Engine | Ignition | Sabotaged sensor | Do not overheat |
 | Scanner | How many? | Close by | The nearest one |
 | Defence | On course? | Sabotaged targeting | Aim ahead |
+| Solar Arrays | Open or fold? | How much power? | Turn to the Sun |
 
 The functions you write:
 
@@ -43,6 +45,7 @@ The functions you write:
 | 4 | `thrust`, `mean` |
 | 5 | `count`, `nearby`, `nearest` |
 | 6 | `on_course`, `most_urgent`, `aim` (`fire` is given) |
+| 7 | `may_open`, `Array::power`, `steer` (`shortest` is given) |
 
 In chapters 3 and 4 the second task is a bug hunt: the template already contains
 `shortest_way` or `mean` with two mistakes. The ship computes `s.angle` and
@@ -75,6 +78,42 @@ program that never finishes is stopped with a message, and the game goes on.
 After the chapter `Shift`+`B` still starts trials with your program; during them
 `Ctrl` fires by hand, `Tab` chooses a rock and `Shift`+`P` switches your program
 off and on. The lessons have no swarms of their own.
+
+## The arrays in chapter 7
+
+Reaching this chapter changes how the ship gets its power. The reactor now only
+charges while the main engine burns (or while docked). Otherwise the ship lives
+on its battery and on the three [solar arrays](../guide/solar.md), and these no
+longer fold or turn by themselves: they do what your program says.
+
+| Function | Asked | Answer |
+|---|---|---|
+| `may_open(s: Situation) -> bool` | what is the ship doing? | `true`: arrays out |
+| `Array::power(&self, sun: &Sun) -> f64` | for the display | watts of one array |
+| `steer(arrays: &mut [Array])` | every control step | sets `array.motor` for each array |
+
+`Situation` is an `enum` with the cases `Cruise`, `Thrust(g)`, `Docking` and
+`Alarm`; the arrays have to be folded above 0.05 g, while docking and while
+rocks are around. `Array` has `area` (m²), `angle` (degrees between the cells
+and the Sun), `turn` and `sun` (where the array stands and where it should, in
+degrees about its mast) and `motor` (degrees per second, at most
+`MOTOR_MAX` = 15). `Sun` has `distance` (AU) and `shadow` (0 to 1). The power is
+
+```text
+408.3 W/m² * area * cos(angle), not below 0, / distance² * (1 - shadow)
+```
+
+The third task needs an **exercise**: press `Shift`+`T` (or the **Exercise**
+button). For 75 seconds the ship rolls slowly, passes through a practice shadow
+and pretends to burn with 0.3 g; only the drive is pretended, the arrays do
+exactly what your code says. It is passed with at least 97 % of the possible
+power while the arrays should face the Sun, and with the arrays folded during the
+burn. Otherwise the board says why (not out, out during the burn, not turned,
+turned away, too slow). Nothing can break, and `Shift`+`T` starts again. It does
+not run while docking or burning.
+
+The battery starts with the 36 kWh of chapter 1. In this mode it never drops
+below 4.5 kWh: a wrong program leaves the ship dim, not dead.
 
 ## How progress works
 

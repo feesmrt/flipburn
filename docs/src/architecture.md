@@ -46,13 +46,30 @@ input::advance   Voyage::advance(real frame time)
                    - SimClock::advance -> whole ticks of 1/64 s
                    - Vessel::advance_to(ticks) in fixed control steps
                      (tick by tick while a swarm is around)
+                   - solar arrays and battery, once per control step
 rocks::feed      defence events    -> mission::defence::effects
 drawing          camera, ship, planets, station, map, HUD, markers,
-                 rocks and their marks (guns.rs runs on its own in Update)
+                 rocks and their marks (guns.rs and arrays.rs run on
+                 their own in Update)
 ```
 
 While the pause menu or the help is open, the systems that fly or listen for
 input do not run (`run_if(menu::closed)`).
+
+## Ships
+
+Nothing assumes one ship. A `sim::ShipId` (a small `Copy` enum, so far only
+`Kestrel`) is carried by `sim::ship::Ship`, and leads to two descriptions:
+
+| Description | Content |
+|---|---|
+| `sim::fleet::Spec` | what the physics needs: dry mass, tank, exhaust velocity, thrust range, turning limits, thruster accelerations, hatch, hull shapes, solar arrays (azimuth and area) |
+| `mission::fleet::Design` | what the game needs: name, model file, sizes, explosion size, camera distances, thruster nozzles, main engine nozzles, gun mounts, how the arrays fold |
+
+The numbers of engines, guns, arrays and nozzles differ per ship, so state that
+exists once for each (turrets, turns of the arrays) is a `Vec`. The feature
+`test-ship` adds a second ship, `Probe`, for tests only; see
+[Add a ship](internals/add-a-ship.md).
 
 ## Fixed time steps
 

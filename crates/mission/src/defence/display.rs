@@ -1,8 +1,8 @@
 //! What the display shows of the defence: texts in the chosen language and the marks on the
 //! rocks. The game only draws them; in the map they are hidden.
 
-use super::{AMMUNITION, Frequency, HULL, Size, fire::RANGE};
-use crate::{Voyage, hud, station};
+use super::{Frequency, HULL, Size, fire::RANGE};
+use crate::{Voyage, fleet::design, hud, station};
 use lang::t;
 use sim::Vec3;
 
@@ -57,14 +57,14 @@ impl Voyage {
     /// none around, hull whole and magazine full.
     pub fn defence_display(&self) -> Option<Display> {
         let d = &self.defence;
-        let quiet = d.frequency == Frequency::Off
-            && !d.running()
-            && d.hull == HULL
-            && d.ammunition == AMMUNITION;
+        let full = design(d.ship).ammunition;
+        let quiet =
+            d.frequency == Frequency::Off && !d.running() && d.hull == HULL && d.ammunition == full;
         if quiet || self.crash.is_some() || (self.learning() && !d.drill) {
             return None;
         }
         let order = d.by_urgency();
+        let attitude = self.render_state().1;
         let coming: Vec<u32> =
             order.iter().copied().filter(|&id| d.time_to_hit(id).is_some()).collect();
         let marks = d
@@ -79,6 +79,13 @@ impl Voyage {
                     }
                     None => station::distance_text(r.pos.length()),
                 };
+                // Turning the ship helps: no gun can point there, the Swift's none astern.
+                let body = attitude.inverse().rotate(r.pos).normalize();
+                if (urgency.is_some() || d.selected == Some(r.id))
+                    && !design(d.ship).mounts.iter().any(|m| m.reaches(body))
+                {
+                    label.push_str(t!(" · außer Schussfeld", " · no gun bears"));
+                }
                 // Why holding fire does nothing yet.
                 if d.selected == Some(r.id) && r.pos.length() > RANGE {
                     label.push_str(t!(" · zu weit", " · out of range"));
@@ -116,7 +123,7 @@ impl Voyage {
             hull: t!(format!("Rumpf {hull} %"), format!("Hull {hull}%")),
             hull_share: f64::from(hull) / f64::from(HULL),
             rounds: t!(format!("Munition {rounds}"), format!("Rounds {rounds}")),
-            rounds_share: f64::from(d.ammunition) / f64::from(AMMUNITION),
+            rounds_share: f64::from(d.ammunition) / f64::from(full),
             mode: if d.automatic {
                 t!("Abwehr: automatisch", "Defence: automatic").into()
             } else {

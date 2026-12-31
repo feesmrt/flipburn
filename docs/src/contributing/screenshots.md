@@ -36,7 +36,9 @@ FLIPBURN_SCREENSHOT=$PWD/saturn.png FLIPBURN_PLACE=saturn FLIPBURN_RADII=6 \
 | `FLIPBURN_HARBOR=x,y,z` | ship at this place near Harbor 1, metres in the station frame (x ring axis, z towards the Sun) |
 | `FLIPBURN_DEPOT=x,y,z` | the same near Depot 2 (x along the truss, the docks face −y). It stands at Mars, so add `FLIPBURN_ADVANCE` up to the arrival (about 284100 s for the start flight) and leave `FLIPBURN_THROTTLE` away |
 | `FLIPBURN_SKY=center\|anticenter\|nebula1`…`nebula4` | look at the sky in that direction |
-| `FLIPBURN_WITHOUT=ship,guns,text,rings` | hide ship, only its guns, text and/or the docking rings |
+| `FLIPBURN_WITHOUT=ship,guns,jets,station,text,rings` | hide ship, only its guns, plumes and puffs, stations, text and/or the docking rings |
+| `FLIPBURN_SHIP=swift\|kestrel\|heron\|albatross` | fly this ship (also without picture mode); an unknown name is an error |
+| `FLIPBURN_ARRAYS=<0…1>`, `FLIPBURN_ARRAY_TURN=<deg>` | draw the solar arrays at this fold share whatever the flight says (turned to the Sun once fully out, or by the given degrees) |
 | `FLIPBURN_WINDOW=WxH` | window size (also for scripted runs) |
 | `FLIPBURN_LOAD=0`…`5` | start from the save in that place (also for scripted runs); its view, such as the hatch camera, replaces the camera variables |
 
@@ -53,7 +55,7 @@ FLIPBURN_SCREENSHOT=$PWD/saturn.png FLIPBURN_PLACE=saturn FLIPBURN_RADII=6 \
 | `FLIPBURN_SWARM_QUIET=1` / `_HIT=<s>` / `_WRECK=1` | nothing fires / stop that long after the first hit / new alarms until the ship is destroyed |
 | `FLIPBURN_SWARM_VIEW=<deg>` | camera looks past the ship at the chosen or most urgent rock, turned aside this much |
 | `FLIPBURN_HELP=1`…`7` | help open on that tab (4 is Docking, 5 Defence outside the learning mode) |
-| `FLIPBURN_MENU=main\|save\|load\|settings\|restart` | pause menu open |
+| `FLIPBURN_MENU=main\|save\|load\|settings\|restart\|ships` | pause menu open (`ships`: the choice of ship) |
 | `FLIPBURN_PERF=1` | performance display |
 | `FLIPBURN_THROTTLE=0`…`1` | manual thrust (otherwise the autopilot flies) |
 | `FLIPBURN_THRUSTERS=x,y,z,rx,ry,rz` | thrusters for push and turn, −1 to 1 each |
@@ -71,6 +73,20 @@ free camera.
 For pictures of the ship, always set `FLIPBURN_THROTTLE`; otherwise the autopilot
 turns the ship between runs and pictures cannot be compared.
 
+### The pictures of the ships
+
+The choice of ship shows `crates/game/assets/portraits/<ship>.png`, 640×360,
+taken like this and halved (the distance is 37, 92, 112 and 165 m for Swift,
+Kestrel, Heron and Albatross):
+
+```sh
+FLIPBURN_SCREENSHOT=$PWD/swift.png FLIPBURN_SHIP=swift FLIPBURN_ADVANCE=3000 \
+  FLIPBURN_DISTANCE=37 FLIPBURN_WINDOW=1280x720 FLIPBURN_ARRAYS=1 \
+  FLIPBURN_WITHOUT=text,jets,station FLIPBURN_AZIMUTH=-35 FLIPBURN_ELEVATION=22 \
+  cargo run --release -p game
+sips -z 360 640 swift.png --out crates/game/assets/portraits/swift.png
+```
+
 ### Learning mode
 
 | Variable | Meaning |
@@ -78,7 +94,7 @@ turns the ship between runs and pictures cannot be compared.
 | `FLIPBURN_OUTAGE=1` | learning mode (like the argument `outage`) |
 | `FLIPBURN_PROGRAMS=<folder>` | program folder |
 | `FLIPBURN_CHAPTER=<n>` | unlock chapter n without saving that |
-| `FLIPBURN_SEQUENCE=A:2,H:6,5:6` | key and seconds of flight, one after another (pictures only); `drill:20` starts a practice of chapter 6 |
+| `FLIPBURN_SEQUENCE=A:2,H:6,5:6` | key and seconds of flight, one after another (pictures only); `drill:20` starts a practice of chapter 6, `exercise:80` the exercise of chapter 7 |
 | `FLIPBURN_HINTS=<n>` | reveal hints |
 | `FLIPBURN_TERMINAL=1\|selection\|conflict\|template` | terminal open (with its own `FLIPBURN_PROGRAMS`) |
 | `FLIPBURN_QUESTION="text"` | ask the board computer; `need`, `error`, `trick` press buttons, `type:text` leaves text in the line |

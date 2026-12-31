@@ -30,7 +30,7 @@ use mission::{
     thrusters,
     warp::{self, Gate, Jump, Moment, Refusal, lens::Table},
 };
-use sim::{Body, Quat as DQuat, Vec3 as DVec3, vessel::RCS_MANUAL};
+use sim::{Body, Quat as DQuat, Vec3 as DVec3};
 use std::{
     thread::{self, JoinHandle},
     time::Instant,
@@ -334,9 +334,10 @@ fn stage(
     camera.translation = vec3(pose.0);
     camera.rotation = quat(pose.1);
     // The thrusters that glide the ship in, and brake it.
-    let push = DVec3::new(moment.push, 0.0, 0.0) * RCS_MANUAL;
-    let limits = game.voyage().vessel().limits();
-    commands.insert_resource(Firing(thrusters::levels(push, DVec3::ZERO, limits)));
+    let voyage = game.voyage();
+    let (id, limits) = (voyage.ship_id(), voyage.vessel().limits());
+    let push = DVec3::new(moment.push, 0.0, 0.0) * id.spec().rcs_manual;
+    commands.insert_resource(Firing(thrusters::levels(id, push, DVec3::ZERO, limits)));
     warp.moment = Some(moment);
 }
 

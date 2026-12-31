@@ -6,7 +6,10 @@ needs an exported file (--glb).
 
 Run: blender -b --factory-startup -P tools/ship/render.py -- --out DIR
         [--size 1920x1080] [--samples 64] [--views hero,side,...] [--prefix a1_]
-        [--glb FILE] [--game]
+        [--glb FILE] [--game] [--fold SHARE] [--turn DEGREES]
+
+--fold poses the solar arrays (0 = stowed as in the file, 1 = out), --turn turns
+them about their masts.
 """
 import argparse
 import math
@@ -20,6 +23,7 @@ from mathutils import Vector
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import fold
 import kestrel
 
 # eye, view target, vertical field of view (degrees), direction to the sun
@@ -36,6 +40,18 @@ VIEWS = {
     # as in the game: 60 m from the ship centre, looking at the centre, 45 degrees
     "close1": ((32.0, -46.0, 21.3), (0, 0, 0), 45, (0.4, -0.55, 0.72)),
     "close2": ((-33.0, -42.0, 27.0), (0, 0, 0), 45, (-0.45, -0.5, 0.72)),
+    # the solar arrays, out
+    "wide": ((105, -118, 58), (1, 0, 4), 36, (0.4, -0.65, 0.65)),
+    "wide_side": ((0, -300, 0), (0, 0, 7), 17, (0.25, -0.8, 0.5)),
+    "wide_front": ((300, 0, 0), (0, 0, 6), 17, (0.7, -0.45, 0.55)),
+    "wide_rear": ((-300, 0, 0), (0, 0, 6), 17, (-0.7, -0.45, 0.55)),
+    "wide_top": ((30, -20, 190), (0, -3, 0), 28, (0.3, -0.5, 0.8)),
+    "wide_back": ((-80, 120, 60), (0, 0, 3), 36, (-0.35, 0.75, 0.55)),
+    # one box with its lids and mast foot, and the foot of the blanket
+    "box": ((19, -20, 20), (1, 0, 7.5), 34, (0.35, -0.6, 0.7)),
+    "blanket": ((13, -15, 24), (1, 0, 20), 36, (0.15, -0.9, 0.4)),
+    "radiators": ((-44, -27, 15), (-31, 0, 0), 34, (-0.15, -0.75, 0.65)),
+    "spine": ((24, -34, 20), (1, 0, 1), 34, (0.3, -0.6, 0.72)),
 }
 
 
@@ -221,6 +237,8 @@ def main():
     p.add_argument("--game", action="store_true")
     p.add_argument("--prefix", default="")
     p.add_argument("--glb", help="render an exported .glb instead of the source scene")
+    p.add_argument("--fold", type=float, default=0.0)
+    p.add_argument("--turn", type=float, default=0.0)
     args = p.parse_args(sys.argv[sys.argv.index("--") + 1:])
     if args.game and not args.glb:
         p.error("--game needs --glb")
@@ -232,6 +250,7 @@ def main():
         bpy.ops.import_scene.gltf(filepath=os.path.abspath(args.glb))
     else:
         kestrel.build()
+    fold.apply_blender(bpy.data.objects, args.fold, math.radians(args.turn))
     setup(scene, args)
     if args.game:
         game_materials()

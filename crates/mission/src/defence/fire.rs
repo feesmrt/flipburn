@@ -2,13 +2,13 @@
 //! the same decided by a program of the player ([`Gunner`]).
 
 use super::{
-    mounts::{MOUNTS, MUZZLE},
+    mounts::{MUZZLE, Mount},
     turret::Turret,
 };
 use sim::{
     Quat, Vec3,
     debris::{Field, Rock, Size},
-    hull,
+    hull::Hull,
 };
 use std::fmt::Debug;
 
@@ -34,10 +34,15 @@ pub const GUNNER_TICKS: u64 = 8;
 /// trunnion of the gun; the result is relative to it too, together with the flight time in s.
 /// The ship's own thrust shifts rock and round alike and drops out. `None` if no round can.
 pub fn lead(rock: Vec3, velocity: Vec3) -> Option<(Vec3, f64)> {
+    lead_from(MUZZLE, rock, velocity)
+}
+
+/// [`lead`] for a gun whose muzzle is `muzzle` m from the trunnion.
+pub fn lead_from(muzzle: f64, rock: Vec3, velocity: Vec3) -> Option<(Vec3, f64)> {
     // |rock + velocity·t| = muzzle + speed·t, a quadratic in t.
     let a = velocity.dot(velocity) - MUZZLE_SPEED * MUZZLE_SPEED;
-    let b = rock.dot(velocity) - MUZZLE_SPEED * MUZZLE;
-    let c = rock.dot(rock) - MUZZLE * MUZZLE;
+    let b = rock.dot(velocity) - MUZZLE_SPEED * muzzle;
+    let c = rock.dot(rock) - muzzle * muzzle;
     if a >= 0.0 || c <= 0.0 {
         return None;
     }
@@ -47,14 +52,14 @@ pub fn lead(rock: Vec3, velocity: Vec3) -> Option<(Vec3, f64)> {
 
 /// Time in s until a rock strikes the ship, or nearly does, if thrust (m/s², ecliptic axes) and
 /// attitude stay as they are; `None` if it passes within the next 90 s.
-pub fn time_to_hit(rock: &Rock, thrust: Vec3, attitude: Quat) -> Option<f64> {
+pub fn time_to_hit(hull: &Hull, rock: &Rock, thrust: Vec3, attitude: Quat) -> Option<f64> {
     let back = attitude.inverse();
     let at = |t: f64| back.rotate(rock.pos + rock.vel * t - thrust * (0.5 * t * t));
     let radius = rock.size.radius() + NEAR_MISS;
     let mut from = at(0.0);
     (1..=(AHEAD / PIECE) as u32).find_map(|i| {
         let to = at(f64::from(i) * PIECE);
-        let hit = hull::sweep(from, to, radius);
+        let hit = hull.sweep(from, to, radius);
         from = to;
         hit.map(|f| (f64::from(i - 1) + f) * PIECE)
     })
@@ -114,13 +119,14 @@ pub trait Gunner: Send + Sync + Debug {
 }
 
 /// What the program last said.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Order {
     pub rock: u32,
     /// The point at the tick of the call, and the tick.
     pub point: Vec3,
     pub tick: u64,
-    pub permit: [bool; 4],
+    /// One per gun.
+    pub permit: Vec<bool>,
 }
 
 /// What a gun is to do in this tick.
@@ -142,9 +148,9 @@ pub(crate) struct Solution {
 }
 
 /// The firing solution of one gun for a rock, if the gun can see that way.
-pub(crate) fn solve(gun: usize, rock: &Rock, attitude: Quat) -> Option<Solution> {
-    let mount = &MOUNTS[gun];
-    let (point, t) = lead(rock.pos - attitude.rotate(mount.pivot()), rock.vel)?;
+pub(crate) fn solve(mount: &Mount, rock: &Rock, attitude: Quat) -> Option<Solution> {
+    let from = rock.pos - attitude.rotate(mount.pivot());
+    let (point, t) = lead_from(mount.muzzle(), from, rock.vel)?;
     let direction = attitude.inverse().rotate(point).normalize();
     let range = MUZZLE_SPEED * t;
     (range <= WATCH && mount.reaches(direction)).then_some(Solution { direction, range })
@@ -177,14 +183,17 @@ fn wants_more(field: &Field, rock: &Rock, range: f64) -> bool {
 pub(crate) fn assign(
     field: &Field,
     urgent: &[u32],
-    turrets: &[Turret; 4],
+    turrets: &[Turret],
+    mounts: &[Mount],
     attitude: Quat,
-) -> [Option<Task>; 4] {
-    let mut tasks: [Option<Task>; 4] = [None; 4];
+) -> Vec<Option<Task>> {
+    let mut tasks: Vec<Option<Task>> = vec![None; mounts.len()];
     let rocks: Vec<&Rock> =
         urgent.iter().filter_map(|&id| field.rocks.iter().find(|r| r.id == id)).collect();
-    let solutions: Vec<[Option<Solution>; 4]> =
-        rocks.iter().map(|rock| std::array::from_fn(|gun| solve(gun, rock, attitude))).collect();
+    let solutions: Vec<Vec<Option<Solution>>> = rocks
+        .iter()
+        .map(|rock| mounts.iter().map(|mount| solve(mount, rock, attitude)).collect())
+        .collect();
     let task = |rock: &Rock, s: Solution| Task {
         rock: rock.id,
         direction: s.direction,
@@ -192,12 +201,12 @@ pub(crate) fn assign(
     };
     for (rock, solutions) in rocks.iter().zip(&solutions) {
         for _ in 0..guns_for(rock.size) {
-            let best = (0..4)
+            let best = (0..mounts.len())
                 .filter(|&g| tasks[g].is_none())
                 .filter_map(|g| {
                     let s = solutions[g]?;
                     let turn =
-                        sim::attitude::angle_between(turrets[g].direction(&MOUNTS[g]), s.direction);
+                        sim::attitude::angle_between(turrets[g].direction(&mounts[g]), s.direction);
                     // A gun stays with its rock unless another is clearly better placed.
                     let held = if turrets[g].target == Some(rock.id) { 0.5 } else { 0.0 };
                     Some((g, s, turn - held))
@@ -216,13 +225,20 @@ pub(crate) fn assign(
 }
 
 /// All guns on one rock, as when the player chooses it.
-pub(crate) fn all_on(field: &Field, id: u32, attitude: Quat, fire: bool) -> [Option<Task>; 4] {
+pub(crate) fn all_on(
+    field: &Field,
+    id: u32,
+    mounts: &[Mount],
+    attitude: Quat,
+    fire: bool,
+) -> Vec<Option<Task>> {
     let rock = field.rocks.iter().find(|r| r.id == id);
-    std::array::from_fn(|gun| {
+    let task = |mount| {
         let rock = rock?;
-        let s = solve(gun, rock, attitude)?;
+        let s = solve(mount, rock, attitude)?;
         Some(Task { rock: id, direction: s.direction, fire: fire && s.range <= RANGE })
-    })
+    };
+    mounts.iter().map(task).collect()
 }
 
 /// The guns turned to the point a program named, which moves on with the rock between its calls.
@@ -230,13 +246,13 @@ pub(crate) fn ordered(
     field: &Field,
     order: &Order,
     tick: u64,
+    mounts: &[Mount],
     attitude: Quat,
-) -> [Option<Task>; 4] {
+) -> Vec<Option<Task>> {
     let rock = field.rocks.iter().find(|r| r.id == order.rock);
-    std::array::from_fn(|gun| {
+    let task = |(gun, mount): (usize, &Mount)| {
         let rock = rock?;
         let since = (tick - order.tick) as f64 * sim::debris::TICK;
-        let mount = &MOUNTS[gun];
         let point = order.point + rock.vel * since - attitude.rotate(mount.pivot());
         let direction = attitude.inverse().rotate(point).normalize();
         // Beyond the range a round would only be wasted.
@@ -246,5 +262,6 @@ pub(crate) fn ordered(
             direction,
             fire: order.permit[gun] && close,
         })
-    })
+    };
+    mounts.iter().enumerate().map(task).collect()
 }

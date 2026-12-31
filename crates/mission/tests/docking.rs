@@ -18,7 +18,7 @@ use mission::{
 };
 use serde_json::{Value, json};
 use sim::{
-    Aim, Body, Mode, Obstacle, Quat, State, Vec3,
+    Aim, Body, Mode, Obstacle, Quat, ShipId, State, Vec3,
     docking::{HATCH, Relative},
     ship::TANK,
     time::from_date,
@@ -205,7 +205,10 @@ fn tab_goes_round_all_four_ports() {
     let mut v = docked_mode();
     let first = v.docking().unwrap().0;
     let (ship, attitude) = v.render_state();
-    assert_eq!(first, nearest(Site::Harbor1, &v.station(Site::Harbor1), ship, attitude));
+    assert_eq!(
+        first,
+        nearest(ShipId::Kestrel, Site::Harbor1, &v.station(Site::Harbor1), ship, attitude)
+    );
     v.aim(Aim::Target);
     for (back, step) in [(false, 1), (true, 3)] {
         for k in 1..=4 {
@@ -231,7 +234,10 @@ fn the_port_in_front_of_the_hatch_is_chosen() {
         let attitude = frame;
         let hatch = frame.rotate(dock.position + dock.axis * 20.0);
         let pos = at.pos + hatch - attitude.rotate(HATCH.position);
-        assert_eq!(nearest(Site::Harbor1, &station, State { pos, ..at }, attitude), i);
+        assert_eq!(
+            nearest(ShipId::Kestrel, Site::Harbor1, &station, State { pos, ..at }, attitude),
+            i
+        );
     }
 }
 
@@ -1000,4 +1006,27 @@ fn the_pilot_docks_refuels_and_leaves_at_both_ports_of_the_depot() {
         v.autopilot();
         assert!(v.is_replanning(), "{port}");
     }
+}
+
+#[test]
+fn the_solar_arrays_fold_for_docking_and_come_back() {
+    use mission::power::Forced;
+    let mut v = voyage();
+    pass(&mut v, 20.0);
+    v.toggle_docking();
+    assert_eq!(v.arrays_forced(), Some(Forced::Docking));
+    pass(&mut v, 20.0);
+    assert_eq!(v.arrays_shown(), (0.0, vec![0.0; 3]));
+    v.toggle_docking();
+    assert_eq!(v.arrays_forced(), None);
+    pass(&mut v, 20.0);
+    assert_eq!(v.arrays_shown().0, 1.0);
+
+    let mut v = secured(CLEAN);
+    pass(&mut v, 20.0);
+    assert_eq!(v.arrays_forced(), Some(Forced::Docked));
+    assert_eq!(v.arrays_shown(), (0.0, vec![0.0; 3]));
+    // The station feeds the ship.
+    assert_eq!(v.power().charge(), 1.0);
+    assert!(v.power().wanted_open());
 }

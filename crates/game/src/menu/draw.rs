@@ -11,7 +11,7 @@ use crate::{
 use bevy::{prelude::*, text::FontSize, ui::FocusPolicy};
 use mission::{
     layout::{self, MENU_MESSAGE_LINES},
-    menu::wrap,
+    menu::{Page, wrap},
     screen::Rect,
 };
 
@@ -163,19 +163,18 @@ pub fn draw(
     >,
     mut cells: Query<
         (&Cell, &Interaction, &mut Node, &mut BackgroundColor, &mut BorderColor),
-        (With<Button>, Without<Overlay>),
+        // The buttons of the choice of ship are laid out by `ships`.
+        (With<Button>, Without<Overlay>, Without<super::ships::Part>),
     >,
     mut labels: Query<(&Label, &mut Text, &mut TextFont, &mut TextColor), Without<Part>>,
 ) {
     let size = cameras.iter().find(|c| c.is_active).and_then(Camera::logical_viewport_size);
     let mut node = (**overlay).clone();
-    node.display = if menu.open && menu.help().is_none() && size.is_some() {
-        Display::Flex
-    } else {
-        Display::None
-    };
+    // The choice of ship has a page of its own (`ships`).
+    let open = menu.open && menu.help().is_none() && menu.page() != Page::Ships;
+    node.display = if open && size.is_some() { Display::Flex } else { Display::None };
     overlay.set_if_neq(node);
-    let Some(window) = size.filter(|_| menu.open && menu.help().is_none()) else { return };
+    let Some(window) = size.filter(|_| open) else { return };
     let screen = menu.screen(&options.settings);
     let extras: Vec<Vec<usize>> = screen
         .rows
@@ -250,7 +249,7 @@ mod tests {
     use super::*;
     use lang::Lang;
     use mission::{
-        menu::{Context, Menu as Pages, PLACES, Page, Place},
+        menu::{Context, Menu as Pages, PLACES, Place},
         settings::Settings,
     };
 

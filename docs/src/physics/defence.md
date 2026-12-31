@@ -28,8 +28,9 @@ recoil.
 
 Hits are swept, so a round cannot tunnel through a rock although it moves 23 m
 per tick. A rock strikes if its path in the body frame touches the shapes of the
-hull. The shapes are a row of octagonal slices and three fins; a test checks
-that they enclose the whole mesh of `kestrel.glb`.
+hull. The shapes are a row of octagonal slices; a test checks that they enclose
+the whole mesh of `kestrel.glb` with the solar arrays folded. Unfolded arrays are
+not part of them: rocks pass and guns fire through.
 
 | Size | Radius | Rounds to break | Breaks into | Damage |
 |---|---|---|---|---|

@@ -108,8 +108,8 @@ speed, the target readout and aid `7` mean the planet.
 
 ## Fuel
 
-The ship has a tank of 250 t of fuel on a 500 t hull and a fictional fusion
-drive. That gives about 1,820 km/s of delta-v. A flight that needs more than the
-tank holds is refused with the thrust that suffices. Only the first flight and a
-fresh journey are not checked: if they need more than one tank, the HUD warns
-you, the engine stops and the ship drifts on.
+The Kestrel has a tank of 250 t of fuel on a 500 t hull and a fictional fusion
+drive, about 1,820 km/s of delta-v; the [other ships](ships.md) carry more or
+less. A flight that needs more than the tank holds is refused, with the thrust
+that suffices if there is one. This holds for a fresh journey too (in the
+learning mode the first flight is not checked).

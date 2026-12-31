@@ -2,6 +2,7 @@
 
 use crate::station::Site;
 use sim::Body;
+use sim::ShipId;
 
 /// What the map stays centred on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,11 +44,13 @@ pub fn cycle_focus(focus: Option<Focus>, back: bool) -> Focus {
     CYCLE[next % len]
 }
 
-/// Raises or lowers the thrust by `steps` steps of 0.05 g, kept between 0.05 g and 1 g. `g` and the
-/// result are in units of g.
-pub fn step_g(g: f64, steps: i32) -> f64 {
+/// Raises or lowers the thrust by `steps` steps of 0.05 g, kept within the range of the ship
+/// ([`sim::fleet::Spec::thrust_g`]). `g` and the result are in units of g.
+pub fn step_g(g: f64, steps: i32, ship: ShipId) -> f64 {
+    let (least, most) = ship.spec().thrust_g;
+    let (least, most) = (((least * 20.0).ceil() as i32).max(1), (most * 20.0).floor() as i32);
     // Counted in whole steps so that rounding errors cannot accumulate.
-    f64::from(((g * 20.0).round() as i32 + steps).clamp(1, 20)) / 20.0
+    f64::from(((g * 20.0).round() as i32 + steps).clamp(least, most)) / 20.0
 }
 
 #[cfg(test)]
@@ -71,13 +74,13 @@ mod tests {
     fn thrust_steps() {
         let mut g = 0.3;
         for _ in 0..40 {
-            g = step_g(g, 1);
+            g = step_g(g, 1, ShipId::Kestrel);
         }
         assert_eq!(g, 1.0);
         for _ in 0..40 {
-            g = step_g(g, -1);
+            g = step_g(g, -1, ShipId::Kestrel);
         }
         assert_eq!(g, 0.05);
-        assert_eq!(step_g(g, 5), 0.3);
+        assert_eq!(step_g(g, 5, ShipId::Kestrel), 0.3);
     }
 }

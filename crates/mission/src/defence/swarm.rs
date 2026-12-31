@@ -4,6 +4,7 @@
 //! A leg of the autopilot gets its swarms from a seed, at whole ticks within boost and brake, so
 //! neither frame rate nor time warp can move them.
 
+use crate::fleet::design;
 use lang::t;
 use sim::{
     Quat, Vec3,
@@ -94,6 +95,7 @@ const AIMED: f64 = 0.6;
 /// the ship if `thrust` (m/s², ecliptic axes) and `attitude` stay as they are.
 pub(crate) fn spawn(field: &mut Field, thrust: Vec3, attitude: Quat) {
     let mut rng = field.rng;
+    let reach = design(field.ship).swarm_aim;
     let count = 5 + rng.bits() % 10;
     for i in 0..count {
         let size = match rng.unit() {
@@ -107,7 +109,7 @@ pub(crate) fn spawn(field: &mut Field, thrust: Vec3, attitude: Quat) {
         let pos = from * distance;
         // The first one always comes our way.
         let goal = if rng.unit() < AIMED || i == 0 {
-            attitude.rotate(Vec3::new(rng.range(-40.0, 40.0), 0.0, 0.0))
+            attitude.rotate(Vec3::new(rng.range(-reach, reach), 0.0, 0.0))
         } else {
             let aside = rng.direction();
             let aside = (aside - from * aside.dot(from)).normalize();

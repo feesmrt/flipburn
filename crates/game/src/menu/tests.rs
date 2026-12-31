@@ -16,6 +16,7 @@ use mission::{
     settings::{Entry, Settings},
 };
 use serde_json::{Value, json};
+use sim::ShipId;
 use std::{fs, path::Path, sync::Mutex, thread};
 
 struct Folder(PathBuf);
@@ -43,11 +44,11 @@ struct Play {
 }
 
 fn build(dir: &Path, lessons: bool, chapter: Option<usize>) -> App {
-    let look = crate::start_look(&fresh_voyage(lessons).unwrap());
+    let look = crate::start_look(&fresh_voyage(lessons, ShipId::Kestrel).unwrap());
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, InputPlugin))
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(100)))
-        .insert_resource(Game(Mutex::new(fresh_voyage(lessons).unwrap())))
+        .insert_resource(Game(Mutex::new(fresh_voyage(lessons, ShipId::Kestrel).unwrap())))
         .insert_resource(View::new(MapCam::new(look.map, look.focus)))
         .insert_resource(ShipView { orbit: look.orbit, ..default() })
         .insert_resource(ScreenState::default())
@@ -570,7 +571,7 @@ fn a_fresh_start_erases_the_code_but_keeps_the_saves() {
     assert!(s.open() && !s.message().is_empty());
     assert_eq!(s.text(), template);
     assert_eq!(fs::read_to_string(s.program_file()).unwrap(), template);
-    assert_eq!(s.flight(), fresh_voyage(true).unwrap().to_json().unwrap());
+    assert_eq!(s.flight(), fresh_voyage(true, ShipId::Kestrel).unwrap().to_json().unwrap());
     assert!(!s.paused());
     assert!(matches!(s.slot(true, Slot::Number(2)), SlotState::Used(_)));
     assert!(matches!(s.slot(true, Slot::Auto), SlotState::Empty), "no backup along the way");
@@ -687,7 +688,7 @@ fn a_destroyed_ship_is_saved_without_a_flight() {
     s.choose(Action::Load(1));
     assert_eq!(s.flight(), flight);
     s.choose(Action::Load(2));
-    assert_eq!(s.flight(), fresh_voyage(false).unwrap().to_json().unwrap());
+    assert_eq!(s.flight(), fresh_voyage(false, ShipId::Kestrel).unwrap().to_json().unwrap());
 }
 
 #[test]

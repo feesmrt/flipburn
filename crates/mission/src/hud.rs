@@ -7,8 +7,14 @@
 //! kinds ([`Cause`]) instead of strings.
 
 use crate::{
-    FlightConfig, Voyage, Warning, docking, flight::date_in_range, leg::Outlook, lens, orbit,
-    scene::reference_body, station,
+    FlightConfig, Voyage, Warning, docking,
+    fleet::design,
+    flight::date_in_range,
+    leg::Outlook,
+    lens, orbit,
+    power::{FOLD_TICKS, LOW},
+    scene::reference_body,
+    station,
 };
 use lang::t;
 use sim::{
@@ -503,6 +509,10 @@ fn empty_text() -> &'static str {
     t!("Tank leer", "Tank empty")
 }
 
+fn flat_text() -> &'static str {
+    t!("Warnung: Batterie leer", "Warning: battery empty")
+}
+
 fn short_of_fuel(needed: &str) -> String {
     t!(
         format!("Treibstoff reicht nicht, Plan braucht noch {needed} km/s"),
@@ -721,6 +731,9 @@ pub struct Instruments {
     pub destroyed: Option<[String; 2]>,
     /// Notes that are no warnings, such as replanning or arrival.
     pub hints: Vec<String>,
+    /// Solar arrays and battery in one line and whether to show it as a warning; `None` while
+    /// there is nothing to tell.
+    pub solar: Option<(String, bool)>,
     /// The line about the next leg, for a while after its date has changed about the fresh
     /// journey; empty while the attitude control has failed.
     pub next_flight: String,
@@ -735,7 +748,7 @@ pub fn instruments(voyage: &Voyage) -> Instruments {
     let destination = voyage.flight().config.destination.body();
     let goal = destination.state(ship.t);
     let reference = voyage.reference();
-    let full = Ship::default();
+    let full = Ship::new(voyage.ship_id());
     let gauge = |text: String, share: f64| Gauge { text, share: share.clamp(0.0, 1.0) };
     let percent = |x: f64| {
         let whole = x * 100.0;
@@ -853,9 +866,66 @@ pub fn instruments(voyage: &Voyage) -> Instruments {
             [line, crash_keys(voyage).into()]
         }),
         hints: hints(voyage),
+        solar: solar_line(voyage),
         next_flight,
         next_flight_short,
     }
+}
+
+/// Shown while the arrays are out or moving, while the battery is low and for a while after a
+/// change.
+fn solar_line(voyage: &Voyage) -> Option<(String, bool)> {
+    if voyage.learning() || voyage.crash().is_some() {
+        return None;
+    }
+    let power = voyage.power();
+    let (share, turns) = voyage.arrays_shown();
+    let (state, attitude) = voyage.render_state();
+    let env = voyage.power_env(state, attitude);
+    let forced = power.forced(&env);
+    let low = power.charge() < LOW;
+    let opening = power.wanted_open() && forced.is_none();
+    let moving = if opening { share < 1.0 } else { share > 0.0 };
+    if !(moving || share > 0.0 || low || power.notice > 0.0) {
+        return None;
+    }
+    let mut now = power.clone();
+    (now.out, now.turns) = ((share * f64::from(FOLD_TICKS)).round() as u32, turns);
+    let kilowatts = |w: f64| grouped(w / 1e3, 0);
+    let arrays = match forced {
+        _ if moving && opening => t!("klappt aus", "opening").to_string(),
+        Some(why) => {
+            let why = why.reason();
+            let folded =
+                if moving { t!("klappt ein", "folding") } else { t!("eingeklappt", "folded") };
+            format!("{folded}: {why}")
+        }
+        None if moving => t!("klappt ein", "folding").into(),
+        None => {
+            let solar = now.solar(&env);
+            let balance = if env.main > 0.0 || env.docked {
+                0.0
+            } else {
+                solar - design(voyage.ship_id()).battery.load
+            };
+            let balance = if balance == 0.0 {
+                String::new()
+            } else {
+                let sign = if balance > 0.0 { "+" } else { "" };
+                format!(" ({sign}{})", kilowatts(balance))
+            };
+            if share == 0.0 {
+                format!("{}{balance}", t!("eingeklappt", "folded"))
+            } else if env.covered > 0.99 {
+                format!("{}{balance}", t!("Schatten", "shadow"))
+            } else {
+                format!("{} kW{balance}", kilowatts(solar))
+            }
+        }
+    };
+    let percent = power.charge() * 100.0;
+    let battery = t!(format!("Akku {percent:.0} %"), format!("battery {percent:.0}%"));
+    Some((format!("Solar {arrays} · {battery}"), low))
 }
 
 fn assist_info(voyage: &Voyage) -> Option<AssistInfo> {
@@ -904,6 +974,9 @@ fn alerts(voyage: &Voyage) -> Vec<Alert> {
         }
         if voyage.docking().is_some_and(|(_, r)| docking::behind(&r)) {
             add(Severity::Warning, behind_text().into());
+        }
+        if !voyage.learning() && voyage.power().charge() <= 0.0 {
+            add(Severity::Warning, flat_text().into());
         }
         if vessel.ship().propellant <= 0.0 {
             add(Severity::Critical, empty_text().into());

@@ -27,6 +27,9 @@
 //! - `FLIPBURN_SWARM=<s>` (see [`scenario`](crate::scenario)) and `FLIPBURN_SWARM_VIEW=<deg>`: look
 //!   past the ship at the chosen or most urgent rock, turned aside by that many degrees.
 //! - `FLIPBURN_THROTTLE`: throttle 0 to 1 by hand; without it the autopilot flies.
+//! - `FLIPBURN_ARRAYS=<share>`: draw the solar arrays at this fold share (0 stowed, 1 out)
+//!   whatever the flight says, turned to the Sun once fully out; `FLIPBURN_ARRAY_TURN=<deg>` sets
+//!   the turn of all three instead.
 //! - `FLIPBURN_DATE=YYYY-MM-DD`, `FLIPBURN_HOUR=<h>`: instant of the picture.
 //! - `FLIPBURN_PLACE=<body>` (English name, e.g. `earth`): stand near a body and look at it, with
 //!   `FLIPBURN_RADII` (distance from its centre in body radii, default 4), `FLIPBURN_PHASE` (angle
@@ -52,15 +55,18 @@
 //!   `FLIPBURN_TERMINAL=1|selection|conflict|template` opens the board terminal (selection, file
 //!   conflict, template question), with `FLIPBURN_QUESTION`, see `terminal`.
 //! - `FLIPBURN_PERF=1`: with the performance display (F3).
-//! - `FLIPBURN_MENU=main|save|load|settings|restart`: with that page of the pause
+//! - `FLIPBURN_MENU=main|save|load|settings|restart|ships`: with that page of the pause
 //!   menu open. Saves and settings come from `FLIPBURN_SAVES` and `FLIPBURN_SETTINGS`,
 //!   see `menu`.
 //! - `FLIPBURN_THRUSTERS=x,y,z,rx,ry,rz`: thruster command for push and turn in the body frame,
 //!   each -1 to 1.
 //! - `FLIPBURN_WARP=<s>`: in the warp mode (argument `warp`), the jump held at that time; see
 //!   [`warp`](crate::warp).
-//! - `FLIPBURN_WITHOUT=ship,guns,text,rings`: hide the ship, only its guns, the writing or the
-//!   docking rings.
+//! - `FLIPBURN_WITHOUT=ship,guns,jets,station,text,rings`: hide the ship, only its guns, the
+//!   plumes and puffs, the stations, the writing or the docking rings.
+//! - `FLIPBURN_SHIP=<code>` (`swift`, `kestrel`, `heron`, `albatross`): fly this ship (see
+//!   `main`); also without the helper. The pictures of the choice of ship (`assets/portraits`) are
+//!   taken with it, see the book.
 //! - `FLIPBURN_EXPLOSION=<s>`: the explosion this many seconds after contact, frozen; while
 //!   measuring, time runs on from there. With `FLIPBURN_PLACE` that body's surface is used
 //!   (`FLIPBURN_RADII=1`), and then `FLIPBURN_ELEVATION` is the camera's elevation above the
@@ -70,7 +76,7 @@
 //!   (`FLIPBURN_DISTANCE=640` also switches off its pull-back).
 
 use crate::{
-    Game, ScreenState, ShipView, View,
+    Game, ScreenState, ShipView, View, arrays,
     blast::Blast,
     corridor::Corridor,
     environment::Surroundings,
@@ -81,7 +87,7 @@ use crate::{
     planets::Maps,
     ship_model::{Model, ShipModel},
     ship_view::{Firing, Place, Plume, Puff, ShipCamera},
-    station::StationModels,
+    station::{self, StationModels},
     ui::UiRoot,
 };
 use bevy::{
@@ -98,7 +104,9 @@ use bevy::{
     winit::{UpdateMode, WinitSettings},
 };
 use mission::{
-    Focus, globe,
+    Focus,
+    fleet::design,
+    globe,
     hud::body_name,
     map::MapCam,
     scene::{self, quat_to_scene, to_scene},
@@ -244,12 +252,14 @@ pub struct Exploding(Blast);
 
 /// Every frame: sets the requested explosion as [`Blast`] (advancing its time while measuring) and
 /// applies `FLIPBURN_ZOOM`.
+#[allow(clippy::too_many_arguments)]
 pub fn explosion(
     mut commands: Commands,
     test: Option<ResMut<Exploding>>,
     real: Option<Res<Blast>>,
     shot: Option<Res<Shot>>,
     time: Res<Time<Real>>,
+    game: Res<Game>,
     mut view: ResMut<ShipView>,
     mut frames: Local<u32>,
 ) {
@@ -259,7 +269,8 @@ pub fn explosion(
         && shot.is_some()
         && let Some(distance) = number("FLIPBURN_ZOOM")
     {
-        view.orbit.distance = distance.clamp(scene::MIN_DISTANCE, scene::MAX_DISTANCE);
+        let closest = design(game.ship_id()).cameras.min_distance;
+        view.orbit.distance = distance.clamp(closest, scene::MAX_DISTANCE);
     }
     let Some(mut test) = test else { return };
     if shot.is_some_and(|s| s.measure > 0 && s.frame > SETTLE) {
@@ -350,6 +361,7 @@ pub fn setup(
 ) {
     let Ok(path) = std::env::var("FLIPBURN_SCREENSHOT") else { return };
     let voyage = game.voyage();
+    let ship_id = voyage.ship_id();
     if let Some(throttle) = number("FLIPBURN_THROTTLE") {
         if voyage.mode() != Mode::Manual {
             voyage.toggle_manual();
@@ -359,6 +371,10 @@ pub fn setup(
             voyage.set_throttle(throttle);
         }
     }
+    if let Some(share) = number("FLIPBURN_ARRAYS") {
+        let turn = number("FLIPBURN_ARRAY_TURN").map(f64::to_radians);
+        commands.insert_resource(arrays::Forced { share: share.clamp(0.0, 1.0), turn });
+    }
     // Forced thruster levels, shown regardless of the flight.
     if let Ok(text) = std::env::var("FLIPBURN_THRUSTERS") {
         let v: Vec<f64> = text.split(',').filter_map(|x| x.trim().parse().ok()).collect();
@@ -366,7 +382,8 @@ pub fn setup(
             let limits = voyage.vessel().limits();
             let push = DVec3::new(x, y, z) * RCS_MANUAL;
             let turn = DVec3::new(rx, ry, rz) * limits.accel;
-            commands.insert_resource(Firing(thrusters::levels(push, turn, limits)));
+            let ship = voyage.ship_id();
+            commands.insert_resource(Firing(thrusters::levels(ship, push, turn, limits)));
         }
     }
     let (mut ship, attitude) = voyage.render_state();
@@ -432,7 +449,8 @@ pub fn setup(
     }
     view.orbit.look_from(toward);
     if let Some(distance) = number("FLIPBURN_DISTANCE") {
-        view.orbit.distance = distance.clamp(scene::MIN_DISTANCE, scene::MAX_DISTANCE);
+        let closest = design(ship_id).cameras.min_distance;
+        view.orbit.distance = distance.clamp(closest, scene::MAX_DISTANCE);
     }
     // Row length a multiple of 256 bytes, then the readback needs no padding.
     let size = window.physical_size() & UVec2::new(!63, !0);
@@ -463,6 +481,8 @@ pub fn hide(
     mut bodies: ParamSet<(
         Query<&mut Visibility, Or<(With<Model>, With<Plume>, With<Puff>, With<Gun>)>>,
         Query<&mut Visibility, With<Gun>>,
+        Query<&mut Visibility, Or<(With<Plume>, With<Puff>)>>,
+        Query<&mut Visibility, With<station::Root>>,
     )>,
     mut text: Query<&mut Node, With<UiRoot>>,
     mut gizmos: ResMut<GizmoConfigStore>,
@@ -470,6 +490,12 @@ pub fn hide(
     let (Some(_), Ok(without)) = (shot, std::env::var("FLIPBURN_WITHOUT")) else { return };
     if without.contains("ship") {
         bodies.p0().iter_mut().for_each(|mut v| *v = Visibility::Hidden);
+    }
+    if without.contains("jets") {
+        bodies.p2().iter_mut().for_each(|mut v| *v = Visibility::Hidden);
+    }
+    if without.contains("station") {
+        bodies.p3().iter_mut().for_each(|mut v| *v = Visibility::Hidden);
     }
     if without.contains("guns") {
         bodies.p1().iter_mut().for_each(|mut v| *v = Visibility::Hidden);

@@ -5,6 +5,7 @@
 //! Everything is given in the axes of the 3D scene (or the ship model: nose along +X) and in
 //! metres. Seen from outside, triangles run counter-clockwise.
 
+use crate::fleet::{NOZZLE_RADIUS, Nozzle};
 use crate::scene::Star;
 use sim::Vec3;
 use std::f64::consts::TAU;
@@ -80,7 +81,7 @@ impl MeshData {
     }
 }
 
-/// Dimensions of the ship model (`kestrel.glb`) in m. The nose is on +X, the centre is at the
+/// Dimensions of the model of the Kestrel (`kestrel.glb`) in m. The nose is on +X, the centre is at the
 /// origin, the nozzle mouth at `TAIL_X`.
 pub const NOSE_X: f64 = 50.0;
 /// x of the nozzle mouth of the ship model in m, see [`NOSE_X`].
@@ -142,11 +143,13 @@ fn beam(count: u32, peak: [f64; 3], rim: [f64; 3], width: impl Fn(f64) -> f64) -
     mesh
 }
 
-/// Position of the plume's root in the ship frame and its size (length, radius) in m at a throttle
-/// of 0 to 1. `None`: no plume.
-pub fn plume_shape(exhaust: f64) -> Option<(Vec3, f64, f64)> {
+/// Position of the plume's root in the ship frame and its size (length, radius) in m for one
+/// engine at a throttle of 0 to 1. `None`: no plume.
+pub fn plume_shape(nozzle: &Nozzle, exhaust: f64) -> Option<(Vec3, f64, f64)> {
     let e = exhaust.clamp(0.0, 1.0);
-    (e > 0.0).then(|| (Vec3::new(TAIL_X + 1.0, 0.0, 0.0), 30.0 + 250.0 * e, 3.0 + 3.0 * e))
+    let size = nozzle.radius / NOZZLE_RADIUS;
+    let root = nozzle.mouth + Vec3::new(size, 0.0, 0.0);
+    (e > 0.0).then_some((root, (30.0 + 250.0 * e) * size, (3.0 + 3.0 * e) * size))
 }
 
 /// Light on the night side, so that bodies stay visible.
@@ -220,6 +223,8 @@ mod tests {
 
     #[test]
     fn plume_follows_the_throttle() {
+        let nozzle = &crate::fleet::design(sim::ShipId::Kestrel).nozzles[0];
+        let plume_shape = |e| plume_shape(nozzle, e);
         assert_eq!(plume_shape(0.0), None);
         let (root, short, _) = plume_shape(0.1).unwrap();
         // Just behind the nozzle mouth, still inside the open nozzle.

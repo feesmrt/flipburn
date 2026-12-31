@@ -5,10 +5,9 @@
 //!
 //! The lamps only hit the ship: planets, stars and plume have their own lighting or none.
 
-use crate::{
-    model::TAIL_X,
-    scene::{render_light, to_scene},
-};
+use crate::fleet::{NOZZLE_RADIUS, design};
+use crate::scene::{render_light, to_scene};
+use sim::ShipId;
 use sim::{Body, Vec3};
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -127,26 +126,58 @@ pub const ENGINE_COLOR: [f32; 3] = [0.36, 0.56, 1.0];
 /// Illuminance 20 m in front of one lamp at full thrust, as a factor of the Sun at 1 AU. All three
 /// lamps only meet on the axis.
 const ENGINE_AT_20_M: f64 = 0.35;
-/// How far a lamp reaches in m: to the back of the shield, never to the bow.
-pub const ENGINE_RANGE: f64 = 45.0;
-/// Placement of the three lamps: just behind the nozzle mouth and just outside it, so that they
-/// look into the nozzle and past the outside of the cone onto the shield. They are spotlights: one
-/// shadow map each instead of six as with point lights.
+/// How far a lamp of the Kestrel reaches in m: to the back of the shield, never to the bow.
+const ENGINE_RANGE: f64 = 45.0;
+/// Placement of the three lamps of the Kestrel: just behind the nozzle mouth and just outside it,
+/// so that they look into the nozzle and past the outside of the cone onto the shield. They are
+/// spotlights: one shadow map each instead of six as with point lights.
 const ENGINE_BEHIND: f64 = 6.0;
 const ENGINE_RADIUS: f64 = 9.5;
+/// How far in front of the mouth the lamps aim.
+const ENGINE_AHEAD: f64 = 10.0;
+/// Half the opening angle of a lamp in radians: the nozzle rim and the back of the shield lie
+/// inside.
+pub const ENGINE_ANGLE: f64 = 1.1;
 
-/// A lamp position in the body frame of the scene (nose +X), `index` 0 to 2.
-pub fn engine_position(index: u32) -> Vec3 {
-    let angle = 2.0 * PI * (f64::from(index) + 0.25) / 3.0;
-    let (s, c) = angle.sin_cos();
-    Vec3::new(TAIL_X - ENGINE_BEHIND, ENGINE_RADIUS * c, ENGINE_RADIUS * s)
+/// Where the lamps of the exhaust belong. Three lamps serve all engines of a ship together: they
+/// are placed around the middle of the cluster and grow with it.
+#[derive(Clone, Copy, Debug)]
+pub struct EngineLight {
+    /// Middle of the nozzle mouths, body frame of the scene (nose +X).
+    pub centre: Vec3,
+    /// Size of the cluster, 1 for the Kestrel. Distances grow with it, the strength with its
+    /// square.
+    pub size: f64,
 }
 
-/// Where the lamps aim on the axis (in front of the nozzle throat) and half the opening angle in
-/// radians: the nozzle rim and the back of the shield lie inside.
-pub const ENGINE_AIM: Vec3 = Vec3::new(TAIL_X + 10.0, 0.0, 0.0);
-/// Half the opening angle of a lamp in radians, see [`ENGINE_AIM`].
-pub const ENGINE_ANGLE: f64 = 1.1;
+/// The engine light of a ship.
+pub fn engine_light(ship: ShipId) -> EngineLight {
+    let nozzles = design(ship).nozzles;
+    let sum = nozzles.iter().fold(Vec3::ZERO, |sum, n| sum + n.mouth);
+    let centre = sum * (1.0 / nozzles.len() as f64);
+    let reach = nozzles.iter().map(|n| (n.mouth - centre).length() + n.radius);
+    EngineLight { centre: to_scene(centre), size: reach.fold(0.0, f64::max) / NOZZLE_RADIUS }
+}
+
+impl EngineLight {
+    /// The position of lamp `index`, 0 to 2.
+    pub fn position(&self, index: u32) -> Vec3 {
+        let angle = 2.0 * PI * (f64::from(index) + 0.25) / 3.0;
+        let (s, c) = angle.sin_cos();
+        let ring = Vec3::new(-ENGINE_BEHIND, ENGINE_RADIUS * c, ENGINE_RADIUS * s);
+        self.centre + ring * self.size
+    }
+
+    /// Where the lamps aim, on the axis of the cluster (in front of the nozzle throat).
+    pub fn aim(&self) -> Vec3 {
+        self.centre + Vec3::new(ENGINE_AHEAD * self.size, 0.0, 0.0)
+    }
+
+    /// How far a lamp reaches, m.
+    pub fn range(&self) -> f64 {
+        ENGINE_RANGE * self.size
+    }
+}
 
 /// Strength of each lamp at a throttle of 0 to 1: illuminance at 20 m as a factor of the Sun at 1
 /// AU. It follows the radiated power, so it is linear.
@@ -178,6 +209,7 @@ pub fn power_up(t: f64) -> f64 {
 mod tests {
     use super::*;
     use crate::globe::viewpoint;
+    use crate::model::TAIL_X;
     use sim::{AU, time::from_date};
 
     #[test]
@@ -263,12 +295,14 @@ mod tests {
         assert_eq!(engine_strength(0.0), 0.0);
         assert_eq!(engine_strength(0.5) * 2.0, engine_strength(1.0));
         assert_eq!(engine_strength(3.0), engine_strength(1.0));
+        let lamps = engine_light(ShipId::Kestrel);
+        assert_eq!((lamps.centre, lamps.size), (Vec3::new(TAIL_X, 0.0, 0.0), 1.0));
         for i in 0..3 {
-            let p = engine_position(i);
+            let p = lamps.position(i);
             assert!(p.x < TAIL_X);
             assert!((p.y.hypot(p.z) - ENGINE_RADIUS).abs() < 1e-9);
             // Rim of the mouth and rim of the shield lie inside the cone.
-            let axis = (ENGINE_AIM - p).normalize();
+            let axis = (lamps.aim() - p).normalize();
             for target in [Vec3::new(TAIL_X, 7.5, 0.0), Vec3::new(TAIL_X + 15.0, 11.3, 0.0)] {
                 for flip in [-1.0, 1.0] {
                     let target = Vec3::new(target.x, flip * target.y, 0.0);

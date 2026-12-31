@@ -576,41 +576,22 @@ def nozzle(material):
                      ao=m.ao(1.5).max(0.25))
 
 
-# outline of the blade as in spine.blade: (radial, leading edge, trailing edge)
-BLADE = [(5.4, 14.6, -1.2), (8.0, 12.6, -2.4), (17.0, 2.4, -8.6), (26.0, -9.0, -15.5)]
-FINS = 38  # across the chord, running like the heat pipes
-
-
-def chord_position(m):
-    """Position across the blade: 0 at the trailing edge, 1 at the leading edge."""
-    leading = constant(m, BLADE[0][1])
-    trailing = constant(m, BLADE[0][2])
-    for (r0, u0, h0), (r1, u1, h1) in zip(BLADE, BLADE[1:]):
-        t = ((m.radius - r0) / (r1 - r0)).max(0.0).min(1.0)
-        leading = leading + t * (u1 - u0)
-        trailing = trailing + t * (h1 - h0)
-    return (m.x - trailing) / (leading - trailing)
-
-
 def radiator(material):
-    """Warm, matte black-grey ceramic: continuous fins along the heat pipes, only a
+    """Warm, matte black-grey ceramic with fine grooves running outwards, and a
     narrow red-brown temper colour at the root."""
     m = Tree(material)
-    blade = m.radius.smoothstep(6.2, 6.5)
-    fin = (chord_position(m) * FINS).fract()
-    ridge = abs(fin - 0.5) * 2.0  # 0 middle of the fin, 1 slot
-    slot = ridge.smoothstep(0.45, 0.95) * blade
+    groove = ((m.angles * m.radius) / 0.19).fract()
+    slot = (abs(groove - 0.5) * 2.0).smoothstep(0.45, 0.95)
     cloud = m.noise(0.28, detail=3, shift=13.0)
-    colour = m.scale_colour(m.colour((0.020, 0.0165, 0.0145)), 1.0 + (cloud - 0.5) * 0.3)
+    colour = m.scale_colour(m.colour((0.026, 0.022, 0.020)), 1.0 + (cloud - 0.5) * 0.3)
     colour = m.scale_colour(colour, 1.0 - slot * 0.45)
-    ripple = m.radius + (m.noise(0.8, detail=3, shift=71.0) - 0.5) * 1.6
-    # narrow temper colour at the foot of the blade, the plinth below only tinted
-    tempering = ripple.smoothstep(8.6, 6.4) * (0.2 + 0.8 * blade)
-    colour = m.mix(colour, (0.052, 0.017, 0.010), tempering * 0.8)
-    rounded_path, _ = m.edge(0.04)
-    roughness = 0.93 + (cloud - 0.5) * 0.08
+    ripple = m.radius + (m.noise(0.8, detail=3, shift=71.0) - 0.5) * 1.2
+    colour = m.mix(colour, (0.075, 0.024, 0.012), ripple.smoothstep(6.0, 3.8) * 0.8)
+    rounded_path, edge = m.edge(0.04)
+    colour = m.mix(colour, (0.16, 0.15, 0.14), edge.smoothstep(0.08, 0.2) * 0.7)
+    roughness = 0.82 + (cloud - 0.5) * 0.08
     height = slot * -0.012
-    return outputs(m, colour, roughness, 0.0, height, rounded_path)
+    return outputs(m, colour, roughness, 0.1, height, rounded_path)
 
 
 def radiator_pipe(material):
@@ -625,11 +606,10 @@ def radiator_pipe(material):
 
 
 def glow(material):
-    """Orange-red glow; in the radiators fading towards the tip."""
+    """Orange-red glow; only faint at the root of the heat radiators."""
     m = Tree(material)
-    on_blade = m.radius.greater(5.8) * m.x.greater(-34.0)
-    run = (1.0 - m.radius.smoothstep(6.0, 14.2) * 0.96)
-    strength = (1.0 - on_blade) * 0.5 + on_blade * run * 0.62
+    radiator_root = m.radius.greater(3.6) * m.x.greater(-32.6) * m.x.less(-30.5)
+    strength = (1.0 - radiator_root) * 0.5 + radiator_root * 0.26
     flicker = 0.82 + 0.36 * m.noise(1.4, detail=2)
     hot = strength * flicker
     light = m.scale_colour(m.mix((0.85, 0.035, 0.0), (1.0, 0.16, 0.004), hot.smoothstep(0.3, 0.65)), hot)
@@ -651,6 +631,56 @@ def window(material):
     light = m.scale_colour(tone, strength)
     colour = m.colour((0.035, 0.038, 0.045))
     return outputs(m, colour, constant(m, 0.18), 0.0, constant(m, 0.0), None, light, ao=constant(m, 1.0))
+
+
+CELL = (0.163, 0.108)  # size of one solar cell, m
+
+
+def cells(material, origin=(0.0, 0.0, 0.0)):
+    """Solar cells: dark blue-black with a fine grid, thin silvery conductors and
+    a slightly different tone from cell to cell. `origin` is where the centre of
+    the panel stands while baking."""
+    m = Tree(material)
+    u, w = m.x - origin[0], m.z - origin[2]
+    cu, cw = u / CELL[0], w / CELL[1]
+    du, dw = cu.fract(), cw.fract()
+    du, dw = du.min(1.0 - du) * CELL[0], dw.min(1.0 - dw) * CELL[1]
+    gap = du.min(dw).smoothstep(0.0065, 0.0035)
+    # two thin fingers across every cell
+    finger = (cu * 2.0).fract()
+    finger = abs(finger - 0.5).smoothstep(0.035, 0.015) * (1.0 - gap)
+    # conductors: every eighth column and along the middle of the panel
+    lead = (u / (CELL[0] * 8.0)).fract()
+    lead = (lead.min(1.0 - lead) * CELL[0] * 8.0).smoothstep(0.014, 0.008)
+    lead = lead.max(abs(w - 0.0).smoothstep(0.012, 0.007))
+    tone = m.rng(cu.floor(), cw.floor(), 3.0)
+    block = m.rng((cu / 8.0).floor(), (w.greater(0.0)), 9.0)
+    colour = m.scale_colour(m.colour((0.008, 0.016, 0.060)), 0.7 + tone * 0.5 + block * 0.35)
+    colour = m.mix(colour, (0.020, 0.012, 0.055), m.rng(cu.floor(), cw.floor(), 7.0).greater(0.86) * 0.7)
+    colour = m.mix(colour, (0.10, 0.12, 0.17), finger * 0.45)
+    colour = m.mix(colour, (0.16, 0.17, 0.19), gap * 0.75)
+    colour = m.mix(colour, (0.55, 0.56, 0.58), lead)
+    roughness = 0.24 + tone * 0.08 + gap * 0.25 + lead * 0.1
+    metalness = 0.55 + lead * 0.35 - gap * 0.3
+    height = gap * -0.002 + lead * 0.002
+    return outputs(m, colour, roughness, metalness, height, None, ao=constant(m, 1.0))
+
+
+def backing(material, origin=(0.0, 0.0, 0.0)):
+    """Back of the blanket: pale foil laid over a lattice of stiffening tapes."""
+    m = Tree(material)
+    u, w = m.x - origin[0], m.z - origin[2]
+    du, dw = (u / 0.66).fract(), (w / 0.46).fract()
+    du, dw = du.min(1.0 - du) * 0.66, dw.min(1.0 - dw) * 0.46
+    tape = du.min(dw).smoothstep(0.022, 0.014)
+    crease = m.noise_at(u * 2.2, w * 3.4, 5.0, detail=3)
+    colour = m.scale_colour(m.colour((0.52, 0.47, 0.36)), 0.9 + (crease - 0.5) * 0.35)
+    colour = m.mix(colour, (0.62, 0.62, 0.60), tape * 0.85)
+    patch = m.rng((u / 0.66).floor(), (w / 0.46).floor(), 2.0).greater(0.85)
+    colour = m.mix(colour, (0.40, 0.33, 0.20), patch * 0.5)
+    roughness = 0.52 + (crease - 0.5) * 0.3 - tape * 0.08
+    height = tape * 0.003 + (crease - 0.5) * 0.012
+    return outputs(m, colour, roughness, 0.25, height, None, ao=constant(m, 1.0))
 
 
 def constant(m, x):
@@ -812,8 +842,9 @@ def use_gpu(scene):
     scene.cycles.device = "GPU"
 
 
-def bake(objects, trees, size, folder, only=None):
-    """Bake all passes; returns {atlas: {pass: file}}."""
+def bake(objects, trees, size, folder, only=None, formats=None):
+    """Bake all passes; returns {atlas: {pass: file}}. `formats` overrides the file
+    format of single passes."""
     scene = bpy.context.scene
     use_gpu(scene)
     b = scene.render.bake
@@ -829,6 +860,7 @@ def bake(objects, trees, size, folder, only=None):
         obj.select_set(True)
         bpy.context.view_layer.objects.active = obj
         for pass_name, (colour_space, samples_, shape) in PASSES.items():
+            shape = (formats or {}).get(pass_name, shape)
             if only and pass_name not in only:
                 continue
             t0 = time.time()

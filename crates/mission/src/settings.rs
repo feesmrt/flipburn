@@ -4,6 +4,7 @@
 use crate::{defence::Frequency, menu::text};
 use lang::{Lang, t};
 use serde_json::{Value, json};
+use sim::ShipId;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -41,6 +42,8 @@ pub struct Settings {
     pub arrows: bool,
     /// How often swarms of asteroids come.
     pub asteroids: Frequency,
+    /// The ship chosen last; the next start flies it.
+    pub ship: ShipId,
 }
 
 /// Looks like having no settings.
@@ -58,6 +61,7 @@ impl Default for Settings {
             performance: false,
             arrows: true,
             asteroids: Frequency::Rare,
+            ship: ShipId::Kestrel,
         }
     }
 }
@@ -204,6 +208,7 @@ impl Settings {
                 .as_str()
                 .and_then(Frequency::from_code)
                 .unwrap_or(default.asteroids),
+            ship: json["ship"].as_str().and_then(ShipId::from_code).unwrap_or(default.ship),
         }
     }
 
@@ -221,6 +226,7 @@ impl Settings {
             "performance": self.performance,
             "arrows": self.arrows,
             "asteroids": self.asteroids.code(),
+            "ship": self.ship.code(),
         });
         // A link stays a link.
         let target = fs::canonicalize(path).unwrap_or_else(|_| path.into());
@@ -276,6 +282,7 @@ mod tests {
             performance: true,
             arrows: false,
             asteroids: Frequency::Often,
+            ship: ShipId::Heron,
         };
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path), settings);
@@ -309,6 +316,7 @@ mod tests {
         let loaded = Settings::load(&path);
         assert!(loaded.arrows && loaded.performance);
         assert_eq!(loaded.asteroids, Frequency::Rare);
+        assert_eq!(loaded.ship, ShipId::Kestrel);
     }
 
     #[test]

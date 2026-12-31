@@ -34,6 +34,7 @@
 //! The resources `Game`, `View`, `ShipView` and `ScreenState` are defined here because loading a
 //! save and restarting replace them as a set (`menu`).
 
+mod arrays;
 mod arrows;
 mod blast;
 mod corridor;
@@ -51,6 +52,7 @@ mod outage;
 mod perf;
 mod planets;
 mod play;
+mod refit;
 mod rocks;
 mod scenario;
 mod screenshot;
@@ -64,14 +66,15 @@ mod warp;
 
 use bevy::prelude::*;
 use mission::{
-    Destination, Flight, FlightConfig, Focus, Voyage,
+    Destination, FlightConfig, Focus, Voyage,
+    fleet::design,
     look::Look,
     map::{MapCam, Pose},
     scene::{CameraMode, DockCamera, OrbitCamera, to_scene},
     screen::{Screen, ViewKind},
     station::Site,
 };
-use sim::{Body, time::from_date};
+use sim::{Body, ShipId, time::from_date};
 use std::sync::{Mutex, PoisonError};
 
 /// Fira Mono, replaces Bevy's built-in font, which is cut down to ASCII and has no umlauts.
@@ -87,6 +90,11 @@ impl Game {
     /// Mutable access to the voyage without locking; a poisoned lock is ignored.
     pub fn voyage(&mut self) -> &mut Voyage {
         self.0.get_mut().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Which ship is flown, for systems that only read.
+    pub fn ship_id(&self) -> ShipId {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).ship_id()
     }
 }
 
@@ -134,12 +142,17 @@ fn start_config() -> FlightConfig {
     }
 }
 
-/// The voyage as it begins at program start, also used by restart. With `outage` the ship starts
-/// with all systems locked.
-fn fresh_voyage(outage: bool) -> Result<Voyage, String> {
-    let config = start_config();
-    let flight = Flight::new(config).map_err(|e| mission::hud::error_text(config, e))?;
-    let mut voyage = Voyage::new(flight);
+/// The configuration the journey shown began with: as long as nothing differs from it, there is
+/// nothing to save on quitting.
+#[derive(Resource)]
+pub struct Initial(pub FlightConfig);
+
+/// The voyage as it begins at program start, also used by restart, with `ship`: its thrust is the
+/// highest step up to 0.3 g that leaves propellant to spare. With `outage` the ship is the Kestrel
+/// and starts with all systems locked.
+fn fresh_voyage(outage: bool, ship: ShipId) -> Result<Voyage, String> {
+    let ship = if outage { ShipId::Kestrel } else { ship };
+    let mut voyage = Voyage::new_journey(ship, start_config()).map_err(|r| r.text())?;
     if outage {
         voyage.start_outage();
         // Even the first frame is locked; `outage` releases the systems.
@@ -150,19 +163,33 @@ fn fresh_voyage(outage: bool) -> Result<Voyage, String> {
 
 /// View and camera at program start: ship view, camera on the sunlit side, map focused on the Sun.
 fn start_look(voyage: &Voyage) -> Look {
+    let mut orbit = OrbitCamera::sunlit(to_scene(-voyage.render_state().0.pos));
+    orbit.distance = design(voyage.ship_id()).cameras.start_distance;
     Look {
         view: ViewKind::Ship,
-        orbit: OrbitCamera::sunlit(to_scene(-voyage.render_state().0.pos)),
+        orbit,
         camera: CameraMode::default(),
         map: Pose::default(),
         focus: Some(Focus::Body(Body::Sun)),
     }
 }
 
+/// The ship of the first journey: `FLIPBURN_SHIP=<code>` for pictures and measurements, else the
+/// one chosen last in the settings.
+fn chosen_ship() -> Result<ShipId, String> {
+    match std::env::var("FLIPBURN_SHIP") {
+        Ok(code) => ShipId::from_code(&code).ok_or_else(|| {
+            let known: Vec<_> = ShipId::ALL.iter().map(|s| s.code()).collect();
+            format!("unknown ship \"{code}\" in FLIPBURN_SHIP; known: {}", known.join(", "))
+        }),
+        Err(_) => Ok(menu::Options::from_env().settings.ship),
+    }
+}
+
 /// Builds the app and runs it. Exits with status 1 if the first flight cannot be planned.
 fn main() {
     let failure = outage::requested();
-    let voyage = match fresh_voyage(failure) {
+    let voyage = match chosen_ship().and_then(|ship| fresh_voyage(failure, ship)) {
         Ok(voyage) => voyage,
         Err(e) => {
             eprintln!("Error: {e}");
@@ -194,10 +221,12 @@ fn main() {
         corridor::CorridorPlugin,
         arrows::ArrowsPlugin,
         guns::GunsPlugin,
+        arrays::ArraysPlugin,
         rocks::RocksPlugin,
         defence_hud::DefenceHudPlugin,
     ));
     app.insert_resource(ClearColor(Color::BLACK))
+        .insert_resource(Initial(voyage.pending))
         .insert_resource(Game(Mutex::new(voyage)))
         .insert_resource(View::new(cam))
         .init_resource::<map::MapFrame>()
@@ -237,6 +266,8 @@ fn main() {
                     rocks::feed.run_if(menu::closed),
                 )
                     .chain(),
+                // Before anything draws the ship.
+                refit::refit,
                 ui::cameras,
                 ship_view::camera,
                 ship_view::ship,
@@ -247,7 +278,7 @@ fn main() {
                 ship_view::light,
                 ship_view::shine,
                 ship_view::engine,
-                station::place,
+                (station::place, station::adapter).chain(),
                 (corridor::draw, arrows::draw).chain(),
                 (map::camera, map::panels, planets::update_map, map::sky, map::draw).chain(),
                 (

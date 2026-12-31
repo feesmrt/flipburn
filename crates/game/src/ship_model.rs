@@ -1,4 +1,4 @@
-//! The ship model `assets/kestrel.glb`: load it (through [`glb`](crate::glb)), then show it.
+//! The model of the ship (its [`Design`](mission::fleet::Design)) in `assets`: load it (through [`glb`](crate::glb)), then show it.
 //! [`spawn`] is called from `ship_view::setup`; [`progress`] runs in `Update`; [`lights`] is added
 //! by the learning mode. The module owns [`ShipModel`].
 
@@ -7,8 +7,6 @@ use bevy::{prelude::*, text::FontSize, world_serialization::WorldInstanceReady};
 use lang::t;
 use mission::screen::ViewKind;
 
-/// Model file in `assets`.
-const FILE: &str = "kestrel.glb";
 /// Factor on the emissive strength of the file, so that bloom takes hold.
 pub(crate) const GLOW: f32 = 1.5;
 /// Reflectance of non-metallic surfaces (Bevy's default 0.5, i.e. 4 % specular). With the default
@@ -44,8 +42,8 @@ pub struct Model;
 pub struct Status;
 
 /// Attaches the model under `ship`, starts loading and adds the status text.
-pub fn spawn(commands: &mut Commands, assets: &AssetServer, ship: Entity) {
-    let loader = Loader::new(assets, FILE, "Ship model");
+pub fn spawn(commands: &mut Commands, assets: &AssetServer, ship: Entity, file: &'static str) {
+    let loader = Loader::new(assets, file, "Ship model");
     commands
         .spawn((WorldAssetRoot(loader.scene()), Visibility::Hidden, Model, ChildOf(ship)))
         .observe(ready);

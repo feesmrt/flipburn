@@ -8,15 +8,19 @@
 //! -Y). Besides the normal game it handles the learning mode, where keys are locked ([`Systems`])
 //! and programs of the player steer through [`Helm`], [`Pilot`] and [`burn::Program`].
 
+use crate::fleet::design;
 use crate::{
     Destination, Flight, FlightConfig, Planner,
+    array_control::{ArrayProgram, Exercise, Report, START_ENERGY},
     burn::{self, Burn, End, Engine},
+    control::step_g,
     defence::Defence,
     docking::{self, keys},
     flight::orbit_target,
     hud::PlanFailure,
-    leg::{Legs, Refusal},
+    leg::{self, Legs, Refusal},
     lens,
+    power::{self, Power},
     scene::reference_body,
     station::{self, BESIDE, Site},
     thrusters,
@@ -25,13 +29,14 @@ use crate::{
 use lang::Text;
 use sim::{
     AU, Aim, Anchor, Assist, Body, Choice, G0, Helm, Impact, ManualInput, Mode, Near, Obstacle,
-    Pilot, Quat, SimClock, State, Station, Vec3, Vessel,
+    Pilot, Quat, ShipId, SimClock, State, Station, Vec3, Vessel,
     attitude::NOSE,
     autopilot::{Target, replan, replan_moving},
     clock::TICKS_PER_SECOND,
     docking::{Docking, Fault, Relative, Touch},
     impact::find_impact,
     ship::Ship,
+    solar,
     time::{DAY, from_date},
     vessel::Activity,
 };
@@ -159,6 +164,10 @@ pub struct Reading {
     pub stick: bool,
 }
 
+/// Hint: the arrays cannot be opened in the learning mode yet.
+pub const ARRAYS_HINT: Text =
+    Text::new("Solarzellen bleiben vorerst eingeklappt", "The solar arrays stay folded for now");
+
 /// Comma while docking.
 pub const DOCK_REFERENCE_HINT: Text =
     Text::new("Beim Docken gilt immer die Station", "While docking it is always the station");
@@ -203,6 +212,8 @@ pub struct Systems {
     pub drill: bool,
     /// The guns by hand and automatic defence on or off (that chapter is done).
     pub guns: bool,
+    /// The solar arrays run on the player's program (that chapter is reached).
+    pub arrays: bool,
 }
 
 impl Systems {
@@ -238,6 +249,10 @@ pub struct Controls {
     /// Full thruster force (Shift); only acts in docking mode and is no input by itself.
     pub full: bool,
 }
+
+/// The share of the planned Δv that a new journey should have in the tank, see
+/// [`Voyage::new_journey`].
+const JOURNEY_RESERVE: f64 = 1.25;
 
 /// The journey being played: ship, clock, flight plan and everything shown about them.
 pub struct Voyage {
@@ -300,14 +315,31 @@ pub struct Voyage {
     pub(crate) rested: bool,
     /// Guns, hull and swarm.
     pub(crate) defence: Defence,
+    /// Solar arrays and battery.
+    pub(crate) power: Power,
+    /// The program behind the arrays of the learning mode.
+    pub(crate) array_program: Option<Arc<dyn ArrayProgram>>,
+    /// The exercise for the arrays that is running.
+    pub(crate) exercise: Option<Exercise>,
+    pub(crate) exercise_report: Option<Report>,
 }
 
 impl Voyage {
-    /// The ship is at the start of the plan, the autopilot flies.
+    /// The Kestrel is at the start of the plan, the autopilot flies.
     pub fn new(flight: Flight) -> Self {
+        Self::with_ship(flight, ShipId::Kestrel)
+    }
+
+    /// Which ship is flown.
+    pub fn ship_id(&self) -> ShipId {
+        self.vessel.ship().id
+    }
+
+    /// Like [`Voyage::new`] with another ship.
+    pub fn with_ship(flight: Flight, ship: ShipId) -> Self {
         let start = flight.plan.start;
         let flight_date = flight.config.date;
-        let mut vessel = Vessel::new(start, Ship::default(), flight.config.g * G0);
+        let mut vessel = Vessel::new(start, Ship::new(ship), flight.config.g * G0);
         engage(&mut vessel, &flight, &flight);
         let mut clock = SimClock::new(start.t);
         clock.set_limit(Some(from_date(2050, 1, 1) - start.t));
@@ -348,7 +380,11 @@ impl Voyage {
             long_burn: false,
             legs: Legs { date: flight_date, ..Legs::default() },
             rested: false,
-            defence: Defence::default(),
+            defence: Defence::new(ship),
+            power: Power::new(ship),
+            array_program: None,
+            exercise: None,
+            exercise_report: None,
         };
         voyage.sync_reference();
         voyage
@@ -388,7 +424,7 @@ impl Voyage {
     fn beside(&self, ship: State, attitude: Quat) -> Option<Station> {
         match self.vessel.docking() {
             Some(docking) => Some(docking.station),
-            None => self.anchor().station(ship, attitude),
+            None => self.anchor().station(self.ship_id(), ship, attitude),
         }
     }
 
@@ -410,7 +446,7 @@ impl Voyage {
         let (ship, attitude) = self.render_state();
         self.crash.is_none()
             && self.vessel.docking().is_none()
-            && self.anchor().switchable(ship, attitude)
+            && self.anchor().switchable(self.ship_id(), ship, attitude)
     }
 
     /// Switches between orbit and station; the choice holds until no station is
@@ -471,6 +507,14 @@ impl Voyage {
         if self.systems.is_none() && systems.is_some() {
             self.input.hold = false;
             self.vessel.set_input(self.input);
+        }
+        // The ship battery takes over from the emergency battery.
+        let arrays = |s: Option<Systems>| s.is_some_and(|s| s.arrays);
+        if arrays(systems)
+            && !arrays(self.systems)
+            && self.power.energy >= design(self.ship_id()).battery.capacity
+        {
+            self.power.energy = START_ENERGY;
         }
         self.systems = systems;
         self.sync_reference();
@@ -624,7 +668,7 @@ impl Voyage {
         let near = Site::ALL
             .map(|site| {
                 let station = self.station(site);
-                (docking::distance(&station, ship, attitude), site, station)
+                (docking::distance(self.ship_id(), &station, ship, attitude), site, station)
             })
             .into_iter()
             .filter(|n| n.0 <= docking::RANGE)
@@ -632,12 +676,13 @@ impl Voyage {
         let Some((_, site, station)) = near else {
             return self.show_hint(DOCKING_RANGE_HINT);
         };
-        let port = site.ports()[docking::nearest(site, &station, ship, attitude)];
+        let id = self.ship_id();
+        let port = site.ports()[docking::nearest(id, site, &station, ship, attitude)];
         self.enter_manual();
         while self.clock.warp() > docking::WARP {
             self.clock.slower();
         }
-        self.vessel.set_docking(Some(Docking { station, port, align: false }));
+        self.vessel.set_docking(Some(Docking { station, port, align: false, ship: id }));
     }
 
     fn undock(&mut self) {
@@ -711,6 +756,80 @@ impl Voyage {
         }
     }
 
+    /// Solar arrays and battery.
+    pub fn power(&self) -> &Power {
+        &self.power
+    }
+
+    /// What arrays and battery meet at `state`.
+    pub(crate) fn power_env(&self, state: State, attitude: Quat) -> power::Env {
+        let pretend = self.exercise.as_ref().map(|e| e.pretend(self.vessel.ticks()));
+        let (shade, pretended) = pretend.unwrap_or_default();
+        power::Env {
+            programmed: self.learning(),
+            pretended,
+            attitude,
+            pos: state.pos,
+            covered: solar::covered(state.pos, self.vessel.bodies()).max(shade),
+            main: self.vessel.main_engine(),
+            docking: self.vessel.docking().is_some(),
+            docked: self.vessel.docked().is_some(),
+            alarm: self.defence.running(),
+        }
+    }
+
+    /// How far the arrays are out (0 to 1) and their turns in radians, at the shown instant.
+    /// Stowed in the learning mode until its chapter about them.
+    pub fn arrays_shown(&self) -> (f64, Vec<f64>) {
+        if !self.arrays_running() {
+            return (0.0, vec![0.0; self.ship_id().spec().arrays.len()]);
+        }
+        let (state, attitude) = self.render_state();
+        let clock = self.clock.snapshot();
+        let ahead = clock.ticks.saturating_sub(self.power.ticks) as f64 + clock.remainder;
+        // Nothing moves on after an impact.
+        let ahead = if self.crash.is_some() { 0.0 } else { ahead };
+        self.power.shown(ahead, &self.power_env(state, attitude))
+    }
+
+    /// Why the arrays are folded whatever the player chose, if something forces them.
+    pub fn arrays_forced(&self) -> Option<power::Forced> {
+        let (state, attitude) = self.render_state();
+        self.power.forced(&self.power_env(state, attitude))
+    }
+
+    /// Shift+T: the player wants the arrays open, or folded.
+    pub fn toggle_arrays(&mut self) {
+        if self.crash.is_some() {
+            return;
+        }
+        if self.learning() {
+            // From the chapter about them on the key belongs to the exercise.
+            if !self.arrays_running() {
+                self.show_hint(ARRAYS_HINT);
+            }
+            return;
+        }
+        self.power.open = !self.power.open;
+        self.power.notice = power::NOTICE;
+    }
+
+    /// Takes the arrays and the battery over the control step the ship has just made.
+    fn tend_power(&mut self) {
+        let ticks = self.vessel.ticks();
+        if !self.arrays_running() {
+            self.power.ticks = ticks;
+        } else if ticks > self.power.ticks {
+            let env = self.power_env(self.vessel.state(), self.vessel.attitude());
+            let before = self.power.forced(&env);
+            self.power.step(ticks, &env, self.array_program.as_deref());
+            if self.power.forced(&env) != before {
+                self.power.notice = power::NOTICE;
+            }
+            self.watch_exercise();
+        }
+    }
+
     /// The ship.
     pub fn vessel(&self) -> &Vessel {
         &self.vessel
@@ -777,7 +896,7 @@ impl Voyage {
             return None;
         }
         let (ship, attitude) = self.render_state();
-        let away = docking::distance(&self.station(site), ship, attitude);
+        let away = docking::distance(self.ship_id(), &self.station(site), ship, attitude);
         (away <= range).then_some(site)
     }
 
@@ -838,15 +957,16 @@ impl Voyage {
         self.activity
     }
 
-    /// Unsmoothed strength of each nozzle of [`thrusters::THRUSTERS`]. Without propellant all stay
+    /// Unsmoothed strength of each nozzle of the ship ([`crate::fleet::Design::thrusters`]). Without propellant all stay
     /// dark, even if the ship is still turning. The fine thrust of docking mode is drawn stronger
     /// than it is ([`FINE_SHOWN`]), otherwise it could hardly be seen.
-    pub fn thruster_levels(&self) -> [f64; thrusters::COUNT] {
+    pub fn thruster_levels(&self) -> Vec<f64> {
+        let ship = self.ship_id();
         if self.vessel.ship().propellant <= 0.0 {
-            return [0.0; thrusters::COUNT];
+            return vec![0.0; design(ship).thrusters.len()];
         }
         let gain = if self.vessel.docking().is_some() { FINE_SHOWN } else { 1.0 };
-        thrusters::levels(self.activity.rcs * gain, self.activity.turn, self.vessel.limits())
+        thrusters::levels(ship, self.activity.rcs * gain, self.activity.turn, self.vessel.limits())
     }
 
     /// Rate of turn of the heading on the map in rad/s, counter-clockwise positive.
@@ -900,6 +1020,7 @@ impl Voyage {
     pub fn advance(&mut self, real_dt: f64) {
         let dt = if real_dt.is_finite() { real_dt.clamp(0.0, MAX_FRAME) } else { 0.0 };
         self.hint = (self.hint - dt).max(0.0);
+        self.power.notice = (self.power.notice - dt).max(0.0);
         self.poll();
         self.tend_legs(dt);
         self.sync_reference();
@@ -952,7 +1073,9 @@ impl Voyage {
                 self.vessel.set_input(self.input);
             }
             let fuel = self.vessel.ship().propellant > 0.0;
+            self.drive_exercise();
             self.vessel.advance_to(self.vessel.ticks() + step);
+            self.tend_power();
             if self.engine.step(self.vessel.max_accel(), step, fuel) {
                 self.input.throttle = 0.0;
                 self.vessel.set_input(self.input);
@@ -982,9 +1105,22 @@ impl Voyage {
             && self.vessel.ticks() + self.vessel.step_ticks() <= ticks
         {
             self.vessel.advance_to(self.vessel.ticks() + self.vessel.step_ticks());
+            self.tend_power();
             self.note_rest();
         }
+        // Step by step for the arrays and the battery, again without changing the flight.
+        while self.arrays_running()
+            && self.vessel.impact().is_none()
+            && !self.vessel.departed()
+            && self.vessel.ticks() + self.vessel.step_ticks() <= ticks
+        {
+            self.drive_exercise();
+            self.vessel.advance_to(self.vessel.ticks() + self.vessel.step_ticks());
+            self.tend_power();
+        }
+        self.drive_exercise();
         self.vessel.advance_to(ticks);
+        self.tend_power();
         self.note_rest();
     }
 
@@ -1099,7 +1235,10 @@ impl Voyage {
 
     fn poll(&mut self) {
         match self.new_flight.poll() {
-            Some(Ok(flight)) => self.begin(flight),
+            Some(Ok(flight)) => match self.beyond_tank(&flight) {
+                Some(refusal) => self.legs.refusal = Some(refusal),
+                None => self.begin(flight),
+            },
             Some(Err(error)) => {
                 self.legs.refusal = None;
                 self.error = Some(error);
@@ -1113,6 +1252,62 @@ impl Voyage {
             None => {}
         }
         self.poll_leg();
+    }
+
+    /// Why the ship cannot fly `flight` with a full tank, if it cannot. The highest thrust step
+    /// named follows from the plan: the propellant of a flip and burn grows as the root of the
+    /// thrust.
+    fn beyond_tank(&self, flight: &Flight) -> Option<Refusal> {
+        let ship = Ship::new(self.ship_id());
+        let needed = flight.plan.delta_v() * leg::RESERVE;
+        if self.learning() || needed <= ship.delta_v() {
+            return None;
+        }
+        // A little below, as the plan at another thrust meets the planet elsewhere.
+        let most = 0.97 * flight.config.g * (ship.delta_v() / needed).powi(2);
+        let step = (most * 20.0).floor() / 20.0;
+        Some(if step >= ship.id.spec().thrust_g.0 {
+            Refusal::Fuel(Some(step))
+        } else {
+            Refusal::Range(ship.id)
+        })
+    }
+
+    /// A new journey with `ship`: the flight of `config` with its thrust, or with the highest
+    /// step below it that the ship has and that leaves a quarter of the propellant over
+    /// (`JOURNEY_RESERVE`), so that the player can still change their mind on the way. If no
+    /// step does, the highest one that a full tank flies at all.
+    ///
+    /// # Errors
+    ///
+    /// If there is no plan, or the destination is beyond the ship at every thrust.
+    pub fn new_journey(ship: ShipId, mut config: FlightConfig) -> Result<Self, Refusal> {
+        config.g = step_g(config.g, 0, ship);
+        let full = Ship::new(ship).delta_v();
+        let mut tight = None;
+        loop {
+            let flight = Flight::new(config).map_err(|_| Refusal::NoWay)?;
+            let needed = flight.plan.delta_v();
+            if needed * JOURNEY_RESERVE <= full {
+                return Ok(Self::setting_out(flight, ship));
+            }
+            if needed * leg::RESERVE <= full {
+                tight = tight.or(Some(flight));
+            }
+            let lower = step_g(config.g, -1, ship);
+            if lower >= config.g {
+                return tight.map(|f| Self::setting_out(f, ship)).ok_or(Refusal::Range(ship));
+            }
+            config.g = lower;
+        }
+    }
+
+    /// The voyage of `new_journey` on `flight`.
+    fn setting_out(flight: Flight, ship: ShipId) -> Self {
+        let config = flight.config;
+        let mut voyage = Self::with_ship(flight, ship);
+        voyage.pending = config;
+        voyage
     }
 
     /// Puts the ship on the plan of `flight`.
@@ -1138,7 +1333,7 @@ impl Voyage {
 
     /// A fresh journey with `flight`; time warp and pause stay.
     fn take_over(&mut self, flight: Flight) -> Self {
-        let mut next = Self::new(flight);
+        let mut next = Self::with_ship(flight, self.ship_id());
         while next.clock.warp() < self.clock.warp() {
             next.clock.faster();
         }
@@ -1152,6 +1347,12 @@ impl Voyage {
         next.journey = self.journey + 1;
         next.set_engine_program(self.program.clone(), self.long_burn);
         next.defence.keep_choices(&self.defence);
+        next.power.open = self.power.open;
+        next.array_program = self.array_program.clone();
+        // The ship battery of the learning mode stays as it is.
+        if self.learning() {
+            next.power.energy = self.power.energy;
+        }
         if self.outage {
             next.start_outage();
         } else if self.attitude_failed() {
@@ -2546,6 +2747,7 @@ mod tests {
         engine: false,
         drill: false,
         guns: false,
+        arrays: false,
     };
 
     /// Every key and every button that could change something on the ship.
@@ -2679,6 +2881,7 @@ mod tests {
             engine: false,
             drill: true,
             guns: true,
+            arrays: true,
         };
         let mut v = outage(all);
         let up = Controls { throttle: 1.0, ..Controls::default() };

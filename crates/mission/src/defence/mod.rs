@@ -31,16 +31,18 @@ pub use voyage::{
     SWARM_DISTANCE,
 };
 
-use mounts::{MOUNTS, MUZZLE};
+use crate::fleet::design;
+use mounts::Mount;
 use sim::{
-    Quat, Vec3,
+    Quat, ShipId, Vec3,
     debris::{Field, TICK},
 };
 use std::sync::Arc;
 
 /// The hull without damage, in percent.
 pub const HULL: u32 = 100;
-/// Rounds on board.
+/// Rounds on board the Kestrel; the other ships carry their own
+/// ([`crate::fleet::Design::ammunition`]).
 pub const AMMUNITION: u32 = 6000;
 /// Rounds in the magazines of a practice. So few that rounds fired past the rocks, or at rocks
 /// that pass anyway, are missed at the end.
@@ -109,11 +111,13 @@ struct Schedule {
 /// Hull, ammunition, guns and the swarm around the ship.
 #[derive(Clone, Debug)]
 pub struct Defence {
+    /// Whose guns and hull these are.
+    ship: ShipId,
     frequency: Frequency,
     automatic: bool,
     hull: u32,
     ammunition: u32,
-    turrets: [Turret; 4],
+    turrets: Vec<Turret>,
     field: Field,
     courses: Vec<Course>,
     /// The tick the state belongs to.
@@ -143,14 +147,22 @@ pub struct Defence {
 }
 
 impl Default for Defence {
-    /// Whole, full, automatic, and no swarms.
+    /// The Kestrel: whole, full, automatic, and no swarms.
     fn default() -> Self {
+        Self::new(ShipId::Kestrel)
+    }
+}
+
+impl Defence {
+    /// Whole, full, automatic, and no swarms.
+    pub fn new(ship: ShipId) -> Self {
         Self {
+            ship,
             frequency: Frequency::Off,
             automatic: true,
             hull: HULL,
-            ammunition: AMMUNITION,
-            turrets: Default::default(),
+            ammunition: design(ship).ammunition,
+            turrets: design(ship).mounts.iter().map(Turret::resting_on).collect(),
             field: Field::default(),
             courses: Vec::new(),
             tick: 0,
@@ -174,8 +186,8 @@ impl Default for Defence {
 
 impl Defence {
     /// A fresh ship at clock tick `tick`.
-    pub(crate) fn at(tick: u64) -> Self {
-        Self { tick, ..Self::default() }
+    pub(crate) fn at(ship: ShipId, tick: u64) -> Self {
+        Self { tick, ..Self::new(ship) }
     }
 
     /// Hull left, 0 to [`HULL`] percent.
@@ -194,8 +206,8 @@ impl Defence {
     pub fn frequency(&self) -> Frequency {
         self.frequency
     }
-    /// The guns in the order of [`mounts::MOUNTS`].
-    pub fn turrets(&self) -> &[Turret; 4] {
+    /// The guns in the order of [`crate::fleet::Design::mounts`].
+    pub fn turrets(&self) -> &[Turret] {
         &self.turrets
     }
     /// The rocks around, relative to the ship.
@@ -296,6 +308,7 @@ impl Defence {
     /// ship now.
     pub fn start_swarm(&mut self, seed: u64, tick: u64, thrust: Vec3, attitude: Quat) {
         self.field = Field::new(seed);
+        self.field.ship = self.ship;
         self.courses.clear();
         (self.selected, self.order) = (None, None);
         (self.tick, self.since) = (tick, tick);
@@ -327,7 +340,7 @@ impl Defence {
             if self.courses.iter().any(|c| c.rock == rock.id) {
                 continue;
             }
-            let hit = fire::time_to_hit(rock, thrust, attitude)
+            let hit = fire::time_to_hit(self.ship.spec().hull, rock, thrust, attitude)
                 .map(|t| self.tick + (t / TICK).ceil() as u64);
             self.courses.push(Course { rock: rock.id, hit });
         }
@@ -342,7 +355,8 @@ impl Defence {
         let strikes = self.field.step(env.thrust, env.from, env.to);
         self.tick += 1;
         for strike in strikes {
-            self.hull = self.hull.saturating_sub(damage(strike.size));
+            let lost = (f64::from(damage(strike.size)) / design(self.ship).toughness).round();
+            self.hull = self.hull.saturating_sub(lost as u32);
             if out.strike.is_none_or(|s| s.size < strike.size) {
                 out.strike = Some(strike);
             }
@@ -362,19 +376,21 @@ impl Defence {
     }
 
     /// The tasks of the guns for the coming tick.
-    fn tasks(&mut self, env: Env) -> [Option<fire::Task>; 4] {
+    fn tasks(&mut self, env: Env) -> Vec<Option<fire::Task>> {
         let attitude = env.from;
+        let mounts = self.mounts();
         if !self.running() {
-            return [None; 4];
+            return vec![None; mounts.len()];
         }
         // A program takes the place of the automatic defence.
         if let Some(gunner) = self.gunner.clone().filter(|_| self.automatic && !self.fire) {
             if self.tick.is_multiple_of(fire::GUNNER_TICKS) {
                 self.order = self.ask(&*gunner, env);
             }
-            return self.order.map_or([None; 4], |order| {
-                fire::ordered(&self.field, &order, self.tick, attitude)
-            });
+            return match &self.order {
+                Some(order) => fire::ordered(&self.field, order, self.tick, mounts, attitude),
+                None => vec![None; mounts.len()],
+            };
         }
         if self.automatic && !self.fire {
             let urgent: Vec<u32> = self
@@ -382,12 +398,20 @@ impl Defence {
                 .into_iter()
                 .filter(|&id| self.time_to_hit(id).is_some())
                 .collect();
-            return fire::assign(&self.field, &urgent, &self.turrets, attitude);
+            return fire::assign(&self.field, &urgent, &self.turrets, mounts, attitude);
         }
         // By hand: the chosen rock; with the key held and none chosen, the most urgent one.
         let target =
             self.selected.or_else(|| self.by_urgency().first().copied().filter(|_| self.fire));
-        target.map_or([None; 4], |id| fire::all_on(&self.field, id, attitude, self.fire))
+        match target {
+            Some(id) => fire::all_on(&self.field, id, mounts, attitude, self.fire),
+            None => vec![None; mounts.len()],
+        }
+    }
+
+    /// The places of the guns.
+    fn mounts(&self) -> &'static [Mount] {
+        design(self.ship).mounts
     }
 
     /// Asks the program of the player.
@@ -419,12 +443,16 @@ impl Defence {
             return None;
         }
         self.record.aim(view, point);
-        let permit = std::array::from_fn(|gun| {
-            let mount = &MOUNTS[gun];
-            let wanted = attitude.inverse().rotate(point) - mount.pivot();
-            let error = sim::attitude::angle_between(self.turrets[gun].direction(mount), wanted);
-            gunner.fire(view, error)
-        });
+        let permit = self
+            .mounts()
+            .iter()
+            .zip(&self.turrets)
+            .map(|(mount, turret)| {
+                let wanted = attitude.inverse().rotate(point) - mount.pivot();
+                let error = sim::attitude::angle_between(turret.direction(mount), wanted);
+                gunner.fire(view, error)
+            })
+            .collect();
         Some(fire::Order { rock: view.id, point, tick: self.tick, permit })
     }
 
@@ -433,7 +461,7 @@ impl Defence {
         let tasks = self.tasks(env);
         let attitude = env.from;
         for (gun, task) in tasks.into_iter().enumerate() {
-            let mount = &MOUNTS[gun];
+            let mount = &self.mounts()[gun];
             let turret = &mut self.turrets[gun];
             turret.target = task.map(|t| t.rock);
             turret.wanted = task.map(|t| mount.angles(t.direction));
@@ -460,7 +488,7 @@ impl Defence {
             let side = side.normalize();
             let scattered = (aim + side * (size * c) + aim.cross(side) * (size * s)).normalize();
             self.field.fire(Round {
-                pos: attitude.rotate(mount.pivot()) + aim * MUZZLE,
+                pos: attitude.rotate(mount.pivot()) + aim * mount.muzzle(),
                 vel: scattered * fire::MUZZLE_SPEED,
                 age: 0,
                 target: turret.target.unwrap_or(0),
@@ -504,9 +532,10 @@ impl Defence {
             }
         }
         if self.reloading {
-            let rounds = ticks.saturating_mul(RELOAD_PER_TICK).min(u64::from(AMMUNITION)) as u32;
-            self.ammunition = (self.ammunition + rounds).min(AMMUNITION);
-            self.reloading = self.ammunition < AMMUNITION;
+            let full = design(self.ship).ammunition;
+            let rounds = ticks.saturating_mul(RELOAD_PER_TICK).min(u64::from(full)) as u32;
+            self.ammunition = (self.ammunition + rounds).min(full);
+            self.reloading = self.ammunition < full;
         }
     }
 
@@ -522,7 +551,7 @@ impl Defence {
         (self.repairing, self.repaired) = (on && self.hull < HULL, 0);
     }
     pub(crate) fn set_reloading(&mut self, on: bool) {
-        self.reloading = on && self.ammunition < AMMUNITION;
+        self.reloading = on && self.ammunition < design(self.ship).ammunition;
     }
 
     /// The ship takes the next leg: its own swarms.

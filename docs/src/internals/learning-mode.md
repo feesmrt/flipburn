@@ -62,5 +62,9 @@ interface exists.
 Every exported function takes three `f64` and returns one `f64`; `bool` is 0.0
 or 1.0. The scanner's list and the rocks of the defence are written into a
 buffer in the program's memory before each call; `aim` is called three times,
-once for each number of its point. `Program` implements
+once for each number of its point. The arrays of chapter 7 use the same buffer;
+`steer` is called once per array and `Program` implements
+`mission::array_control::ArrayProgram`. Its readings are rounded to a tenth of a
+degree, so a ship at rest asks the same question again and the answer comes from
+the cache. `Program` implements
 `mission::defence::Gunner`, so the same calls take the guns in a practice. A result that is not finite stops the program.

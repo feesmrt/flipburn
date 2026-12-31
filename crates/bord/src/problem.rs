@@ -85,6 +85,7 @@ const PLAYER_FILES: [&str; System::COUNT] = [
     "engine.rs",
     "scanner.rs",
     "defence.rs",
+    "solar.rs",
 ];
 
 fn primary(diagnose: &Value) -> Option<&Value> {
@@ -161,7 +162,11 @@ fn exported_function(diagnose: &Value, system: System) -> &'static Function {
         .flat_map(|s| list(s, "text"))
         .find_map(|line| {
             let line = text(line, "text");
-            functions.iter().find(|f| line.contains(&format!("program::{};", f.name)))
+            // Chapter 7 names its method as `Array::name`.
+            functions.iter().find(|f| {
+                line.contains(&format!("program::{};", f.name))
+                    || line.contains(&format!("Array::{};", f.name))
+            })
         })
         .unwrap_or(&functions[0])
 }
@@ -178,6 +183,19 @@ fn frame_problem(diagnose: &Value, source: &str, system: System) -> Problem {
         .and_then(|p| function_line(source, p.0).map(|i| (p.0, i as u32 + 1)));
     let line = line.or(old.map(|a| a.1));
     let (title, explanation) = match text(&diagnose["code"], "code") {
+        // The method of chapter 7: not inside `impl`, or without `self`.
+        "E0599" if system == System::Solar && *name == "power" => (
+            t!("Die Methode power fehlt", "The method power is missing").to_string(),
+            t!(
+                format!(
+                    "power gehört in den Block impl Array {{ }} und muss so beginnen: {signature}"
+                ),
+                format!(
+                    "power belongs inside the block impl Array {{ }} and has to start like this: \
+                     {signature}"
+                )
+            ),
+        ),
         "E0425" | "E0423" if old.is_some() => (
             t!(format!("Die Funktion {name} fehlt"), format!("The function {name} is missing")),
             t!(
@@ -205,7 +223,7 @@ fn frame_problem(diagnose: &Value, source: &str, system: System) -> Problem {
                 )
             ),
         ),
-        "E0603" => (
+        "E0603" | "E0624" => (
             t!(format!("Vor {name} fehlt pub"), format!("pub is missing before {name}")),
             t!(
                 format!(

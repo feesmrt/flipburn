@@ -161,6 +161,7 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
 /// When the view changes: activates the matching cameras and attaches all UI roots to the active
 /// one. Acts only on a change.
 #[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments)]
 pub fn cameras(
     mut commands: Commands,
     screen: Res<ScreenState>,
@@ -168,10 +169,12 @@ pub fn cameras(
     map: Single<(Entity, &mut Camera), (With<MapCamera>, Without<ShipCamera>, Without<MapScene>)>,
     mut scene: Single<&mut Camera, (With<MapScene>, Without<ShipCamera>, Without<MapCamera>)>,
     roots: Query<Entity, With<UiRoot>>,
+    added: Query<(), Added<UiRoot>>,
     mut shown: Local<Option<ViewKind>>,
 ) {
     let view = screen.0.view;
-    if *shown == Some(view) {
+    // Also when a root appears later, as the status of the ship model after a change of ship.
+    if *shown == Some(view) && added.is_empty() {
         return;
     }
     *shown = Some(view);

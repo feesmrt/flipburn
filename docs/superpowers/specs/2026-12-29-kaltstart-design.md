@@ -24,7 +24,8 @@ system after another, and then really flies with it.
 | 4 | Engine | `triebwerk.rs` | several conditions, own function | Ship accelerates |
 | 5 | Sensors | `sensoren.rs` | lists, `for`, `Option`, `match` | Names, map, distances |
 | 6 | Defence | `defence.rs` | `match`, bug hunt, `struct` | fire control of the guns (see the defence design) |
-| 7 | Orbit | `orbit.rs` | `enum`, states | own orbit autopilot |
+| 7 | Solar arrays | `solar.rs` | `enum` with `match`, method, `&mut` (see the solar and fleet design) | arrays and battery |
+| 8 | Orbit | `orbit.rs` | states | own orbit autopilot |
 
 After that: asteroids and PDCs, station and docking.
 
@@ -74,7 +75,7 @@ manually. Manual control is unlocked again before attitude control, with a simpl
 - Locked until then, including via buttons: turn, hold, attitude thrusters, thrust.
   A note names the failed system.
 - Unlocked per task, see chapter 2.
-- Autopilot (P) and orbit (4) remain locked until chapter 7.
+- Autopilot (P) and orbit (4) remain locked until chapter 8.
 - X (thrust off) is always allowed as an emergency stop.
 
 ## Technical

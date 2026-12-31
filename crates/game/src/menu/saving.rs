@@ -2,9 +2,9 @@
 //! because the voyage is exchanged. Called from `menu` (`perform` and `keep`); no systems of its
 //! own.
 
-use super::Store;
+use super::{Options, Store};
 use crate::{
-    Game, ScreenState, ShipView, View, blast::Blast, fresh_voyage, map, outage::Outage,
+    Game, Initial, ScreenState, ShipView, View, blast::Blast, fresh_voyage, map, outage::Outage,
     start_config, start_look, terminal::Terminal,
 };
 use bevy::prelude::*;
@@ -13,11 +13,14 @@ use bord::{
     saves::{self, Mode, SaveGame, Slot, SlotState},
 };
 use mission::{
-    Destination, Voyage, hud,
+    Destination, Voyage,
+    fleet::design,
+    hud,
     look::{self, Look},
     map::MapCam,
     menu::{PLACES, Place, text, worth_keeping},
 };
+use sim::ShipId;
 use std::time::UNIX_EPOCH;
 
 /// The current state and whether it is worth saving on its own.
@@ -74,6 +77,7 @@ pub fn gather(world: &mut World) -> Result<Current, String> {
         Some(mut outage) => Some(outage.state().collect().map_err(|e| e.to_string())?),
         None => None,
     };
+    let initial = world.get_resource::<Initial>().map_or_else(start_config, |i| i.0);
     let mut game = world.resource_mut::<Game>();
     let voyage = game.voyage();
     let label = look::Label {
@@ -84,7 +88,7 @@ pub fn gather(world: &mut World) -> Result<Current, String> {
     let worth = match &learning {
         Some(learning) => !saves::is_untouched(learning),
         // In the free game only the flight counts; after a crash none does.
-        None => flight.is_some() && worth_keeping(voyage, start_config()),
+        None => flight.is_some() && worth_keeping(voyage, initial),
     };
     let view = look::to_json(&look, label);
     Ok(Current { game: SaveGame { saved_at: now(), flight, view, learning }, worth })
@@ -147,10 +151,12 @@ pub fn load(world: &mut World, place: u8) -> Result<bool, String> {
     };
     let voyage = match &game.flight {
         Some(flight) => Voyage::from_json(flight),
-        None => fresh_voyage(outage),
+        // Saved after a crash there is no flight: the ship flown now starts over.
+        None => fresh_voyage(outage, world.resource::<Game>().ship_id()),
     }
     .map_err(|why| text::load_failed(&why))?;
-    let look = look::read(&game.view, start_look(&voyage));
+    let closest = design(voyage.ship_id()).cameras.min_distance;
+    let look = look::read(&game.view, start_look(&voyage), closest);
     let current = gather(world).map_err(|why| text::load_failed(&why))?;
     if current.worth {
         write(world, 0, &current.game).map_err(|why| text::load_failed(&why))?;
@@ -165,15 +171,23 @@ pub fn load(world: &mut World, place: u8) -> Result<bool, String> {
     Ok(crashed)
 }
 
-/// Deletes programs and progress in the learning mode; the saves stay. Even if something could not
-/// be removed, the game starts anew with what is there.
-pub fn restart(world: &mut World) -> Result<(), String> {
-    let voyage = fresh_voyage(mode(world) == Mode::Outage)?;
+/// A new journey with `ship`, which is remembered; in the learning mode, always with the Kestrel,
+/// also deletes programs and progress; the saves stay. Even if something could not be removed, the
+/// game starts anew with what is there.
+pub fn restart(world: &mut World, ship: ShipId) -> Result<(), String> {
+    let outage = mode(world) == Mode::Outage;
+    let voyage = fresh_voyage(outage, ship)?;
     let result = match world.get_resource_mut::<Outage>() {
         Some(mut outage) => outage.state().erase().map_err(|e| text::erase_failed(&e.to_string())),
         None => Ok(()),
     };
     let look = start_look(&voyage);
+    if !outage {
+        world.insert_resource(Initial(voyage.pending));
+        let failed = world.resource_mut::<Options>().change(|s| s.ship = ship);
+        install(world, voyage, look);
+        return result.and(failed.map_or(Ok(()), Err));
+    }
     install(world, voyage, look);
     result
 }

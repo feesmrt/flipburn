@@ -245,6 +245,7 @@ fn outage() -> Voyage {
         engine: true,
         drill: false,
         guns: false,
+        arrays: false,
     }));
     v.start_outage();
     programs(&mut v);
@@ -369,9 +370,10 @@ fn broken_files_are_only_an_error() {
             let mut gone = good.clone();
             if let Some(map) = gone.pointer_mut(parent).unwrap().as_object_mut() {
                 map.remove(key);
-                // Only `beside` and `flown` may be left out: saves from before the autopilot
-                // stayed at a station or before the further legs have none.
-                let optional = path == "/vessel/route/beside" || path == "/flown";
+                // Only `beside`, `flown` and `power` may be left out: saves from before the
+                // autopilot stayed at a station, before the further legs or before the solar
+                // arrays have none.
+                let optional = ["/vessel/route/beside", "/flown", "/power"].contains(&&*path);
                 assert_eq!(survive(&gone), optional, "without {path}");
             }
             for bad in [json!(null), json!(-1), json!(1e308), json!("x"), json!([])] {
