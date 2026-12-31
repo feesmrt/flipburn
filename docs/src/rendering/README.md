@@ -9,6 +9,7 @@ without graphics.
 | `planet.wgsl` | planet surfaces, atmosphere, Saturn's rings |
 | `instruments.wgsl` | the HUD |
 | `plume.wgsl` | the jets of the main engines |
+| `space.wgsl` | lens flare, nebula haze and cool tint |
 | `blast.wgsl`, `blast_show.wgsl` | the explosion |
 | `warp/lens.wgsl` | the black hole of the [warp gates](../physics/warp.md), only with the feature `warp` |
 
@@ -17,4 +18,5 @@ no German umlauts.
 
 - [Cameras and layers](cameras.md)
 - [Planets, air and sky](planets-and-sky.md)
+- [The looks of space](space.md)
 - [Ship, station and blast](ship-station-blast.md)

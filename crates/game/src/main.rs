@@ -60,6 +60,7 @@ mod scenario;
 mod screenshot;
 mod ship_model;
 mod ship_view;
+mod space;
 mod station;
 mod terminal;
 mod textures;
@@ -218,6 +219,7 @@ fn main() {
         planets::PlanetPlugin,
         blast::BlastPlugin,
         plume::PlumePlugin,
+        space::SpacePlugin,
         instruments::InstrumentPlugin,
         screenshot::PacePlugin,
         environment::FilterPlugin,
@@ -253,6 +255,7 @@ fn main() {
                 instruments::setup,
                 dock_panel::setup,
                 perf::setup,
+                space::setup,
             ),
         )
         .add_systems(Update, perf::update.after(ui::cameras))
@@ -300,6 +303,8 @@ fn main() {
                 .chain(),
         )
         .add_systems(Update, blast::systems().after(ship_view::engine))
+        // The looks of space follow the camera and the planets.
+        .add_systems(Update, (space::apply, space::draw).chain().after(ship_view::sky))
         .add_systems(
             Update,
             (blast::crash, screenshot::explosion)

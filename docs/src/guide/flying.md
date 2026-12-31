@@ -12,6 +12,13 @@ relative to the body whose sphere of influence you are in or, near a station,
 If a marker is outside the picture, it sits at the edge on the side you would
 have to turn to.
 
+Fine dust drifts past and shows how you move: nearly still beside a station,
+short streaks at speed. Between the planets lie a few clouds of glowing gas that
+you can fly through, one of them on the way of the first flight. These clouds are
+invented, and they have no effect on the flight. Together with the lens flare of
+the Sun and a cool tint they can be turned down or off under
+[Settings](menu-and-saves.md#settings) → **Effects**.
+
 ## The display (HUD)
 
 | Where | What |

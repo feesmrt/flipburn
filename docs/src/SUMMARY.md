@@ -42,6 +42,7 @@
 - [Rendering](rendering/README.md)
   - [Cameras and layers](rendering/cameras.md)
   - [Planets, air and sky](rendering/planets-and-sky.md)
+  - [The looks of space](rendering/space.md)
   - [Ship, station and blast](rendering/ship-station-blast.md)
 - [Learning mode internals](internals/learning-mode.md)
   - [Add a task or a chapter](internals/add-a-chapter.md)

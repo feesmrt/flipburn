@@ -17,6 +17,7 @@ use crate::{
     rocks::MuzzleLight,
     ship_model::{ShipModel, Status},
     ship_view::ShipRoot,
+    space::{self, HazeImages, Sight},
     station::{self, StationModels},
 };
 use bevy::{
@@ -112,6 +113,7 @@ pub fn memory(
     mut maps: ResMut<Maps>,
     mut materials: ResMut<Assets<PlanetMaterial>>,
     mut surroundings: ResMut<Surroundings>,
+    (mut sight, haze, mut images): (ResMut<Sight>, Res<HazeImages>, ResMut<Assets<Image>>),
     built: Query<
         Entity,
         Or<(
@@ -142,6 +144,7 @@ pub fn memory(
     commands.remove_resource::<GunModel>();
     commands.remove_resource::<StationModels>();
     planets::free(&mut maps, &mut materials);
+    space::free(&mut sight, &haze, &mut images);
     environment::free(&mut commands, &mut surroundings, skies.iter());
     info!("Ship view freed");
 }

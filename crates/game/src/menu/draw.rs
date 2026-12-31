@@ -16,7 +16,7 @@ use mission::{
 };
 
 /// At most this many rows per page
-const ROWS: usize = 12;
+const ROWS: usize = 13;
 /// At most this many buttons per row.
 const COLUMNS: usize = 3;
 

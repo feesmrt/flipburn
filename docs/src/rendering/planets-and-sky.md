@@ -38,5 +38,8 @@ get denser towards the band. Stars, dust and nebulae are invented. The sky is
 computed in the background at start-up (a couple of seconds on an Apple M5 Pro;
 black until then), shown with Bevy's `Skybox` and reflected in the ship.
 
+Clouds that one can fly through are something else, see
+[the looks of space](space.md).
+
 Bevy would refilter the reflection environment every frame; `environment.rs`
 allows it only when `Surroundings::revision` increases.

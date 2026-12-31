@@ -52,6 +52,7 @@ pub mod settings;
 pub mod shipyard;
 pub mod sky;
 pub mod sky_map;
+pub mod space;
 pub mod station;
 pub mod texture;
 pub mod thrusters;

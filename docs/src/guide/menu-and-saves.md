@@ -56,6 +56,7 @@ Settings apply at once and are stored in `einstellungen.json`.
 | VSync | on / off |
 | Shadows | on / off |
 | Antialiasing | off, 2×, 4× |
+| Effects | off, low, high (default): lens flare, drifting dust, nebulae, stronger glow and a cool tint in the ship view; see [the looks of space](../rendering/space.md) |
 | HUD size | 80 % to 140 % |
 | Terminal font size | 80 % to 160 % |
 | Mouse sensitivity | 50 % to 200 % |

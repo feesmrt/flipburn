@@ -35,7 +35,9 @@ FLIPBURN_SCREENSHOT=$PWD/saturn.png FLIPBURN_PLACE=saturn FLIPBURN_RADII=6 \
 | `FLIPBURN_LOOK_SIDE`, `FLIPBURN_LOOK_UP` | look aside by degrees |
 | `FLIPBURN_HARBOR=x,y,z` | ship at this place near Harbor 1, metres in the station frame (x ring axis, z towards the Sun) |
 | `FLIPBURN_DEPOT=x,y,z` | the same near Depot 2 (x along the truss, the docks face −y). It stands at Mars, so add `FLIPBURN_ADVANCE` up to the arrival (about 284100 s for the start flight) and leave `FLIPBURN_THROTTLE` away |
-| `FLIPBURN_SKY=center\|anticenter\|nebula1`…`nebula4` | look at the sky in that direction |
+| `FLIPBURN_SKY=center\|anticenter\|nebula1`…`nebula4\|sun` | look at the sky in that direction, or towards the Sun |
+| `FLIPBURN_NEBULA=<1…7>[,share]` | the ship inside that invented cloud (`mission::space::nebula`), this share of its radius (0.3) off the middle |
+| `FLIPBURN_EFFECTS=off\|low\|high` | the setting Effects for this picture |
 | `FLIPBURN_WITHOUT=ship,guns,jets,station,text,rings` | hide ship, only its guns, plumes and puffs, stations, text and/or the docking rings |
 | `FLIPBURN_SHIP=swift\|kestrel\|heron\|albatross` | fly this ship (also without picture mode); an unknown name is an error |
 | `FLIPBURN_ARRAYS=<0…1>`, `FLIPBURN_ARRAY_TURN=<deg>` | draw the solar arrays at this fold share whatever the flight says (turned to the Sun once fully out, or by the given degrees) |
@@ -84,6 +86,7 @@ Kestrel, Heron and Albatross):
 FLIPBURN_SCREENSHOT=$PWD/swift.png FLIPBURN_SHIP=swift FLIPBURN_ADVANCE=3000 \
   FLIPBURN_DISTANCE=37 FLIPBURN_WINDOW=1280x720 FLIPBURN_ARRAYS=1 \
   FLIPBURN_WITHOUT=text,jets,station FLIPBURN_AZIMUTH=-35 FLIPBURN_ELEVATION=22 \
+  FLIPBURN_EFFECTS=off \
   cargo run --release -p game
 sips -z 360 640 swift.png --out crates/game/assets/portraits/swift.png
 ```

@@ -100,6 +100,12 @@ pub const UI_SCALE: Text = Text::new("Größe der Anzeigen", "HUD size");
 pub const CODE_SCALE: Text = Text::new("Schriftgröße im Terminal", "Terminal font size");
 /// Setting: mouse sensitivity.
 pub const MOUSE: Text = Text::new("Mausempfindlichkeit", "Mouse sensitivity");
+/// Setting: lens flare, dust, nebulae, bloom and tint.
+pub const EFFECTS: Text = Text::new("Effekte", "Effects");
+/// Value of a setting with three steps: the middle one.
+pub const LOW: Text = Text::new("niedrig", "low");
+/// Value of a setting with three steps: the highest.
+pub const HIGH: Text = Text::new("hoch", "high");
 /// Setting: how often swarms of asteroids come.
 pub const ASTEROIDS: Text = Text::new("Asteroiden", "Asteroids");
 /// Setting: the map draws little and frees memory.

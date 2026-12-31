@@ -17,6 +17,48 @@ const MOUSE: (u16, u16, u16) = (50, 200, 25);
 /// Samples per pixel; 1 = off.
 const SAMPLES: [u8; 3] = [1, 2, 4];
 
+/// How much of the looks of space is drawn: lens flare, dust, nebulae, stronger bloom and the
+/// cool tint (see [`crate::space`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Effects {
+    /// None of them.
+    Off,
+    /// Restrained.
+    Low,
+    /// All of it.
+    #[default]
+    High,
+}
+
+impl Effects {
+    /// In the order the menu steps through them.
+    pub const ALL: [Self; 3] = [Self::Off, Self::Low, Self::High];
+
+    /// The name in the settings file and the environment.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Low => "low",
+            Self::High => "high",
+        }
+    }
+
+    /// The setting of a code.
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|e| e.code() == code)
+    }
+
+    /// The name in the current language.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => text::OFF,
+            Self::Low => text::LOW,
+            Self::High => text::HIGH,
+        }
+        .get()
+    }
+}
+
 /// The settings as chosen by the player.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
@@ -30,6 +72,8 @@ pub struct Settings {
     pub shadows: bool,
     /// Anti-aliasing samples per pixel: 1 (off), 2 or 4.
     pub antialiasing: u8,
+    /// The looks of space in the ship view.
+    pub effects: Effects,
     /// Size of the displays in percent, 80 to 140.
     pub ui_scale: u16,
     /// Size of the text in the terminal in percent, 80 to 160.
@@ -57,6 +101,7 @@ impl Default for Settings {
             vsync: true,
             shadows: true,
             antialiasing: 4,
+            effects: Effects::High,
             ui_scale: 100,
             code_scale: 100,
             mouse: 100,
@@ -82,6 +127,8 @@ pub enum Entry {
     Shadows,
     /// [`Settings::antialiasing`].
     Antialiasing,
+    /// [`Settings::effects`].
+    Effects,
     /// [`Settings::ui_scale`].
     UiScale,
     /// [`Settings::code_scale`].
@@ -98,12 +145,13 @@ pub enum Entry {
 
 impl Entry {
     /// In the order of the menu.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Language,
         Self::Fullscreen,
         Self::Vsync,
         Self::Shadows,
         Self::Antialiasing,
+        Self::Effects,
         Self::UiScale,
         Self::CodeScale,
         Self::Mouse,
@@ -120,6 +168,7 @@ impl Entry {
             Self::Vsync => text::VSYNC.get(),
             Self::Shadows => text::SHADOWS.get(),
             Self::Antialiasing => text::ANTIALIASING.get(),
+            Self::Effects => text::EFFECTS.get(),
             Self::UiScale => text::UI_SCALE.get(),
             Self::CodeScale => text::CODE_SCALE.get(),
             Self::Mouse => text::MOUSE.get(),
@@ -151,6 +200,7 @@ impl Settings {
             Entry::Shadows => switch(self.shadows),
             Entry::Antialiasing if self.antialiasing <= 1 => switch(false),
             Entry::Antialiasing => format!("{}x", self.antialiasing),
+            Entry::Effects => self.effects.label().into(),
             Entry::UiScale => percent(self.ui_scale),
             Entry::CodeScale => percent(self.code_scale),
             Entry::Mouse => percent(self.mouse),
@@ -175,6 +225,12 @@ impl Settings {
                 let at = SAMPLES.iter().position(|&s| s == self.antialiasing).unwrap_or(0);
                 let shift = if forward { 1 } else { SAMPLES.len() - 1 };
                 self.antialiasing = SAMPLES[(at + shift) % SAMPLES.len()];
+            }
+            Entry::Effects => {
+                let all = Effects::ALL;
+                let at = all.iter().position(|&e| e == self.effects).unwrap_or(0);
+                let shift = if forward { 1 } else { all.len() - 1 };
+                self.effects = all[(at + shift) % all.len()];
             }
             Entry::UiScale => self.ui_scale = stepped(self.ui_scale, forward, UI_SCALE),
             Entry::CodeScale => self.code_scale = stepped(self.code_scale, forward, CODE_SCALE),
@@ -208,6 +264,10 @@ impl Settings {
             vsync: flag("vsync", default.vsync),
             shadows: flag("shadows", default.shadows),
             antialiasing: samples.filter(|n| SAMPLES.contains(n)).unwrap_or(default.antialiasing),
+            effects: json["effects"]
+                .as_str()
+                .and_then(Effects::from_code)
+                .unwrap_or(default.effects),
             ui_scale: percent("ui_scale", default.ui_scale, UI_SCALE),
             code_scale: percent("code_scale", default.code_scale, CODE_SCALE),
             mouse: percent("mouse", default.mouse, MOUSE),
@@ -230,6 +290,7 @@ impl Settings {
             "vsync": self.vsync,
             "shadows": self.shadows,
             "antialiasing": self.antialiasing,
+            "effects": self.effects.code(),
             "ui_scale": self.ui_scale,
             "code_scale": self.code_scale,
             "mouse": self.mouse,
@@ -287,6 +348,7 @@ mod tests {
             vsync: false,
             shadows: false,
             antialiasing: 1,
+            effects: Effects::Low,
             ui_scale: 120,
             code_scale: 160,
             mouse: 75,
@@ -329,6 +391,7 @@ mod tests {
         assert!(loaded.arrows && loaded.performance && loaded.saving_map);
         assert_eq!(loaded.asteroids, Frequency::Rare);
         assert_eq!(loaded.ship, ShipId::Kestrel);
+        assert_eq!(loaded.effects, Effects::High);
     }
 
     #[test]
@@ -343,6 +406,20 @@ mod tests {
         assert_eq!(seen, ["oft", "aus", "selten"]);
         s.step(Entry::Asteroids, false);
         assert_eq!(s.asteroids, Frequency::Off);
+    }
+
+    #[test]
+    fn effects_step_through_off_low_and_high() {
+        let mut s = Settings::default();
+        let seen: Vec<String> = (0..3)
+            .map(|_| {
+                s.step(Entry::Effects, true);
+                s.value(Entry::Effects)
+            })
+            .collect();
+        assert_eq!(seen, ["aus", "niedrig", "hoch"]);
+        s.step(Entry::Effects, false);
+        assert_eq!(s.effects, Effects::Low);
     }
 
     #[test]
@@ -385,7 +462,10 @@ mod tests {
         let shown: Vec<String> = Entry::ALL.iter().map(|&e| Settings::default().value(e)).collect();
         assert_eq!(
             shown,
-            ["Deutsch", "aus", "an", "an", "4x", "100 %", "100 %", "100 %", "aus", "an", "selten"]
+            [
+                "Deutsch", "aus", "an", "an", "4x", "hoch", "100 %", "100 %", "100 %", "aus", "an",
+                "selten"
+            ]
         );
     }
 }

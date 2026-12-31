@@ -39,8 +39,8 @@
 //!   station's body frame (x ring axis or truss, z towards the Sun); the camera looks past the ship
 //!   at it, `FLIPBURN_LOOK_SIDE` and `FLIPBURN_LOOK_UP` aside. Depot 2 stands at Mars, so the date
 //!   should be near the arrival of a flight there.
-//! - `FLIPBURN_SKY=center|anticenter|nebula1` to `nebula4`: look at the sky towards the galactic
-//!   centre, the anticentre or a nebula, `FLIPBURN_LOOK_SIDE` and `FLIPBURN_LOOK_UP` aside.
+//! - `FLIPBURN_SKY=center|anticenter|nebula1` to `nebula4|sun`: look at the sky towards the
+//!   galactic centre, the anticentre, a nebula of the sky or the Sun, `FLIPBURN_LOOK_SIDE` and `FLIPBURN_LOOK_UP` aside.
 //! - `FLIPBURN_VIEW=map`: the map instead of the ship view, with
 //!   `FLIPBURN_MAP_FOCUS=<body|ship|harbor|depot>`, `FLIPBURN_MAP_SELECT=<…>` (clicked object),
 //!   `FLIPBURN_MAP_DISTANCE` (m), `FLIPBURN_MAP_PITCH` and `FLIPBURN_MAP_YAW` (degrees).
@@ -54,6 +54,9 @@
 //!   `FLIPBURN_AIM` and `FLIPBURN_ADVANCE`) and `FLIPBURN_HINTS=<n>`.
 //!   `FLIPBURN_TERMINAL=1|selection|conflict|template` opens the board terminal (selection, file
 //!   conflict, template question), with `FLIPBURN_QUESTION`, see `terminal`.
+//! - `FLIPBURN_EFFECTS=off|low|high`: the setting "Effects" for this picture.
+//! - `FLIPBURN_NEBULA=<n>[,share]`: the ship inside the invented cloud number n (from 1, see
+//!   `mission::space::nebula`), that share of its radius (0.3) off its middle.
 //! - `FLIPBURN_PERF=1`: with the performance display (F3).
 //! - `FLIPBURN_MENU=main|save|load|settings|restart|ships`: with that page of the pause
 //!   menu open. Saves and settings come from `FLIPBURN_SAVES` and `FLIPBURN_SETTINGS`,
@@ -112,7 +115,9 @@ use mission::{
     map::MapCam,
     scene::{self, quat_to_scene, to_scene},
     screen::ViewKind,
+    settings::Effects,
     sky::{SEED, Sky},
+    space::nebula::CLOUDS,
     station::Site,
     thrusters,
 };
@@ -228,6 +233,21 @@ fn station_spot(game: &mut Game) -> Option<(State, DVec3)> {
     let offset = station.attitude(t).rotate(DVec3::new(x, y, z));
     let state = State { pos: there.pos + offset, ..there };
     Some((state, to_scene(offset).normalize()))
+}
+
+/// The ship inside a nebula, from `FLIPBURN_NEBULA=<n>[,share]`.
+fn in_nebula(game: &mut Game) -> Option<State> {
+    let text = std::env::var("FLIPBURN_NEBULA").ok()?;
+    let mut parts = text.split(',').filter_map(|x| x.trim().parse::<f64>().ok());
+    let cloud = parts.next().and_then(|n| CLOUDS.get((n as usize).checked_sub(1)?));
+    let Some(cloud) = cloud else {
+        error!("FLIPBURN_NEBULA needs a number from 1 to {}", CLOUDS.len());
+        return None;
+    };
+    let share = parts.next().unwrap_or(0.3);
+    let (ship, _) = game.voyage().render_state();
+    let pos = cloud.center() + DVec3::new(share * cloud.radius(), 0.0, 0.0);
+    Some(State { pos, ..ship })
 }
 
 /// The body with this English name, in any case and whatever the language of the game.
@@ -398,6 +418,10 @@ pub fn setup(
             view.orbit.distance = scene::MAX_DISTANCE;
         }
     }
+    if let Some(state) = in_nebula(&mut game) {
+        commands.insert_resource(Place(state));
+        ship = state;
+    }
     if let Some((state, away_from_it)) = station_spot(&mut game) {
         commands.insert_resource(Place(state));
         ship = state;
@@ -416,7 +440,9 @@ pub fn setup(
         Ok("default") => toward = view.orbit.eye().normalize(),
         _ => {}
     }
-    if let Some(direction) = std::env::var("FLIPBURN_SKY").ok().and_then(|n| sky_direction(&n)) {
+    let sky = std::env::var("FLIPBURN_SKY").ok();
+    let sun = (sky.as_deref() == Some("sun")).then_some(-away);
+    if let Some(direction) = sun.or_else(|| sky.and_then(|n| sky_direction(&n))) {
         // The camera stands opposite and looks past the ship towards it.
         look = Some(-aside(direction));
     }
@@ -441,6 +467,10 @@ pub fn setup(
             view.orbit.distance = scene::OrbitCamera::default().distance;
         }
         commands.insert_resource(Exploding(Blast { since, normal, velocity: DVec3::ZERO }));
+    }
+    let effects = std::env::var("FLIPBURN_EFFECTS").ok().and_then(|c| Effects::from_code(&c));
+    if let Some(effects) = effects {
+        options.settings.effects = effects;
     }
     if number("FLIPBURN_PERF").is_some_and(|x| x > 0.0) {
         options.settings.performance = true;
