@@ -1,0 +1,110 @@
+//! What the display shows of the defence: texts in the chosen language and the marks on the
+//! rocks. The game only draws them; in the map they are hidden.
+
+use super::{AMMUNITION, Frequency, HULL, Size};
+use crate::{Voyage, hud, station};
+use lang::t;
+use sim::Vec3;
+
+/// The mark on one rock.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mark {
+    /// For [`Voyage::select_rock`].
+    pub rock: u32,
+    /// Centre relative to the ship, ecliptic axes, m.
+    pub position: Vec3,
+    /// Radius of the rock, m.
+    pub radius: f64,
+    /// It is on its way to the ship.
+    pub on_course: bool,
+    /// Place among the rocks on their way, 0 the most urgent.
+    pub urgency: Option<usize>,
+    /// The player has chosen it.
+    pub selected: bool,
+    /// "1,2 km".
+    pub distance: String,
+}
+
+/// Everything about the defence that the ship view shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Display {
+    /// Count and time to the first hit while a swarm is around.
+    pub alarm: Option<String>,
+    /// "Rumpf 82 %".
+    pub hull: String,
+    /// Hull left, 0 to 1.
+    pub hull_share: f64,
+    /// "Munition 4 812".
+    pub rounds: String,
+    /// Rounds left, 0 to 1.
+    pub rounds_share: f64,
+    /// "Abwehr: automatisch".
+    pub mode: String,
+    /// The guns fire by themselves.
+    pub automatic: bool,
+    /// One per rock.
+    pub marks: Vec<Mark>,
+}
+
+impl Voyage {
+    /// What to show of the defence; `None` if there is nothing to tell: no swarms switched on,
+    /// none around, hull whole and magazine full.
+    pub fn defence_display(&self) -> Option<Display> {
+        let d = &self.defence;
+        let quiet = d.frequency == Frequency::Off
+            && !d.running()
+            && d.hull == HULL
+            && d.ammunition == AMMUNITION;
+        if quiet || self.crash.is_some() || (self.learning() && !d.drill) {
+            return None;
+        }
+        let order = d.by_urgency();
+        let coming: Vec<u32> =
+            order.iter().copied().filter(|&id| d.time_to_hit(id).is_some()).collect();
+        let marks = d
+            .rocks()
+            .iter()
+            .map(|r| {
+                let urgency = coming.iter().position(|&id| id == r.id);
+                Mark {
+                    rock: r.id,
+                    position: r.pos,
+                    radius: Size::radius(r.size),
+                    on_course: urgency.is_some(),
+                    urgency,
+                    selected: d.selected == Some(r.id),
+                    distance: station::distance_text(r.pos.length()),
+                }
+            })
+            .collect();
+        let count = d.rocks().len();
+        let alarm = d.running().then(|| match coming.first().and_then(|&id| d.time_to_hit(id)) {
+            Some(left) => {
+                let s = left.ceil();
+                t!(
+                    format!("Asteroiden: {count} · Treffer in {s:.0} s"),
+                    format!("Asteroids: {count} · impact in {s:.0} s")
+                )
+            }
+            None => t!(
+                format!("Asteroiden: {count} · keiner auf Kurs"),
+                format!("Asteroids: {count} · none on course")
+            ),
+        });
+        let (hull, rounds) = (d.hull, hud::grouped(f64::from(d.ammunition), 0));
+        Some(Display {
+            alarm,
+            hull: t!(format!("Rumpf {hull} %"), format!("Hull {hull}%")),
+            hull_share: f64::from(hull) / f64::from(HULL),
+            rounds: t!(format!("Munition {rounds}"), format!("Rounds {rounds}")),
+            rounds_share: f64::from(d.ammunition) / f64::from(AMMUNITION),
+            mode: if d.automatic {
+                t!("Abwehr: automatisch", "Defence: automatic").into()
+            } else {
+                t!("Abwehr: von Hand", "Defence: by hand").into()
+            },
+            automatic: d.automatic,
+            marks,
+        })
+    }
+}

@@ -290,6 +290,8 @@ struct Core {
     attitude: Quat,
     rates: Vec3,
     ship: Ship,
+    /// Acceleration by the own engines in the last step (m/s², world).
+    thrust: Vec3,
     /// Target orbit from the end of the plan on.
     hold: Option<State>,
     /// Places of the bodies at `state.t`, for the contact test of the next
@@ -370,6 +372,7 @@ impl Vessel {
             attitude: Quat::look_along(state.vel, Vec3::Z),
             rates: Vec3::ZERO,
             ship,
+            thrust: Vec3::ZERO,
             hold: None,
             bodies,
             orbit: None,
@@ -422,6 +425,7 @@ impl Vessel {
             attitude,
             rates,
             ship,
+            thrust: _, // of the last step only
             hold,
             bodies: _,
             orbit,
@@ -485,6 +489,7 @@ impl Vessel {
             attitude: s.attitude,
             rates: s.rates,
             ship: s.ship,
+            thrust: Vec3::ZERO,
             hold: s.hold,
             bodies,
             orbit: s.orbit,
@@ -915,8 +920,24 @@ impl Vessel {
                     let center = station.state(t);
                     State { pos: center.pos + station.attitude(t).rotate(at), ..center }
                 }
+                // Never an impact of the vessel.
+                Obstacle::Rock => core.state,
             };
         }
+    }
+
+    /// Acceleration (m/s², world) that the ship's own engines give it during the control step in
+    /// progress, the one that begins at [`Vessel::ticks`]. For things that move relative to the
+    /// ship and are advanced tick by tick ([`crate::debris`]). Zero in the clamps and after an
+    /// impact. The ship is not changed.
+    pub fn thrust_ahead(&self) -> Vec3 {
+        let mut core = self.core;
+        if core.impact.is_some() || core.departed {
+            return Vec3::ZERO;
+        }
+        let step = self.step_ticks();
+        self.step(&mut core, step, step);
+        core.thrust
     }
 
     /// Unpowered path from the last control step on, `duration` in s.
@@ -974,6 +995,7 @@ impl Vessel {
         }
         (core.state, core.attitude) = docked.pose(&docking, ticks, self.time(ticks));
         core.rates = Vec3::ZERO;
+        core.thrust = Vec3::ZERO;
         core.gravity = gravity_from(bodies, core.state.pos);
         core.ticks = ticks;
     }
@@ -1012,6 +1034,7 @@ impl Vessel {
         core.rates = rates;
         core.ticks = ticks;
         core.state = state;
+        core.thrust = thrust;
         core.gravity = g;
         if part == control {
             core.impact = impact::contact((s, &core.bodies), (state, bodies));

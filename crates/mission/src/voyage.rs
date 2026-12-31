@@ -11,6 +11,7 @@
 use crate::{
     Destination, Flight, FlightConfig, Planner,
     burn::{self, Burn, End, Engine},
+    defence::Defence,
     docking::{self, keys},
     flight::orbit_target,
     hud::PlanFailure,
@@ -293,6 +294,8 @@ pub struct Voyage {
     /// Retrograde holds the ship at rest beside a station; only for the
     /// message at the time.
     pub(crate) rested: bool,
+    /// Guns, hull and swarm.
+    pub(crate) defence: Defence,
 }
 
 impl Voyage {
@@ -341,6 +344,7 @@ impl Voyage {
             long_burn: false,
             legs: Legs { date: flight_date, ..Legs::default() },
             rested: false,
+            defence: Defence::default(),
         };
         voyage.sync_reference();
         voyage
@@ -587,7 +591,7 @@ impl Voyage {
             return;
         }
         if let Some(service) = docking::Service::ALL.get(index) {
-            service.toggle(&mut self.vessel);
+            service.toggle(self);
         }
     }
 
@@ -906,7 +910,7 @@ impl Voyage {
         if !self.is_replanning() {
             self.clock.advance(dt);
             let arrived = self.vessel.arrived();
-            self.fly();
+            self.fly_defended();
             self.legs.flown |= !arrived && self.vessel.arrived();
             self.finish_departure();
             self.note_touch();
@@ -916,8 +920,8 @@ impl Voyage {
         self.activity = self.vessel.activity();
     }
 
-    fn fly(&mut self) {
-        let target = self.clock.ticks();
+    /// Flies the ship to the tick `target`.
+    pub(crate) fn fly_to(&mut self, target: u64) {
         // Stop at fixed intervals so that the trail does not depend on the frames. The ship itself
         // does not depend on them anyway.
         while self.next_trail <= target {
@@ -1003,15 +1007,22 @@ impl Voyage {
         let since = over / f64::from(TICKS_PER_SECOND * self.clock.warp());
         self.clock.stop_at(contact);
         self.vessel.advance_to(contact);
-        self.cancel_planning();
-        self.probe = None;
-        self.end_burn();
-        self.crash = Some(Crash {
+        let crash = Crash {
             obstacle: hit.obstacle,
             velocity: hit.velocity,
             normal: hit.normal,
             since: since.min(dt),
-        });
+        };
+        self.wreck(crash, contact);
+    }
+
+    /// The ship is destroyed at tick `tick`: everything stops there.
+    pub(crate) fn wreck(&mut self, crash: Crash, tick: u64) {
+        self.clock.stop_at(tick);
+        self.cancel_planning();
+        self.probe = None;
+        self.end_burn();
+        self.crash = Some(crash);
     }
 
     /// With the autopilot on the plan, the path of the plan counts, not the coasting one.
@@ -1043,6 +1054,7 @@ impl Voyage {
     /// Before the autopilot arrives a step falls as soon as less than [`ARRIVAL_TIME`] would be
     /// left at the next lower one; once there the player may speed up again.
     fn brake_warp(&mut self) {
+        self.hold_for_swarm();
         let impact = self.collision().map(|(_, left)| (left, REACTION_TIME));
         // A step is a tenth of the next, hence the tenth.
         for (left, spare) in [impact, self.arrival_in().map(|left| (left, ARRIVAL_TIME / 10.0))]
@@ -1135,6 +1147,7 @@ impl Voyage {
         next.set_helm(self.vessel.helm());
         next.journey = self.journey + 1;
         next.set_engine_program(self.program.clone(), self.long_burn);
+        next.defence.keep_choices(&self.defence);
         if self.outage {
             next.start_outage();
         } else if self.attitude_failed() {
@@ -1175,6 +1188,7 @@ impl Voyage {
     /// [`docking::WARP`] while docking.
     pub fn faster(&mut self) {
         let limit = match self.mode() {
+            _ if self.defence.running() => 1,
             _ if self.docked() || self.departing() => MANUAL_WARP,
             _ if self.vessel.docking().is_some() => docking::WARP,
             Mode::Manual => MANUAL_WARP,

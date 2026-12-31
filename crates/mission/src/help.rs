@@ -760,7 +760,10 @@ impl Sheet {
         self.heading(&mut l, t!("Tasten", "Keys"));
         for (keys, text) in [
             (vec![I::Shift, I::Digit(4)], t!("Andocken an/aus, ablegen", "docking on/off, undock")),
-            (vec![I::Digit(5)], t!("angedockt: auftanken", "docked: refuel")),
+            (
+                vec![I::Digit(5), I::Digit(6), I::Digit(7)],
+                t!("angedockt: Stationsdienste", "docked: station services"),
+            ),
             (vec![I::Digit(7)], t!("Schiff zum Dock drehen", "turn the ship to the dock")),
             (
                 both(ThrusterKey::J, ThrusterKey::L),

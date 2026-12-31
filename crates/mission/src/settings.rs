@@ -1,7 +1,7 @@
 //! The player's settings, kept in a JSON file: values, their limits, how the menu steps through
 //! them, loading and saving.
 
-use crate::menu::text;
+use crate::{defence::Frequency, menu::text};
 use lang::{Lang, t};
 use serde_json::{Value, json};
 use std::{
@@ -39,6 +39,8 @@ pub struct Settings {
     pub performance: bool,
     /// Show the arrows at the ship while docking; the key `.` switches them.
     pub arrows: bool,
+    /// How often swarms of asteroids come.
+    pub asteroids: Frequency,
 }
 
 /// Looks like having no settings.
@@ -55,6 +57,7 @@ impl Default for Settings {
             mouse: 100,
             performance: false,
             arrows: true,
+            asteroids: Frequency::Rare,
         }
     }
 }
@@ -186,6 +189,10 @@ impl Settings {
             mouse: percent("mouse", default.mouse, MOUSE),
             performance: flag("performance", default.performance),
             arrows: flag("arrows", default.arrows),
+            asteroids: json["asteroids"]
+                .as_str()
+                .and_then(Frequency::from_code)
+                .unwrap_or(default.asteroids),
         }
     }
 
@@ -202,6 +209,7 @@ impl Settings {
             "mouse": self.mouse,
             "performance": self.performance,
             "arrows": self.arrows,
+            "asteroids": self.asteroids.code(),
         });
         // A link stays a link.
         let target = fs::canonicalize(path).unwrap_or_else(|_| path.into());
@@ -256,6 +264,7 @@ mod tests {
             mouse: 75,
             performance: true,
             arrows: false,
+            asteroids: Frequency::Often,
         };
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path), settings);
@@ -288,6 +297,7 @@ mod tests {
         fs::write(&path, r#"{"language":"en","performance":true}"#).unwrap();
         let loaded = Settings::load(&path);
         assert!(loaded.arrows && loaded.performance);
+        assert_eq!(loaded.asteroids, Frequency::Rare);
     }
 
     #[test]

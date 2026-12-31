@@ -32,6 +32,7 @@
   - [Autopilot](physics/autopilot.md)
   - [Attitude control](physics/attitude.md)
   - [Orbits and impact](physics/orbits.md)
+  - [Asteroid defence](physics/defence.md)
 - [Rendering](rendering/README.md)
   - [Cameras and layers](rendering/cameras.md)
   - [Planets, air and sky](rendering/planets-and-sky.md)

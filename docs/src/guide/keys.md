@@ -46,7 +46,7 @@ learning mode `Enter` starts a fresh journey on the chosen date.
 | `4` | orbit autopilot |
 | `Shift`+`4` | [docking mode](docking.md) near a station; docked: undock |
 | `5` … `9`, `Shift`+`7` … `9` | [pointing aids](aiming.md); while docking only `7` |
-| `5` … `9` (docked) | [station actions](docking.md#docked); for now only `5`, refuel |
+| `5` … `7` (docked) | [station actions](docking.md#docked): refuel, repair, reload |
 | `W` `S` `A` `D` `Q` `E` | turn |
 | `H` | stop spinning on / off |
 | `,` | prograde and retrograde: [orbit or station](aiming.md#orbit-or-station) |

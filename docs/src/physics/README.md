@@ -17,3 +17,4 @@ Pages:
 - [Autopilot](autopilot.md)
 - [Attitude control](attitude.md)
 - [Orbits and impact](orbits.md)
+- [Asteroid defence](defence.md)

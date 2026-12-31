@@ -2,7 +2,7 @@
 //! and `cli` are thin layers on top of it, so everything here can be tested without Bevy.
 //!
 //! [`voyage`] is the flying game itself: a [`Flight`] from [`flight`] or a ship steered by hand,
-//! its crash and its readings; [`leg`] flies on from there; [`docking`] holds the rules for the way into a port. [`map`],
+//! its crash and its readings; [`defence`] holds off loose rock; [`leg`] flies on from there; [`docking`] holds the rules for the way into a port. [`map`],
 //! [`scene`], [`layout`] and [`hud`] turn that into things to draw; [`menu`], [`help`],
 //! [`settings`] and [`save`] are what surrounds it.
 //!
@@ -17,6 +17,7 @@ pub mod air;
 pub mod blast;
 pub mod burn;
 pub mod control;
+pub mod defence;
 pub mod destination;
 pub mod docking;
 pub mod flight;

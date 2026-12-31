@@ -15,6 +15,7 @@ use bevy::{
 use mission::{
     Controls,
     control::{cycle_focus, step_g},
+    defence::Frequency,
     docking::{
         keys::{self as thruster_keys, Held, ThrusterKey},
         view,
@@ -266,8 +267,14 @@ pub fn mouse(
     }
 }
 
+/// The swarms of the game: none as long as rocks and guns are not drawn and have no keys. Then
+/// this becomes the player's setting, `options.asteroids`.
+const SWARMS: Frequency = Frequency::Off;
+
 /// Advances the voyage by the real frame time; the voyage applies time warp and pause and steps in
 /// fixed ticks, so the result does not depend on the frame rate.
 pub fn advance(time: Res<Time>, mut game: ResMut<Game>) {
-    game.voyage().advance(time.delta_secs_f64());
+    let voyage = game.voyage();
+    voyage.set_swarms(SWARMS);
+    voyage.advance(time.delta_secs_f64());
 }

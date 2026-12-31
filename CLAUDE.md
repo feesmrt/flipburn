@@ -217,6 +217,14 @@ to date with every change), the next steps in `PLAN.md`.
   with `planet` (without it the station). Tests green, checked on screenshots and
   scripted runs; real mouse, keyboard and understandability still to be judged.
   At 0.05 g flights to the low orbits from far away often find no way.
+- Asteroid defence stage B (`sim::debris`, `sim::hull`, `mission::defence`,
+  spec `docs/superpowers/specs/2026-12-31-defence-design.md`, book page
+  `physics/defence.md`): logic, saves, station repair and reload, balance test;
+  tests green. **Drawing and input are still missing**, so the game calls
+  `Voyage::set_swarms` with `Off` (`game/src/input.rs`), the pause menu has no
+  asteroid setting yet and nothing has been seen on screen. Chapter 6 (stage D)
+  is missing too. `sim::hull` and `kestrel.glb` change together
+  (`defence_hull.rs`), `mounts` and `tools/pdc/mounts.json` too.
 - Documentation: book in `docs/src`, English throughout.
 - Later: first-person view in the cockpit that switches to the ship view
   (`CameraMode::Cockpit` is prepared).

@@ -1,0 +1,114 @@
+# Asteroid defence
+
+Swarms of rock, four guns (PDCs) on the hull and the damage they are to
+prevent. Real asteroid fields are almost empty: **these swarms are invented**.
+The orbit data of the game has no such objects.
+
+The logic is complete and tested, but **nothing of it is drawn and no key does
+anything yet**, so the game has swarms switched off. The one exception is the
+two new [station actions](../guide/docking.md#docked).
+
+| Where | What |
+|---|---|
+| `sim::debris` | rocks and rounds, hits, breaking |
+| `sim::hull` | the ship as convex shapes |
+| `mission::defence` | guns, fire control, swarms, hull, schedule, save, display data |
+
+## Rocks and rounds
+
+Rocks and rounds are kept **relative to the ship** in ecliptic axes and move
+once per tick of 1/64 s. Seen from the ship, its own thrust shifts all of them
+alike: by `-a·dt²/2` in place and `-a·dt` in speed. The thrust is the one the
+ship's control step really gives (`Vessel::thrust_ahead`), not a difference of
+heliocentric positions, which would be far too coarse. So a rock that was aimed
+at the ship misses once the engine is cut. Differences of gravity are left out:
+a swarm lasts about a minute. Hits never move the ship, and the guns have no
+recoil.
+
+Hits are swept, so a round cannot tunnel through a rock although it moves 23 m
+per tick. A rock strikes if its path in the body frame touches the shapes of the
+hull. The shapes are a row of octagonal slices and three fins; a test checks
+that they enclose the whole mesh of `kestrel.glb`.
+
+| Size | Radius | Rounds to break | Breaks into | Damage |
+|---|---|---|---|---|
+| small | 0.6 m | 3 | dust | 6 % |
+| medium | 2 m | 20 | 2 small | 18 % |
+| large | 5 m | 90 | 3 medium | 45 % |
+
+Chance comes from a small generator with a seed, used only in the order of the
+events. So the outcome does not depend on frame rate or time warp.
+
+## The guns
+
+Four mounts from `tools/pdc/mounts.json`. A gun turns and raises at 120°/s
+within an elevation of -10° to 85° and never fires while the ship is in the way.
+Together they reach more than 99 % of all directions, two of them more than
+90 %. Idle, they rest along the hull, pointing aft.
+
+Rounds leave at 1,500 m/s, 40 per second and gun, with a scatter of 1.2 mrad,
+and the guns open fire within 3 km. There are 6,000 rounds on board.
+
+**Aiming ahead.** The ship's thrust shifts round and rock alike, so it drops out.
+With the rock at `p` (relative to the trunnion), its velocity `v`, the round's
+speed `S` and the barrel length `L` from the trunnion, the flight time is the
+positive root of
+
+```text
+|p + v t| = S t + L
+```
+
+a quadratic equation. The gun points at `p + v t`.
+
+**Automatic defence** (on by default) takes the rocks that are on their way to
+the ship, the most urgent first. A large rock gets three guns, a medium one two,
+a small one one; guns left over help. A gun stops while the rounds already in
+the air should be enough, which gives bursts.
+
+**By hand** the player chooses a rock and holds the fire key; all guns that can
+see it aim ahead by themselves. A program (`Gunner`, for the learning mode) can
+take the guns instead: it chooses a rock, names the point to fire at and says
+whether a gun may fire. It is asked eight times per second of simulated time.
+
+## Swarms
+
+A swarm is 5 to 14 rocks, 6 to 10 km away, at 120 to 300 m/s. About 60 % are
+aimed at the ship as it accelerates at that moment, the others pass by.
+
+The setting is none, rare (one swarm per leg, the default) or often (three). A
+leg's swarms are due at whole ticks within boost and brake, drawn from a seed of
+journey and leg. A swarm only comes while the autopilot flies, more than
+100,000 km from any planet (and so from any station); at a bad moment it is put
+off by a minute. A **practice alarm** can be called at any time in free flight,
+more than 10 km from every station.
+
+At the alarm the clock stops exactly at the due tick, the time warp falls to 1x
+and stays there until the swarm is gone.
+
+## Damage
+
+The hull has 100 %. At 0 the ship is destroyed, and `R` leads back as after any
+crash. Docked, a station repairs 2 % per second and loads 256 rounds per
+second, both free.
+
+A save holds hull, rounds, mode, the schedule and a running swarm with its
+rounds. A save from before has a whole hull, a full magazine and automatic
+defence.
+
+In the learning mode there are no swarms and no guns, except in a practice that
+a chapter starts: fewer and slower rocks, no large ones, and the ship never
+explodes.
+
+## Balance
+
+200 seeded swarms each (`crates/mission/tests/defence_balance.rs`, run it with
+`--nocapture`):
+
+| Defence | Thrust | Survived | Hull lost | Hits | Rounds, mean (most) | Seconds, 5 % / median / 95 % |
+|---|---|---|---|---|---|---|
+| automatic | 0.3 g | 100 % | 0.2 % | 0.01 | 1194 (2523) | 48 / 63 / 93 |
+| automatic | none | 100 % | 0.5 % | 0.02 | 1216 (2413) | 48 / 64 / 88 |
+| nothing | 0.3 g | 66.5 % | 74.2 % | 5.45 | 0 | 36 / 59 / 81 |
+| nothing | none | 66.5 % | 74.2 % | 5.44 | 0 | 36 / 59 / 81 |
+
+The durations of "nothing" include swarms cut short by the end of the ship.

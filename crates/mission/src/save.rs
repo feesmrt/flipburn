@@ -12,6 +12,7 @@
 use crate::{
     DESTINATIONS, Destination, Flight, FlightConfig, Planner, Systems, Voyage,
     burn::{Burn, End, Engine},
+    defence::{self, ALARM_HINT, EMPTY_HINT, HIT_HINT, NO_PRACTICE_HINT, OVER_HINT},
     flight::{date_in_range, orbit_target},
     hud::{Cause, PlanFailure},
     leg::{Checkpoint, Legs, Refusal, STAGES},
@@ -58,7 +59,7 @@ const MAX_VEL: f64 = 1e8;
 const MAX_ACCEL: f64 = 1e3;
 
 // Saved as index: new hints go to the end.
-const HINTS: [Text; 22] = [
+const HINTS: [Text; 27] = [
     HINT,
     SUN_HINT,
     OUTAGE_HINT,
@@ -81,6 +82,11 @@ const HINTS: [Text; 22] = [
     REST_HARBOR_HINT,
     REST_DEPOT_HINT,
     SEVEN_HINT,
+    ALARM_HINT,
+    HIT_HINT,
+    OVER_HINT,
+    EMPTY_HINT,
+    NO_PRACTICE_HINT,
 ];
 const MODES: [Mode; 4] = [Mode::Coast, Mode::Manual, Mode::Autopilot, Mode::Orbit];
 const ENDS: [End; 3] = [End::Done, End::Abort, End::Overheat];
@@ -127,6 +133,7 @@ impl Voyage {
             long_burn,
             legs,
             rested: _, // follows from the ship
+            defence,
         } = self;
         if crash.is_some() || vessel.impact().is_some() {
             return None;
@@ -172,6 +179,9 @@ impl Voyage {
         }
         if *progress {
             out["flown"] = json!(true);
+        }
+        if let Some(defence) = defence::write(defence) {
+            out["defence"] = defence;
         }
         Some(out)
     }
@@ -245,7 +255,13 @@ impl Voyage {
             None => None,
         };
 
+        let defence = match v.get("defence") {
+            Some(d) => defence::read(d, clock.ticks)?,
+            None => defence::Defence::at(clock.ticks),
+        };
+
         let mut voyage = Voyage {
+            defence,
             pending,
             error,
             plan_path: plan_path(&flight),
@@ -326,7 +342,7 @@ impl Voyage {
 
 // Writing
 
-fn vec3(v: Vec3) -> Value {
+pub(crate) fn vec3(v: Vec3) -> Value {
     let Vec3 { x, y, z } = v;
     json!([x, y, z])
 }
@@ -594,17 +610,17 @@ fn read_refusal(v: &Value) -> Result<Refusal, String> {
     })
 }
 
-fn bad(key: &str) -> String {
+pub(crate) fn bad(key: &str) -> String {
     t!(format!("Spielstand: {key} ungültig"), format!("Save: {key} is invalid"))
 }
 
-fn field<'a>(v: &'a Value, key: &str) -> Result<&'a Value, String> {
+pub(crate) fn field<'a>(v: &'a Value, key: &str) -> Result<&'a Value, String> {
     v.get(key)
         .ok_or_else(|| t!(format!("Spielstand: {key} fehlt"), format!("Save: {key} is missing")))
 }
 
 /// The field must be there, but may be `null`.
-fn optional<'a>(v: &'a Value, key: &str) -> Result<Option<&'a Value>, String> {
+pub(crate) fn optional<'a>(v: &'a Value, key: &str) -> Result<Option<&'a Value>, String> {
     field(v, key).map(|x| (!x.is_null()).then_some(x))
 }
 
@@ -616,7 +632,7 @@ fn num(v: &Value, key: &str, min: f64, max: f64) -> Result<f64, String> {
     within(field(v, key)?, key, min, max)
 }
 
-fn int(v: &Value, key: &str, max: u64) -> Result<u64, String> {
+pub(crate) fn int(v: &Value, key: &str, max: u64) -> Result<u64, String> {
     field(v, key)?.as_u64().filter(|n| *n <= max).ok_or_else(|| bad(key))
 }
 
@@ -624,11 +640,11 @@ fn flag(x: &Value, key: &str) -> Result<bool, String> {
     x.as_bool().ok_or_else(|| bad(key))
 }
 
-fn boolean(v: &Value, key: &str) -> Result<bool, String> {
+pub(crate) fn boolean(v: &Value, key: &str) -> Result<bool, String> {
     flag(field(v, key)?, key)
 }
 
-fn list<'a>(v: &'a Value, key: &str, max: usize) -> Result<&'a [Value], String> {
+pub(crate) fn list<'a>(v: &'a Value, key: &str, max: usize) -> Result<&'a [Value], String> {
     let items = field(v, key)?.as_array().filter(|a| a.len() <= max);
     items.map(Vec::as_slice).ok_or_else(|| bad(key))
 }
@@ -639,7 +655,7 @@ fn named<T: Copy + std::fmt::Debug>(v: &Value, key: &str, all: &[T]) -> Result<T
     all.iter().copied().find(|x| Some(name(x).as_str()) == text).ok_or_else(|| bad(key))
 }
 
-fn read_vec3(x: &Value, key: &str, max: f64) -> Result<Vec3, String> {
+pub(crate) fn read_vec3(x: &Value, key: &str, max: f64) -> Result<Vec3, String> {
     match x.as_array().map(Vec::as_slice) {
         Some([a, b, c]) => Ok(Vec3::new(
             within(a, key, -max, max)?,

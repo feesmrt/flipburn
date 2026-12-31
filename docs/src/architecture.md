@@ -6,8 +6,8 @@ about any game engine, so it can be tested quickly.
 | Crate | Content | Depends on |
 |---|---|---|
 | `crates/lang` | chosen language and two-language texts (`t!`, `Text`) | nothing |
-| `crates/sim` | physics: ephemerides, gravity, integrators, engine, attitude, autopilot, impact, station orbit | nothing |
-| `crates/mission` | flights, the running journey, map mathematics, HUD and help texts, layout, saves of the flight, numbers for the rendering | `lang`, `sim`, `serde_json` |
+| `crates/sim` | physics: ephemerides, gravity, integrators, engine, attitude, autopilot, impact, station orbit, loose rock and hull shapes | nothing |
+| `crates/mission` | flights, the running journey, asteroid defence, map mathematics, HUD and help texts, layout, saves of the flight, numbers for the rendering | `lang`, `sim`, `serde_json` |
 | `crates/bord` | the learning mode: compile and run player code, tasks and chapters, editor, board computer, saved games | `lang`, `mission`, `sim`, `wasmi`, `serde_json` |
 | `crates/cli` | console demo Earth to Mars | `lang`, `mission`, `sim` |
 | `crates/game` | the Bevy game: input and drawing | all of the above, `bevy` 0.19 |
@@ -44,6 +44,7 @@ input::advance   Voyage::advance(real frame time)
                    - slow time warp before an impact
                    - SimClock::advance -> whole ticks of 1/64 s
                    - Vessel::advance_to(ticks) in fixed control steps
+                     (tick by tick while a swarm is around)
 drawing          camera, ship, planets, station, map, HUD, markers
 ```
 
@@ -54,7 +55,8 @@ input do not run (`run_if(menu::closed)`).
 
 The clock counts whole ticks of 1/64 s. The ship computes only complete control
 steps (1 s on autopilot and drift, 1/8 s by hand). So the result of a flight
-does not depend on frame rate or time warp. See
+does not depend on frame rate or time warp. Loose rock and rounds move once per
+tick ([Asteroid defence](physics/defence.md)). See
 [Integrators and vessel steps](physics/integrators.md).
 
 ## Coordinates

@@ -787,6 +787,7 @@ impl Voyage {
         self.vessel.set_max_accel(flight.config.g * G0);
         self.engage(flight);
         self.legs.flown = true;
+        self.defence.new_leg();
     }
 
     /// Once per frame: the guard's time, the fresh journey's date and the age of the preview.
@@ -878,6 +879,7 @@ impl Voyage {
         back.set_pilot(self.vessel.pilot());
         back.set_helm(self.vessel.helm());
         back.set_engine_program(self.program.clone(), self.long_burn);
+        back.defence.keep_choices(&self.defence);
         if back.clock.is_paused() {
             back.clock.toggle_pause();
         }

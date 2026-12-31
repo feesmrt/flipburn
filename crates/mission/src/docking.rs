@@ -9,14 +9,14 @@
 //! 1 is the rim of the area for cross and ring.
 
 use crate::{
-    Voyage, hud,
+    Voyage, defence, hud,
     leg::{NextLeg, Outlook},
     lens,
     station::{self, Site},
 };
 use lang::t;
 use sim::{
-    Quat, State, Station, Vec3, Vessel,
+    Quat, State, Station, Vec3,
     attitude::NOSE,
     docking::{DOCK_ACCEL, DOCK_ANGLE, DOCK_ASIDE, DOCK_CLOSING, Docking, HATCH, Relative},
     ship::TANK,
@@ -265,6 +265,10 @@ pub fn display(
 pub enum Service {
     /// Filling the tank.
     Refuel,
+    /// Repairing the hull.
+    Repair,
+    /// Loading rounds for the guns.
+    Reload,
 }
 
 /// Where a row of the panel stands.
@@ -282,37 +286,66 @@ pub enum RowState {
 
 impl Service {
     /// All of them, in the order of the list.
-    pub const ALL: [Self; 1] = [Self::Refuel];
+    pub const ALL: [Self; 3] = [Self::Refuel, Self::Repair, Self::Reload];
 
     /// The name in the current language.
     pub fn name(self) -> &'static str {
         match self {
             Self::Refuel => t!("Auftanken", "Refuel"),
+            Self::Repair => t!("Rumpf reparieren", "Repair hull"),
+            Self::Reload => t!("Munition laden", "Reload guns"),
         }
     }
 
     /// How far it is with this ship.
-    pub fn state(self, vessel: &Vessel) -> RowState {
-        match self {
-            Self::Refuel if vessel.refuelling() => RowState::Running,
-            Self::Refuel if vessel.ship().propellant >= TANK => RowState::Done,
-            Self::Refuel => RowState::Ready,
+    pub fn state(self, voyage: &Voyage) -> RowState {
+        let (vessel, defence) = (voyage.vessel(), voyage.defence());
+        let (running, done) = match self {
+            Self::Refuel => (vessel.refuelling(), vessel.ship().propellant >= TANK),
+            Self::Repair => (defence.repairing(), defence.hull() >= defence::HULL),
+            Self::Reload => (defence.reloading(), defence.ammunition() >= defence::AMMUNITION),
+        };
+        match (running, done) {
+            (true, _) => RowState::Running,
+            (false, true) => RowState::Done,
+            (false, false) => RowState::Ready,
         }
     }
 
     /// The word for that, in the current language.
-    pub fn status(self, vessel: &Vessel) -> &'static str {
-        match (self, self.state(vessel)) {
-            (Self::Refuel, RowState::Ready | RowState::Short) => t!("bereit", "ready"),
-            (Self::Refuel, RowState::Running) => t!("läuft", "running"),
-            (Self::Refuel, RowState::Done) => t!("Tank voll", "tank full"),
+    pub fn status(self, voyage: &Voyage) -> String {
+        let defence = voyage.defence();
+        match self.state(voyage) {
+            RowState::Ready | RowState::Short => t!("bereit", "ready").into(),
+            RowState::Running => match self {
+                Self::Refuel => t!("läuft", "running").into(),
+                Self::Repair => {
+                    let hull = defence.hull();
+                    t!(format!("läuft · {hull} %"), format!("running · {hull}%"))
+                }
+                Self::Reload => {
+                    let rounds = hud::grouped(f64::from(defence.ammunition()), 0);
+                    t!(format!("läuft · {rounds}"), format!("running · {rounds}"))
+                }
+            },
+            RowState::Done => match self {
+                Self::Refuel => t!("Tank voll", "tank full"),
+                Self::Repair => t!("Rumpf heil", "hull whole"),
+                Self::Reload => t!("Magazin voll", "magazine full"),
+            }
+            .into(),
         }
     }
 
     /// Starts it, or stops it while it runs. Only a secured ship is served.
-    pub fn toggle(self, vessel: &mut Vessel) {
+    pub(crate) fn toggle(self, voyage: &mut Voyage) {
         match self {
-            Self::Refuel => vessel.set_refuelling(!vessel.refuelling()),
+            Self::Refuel => {
+                let on = !voyage.vessel.refuelling();
+                voyage.vessel.set_refuelling(on);
+            }
+            Self::Repair => voyage.defence.set_repairing(!voyage.defence.repairing()),
+            Self::Reload => voyage.defence.set_reloading(!voyage.defence.reloading()),
         }
     }
 }
@@ -412,8 +445,8 @@ pub fn panel(voyage: &Voyage) -> Option<Panel> {
         .map(|(i, s)| Row {
             key: (FIRST_KEY + i).to_string(),
             name: s.name().into(),
-            status: status(s.status(vessel)),
-            state: s.state(vessel),
+            status: status(&s.status(voyage)),
+            state: s.state(voyage),
         })
         .collect();
     let mut departure = departure(voyage);

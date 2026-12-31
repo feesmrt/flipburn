@@ -11,7 +11,8 @@
 //! turned. [`integrator`] advances a state, [`autopilot`] plans a flight that
 //! accelerates, flips and brakes, [`track`] keeps the planned path. [`vessel`]
 //! flies the ship in fixed control steps with the help of [`attitude`], [`aim`]
-//! and [`ship`], and [`impact`] finds where it strikes a body. [`station`] is
+//! and [`ship`], and [`impact`] finds where it strikes a body. [`debris`] is loose rock close
+//! to the ship and the rounds fired at it, [`hull`] the shapes they can strike. [`station`] is
 //! a space station on its orbit and [`docking`] the way to its ports, contact
 //! and the docked state. [`clock`] counts simulation time in whole ticks. The
 //! result of a flight depends on the
@@ -27,8 +28,10 @@ pub mod aim;
 pub mod attitude;
 pub mod autopilot;
 pub mod clock;
+pub mod debris;
 pub mod docking;
 pub mod ephemeris;
+pub mod hull;
 pub mod impact;
 pub mod integrator;
 pub mod rotation;

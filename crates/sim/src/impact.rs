@@ -32,6 +32,8 @@ pub enum Obstacle {
         /// Centre of the ship in the station frame, m; the wreck stays there.
         at: Vec3,
     },
+    /// Loose rock ([`crate::debris`]) that wore the hull down; the ship stays where it is.
+    Rock,
 }
 
 impl Obstacle {
@@ -39,7 +41,7 @@ impl Obstacle {
     pub fn body(self) -> Option<Body> {
         match self {
             Self::Body(body) => Some(body),
-            Self::Station { .. } => None,
+            Self::Station { .. } | Self::Rock => None,
         }
     }
 }

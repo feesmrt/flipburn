@@ -1131,7 +1131,7 @@ fn waiting_on_the_orbit_is_told() {
 #[test]
 fn the_panel_flies_on() {
     let mut v = Voyage::from_json(&docked_at_harbor()).unwrap();
-    let row = |v: &Voyage| mission::docking::panel(v).unwrap().rows[1].clone();
+    let row = |v: &Voyage| mission::docking::panel(v).unwrap().rows[3].clone();
     assert_eq!((row(&v).key.as_str(), row(&v).state), ("Enter", RowState::Ready));
     v.pending.destination = HARBOR;
     assert_eq!((row(&v).status.as_str(), row(&v).state), ("du bist da", RowState::Done));
@@ -1146,7 +1146,7 @@ fn the_panel_flies_on() {
     let i = hud::instruments(&v);
     assert!(i.next_flight_short && i.next_flight.ends_with("\nTank zu klein"), "{}", i.next_flight);
     v.pending = FlightConfig { destination: DEPOT, g: 0.3, ..v.pending };
-    mission::docking::choose(&mut v, 1);
+    mission::docking::choose(&mut v, 3);
     assert_eq!(row(&v).status, "wird geprüft");
     assert_eq!(hud::instruments(&v).next_flight, "Nächster Flug: Depot 2 (Mars)");
     wait(&mut v);

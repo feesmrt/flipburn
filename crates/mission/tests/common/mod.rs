@@ -35,6 +35,12 @@ pub enum Json {
 }
 
 impl Json {
+    /// The whole of a JSON text.
+    #[allow(dead_code)]
+    pub fn parse_bytes(mut text: &[u8]) -> Json {
+        Json::parse(&mut text)
+    }
+
     fn parse(s: &mut &[u8]) -> Json {
         let mut next = || {
             while matches!(s.first(), Some(b' ' | b'\n' | b'\r' | b'\t' | b',' | b':')) {

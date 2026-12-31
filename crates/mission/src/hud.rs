@@ -170,10 +170,20 @@ fn on_body(body: Body) -> String {
     format!("{at} {}", body_name(body))
 }
 
+/// The message after the last hit.
+fn holed_line(speed: f64) -> String {
+    let speed = station::speed_text(speed);
+    t!(
+        format!("Zerstört: Asteroidentreffer mit {speed}"),
+        format!("Destroyed: hit by an asteroid at {speed}")
+    )
+}
+
 /// The message after the impact. At a body the speed (m/s) is given in km/s, at the station in
 /// m/s.
 fn destroyed_line(obstacle: Obstacle, velocity: f64, in_km: impl Fn(f64) -> String) -> String {
     let (on, hit, speed) = match obstacle {
+        Obstacle::Rock => return holed_line(velocity),
         Obstacle::Body(body) => (on_body(body), the(body), in_km(velocity)),
         Obstacle::Station { station: at, .. } => {
             let name = station::Site::of(&at).name();

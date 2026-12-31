@@ -700,12 +700,14 @@ fn the_panel_lists_refuelling_and_undocking() {
         rows,
         [
             ("5", "Auftanken", "bereit"),
+            ("6", "Rumpf reparieren", "Rumpf heil"),
+            ("7", "Munition laden", "Magazin voll"),
             ("Enter", "Nach Depot 2 (Mars)", "3 T 6 h · 97 t"),
             ("⇧4", "Ablegen", "bereit"),
         ]
     );
-    assert_eq!(Service::ALL, [Service::Refuel]);
-    v.serve(1);
+    assert_eq!(Service::ALL, [Service::Refuel, Service::Repair, Service::Reload]);
+    v.serve(3);
     assert!(!v.vessel().refuelling());
 
     v.serve(0);
@@ -717,8 +719,16 @@ fn the_panel_lists_refuelling_and_undocking() {
             ("Docked · Dock 2", "Propellant 100 t of 250 t")
         );
         assert_eq!((p.rows[0].name.as_str(), p.rows[0].status.as_str()), ("Refuel", "running"));
-        assert_eq!(p.rows[1].name, "To Depot 2 (Mars)");
-        assert_eq!(p.rows[2].name, "Undock");
+        assert_eq!(
+            (p.rows[1].name.as_str(), p.rows[1].status.as_str()),
+            ("Repair hull", "hull whole")
+        );
+        assert_eq!(
+            (p.rows[2].name.as_str(), p.rows[2].status.as_str()),
+            ("Reload guns", "magazine full")
+        );
+        assert_eq!(p.rows[3].name, "To Depot 2 (Mars)");
+        assert_eq!(p.rows[4].name, "Undock");
     });
     v.serve(0);
     assert!(!v.vessel().refuelling());
