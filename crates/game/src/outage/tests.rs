@@ -130,7 +130,8 @@ fn opened_up(state: &mut State, v: &mut Voyage) {
     assert_eq!(v.autopilot_limit(), Some(0.1));
     let sheet = state.session.sheet(&Readout::default(), 900.0, f64::INFINITY, 12.0, 1.0);
     let text = sheet.lines.iter().map(|z| z.text.as_str()).collect::<Vec<_>>().join(" ");
-    assert!(text.contains("Hafen 1: Wir haben deine Triebwerksflamme"), "{text}");
+    assert!(!text.contains("Triebwerksflamme"), "{text}");
+    assert_eq!(v.story_message(), Some(mission::story::Message::Harbor));
     let line = state.session.projects(200).join(" ");
     assert_eq!(line, "Projekte: Scanner 0/3 · Abwehr 0/3 · Solarzellen 0/3 · Punkt: Terminal");
     // Scanner, defence and arrays are all there to be solved.

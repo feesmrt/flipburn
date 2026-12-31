@@ -13,6 +13,7 @@
 - [Flying](guide/flying.md)
 - [Pointing the ship](guide/aiming.md)
 - [Docking at a station](guide/docking.md)
+- [Trade, programs and the story](guide/trade.md)
 - [Asteroid defence](guide/defence.md)
 - [Solar arrays and battery](guide/solar.md)
 - [The map](guide/map.md)

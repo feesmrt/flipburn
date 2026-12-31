@@ -51,6 +51,7 @@ use mission::{
     layout::Layout,
     light,
     screen::{Rect, ViewKind},
+    trade::Program as Bought,
 };
 use sim::{Aim, Helm, Pilot, Vec3 as DVec3};
 use std::{
@@ -415,6 +416,15 @@ impl State {
         &mut self.stations[self.active.number()]
     }
 
+    /// Dismisses the message shown: the story's, else the board computer's.
+    fn dismiss_message(&mut self, voyage: &mut Voyage) {
+        if voyage.story_message().is_some() {
+            voyage.dismiss_story();
+        } else {
+            self.session.dismiss_message();
+        }
+    }
+
     /// Compiles what is unlocked, checks new programs and gives them to the ship; a new journey
     /// starts from scratch.
     fn connect(&mut self, voyage: &mut Voyage) {
@@ -452,10 +462,9 @@ impl State {
         voyage.set_systems(Some(systems(&self.session)));
         if voyage.stage() == Stage::Outage && self.session.prologue_done() {
             voyage.open_up();
-            if voyage.stage() == Stage::Open {
-                self.session.report_localized(harbor_message);
-            }
         }
+        let done = |system| self.session.is_done(system);
+        voyage.set_own_solved([done(System::Scanner), done(System::Solar), done(System::Defence)]);
         if voyage.stage() == Stage::Open {
             self.command_guns(voyage);
             self.report_crashes();
@@ -503,8 +512,9 @@ impl State {
     /// guns are the player's.
     fn command_guns(&mut self, voyage: &mut Voyage) {
         let system = System::Defence;
-        let program =
-            self.session.is_done(system).then(|| self.station(system).program()).flatten();
+        // A bought defence is the built-in fire control.
+        let own = self.session.is_done(system) && !voyage.bought(Bought::Defence);
+        let program = own.then(|| self.station(system).program()).flatten();
         let crashed = program.as_ref().is_some_and(|p| p.problem().is_some());
         voyage.set_gunner(program.map(|p| p as Arc<dyn Gunner>));
         if crashed && voyage.gunner_failed() {
@@ -752,11 +762,13 @@ impl State {
             (t!("Solar: klappt …", "Solar: moving …").into(), Tone::Caution)
         } else {
             let solved = self.session.is_solved(System::Solar, 1);
-            let watts = self
+            let own = self
                 .station(System::Solar)
                 .program()
                 .filter(|_| solved)
                 .and_then(|p| p.solar_power(&light.arrays, light.distance, light.shadow));
+            // The bought program knows the number.
+            let watts = if voyage.bought(Bought::Arrays) { Some(light.solar) } else { own };
             let kw = watts.map_or("?".into(), |w| format!("{:.0}", w / 1e3));
             let tone = if drain < 0.0 { Tone::Good } else { Tone::Caution };
             (format!("Solar {kw} kW"), tone)
@@ -882,7 +894,7 @@ impl State {
             "Z" => voyage.ignite(),
             "drill" => self.toggle_drill(voyage),
             "exercise" => self.toggle_exercise(voyage),
-            "ok" => self.session.dismiss_message(),
+            "ok" => self.dismiss_message(voyage),
             _ => {
                 let Ok(number) = key.parse::<i32>() else { return };
                 let index = (number.unsigned_abs() as usize).wrapping_sub(5);
@@ -1036,7 +1048,10 @@ fn setup(mut commands: Commands) {
     }
 }
 
-/// Spawns battery display and message box (`GlobalZIndex` 5).
+/// Above the HUD and the terminal: a project introduces itself while its tab is open.
+const STORY_Z: i32 = 11;
+
+/// Spawns battery display and message box.
 fn setup_overlay(mut commands: Commands) {
     let node = || Node {
         position_type: PositionType::Absolute,
@@ -1054,7 +1069,7 @@ fn setup_overlay(mut commands: Commands) {
     }
     let story = commands
         .spawn((Button, node(), BackgroundColor(GROUND), BorderColor::all(TEAL.with_alpha(0.6))))
-        .insert((Story, GlobalZIndex(5), UiRoot))
+        .insert((Story, GlobalZIndex(STORY_Z), UiRoot))
         .id();
     commands.spawn((line(""), StoryLine(true), ChildOf(story)));
     let text = (Text::new(""), TextFont::default(), TextColor(ICE), Node::default());
@@ -1243,7 +1258,7 @@ fn keys(
     let state = outage.state();
     // Also with the terminal open: a click never blocks.
     if story.iter().any(|&i| i == Interaction::Pressed) {
-        state.session.dismiss_message();
+        state.dismiss_message(game.voyage());
     }
     if ignition.iter().any(|&i| i == Interaction::Pressed) {
         game.voyage().ignite();
@@ -1283,6 +1298,14 @@ pub fn connect(
     let voyage = game.voyage();
     state.connect(voyage);
     state.script(voyage);
+    // A project introduces itself when its tab is first open.
+    let project = state.active.number().checked_sub(System::PROLOGUE);
+    if terminal.open
+        && state.session.is_unlocked(state.active)
+        && project.is_some_and(|n| voyage.open_project_tab(n))
+    {
+        state.session.introduce(state.active);
+    }
     if let Some(key) = state.repeat.clone() {
         state.press(voyage, &key, 0.0);
     }
@@ -1398,7 +1421,10 @@ fn overlay(
     let l = options.layout([f64::from(window.x), f64::from(window.y)]);
     let s = l.scale;
     let calm = game.voyage().crash().is_none();
-    let message = state.session.message().filter(|_| calm);
+    // The story comes first, then the board computer's chapters.
+    let sender = game.voyage().story_message().map(|m| m.sender().to_uppercase());
+    let story = game.voyage().story_message().map(mission::story::Message::text);
+    let message = story.or_else(|| state.session.message()).filter(|_| calm);
     // In a practice the defence panel stands where the battery does.
     let quiet = !game.voyage().defence().drilling();
     // The free game has its own battery displays; here only the exercise needs the numbers of
@@ -1429,6 +1455,7 @@ fn overlay(
             occupied.0.push(Rect { min: r.min, size: r.size });
         }
     }
+    let mut head_line;
     for (mut text, mut font, mut tint, battery_line, story_line) in &mut texts {
         let (wanted, size, color) = if let Some(&BatteryLine(i)) = battery_line {
             let Some(lines) = &battery else { continue };
@@ -1437,8 +1464,10 @@ fn overlay(
         } else if let Some(&StoryLine(head)) = story_line {
             let Some(message) = message else { continue };
             if head {
-                let head = t!("BORDCOMPUTER · Klick: weiter", "BOARD COMPUTER · Click: next");
-                (head, l.font(10.0), TEAL)
+                let board = t!("BORDCOMPUTER", "BOARD COMPUTER");
+                let from = sender.as_deref().unwrap_or(board);
+                head_line = t!(format!("{from} · Klick: weiter"), format!("{from} · Click: next"));
+                (head_line.as_str(), l.font(10.0), TEAL)
             } else {
                 (message, l.font(13.0), ICE)
             }
@@ -1657,17 +1686,6 @@ fn draw(
         bg.set_if_neq(BackgroundColor(ICE.with_alpha(if hover { 0.14 } else { 0.05 })));
         border.set_if_neq(BorderColor::all(ICE.with_alpha(if on { 0.3 } else { 0.1 })));
     }
-}
-
-/// What Harbor 1 sends when the prologue ends.
-fn harbor_message() -> String {
-    t!(
-        "Hafen 1: Wir haben deine Triebwerksflamme gesehen und schicken dir einen \
-         Notautopiloten. Er schafft höchstens 0,1 g, das Andocken bleibt dir.",
-        "Harbor 1: We saw your engine flare and are sending you an emergency autopilot. It does \
-         0.1 g at most; docking is up to you."
-    )
-    .into()
 }
 
 #[cfg(test)]

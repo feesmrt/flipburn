@@ -822,12 +822,16 @@ impl Sheet {
         let [mut l, mut r] = Self::columns(124.0);
         r.keys = 0.0;
         self.heading(&mut l, t!("Tasten", "Keys"));
+        // After the prologue the dock also trades, on the next key.
+        let mut services = vec![I::Digit(5), I::Digit(6), I::Digit(7)];
+        let mut served = t!("angedockt: Stationsdienste", "docked: station services");
+        if self.context.open {
+            services.push(I::Digit(8));
+            served = t!("angedockt: Dienste, Handel", "docked: services, trade");
+        }
         for (keys, text) in [
             (vec![I::Letter('G')], t!("Andocken an/aus, ablegen", "docking on/off, undock")),
-            (
-                vec![I::Digit(5), I::Digit(6), I::Digit(7)],
-                t!("angedockt: Stationsdienste", "docked: station services"),
-            ),
+            (services, served),
             (vec![I::Digit(7)], t!("Schiff zum Dock drehen", "turn the ship to the dock")),
             (
                 both(ThrusterKey::J, ThrusterKey::L),

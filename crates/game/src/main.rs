@@ -294,7 +294,7 @@ fn main() {
                     dock_panel::click.run_if(menu::closed),
                     instruments::update,
                     instruments::hold_note,
-                    dock_panel::update,
+                    (dock_panel::update, dock_panel::map_button),
                     defence_hud::panel,
                 )
                     .chain(),

@@ -25,6 +25,7 @@ mod help;
 mod options;
 mod saving;
 mod ships;
+mod trade;
 
 pub use options::Options;
 
@@ -44,6 +45,7 @@ use mission::{
     Stage,
     help::{Click, Tab},
     menu::{self as logic, Action, Context, Page, Place, Screen, text},
+    trade::page::{Action as Deal, Key as TradeKey, PageState},
 };
 use sim::{Mode, ShipId};
 use std::{
@@ -91,6 +93,10 @@ pub struct Menu {
     pub open: bool,
     /// The help, if shown.
     help: Option<Help>,
+    /// The trade page, if shown.
+    trade: Option<PageState>,
+    /// What was chosen on it and not yet done by [`act`].
+    deals: Vec<Deal>,
     /// Page stack and cursor.
     pages: logic::Menu,
     /// Summaries of the save slots.
@@ -156,6 +162,18 @@ impl Menu {
         self.help
     }
 
+    /// The trade page, if open.
+    pub fn trade(&self) -> Option<PageState> {
+        self.trade
+    }
+
+    /// Opens the trade page.
+    fn show_trade(&mut self) {
+        self.trade = Some(PageState::default());
+        self.deals.clear();
+        self.open = true;
+    }
+
     /// Opens the help on `tab`, on top of the menu if that is open.
     fn show_help(&mut self, tab: Tab) {
         self.help = Some(Help { tab, from_menu: self.open });
@@ -172,6 +190,7 @@ impl Menu {
     /// Opens the menu on its main page.
     pub fn show(&mut self, crashed: bool) {
         self.help = None;
+        self.trade = None;
         self.open = true;
         self.pages = logic::Menu::default();
         (self.crashed, self.stale) = (crashed, true);
@@ -182,6 +201,7 @@ impl Menu {
     /// Closes menu and help and blocks the keys held at this moment.
     fn close(&mut self) {
         self.open = false;
+        self.trade = None;
         self.waiting = false;
         self.stuck = self.held.clone();
     }
@@ -241,6 +261,24 @@ fn meaning(event: &KeyboardInput) -> Option<logic::Key> {
     Some(key)
 }
 
+/// Meaning of a key on the trade page; repeats only for the arrows.
+fn trade_meaning(event: &KeyboardInput) -> Option<TradeKey> {
+    if event.key_code == KeyCode::Digit8 && !event.repeat {
+        return Some(TradeKey::Escape);
+    }
+    let key = match event.logical_key {
+        Key::ArrowUp => TradeKey::Up,
+        Key::ArrowDown => TradeKey::Down,
+        Key::ArrowLeft => TradeKey::Left,
+        Key::ArrowRight => TradeKey::Right,
+        Key::Tab if !event.repeat => TradeKey::Tab,
+        Key::Enter if !event.repeat => TradeKey::Enter,
+        Key::Escape if !event.repeat => TradeKey::Escape,
+        _ => return None,
+    };
+    Some(key)
+}
+
 /// Esc opens the menu, 0 and F1 the help; while open the keyboard is theirs and no other system
 /// sees it or the mouse wheel. Runs before the terminal: if that is open, Esc belongs to it, even
 /// when it closes it.
@@ -270,7 +308,15 @@ pub fn input(
         menu.held.insert(code);
         // On a Mac F1 is screen brightness, hence 0 as well.
         let help_key = matches!(code, KeyCode::Digit0 | KeyCode::F1) && !event.repeat;
-        if let Some(help) = menu.help {
+        if let Some(mut page) = menu.trade {
+            // Keys that were down when the page opened count only after release.
+            if let Some(key) = trade_meaning(event).filter(|_| !menu.stuck.contains(&code)) {
+                if let Some(deal) = page.press(key) {
+                    menu.deals.push(deal);
+                }
+                menu.trade = Some(page);
+            }
+        } else if let Some(help) = menu.help {
             let shift = [KeyCode::ShiftLeft, KeyCode::ShiftRight];
             let back = shift.iter().any(|k| menu.held.contains(k));
             let step = match event.logical_key {
@@ -326,12 +372,33 @@ fn clicks(
     cells: Query<(&Interaction, &Cell), Changed<Interaction>>,
     hint: Query<&Interaction, (With<MenuHint>, Changed<Interaction>)>,
     tabs: Query<(&Interaction, &help::HelpButton), Changed<Interaction>>,
+    deals: Query<(&Interaction, &trade::TradeButton), Changed<Interaction>>,
     mouse: Option<ResMut<ButtonInput<MouseButton>>>,
     mut menu: ResMut<Menu>,
     terminal: Option<ResMut<terminal::Terminal>>,
     options: Res<Options>,
     mut game: ResMut<Game>,
 ) {
+    if let Some(mut page) = menu.trade {
+        for (&interaction, &trade::TradeButton(action)) in &deals {
+            let Some(action) = action else { continue };
+            match interaction {
+                Interaction::Hovered => page.point(action),
+                Interaction::Pressed => {
+                    page.point(action);
+                    menu.deals.push(action);
+                    // The click does not drag the camera.
+                    if let Some(mouse) = mouse {
+                        mouse.into_inner().reset_all();
+                    }
+                    break;
+                }
+                Interaction::None => {}
+            }
+        }
+        menu.trade = Some(page);
+        return;
+    }
     if let Some(help) = menu.help {
         let pressed = tabs.iter().find(|(i, _)| **i == Interaction::Pressed);
         match pressed.map(|(_, b)| b.0) {
@@ -501,8 +568,57 @@ fn follow_language(world: &mut World) {
     world.resource_mut::<LastState>().taken = None;
 }
 
+/// Opens the trade page when the voyage asks for it, and does what was chosen on it.
+fn trade_page(world: &mut World) {
+    let Some(mut game) = world.get_resource_mut::<Game>() else { return };
+    let wanted = game.voyage().take_trade_request();
+    let mut menu = world.resource_mut::<Menu>();
+    if wanted && !menu.open {
+        menu.show_trade();
+        // The keys held count only after release.
+        menu.stuck = menu.held.clone();
+        world.resource_mut::<Game>().voyage().look_at_prices();
+    }
+    let deals = std::mem::take(&mut world.resource_mut::<Menu>().deals);
+    for deal in deals {
+        let mut page = world.resource::<Menu>().trade;
+        let mut game = world.resource_mut::<Game>();
+        let voyage = game.voyage();
+        match deal {
+            Deal::Buy(good, tonnes) => {
+                voyage.buy(good, tonnes);
+            }
+            Deal::Sell(good, tonnes) => {
+                voyage.sell(good, tonnes);
+            }
+            Deal::Program(program) => {
+                voyage.buy_program(program);
+            }
+            Deal::Tab(tab) => {
+                if let Some(page) = &mut page {
+                    page.open(tab);
+                }
+            }
+            Deal::Close => page = None,
+        }
+        let mut menu = world.resource_mut::<Menu>();
+        menu.trade = page;
+        if page.is_none() {
+            menu.close();
+            break;
+        }
+    }
+    // Without a dock there is nothing to trade.
+    if world.resource::<Menu>().trade.is_some()
+        && world.resource_mut::<Game>().voyage().market_here().is_none()
+    {
+        world.resource_mut::<Menu>().close();
+    }
+}
+
 /// Performs the queued choices, applies a language change and keeps what the menu shows up to date.
 pub fn act(world: &mut World) {
+    trade_page(world);
     let queue = std::mem::take(&mut world.resource_mut::<Menu>().queue);
     for action in queue {
         perform(world, action);
@@ -631,6 +747,16 @@ fn open_for_picture(mut menu: ResMut<Menu>) {
         "settings" => Some(Page::Settings),
         "restart" => Some(Page::Restart),
         "ships" => Some(Page::Ships),
+        // Needs a save docked in the free game (`FLIPBURN_LOAD`).
+        "trade" | "programs" => {
+            menu.show_trade();
+            if wanted == "programs"
+                && let Some(page) = &mut menu.trade
+            {
+                page.open(mission::trade::page::Tab::Programs);
+            }
+            None
+        }
         _ => None,
     };
 }
@@ -662,16 +788,20 @@ impl Plugin for MenuPlugin {
         // lie on top of each other.
         let pictures =
             (load_at_start, open_for_picture, help_for_picture).chain().after(screenshot::setup);
-        app.add_systems(PostStartup, (draw::setup, help::setup, ships::setup, pictures))
-            .add_systems(
-                Update,
-                (
-                    options::apply,
-                    draw::draw.after(act).after(crate::input::advance).after(crate::ui::cameras),
-                    help::draw.after(act).after(crate::input::advance).after(crate::ui::cameras),
-                    ships::draw.after(act).after(crate::input::advance).after(crate::ui::cameras),
-                ),
-            );
+        app.add_systems(
+            PostStartup,
+            (draw::setup, help::setup, ships::setup, trade::setup, pictures),
+        )
+        .add_systems(
+            Update,
+            (
+                options::apply,
+                draw::draw.after(act).after(crate::input::advance).after(crate::ui::cameras),
+                help::draw.after(act).after(crate::input::advance).after(crate::ui::cameras),
+                trade::draw.after(act).after(crate::input::advance).after(crate::ui::cameras),
+                ships::draw.after(act).after(crate::input::advance).after(crate::ui::cameras),
+            ),
+        );
     }
 }
 

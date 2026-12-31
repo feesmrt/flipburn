@@ -17,6 +17,8 @@ pub struct Ship {
     pub dry_mass: f64,
     /// Propellant mass in kg.
     pub propellant: f64,
+    /// Mass of the goods in the hold in kg, at most [`Spec::hold`](crate::fleet::Spec::hold).
+    pub cargo: f64,
     /// Exhaust velocity in m/s, the central balancing value.
     pub exhaust_velocity: f64,
 }
@@ -29,16 +31,21 @@ impl Ship {
             id,
             dry_mass: spec.dry_mass,
             propellant: spec.tank,
+            cargo: 0.0,
             exhaust_velocity: spec.exhaust_velocity,
         }
     }
+    /// Mass without propellant in kg: the ship and what it carries.
+    pub fn empty_mass(&self) -> f64 {
+        self.dry_mass + self.cargo
+    }
     /// Total mass in kg.
     pub fn mass(&self) -> f64 {
-        self.dry_mass + self.propellant
+        self.dry_mass + self.propellant + self.cargo
     }
-    /// Remaining Δv in m/s after the rocket equation, `v_e·ln(m/m_dry)`.
+    /// Remaining Δv in m/s after the rocket equation, `v_e·ln(m/m_empty)`.
     pub fn delta_v(&self) -> f64 {
-        self.exhaust_velocity * (self.mass() / self.dry_mass).ln()
+        self.exhaust_velocity * (self.mass() / self.empty_mass()).ln()
     }
     /// Uses up the propellant for `dv` m/s. If it does not suffice, returns
     /// `false` and changes nothing.
@@ -48,7 +55,7 @@ impl Ship {
             return false;
         }
         let mass = self.mass() * (-dv / self.exhaust_velocity).exp();
-        self.propellant = (mass - self.dry_mass).max(0.0);
+        self.propellant = (mass - self.dry_mass - self.cargo).max(0.0);
         true
     }
     /// Power of the exhaust jet in W at the acceleration `accel` in m/s²: half
@@ -78,5 +85,19 @@ mod tests {
         let before = ship.propellant;
         assert!(!ship.burn(total));
         assert_eq!(ship.propellant, before);
+    }
+
+    #[test]
+    fn cargo_costs_delta_v_by_the_rocket_equation() {
+        let empty = Ship::default();
+        let laden = Ship { cargo: 60e3, ..empty };
+        let ve = empty.exhaust_velocity;
+        let expected = ve * ((500e3 + 250e3 + 60e3_f64) / (500e3 + 60e3)).ln();
+        assert!((laden.delta_v() - expected).abs() < 1e-9 * expected);
+        assert!(laden.delta_v() < empty.delta_v());
+        // Nothing in the hold changes no bit.
+        assert_eq!(empty.mass().to_bits(), (empty.dry_mass + empty.propellant).to_bits());
+        let same = ve * ((empty.dry_mass + empty.propellant) / empty.dry_mass).ln();
+        assert_eq!(empty.delta_v().to_bits(), same.to_bits());
     }
 }

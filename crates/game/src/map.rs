@@ -55,7 +55,7 @@ const LABELS: usize = 64;
 /// Info panels: flight or preview, orbit, selected object, ship.
 const PANELS: usize = 4;
 /// Rows per panel.
-const ROWS: usize = 9;
+const ROWS: usize = 11;
 /// Index of the panel about the selected object (the only one with buttons).
 const INFO: usize = 2;
 /// Index of the panel with the state of the ship.
@@ -596,8 +596,8 @@ pub fn panels(
     let s = scale(&options, window);
     let font = |size: f64| (size * s).max(9.5) as f32;
     let px = |v: f64| Val::Px((v * s) as f32);
-    let scan = scanner(outage);
     let voyage = game.voyage();
+    let scan = scanner(outage) || voyage.bought(mission::trade::Program::Scanner);
     let lesson = voyage.learning();
 
     for (interaction, choose, close) in &clicked {

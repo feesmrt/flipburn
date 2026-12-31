@@ -84,7 +84,7 @@ pub fn gather(world: &mut World) -> Result<Current, String> {
         date: voyage.clock().time(),
         destination: voyage.flight().config.destination,
     };
-    let flight = voyage.to_json();
+    let flight = voyage.to_save();
     let worth = match &learning {
         Some(learning) => !saves::is_untouched(learning),
         // In the free game only the flight counts; after a crash none does.

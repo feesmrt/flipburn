@@ -3,6 +3,8 @@
 //! does what `mission::docking::choose` says. There is one row per service, one for the departure
 //! and one to undock, so a new service needs nothing here.
 //!
+//! In the map view, where the panel is not shown, a docked ship has a button to the trade page.
+//!
 //! [`setup`] runs at `Startup`; [`click`] (only while the menu is closed) and [`update`] run in the
 //! `Update` chain of `main`, beside the HUD, which hides what the panel replaces.
 
@@ -13,6 +15,7 @@ use crate::{
     ui::UiRoot,
 };
 use bevy::{prelude::*, text::FontSize, ui::FocusPolicy};
+use lang::t;
 use mission::{
     docking::{self, PANEL_ROWS, RowState},
     screen::{Rect, ViewKind},
@@ -34,6 +37,10 @@ pub enum Part {
     /// The row of the action with this index.
     Row(usize),
 }
+
+/// The map's way to the trade page.
+#[derive(Component)]
+pub struct MapTrade;
 
 /// The filled part of the tank bar.
 #[derive(Component)]
@@ -73,6 +80,18 @@ fn absolute() -> Node {
 
 /// Builds the panel, hidden.
 pub fn setup(mut commands: Commands) {
+    let node = Node {
+        display: Display::None,
+        border: UiRect::all(Val::Px(1.0)),
+        justify_content: JustifyContent::Center,
+        align_items: AlignItems::Center,
+        ..absolute()
+    };
+    let button = commands
+        .spawn((Button, node, BackgroundColor(GROUND), BorderColor::all(TEAL.with_alpha(0.6))))
+        .insert((MapTrade, UiRoot))
+        .id();
+    commands.spawn((text(14.0, ICE), Node::default(), ChildOf(button)));
     let node = Node { border: UiRect::all(Val::Px(1.0)), ..absolute() };
     let panel = commands
         .spawn((node, BackgroundColor(GROUND), BorderColor::all(ICE.with_alpha(0.16))))
@@ -103,8 +122,53 @@ pub fn setup(mut commands: Commands) {
     }
 }
 
+/// Shows the map's button to the trade page while there is a dock to trade at.
+pub fn map_button(
+    mut game: ResMut<Game>,
+    screen: Res<ScreenState>,
+    options: Res<Options>,
+    window: Single<&Window>,
+    button: Single<(&mut Node, &Children), With<MapTrade>>,
+    mut texts: Query<(&mut Text, &mut TextFont)>,
+) {
+    let (mut node, children) = button.into_inner();
+    let shown = screen.0.view == ViewKind::Map && game.voyage().market_here().is_some();
+    let size = window.resolution.size();
+    let l = options.layout([f64::from(size.x), f64::from(size.y)]);
+    let px = |v: f64| Val::Px((v * l.scale) as f32);
+    let mut new = node.clone();
+    new.display = if shown { Display::Flex } else { Display::None };
+    let width = 220.0 * l.scale;
+    new.left = Val::Px((0.5 * (f64::from(size.x) - width)) as f32);
+    new.width = Val::Px(width as f32);
+    // Above the foot of the map.
+    new.bottom = px(64.0);
+    new.height = px(30.0);
+    new.border_radius = BorderRadius::all(px(5.0));
+    node.set_if_neq(new);
+    for &child in children {
+        if let Ok((mut text, mut font)) = texts.get_mut(child) {
+            let wanted = t!("8 · Handel und Programme", "8 · Trade and programs");
+            if text.0 != wanted {
+                text.0 = wanted.into();
+            }
+            let size = FontSize::Px((14.0 * l.scale) as f32);
+            if font.font_size != size {
+                font.font_size = size;
+            }
+        }
+    }
+}
+
 /// A click on a row acts like its key.
-pub fn click(rows: Query<(&Interaction, &Part), Changed<Interaction>>, mut game: ResMut<Game>) {
+pub fn click(
+    rows: Query<(&Interaction, &Part), Changed<Interaction>>,
+    trade: Query<&Interaction, (With<MapTrade>, Changed<Interaction>)>,
+    mut game: ResMut<Game>,
+) {
+    if trade.iter().any(|&i| i == Interaction::Pressed) {
+        game.voyage().ask_trade();
+    }
     for (&interaction, &part) in &rows {
         if let (Interaction::Pressed, Part::Row(index)) = (interaction, part) {
             docking::choose(game.voyage(), index);
@@ -182,7 +246,12 @@ pub fn update(
                 new.border_radius = BorderRadius::all(px(4.0));
             }
             Part::Row(index) => {
-                let Some(row) = content.rows.get(index) else { continue };
+                let Some(row) = content.rows.get(index) else {
+                    new.display = Display::None;
+                    node.set_if_neq(new);
+                    continue;
+                };
+                new.display = Display::Flex;
                 place(&mut new, l.rows[index], origin);
                 new.padding = UiRect::horizontal(px(10.0));
                 new.column_gap = px(12.0);

@@ -45,9 +45,11 @@ impl Voyage {
     }
 
     /// Whether the guns are at the player's command: not after a crash, and with programs only
-    /// once the chapter about them is done ([`crate::Systems::guns`]).
+    /// once the chapter about them is done ([`crate::Systems::guns`]) or the defence is bought.
     pub fn armed(&self) -> bool {
-        self.crash.is_none() && (!self.story() || self.systems.is_some_and(|s| s.guns))
+        let solved = self.systems.is_some_and(|s| s.guns);
+        let bought = self.bought(crate::trade::Program::Defence);
+        self.crash.is_none() && (!self.story() || solved || bought)
     }
 
     /// Switches the automatic defence on or off.

@@ -16,8 +16,8 @@ use crate::{
     flight::parking_radius,
     hud, orbit,
     scene::reference_body,
-    station::BESIDE,
-    voyage::{CONFIRM_TIME, FRESH_HINT, MANUAL_WARP, RESTART_HINT, station_of},
+    station::{BESIDE, Site},
+    voyage::{CONFIRM_TIME, EMERGENCY_G, FRESH_HINT, MANUAL_WARP, RESTART_HINT, station_of},
 };
 use lang::t;
 use serde_json::Value;
@@ -92,6 +92,8 @@ pub enum Refusal {
     NoWay,
     /// The planning thread ended without a result.
     Aborted,
+    /// Too far with what is in the hold.
+    Laden,
 }
 
 /// "durch die Erde": the German accusative of a body.
@@ -147,6 +149,11 @@ impl Refusal {
             .into(),
             Self::NoWay => t!("keine Flugbahn gefunden", "no trajectory found").into(),
             Self::Aborted => t!("Planung abgebrochen", "Planning aborted").into(),
+            Self::Laden => t!(
+                "Mit dieser Fracht zu weit: erst verkaufen",
+                "Too far with this cargo: sell some first"
+            )
+            .into(),
         }
     }
 }
@@ -558,6 +565,9 @@ impl Problem {
         match if short { Err(Refusal::Fuel(None)) } else { self.solve(g) } {
             Err(Refusal::Fuel(_)) => Err(match self.suggestion(g) {
                 // With a full tank there is nothing to refuel.
+                Refusal::Fuel(None) if self.full() && self.vessel.ship().cargo > 0.0 => {
+                    Refusal::Laden
+                }
                 Refusal::Fuel(None) if self.full() => Refusal::Range(self.vessel.ship().id),
                 refusal => refusal,
             }),
@@ -670,6 +680,22 @@ impl Voyage {
                 leg
             }
         }
+    }
+
+    /// Propellant in kg that the way to `site` from here needs with the emergency autopilot,
+    /// the departure and the reserve included; infinite without an estimate.
+    pub(crate) fn emergency_propellant(&self, site: Site) -> f64 {
+        let goal = self.goal(Destination::Station(site));
+        let (_, delta_v) = estimated(self.vessel.state(), goal, EMERGENCY_G);
+        let ship = self.vessel.ship();
+        let needed = (delta_v + DEPART_DELTA_V) * RESERVE;
+        ship.empty_mass() * (needed / ship.exhaust_velocity).exp_m1()
+    }
+
+    /// What was computed for the ship's mass or thrust before goes.
+    pub(crate) fn forget_estimates(&mut self) {
+        *self.legs.preview.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        self.prediction_age = None;
     }
 
     /// Like [`Voyage::next_leg`] for any destination, computed at once.
@@ -841,6 +867,13 @@ impl Voyage {
         }
     }
 
+    /// The dock's state has changed by more than time (a trade): it is kept anew.
+    pub(crate) fn renew_checkpoint(&mut self) {
+        if let Some(checkpoint) = self.legs.checkpoint.as_mut().filter(|c| c.dock) {
+            checkpoint.since = None;
+        }
+    }
+
     /// Where a crash leads back to: `Some(true)` the last dock, `Some(false)` the loaded state.
     pub(crate) fn return_point(&self) -> Option<bool> {
         self.legs.checkpoint.as_ref().map(|c| c.dock)
@@ -884,20 +917,22 @@ impl Voyage {
         }
     }
 
-    /// Returns to the checkpoint; `false` if there is none.
-    fn go_back(&mut self) -> bool {
-        let Some(checkpoint) = self.legs.checkpoint.take() else { return false };
+    /// The voyage as it was at the checkpoint, with what the player has chosen and been told
+    /// since; `None` if there is none.
+    pub(crate) fn at_checkpoint(&self) -> Option<Self> {
         // It was written by this very program.
-        let Ok(mut back) = Voyage::from_json(&checkpoint.save) else { return false };
+        let mut back = Voyage::from_json(&self.legs.checkpoint.as_ref()?.save).ok()?;
         back.pending = self.pending;
         back.legs.date = self.pending.date;
-        back.legs.checkpoint = Some(checkpoint);
         back.journey = self.journey + 1;
         back.set_pilot(self.vessel.pilot());
         back.set_helm(self.vessel.helm());
         back.set_engine_program(self.program.clone(), self.long_burn);
         back.defence.keep_choices(&self.defence);
         back.array_program = self.array_program.clone();
+        // What has been told stays told.
+        back.story = self.story.clone();
+        back.own = self.own;
         // A state of the learning mode is never returned to from the free game.
         if self.stage == crate::Stage::Open {
             back.systems = self.systems;
@@ -905,6 +940,13 @@ impl Voyage {
         if back.clock.is_paused() {
             back.clock.toggle_pause();
         }
+        Some(back)
+    }
+
+    /// Returns to the checkpoint; `false` if there is none.
+    fn go_back(&mut self) -> bool {
+        let Some(mut back) = self.at_checkpoint() else { return false };
+        back.legs.checkpoint = self.legs.checkpoint.take();
         *self = back;
         true
     }

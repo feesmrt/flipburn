@@ -124,6 +124,12 @@ pub fn ship(voyage: &Voyage) -> Panel {
         rows.push(row(t!("Rumpf", "Hull"), t!(format!("{hull} %"), format!("{hull}%"))));
         rows.push(row(t!("Munition", "Rounds"), hud::grouped(f64::from(rounds), 0)));
     }
+    if let Some(trade) = voyage.trade() {
+        let (load, hold) = (trade.load(), voyage.hold_tonnes());
+        rows.push(row(t!("Fracht", "Cargo"), format!("{load}/{hold} t")));
+        let money = hud::grouped(trade.money() as f64, 0);
+        rows.push(row(t!("Geld", "Money"), format!("{money} Cr")));
+    }
     rows.push(row(t!("Drehung", "Rotation"), {
         let rate = hud::grouped(voyage.vessel().rates().length().to_degrees(), 1);
         t!(format!("{rate} °/s"), format!("{rate}°/s"))

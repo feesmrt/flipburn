@@ -160,6 +160,9 @@ pub struct Defence {
     reloading: bool,
     /// Ticks of repair not yet turned into hull.
     repaired: u32,
+    /// Repairing and loading stop here: what is paid for. Not saved.
+    repair_to: u32,
+    reload_to: u32,
 }
 
 impl Default for Defence {
@@ -199,6 +202,8 @@ impl Defence {
             repairing: false,
             reloading: false,
             repaired: 0,
+            repair_to: HULL,
+            reload_to: design(ship).ammunition,
         }
     }
 }
@@ -599,18 +604,24 @@ impl Defence {
         if self.repairing {
             let done = u64::from(self.repaired) + ticks;
             let percent = (done / u64::from(REPAIR_TICKS)).min(u64::from(HULL)) as u32;
-            self.hull = (self.hull + percent).min(HULL);
+            let most = self.repair_to.max(self.hull);
+            self.hull = (self.hull + percent).min(most);
             self.repaired = (done % u64::from(REPAIR_TICKS)) as u32;
-            if self.hull == HULL {
+            if self.hull == most {
                 (self.repairing, self.repaired) = (false, 0);
             }
         }
         if self.reloading {
-            let full = design(self.ship).ammunition;
+            let full = self.reload_to.max(self.ammunition);
             let rounds = ticks.saturating_mul(RELOAD_PER_TICK).min(u64::from(full)) as u32;
             self.ammunition = (self.ammunition + rounds).min(full);
             self.reloading = self.ammunition < full;
         }
+    }
+
+    /// How far repairing and loading go: whole and full unless less is paid for.
+    pub(crate) fn set_limits(&mut self, hull: u32, rounds: u32) {
+        (self.repair_to, self.reload_to) = (hull, rounds);
     }
 
     /// The station is repairing the hull.

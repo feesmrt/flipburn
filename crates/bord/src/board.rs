@@ -772,10 +772,19 @@ impl Session {
         let attitude_check = Check::resume(progress[System::Attitude.number()]);
         let mut session = Self { attitude_check, progress, ..Self::default() };
         let system = session.current();
-        if !session.is_done(system) {
+        if !session.is_done(system) && system.number() < System::PROLOGUE {
             session.messages.push_back(system.chapter().intro);
         }
         session
+    }
+
+    /// Shows the introduction of a system, unless it is solved or already waiting. The projects
+    /// after the prologue are introduced this way, when their tab is first opened.
+    pub fn introduce(&mut self, system: System) {
+        let intro = system.chapter().intro;
+        if !self.is_done(system) && !self.messages.contains(&intro) {
+            self.messages.push_back(intro);
+        }
     }
 
     /// Solved tasks of all systems, for saving.
@@ -949,6 +958,7 @@ impl Session {
             self.messages.push_back(system.chapter().outro);
             if let Some(&next) = System::ALL.get(system.number() + 1)
                 && !self.is_done(next)
+                && next.number() < System::PROLOGUE
             {
                 self.messages.push_back(next.chapter().intro);
             }

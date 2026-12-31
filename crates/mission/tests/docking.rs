@@ -709,7 +709,7 @@ fn the_panel_lists_refuelling_and_undocking() {
             ("6", "Rumpf reparieren", "Rumpf heil"),
             ("7", "Munition laden", "Magazin voll"),
             ("Enter", "Nach Depot 2 (Mars)", "3 T 6 h · 97 t"),
-            ("⇧4", "Ablegen", "bereit"),
+            ("G", "Ablegen", "bereit"),
         ]
     );
     assert_eq!(Service::ALL, [Service::Refuel, Service::Repair, Service::Reload]);
