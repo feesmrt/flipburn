@@ -85,6 +85,11 @@ impl Loader {
         self.scene.clone()
     }
 
+    /// Still waiting for the file: `collect` has not been called.
+    pub fn loading(&self) -> bool {
+        matches!(self.stage, Stage::Loading)
+    }
+
     /// Materials of the model, filled by `collect`.
     pub fn materials(&self) -> &[AssetId<StandardMaterial>] {
         &self.materials

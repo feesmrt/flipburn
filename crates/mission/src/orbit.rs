@@ -61,6 +61,11 @@ pub fn period(body: Body) -> Option<f64> {
         Body::Saturn => 10_755.7,
         Body::Uranus => 30_687.5,
         Body::Neptune => 60_190.0,
+        // From the mean motion of the elements in `sim::ephemeris`.
+        Body::Ceres => 1_681.91,
+        Body::Vesta => 1_324.87,
+        Body::Pallas => 1_684.37,
+        Body::Hygiea => 2_045.08,
     };
     Some(days * DAY)
 }

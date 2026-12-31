@@ -17,7 +17,9 @@ pub enum Destination {
 /// Where one can fly, in the order of the choice. For the planets the autopilot always found a
 /// trajectory at 0.3 g in the date scan (261 launch dates, every 3 days from 2035). The Earth and
 /// Harbor 1 are only destinations of a further leg, never of a fresh journey, which starts there.
-pub const DESTINATIONS: [Destination; 7] = [
+/// The asteroids and their stations come last; how often a way to them is found is measured by
+/// `parking_orbit_scan` in [`crate::leg`].
+pub const DESTINATIONS: [Destination; 13] = [
     Destination::Station(Site::Harbor1),
     Destination::Planet(Body::Earth),
     Destination::Station(Site::Depot2),
@@ -25,6 +27,12 @@ pub const DESTINATIONS: [Destination; 7] = [
     Destination::Planet(Body::Venus),
     Destination::Planet(Body::Mercury),
     Destination::Planet(Body::Jupiter),
+    Destination::Station(Site::CeresPort),
+    Destination::Planet(Body::Ceres),
+    Destination::Station(Site::VestaPost),
+    Destination::Planet(Body::Vesta),
+    Destination::Planet(Body::Pallas),
+    Destination::Planet(Body::Hygiea),
 ];
 
 impl Destination {
@@ -98,7 +106,21 @@ mod tests {
         assert_eq!(d, Destination::Station(Site::Harbor1));
         assert_eq!(
             german,
-            ["Hafen 1 (Erde)", "Erde", "Depot 2 (Mars)", "Mars", "Venus", "Merkur", "Jupiter"]
+            [
+                "Hafen 1 (Erde)",
+                "Erde",
+                "Depot 2 (Mars)",
+                "Mars",
+                "Venus",
+                "Merkur",
+                "Jupiter",
+                "Ceres-Hafen (Ceres)",
+                "Ceres",
+                "Vesta-Kontor (Vesta)",
+                "Vesta",
+                "Pallas",
+                "Hygiea"
+            ]
         );
         assert_eq!(Destination::Planet(Body::Earth).towards(), "zur Erde");
         assert_eq!(Destination::Planet(Body::Mars).towards(), "nach Mars");

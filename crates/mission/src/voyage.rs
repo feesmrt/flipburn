@@ -10,7 +10,7 @@
 
 use crate::fleet::design;
 use crate::{
-    Destination, Flight, FlightConfig, Planner,
+    Destination, Flight, FlightConfig, Planner, around,
     array_control::{ArrayProgram, Exercise, Report, START_ENERGY},
     burn::{self, Burn, End, Engine},
     control::{step_g, thrust_steps},
@@ -184,6 +184,12 @@ pub const REST_HARBOR_HINT: Text =
 /// The same beside Depot 2.
 pub const REST_DEPOT_HINT: Text =
     Text::new("Steht relativ zu Depot 2", "At rest relative to Depot 2");
+/// The same beside Ceres Port.
+pub const REST_CERES_HINT: Text =
+    Text::new("Steht relativ zu Ceres-Hafen", "At rest relative to Ceres Port");
+/// The same beside Vesta Post.
+pub const REST_VESTA_HINT: Text =
+    Text::new("Steht relativ zu Vesta-Kontor", "At rest relative to Vesta Post");
 
 /// What the speed on the left, prograde and retrograde refer to, see
 /// [`Voyage::speed_reference`].
@@ -1259,6 +1265,8 @@ impl Voyage {
             self.show_hint(match Site::of(&station) {
                 Site::Harbor1 => REST_HARBOR_HINT,
                 Site::Depot2 => REST_DEPOT_HINT,
+                Site::CeresPort => REST_CERES_HINT,
+                Site::VestaPost => REST_VESTA_HINT,
             });
         }
         self.rested = rest.is_some();
@@ -1697,13 +1705,17 @@ impl Voyage {
             let target: Target = self.flight.target();
             return self.replanning.spawn(config, move || {
                 // After a leg the target is not the one of the configuration.
-                replan(&vessel, &target)
-                    .and_then(|plan| Ok(Flight::from_plan(config, plan)?.aimed(target)))
+                replan(&vessel, &target).and_then(|plan| {
+                    let flight = Flight::from_plan(config, plan)?.aimed(target);
+                    Ok(around::clear(flight, |t| target.state(t)))
+                })
             });
         };
         self.replanning.spawn(config, move || {
-            replan_moving(&vessel, |t| station.alongside(t, -BESIDE))
-                .and_then(|(plan, goal)| Ok(Flight::from_plan(config, plan)?.aimed(goal)))
+            replan_moving(&vessel, |t| station.alongside(t, -BESIDE)).and_then(|(plan, goal)| {
+                let flight = Flight::from_plan(config, plan)?.aimed(goal);
+                Ok(around::clear(flight, |t| station.alongside(t, -BESIDE).state(t)))
+            })
         });
     }
 
@@ -2748,6 +2760,7 @@ mod tests {
     /// Flies from the current place with a push of thrust `boost` and counts as the plan.
     fn fly_plan(v: &mut Voyage, boost: Vec3) {
         let plan = sim::autopilot::Plan {
+            tilt: Vec3::ZERO,
             start: v.vessel.state(),
             accel: v.vessel.plan_accel(),
             flip_time: 1e7,

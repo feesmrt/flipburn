@@ -28,7 +28,8 @@ const GLOW: f32 = 1.5;
 /// Name of the node that rotates, in the station that has a ring.
 const RING: &str = "hub.ring";
 
-/// Loading state of the station models, by place in [`Site::ALL`], and of the ring that the
+/// Loading state of the station models, by place in [`Site::ALL`] (stations that share a file
+/// share the loader of the first of them), and of the ring that the
 /// station puts on a port for a ship with a small hatch ([`Design::adapter`]); `None`: not asked
 /// for yet. The flag: [`load`] has looked at least once.
 ///
@@ -51,9 +52,10 @@ impl StationModels {
     }
 }
 
-/// Place of a station in [`Site::ALL`].
+/// Where the loader of a station's model is: the place in [`Site::ALL`] of the first station with
+/// that file. A file must be loaded and adjusted only once, its materials are shared.
 fn slot(site: Site) -> usize {
-    Site::ALL.iter().position(|&s| s == site).unwrap_or_default()
+    Site::ALL.iter().position(|s| s.file() == site.file()).unwrap_or_default()
 }
 
 /// Carries position, attitude and scale of a station; invisible while too small to see.
@@ -71,6 +73,7 @@ pub struct Ring;
 
 /// Starts loading what the ship has come near, only after its own model, so that the start does
 /// not take longer.
+#[allow(clippy::too_many_arguments)]
 pub fn load(
     mut commands: Commands,
     assets: Res<AssetServer>,
@@ -80,6 +83,7 @@ pub fn load(
     models: Option<ResMut<StationModels>>,
     // The warp mode needs both stations before a jump arrives.
     warp: Option<Res<crate::warp::Warp>>,
+    roots: Query<&Root>,
 ) {
     if !ship.is_some_and(|s| s.settled()) {
         return;
@@ -102,19 +106,19 @@ pub fn load(
         let slot = slot(site);
         let there = game.voyage().station(site).state(frame.ship.t).pos;
         let wanted = warp.is_some() || station::wants_model((there - frame.ship.pos).length());
-        if models.0[slot].is_some() || !wanted {
+        if roots.iter().any(|r| r.0 == site) || !wanted {
             continue;
         }
         let what = match site {
             Site::Harbor1 => "Harbor 1 model",
-            Site::Depot2 => "Depot 2 model",
+            Site::Depot2 | Site::CeresPort | Site::VestaPost => "Depot model",
         };
-        let loader = Loader::new(&assets, site.file(), what);
+        let loader = models.0[slot].get_or_insert_with(|| Loader::new(&assets, site.file(), what));
+        let scene = loader.scene();
         let root = commands.spawn((Transform::default(), Visibility::Hidden, Root(site))).id();
         commands
-            .spawn((WorldAssetRoot(loader.scene()), Visibility::Hidden, Model(site), ChildOf(root)))
+            .spawn((WorldAssetRoot(scene), Visibility::Hidden, Model(site), ChildOf(root)))
             .observe(ready);
-        models.0[slot] = Some(loader);
     }
     models.2 = true;
 }
@@ -135,19 +139,22 @@ fn ready(
 ) {
     let Ok(&Model(site)) = sites.get(scene.entity) else { return };
     let Some(loader) = models.loader(site) else { return };
-    loader.collect(
-        scene.entity,
-        &children,
-        &handles,
-        &mut materials,
-        &mut images,
-        false,
-        |material| {
-            material.emissive *= GLOW;
-            // As for the ship, otherwise matt black surfaces look grey.
-            material.reflectance = REFLECTANCE;
-        },
-    );
+    // A second station of the same file: its materials are adjusted already.
+    if loader.loading() {
+        loader.collect(
+            scene.entity,
+            &children,
+            &handles,
+            &mut materials,
+            &mut images,
+            false,
+            |material| {
+                material.emissive *= GLOW;
+                // As for the ship, otherwise matt black surfaces look grey.
+                material.reflectance = REFLECTANCE;
+            },
+        );
+    }
     if site.ring().is_none() {
         return;
     }
@@ -245,11 +252,13 @@ pub fn progress(
     }
     for site in Site::ALL {
         let Some(loader) = models.loader(site) else { continue };
-        if loader.advance(&assets, &mut images, &mut materials, failed_text) {
-            for (model, mut visibility) in &mut scenes {
-                if model.0 == site {
-                    *visibility = Visibility::Inherited;
-                }
+        loader.advance(&assets, &mut images, &mut materials, failed_text);
+        if !loader.ready() {
+            continue;
+        }
+        for (model, mut visibility) in &mut scenes {
+            if model.0 == site {
+                visibility.set_if_neq(Visibility::Inherited);
             }
         }
     }

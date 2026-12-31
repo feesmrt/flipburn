@@ -13,6 +13,10 @@ lamp would give wrong phases. The ground is intersected analytically in
 `planet.wgsl`, and the mesh is only a slightly larger hull: the mesh facets lay
 more than a kilometre below the true radius and left a gap close to the ground.
 
+The four large asteroids have no map: `planet.wgsl` computes a grey ball with
+craters of six sizes from noise, the same every time, with slopes that catch the
+light. Their real shapes are left for later.
+
 ## Atmosphere
 
 Single scattering (Rayleigh and haze) along the view ray, with an ozone layer for

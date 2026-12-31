@@ -9,7 +9,7 @@
 //! rate or time warp.
 
 use crate::{
-    DESTINATIONS, Destination, Flight, FlightConfig, Voyage, closest,
+    DESTINATIONS, Destination, Flight, FlightConfig, Voyage, around, closest,
     control::thrust_steps,
     docking,
     fleet::design,
@@ -59,6 +59,8 @@ const NEAR_MARGINS: [f64; 7] = [PLAN_MARGIN, 0.94, 0.93, 0.92, 0.91, 0.8, 0.6];
 const WAITS: u32 = 8;
 /// Step attempts for the coast before a plan starts.
 const ATTEMPTS: u64 = 100_000;
+/// Of the plans whose way is blocked, so many are tried to lead round the body.
+const ROUNDS: usize = 2;
 /// A leg around one planet keeps at least this many of its radii from its centre, the limit below
 /// which a flight carries a warning.
 const SKIM: f64 = 1.05;
@@ -96,11 +98,13 @@ pub enum Refusal {
 
 /// "durch die Erde": the German accusative of a body.
 fn through(body: Body) -> String {
+    let name = hud::body_name(body);
     let article = match body {
         Body::Sun | Body::Venus | Body::Earth => "die",
+        _ if body.is_small() => return format!("durch {name}"),
         _ => "den",
     };
-    format!("durch {article} {}", hud::body_name(body))
+    format!("durch {article} {name}")
 }
 
 impl Refusal {
@@ -464,17 +468,71 @@ impl Problem {
     /// If the body the ship orbits is in the way, it waits on its orbit until it has come round.
     /// Also if nothing is found at all from here: from another place of the orbit the quick
     /// search often succeeds.
+    ///
+    /// A path that only just clears a planet or asteroid, closer than 1.05 radii, counts as
+    /// blocked: other plans and places of the orbit are tried, then a path that leans round
+    /// ([`around`]). Only if nothing keeps clear, the first such path is flown after all.
     fn solve(&self, g: f64) -> Result<Flight, Refusal> {
+        let mut grazing = None;
+        let straight = self.solve_straight(g, &mut grazing);
+        let result = match straight {
+            Err(Refusal::Through(body)) if body != Body::Sun => {
+                self.solve_round(g).unwrap_or(Err(Refusal::Through(body)))
+            }
+            result => result,
+        };
+        match (result, grazing) {
+            (Err(_), Some(flight)) => Ok(flight),
+            (result, _) => result,
+        }
+    }
+
+    /// The quick search again, its plans made to lean round what is in their way; `None` if that
+    /// helps none of them.
+    fn solve_round(&self, g: f64) -> Option<Result<Flight, Refusal>> {
+        let mut vessel = self.vessel.clone();
+        vessel.set_max_accel(g * G0);
+        let now = vessel.state();
+        if coast_hit(now, 0.0).or_else(|| doomed(now, g * G0)).is_some() {
+            return None;
+        }
+        let station = self.station;
+        for (plan, target) in search(&vessel, self.goal(), 0.0, true).flatten().take(ROUNDS) {
+            let config = FlightConfig { date: plan.start.t, g, destination: self.destination };
+            let Ok(flight) = Flight::from_plan(config, plan) else { continue };
+            let round = around::go_around(&flight.aimed(target), |t| match station {
+                Some(station) => station.alongside(t, -BESIDE).state(t),
+                None => target.state(t),
+            });
+            let Some(round) = round else { continue };
+            // Until the plan starts the ship coasts.
+            let coast = coast_path(now, plan.start.t, ATTEMPTS).unwrap_or_default();
+            if find_impact(&coast, |_| Vec3::ZERO).is_some() {
+                continue;
+            }
+            return Some(if self.holds(round.plan.delta_v()) {
+                Ok(round)
+            } else {
+                Err(Refusal::Fuel(None))
+            });
+        }
+        None
+    }
+
+    /// [`Problem::solve`] with paths that do not lean.
+    /// The first path found that only just clears a body is kept in `grazing`.
+    fn solve_straight(&self, g: f64, grazing: &mut Option<Flight>) -> Result<Flight, Refusal> {
         let now = self.vessel.state();
         let home = reference_body(now.pos, now.t);
         let period = TAU * ((now.pos - home.position(now.t)).length().powi(3) / home.mu()).sqrt();
-        let mut result = self.solve_after(0.0, g, false);
+        let mut result = self.solve_after(0.0, g, false, grazing);
         let lost = result.as_ref().err() == Some(&Refusal::NoWay) && home != Body::Sun;
         for k in 1..WAITS {
             if !lost && result.as_ref().err() != Some(&Refusal::Through(home)) {
                 break;
             }
-            let found = self.solve_after(period * f64::from(k) / f64::from(WAITS), g, lost);
+            let wait = period * f64::from(k) / f64::from(WAITS);
+            let found = self.solve_after(wait, g, lost, grazing);
             // What has been refused from here stays the reason.
             if !lost || found.is_ok() {
                 result = found;
@@ -487,7 +545,13 @@ impl Problem {
     }
 
     /// [`Problem::solve`] after a coast of at least `wait` s.
-    fn solve_after(&self, wait: f64, g: f64, brief: bool) -> Result<Flight, Refusal> {
+    fn solve_after(
+        &self,
+        wait: f64,
+        g: f64,
+        brief: bool,
+        grazing: &mut Option<Flight>,
+    ) -> Result<Flight, Refusal> {
         // A plan after a wait that ends in a body is of no use, and working out its start through
         // the middle of that body would take minutes.
         let now = self.vessel.state();
@@ -518,6 +582,11 @@ impl Problem {
             }
             if !self.holds(plan.delta_v()) {
                 return Err(Refusal::Fuel(None));
+            }
+            if let Some(body) = around::obstacle(&flight) {
+                grazing.get_or_insert_with(|| flight.aimed(target));
+                struck = Some(body);
+                continue;
             }
             return Ok(flight.aimed(target));
         }
@@ -640,11 +709,12 @@ impl Voyage {
     }
 
     /// Chooses the next destination in [`DESTINATIONS`]: the key Z. The learning mode chooses a
-    /// body as before, and with it its station.
+    /// body as before, and with it its station, and leaves out the asteroids: a fresh journey
+    /// there takes more propellant than the tank holds.
     pub fn choose_next_destination(&mut self) {
         let mut next = self.pending.destination.next();
         if self.learning() {
-            while next != Destination::usual(next.body()) {
+            while next != Destination::usual(next.body()) || next.body().is_small() {
                 next = next.next();
             }
         }
@@ -920,6 +990,9 @@ mod tests {
         time::DAY,
     };
 
+    /// How many flights of the current case passed below 1.05 radii of a planet or asteroid.
+    static GRAZED: AtomicUsize = AtomicUsize::new(0);
+
     /// Lowest height above the surface in m, flight time in s and Δv in m/s; or why it failed.
     type Outcome = Result<(f64, f64, f64), String>;
 
@@ -1020,6 +1093,9 @@ mod tests {
         if low <= 0.0 {
             return Err(format!("through: {low:.0} m"));
         }
+        if around::obstacle(&flight).is_some() {
+            GRAZED.fetch_add(1, Ordering::Relaxed);
+        }
         Ok((low, flight.track.end().t - t, flight.plan.delta_v()))
     }
 
@@ -1075,6 +1151,9 @@ mod tests {
     fn parking_orbit_scan() {
         if std::env::var("FLIPBURN_SCAN").as_deref() == Ok("low") {
             return low_thrust();
+        }
+        if std::env::var("FLIPBURN_SCAN").as_deref() == Ok("belt") {
+            return belt_scan();
         }
         let many = if std::env::var("FLIPBURN_SCAN").as_deref() == Ok("quick") { 12 } else { 120 };
         let few = many / 10;
@@ -1137,6 +1216,129 @@ mod tests {
         std::env::var("FLIPBURN_SCAN_RADII").map_or(true, |list| {
             list.split(',').any(|km| km.trim().parse() == Ok((radius / 1e3).round()))
         })
+    }
+
+    /// Real legs at 0.1 g where the first path that misses the asteroid they leave does so by
+    /// less than 1.05 radii (Pallas by 38 m): the leg flown waits further and keeps clear.
+    #[test]
+    fn a_leg_that_would_graze_waits_on_its_orbit() {
+        for (body, k) in [(Body::Pallas, 41), (Body::Vesta, 4), (Body::Ceres, 27)] {
+            let problem = leaving(body, k);
+            let mut grazing = None;
+            assert!(problem.solve_straight(0.1, &mut grazing).is_ok(), "{body:?}");
+            let grazed = grazing.expect("a path that only just clears");
+            assert!(lowest(&grazed, body) < 0.05 * body.radius(), "{body:?}");
+            let flight = problem.solve(0.1).unwrap();
+            // It has waited on the orbit: for the first place, or for another one.
+            let waited = flight.plan.start.t - problem.vessel.state().t;
+            assert!(waited > 600.0, "{body:?}: {waited} s");
+            assert_ne!(flight.plan.boost, grazed.plan.boost, "{body:?}");
+            assert_eq!(around::obstacle(&flight), None, "{body:?}");
+            assert!(lowest(&flight, body) > 0.05 * body.radius(), "{body:?}");
+        }
+    }
+
+    /// The leg from the parking orbit of an asteroid to Depot 2 on date `k` of the belt scan.
+    fn leaving(body: Body, k: usize) -> Problem {
+        let t = from_date(2028, 2, 1) + k as f64 * 51.7 * DAY + k as f64 * 4321.0;
+        let a = k as f64 * 2.399_963;
+        let state = on_orbit(body, parking_radius(body).unwrap(), a, t);
+        let b = 1.7 * a + 1.0;
+        let x = Vec3::new(b.cos(), b.sin(), 0.0);
+        let y = Vec3::new(-b.sin(), b.cos(), 0.0);
+        let site = Site::Depot2;
+        Problem {
+            vessel: Vessel::new(state, Ship::default(), 0.1 * G0),
+            station: Some(Station::circular(site.body(), t, site.orbit_radius(), x, y)),
+            destination: Destination::Station(site),
+            radius: site.orbit_radius(),
+            extra: -1e12,
+        }
+    }
+
+    /// Which ship reaches Ceres and Vesta with a full tank, at which highest thrust step, over 24
+    /// dates; the table in the book's page on planning.
+    /// `cargo test --release -p mission belt_range -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a few minutes even in release"]
+    fn belt_range() {
+        for id in [ShipId::Swift, ShipId::Kestrel, ShipId::Heron, ShipId::Albatross] {
+            for (from, to) in [
+                (Site::Harbor1, Site::CeresPort),
+                (Site::Depot2, Site::CeresPort),
+                (Site::Harbor1, Site::VestaPost),
+                (Site::Depot2, Site::VestaPost),
+            ] {
+                let problem = |k: usize, g: f64| {
+                    let t = from_date(2028, 2, 1) + k as f64 * 260.0 * DAY;
+                    let a = k as f64 * 2.399_963;
+                    let around = |site: Site, a: f64| {
+                        let x = Vec3::new(a.cos(), a.sin(), 0.0);
+                        let y = Vec3::new(-a.sin(), a.cos(), 0.0);
+                        Station::circular(site.body(), t, site.orbit_radius(), x, y)
+                    };
+                    let state = around(from, a).alongside(t, -BESIDE).state(t);
+                    Problem {
+                        vessel: Vessel::new(state, Ship::new(id), g * G0),
+                        station: Some(around(to, 1.7 * a + 1.0)),
+                        destination: Destination::Station(to),
+                        radius: to.orbit_radius(),
+                        extra: 0.0,
+                    }
+                };
+                let (mut low, mut high, mut never) = (f64::MAX, 0.0_f64, 0);
+                let (mut short, mut long) = (f64::MAX, 0.0_f64);
+                for k in 0..24 {
+                    let found = thrust_steps(id).rev().find_map(|g| {
+                        let problem = problem(k, g);
+                        let (seconds, delta_v) = problem.estimate(g);
+                        let fits = problem.holds(delta_v * (1.0 + ESTIMATE_ERROR));
+                        (fits && problem.solve(g).is_ok()).then_some((g, seconds))
+                    });
+                    match found {
+                        Some((g, seconds)) => {
+                            (low, high) = (low.min(g), high.max(g));
+                            (short, long) = (short.min(seconds), long.max(seconds));
+                        }
+                        None => never += 1,
+                    }
+                }
+                println!(
+                    "{id:?} {from:?} to {to:?}: highest step {low:.2} to {high:.2} g, {:.1} to {:.1} days, {never}/24 dates none",
+                    short / DAY,
+                    long / DAY
+                );
+            }
+        }
+    }
+
+    /// To the asteroids and their stations from both inner stations, and back to Mars:
+    /// `FLIPBURN_SCAN=belt`.
+    fn belt_scan() {
+        let near = [From::Beside(Site::Harbor1), From::Beside(Site::Depot2)];
+        let depot = Destination::Station(Site::Depot2);
+        let to_all = [Site::CeresPort, Site::VestaPost]
+            .map(Destination::Station)
+            .into_iter()
+            .chain(Body::SMALL.map(Destination::Planet));
+        for to in to_all {
+            let radius = match to {
+                Destination::Planet(body) => parking_radius(body).unwrap(),
+                Destination::Station(site) => site.orbit_radius(),
+            };
+            let back = match to {
+                Destination::Planet(body) => From::Orbit(body, radius),
+                Destination::Station(site) => From::Beside(site),
+            };
+            for g in [0.3, 0.1] {
+                let t = scan(60, |k| leg_from(near[k % 2], to, radius, g, k));
+                let grazed = GRAZED.swap(0, Ordering::Relaxed);
+                println!("to   {:20} {g:.2} g grazing {grazed:2} {}", to.name(), t.line());
+                let t = scan(60, |k| leg_from(back, depot, 0.0, g, k));
+                let grazed = GRAZED.swap(0, Ordering::Relaxed);
+                println!("from {:20} {g:.2} g grazing {grazed:2} {}", to.name(), t.line());
+            }
+        }
     }
 
     /// Gentle thrust, where the radius matters most.

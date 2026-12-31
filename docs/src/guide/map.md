@@ -97,11 +97,17 @@ background, so that you can switch over at any time.
 | `Tab` / `Shift`+`Tab` | focus the next / previous object |
 
 `Tab` goes through: Sun, ship, Harbor 1, Earth, Depot 2, Mars, Mercury, Venus,
-Moon, Jupiter, Saturn, Uranus, Neptune.
+Moon, Jupiter, Saturn, Uranus, Neptune, Ceres Port, Ceres, Vesta Post, Vesta,
+Pallas, Hygiea.
+
+The four large asteroids have thinner, paler orbits, and their names give way to
+those of the planets. The faint dots between Mars and Jupiter are the asteroid
+belt: **only a picture**. You cannot click or hit them.
 
 ## Stations on the map
 
-Near Earth the map shows Harbor 1, near Mars Depot 2, each as a point with its
+Near Earth the map shows Harbor 1, near Mars Depot 2, near Ceres and Vesta their
+stations, each as a point with its
 name and orbit. A click
 shows its distance and relative speed (in the story only once the
 scanner works).
@@ -110,7 +116,7 @@ scanner works).
 
 The panel of a body shows its distance, its speed relative to you and the signal
 delay (how long radio takes to get there). For a destination (Harbor 1, Earth,
-Depot 2, Mars, Venus, Mercury, Jupiter) it also shows what the flight would take
+Depot 2, Mars, Venus, Mercury, Jupiter and the asteroids) it also shows what the flight would take
 with the chosen thrust, and a button **Fly there**, which does what `Enter` does
 with that destination. The card of a station flies to the station, *Harbor 1
 (Earth)* or *Depot 2 (Mars)*; the card of a planet flies to the planet's parking

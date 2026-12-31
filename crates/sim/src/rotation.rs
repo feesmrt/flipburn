@@ -6,6 +6,9 @@
 //! Values from the reports Archinal et al. 2011 (for 2009) and 2018 (for 2015),
 //! *Celest. Mech. Dyn. Astron.*; compared with the NAIF file `pck00011.tpc`.
 //! Mars uses the values of 2009, up to 2050 at most 0.004° off those of 2015.
+//! Ceres, Vesta and Pallas after the report for 2015 (as in `pck00011.tpc`).
+//! For Hygiea no pole is in those sources: it is set upright on the ecliptic,
+//! and only its day (13.828 h, Small-Body Database) is real.
 //! Small periodic terms are only included for the Moon and Neptune. The time
 //! `t` is also used as TDB (about 69 s off UTC, 0.3° for the Earth).
 
@@ -34,6 +37,11 @@ fn elements(body: Body, d: f64, cy: f64) -> Elements {
         Body::Venus => at(272.76, 67.16, 160.20 - 1.481_368_8 * d),
         Body::Earth => at(-0.641 * cy, 90.0 - 0.557 * cy, 190.147 + 360.985_623_5 * d),
         Body::Moon => moon(d, cy),
+        Body::Ceres => at(291.418, 66.764, 170.650 + 952.153_2 * d),
+        Body::Vesta => at(309.031, 42.235, 285.39 + 1_617.332_942_8 * d),
+        Body::Pallas => at(33.0, -3.0, 38.0 + 1_105.803_6 * d),
+        // The pole of the ecliptic in the ICRF.
+        Body::Hygiea => at(270.0, 90.0 - OBLIQUITY, 624.82 * d),
         Body::Mars => {
             at(317.681_43 - 0.106_1 * cy, 52.886_50 - 0.060_9 * cy, 176.630 + 350.891_982_26 * d)
         }

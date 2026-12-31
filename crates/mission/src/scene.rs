@@ -465,6 +465,10 @@ fn semi_major_axis(body: Body) -> f64 {
         Body::Saturn => 9.536_676,
         Body::Uranus => 19.189_165,
         Body::Neptune => 30.069_923,
+        Body::Ceres => 2.767,
+        Body::Vesta => 2.362,
+        Body::Pallas => 2.770,
+        Body::Hygiea => 3.151,
     }
 }
 

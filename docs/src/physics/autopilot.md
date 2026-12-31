@@ -83,6 +83,33 @@ during the fall, and if that is less than the depth of the impact, no search
 runs. The bound takes the gravity gradient where the coasting ship is, so it is
 close but not a proof.
 
+## Arriving beside an asteroid
+
+Newton's method tries each unknown with a change that moves the arrival by about
+10 km (`NEAR_REACH`). A few hundred kilometres from a small body the arrival
+depends so bent on the burns that these slopes are a third off: the search crept
+and ran out of steps, on up to half of the dates at 0.1 g. A flight that ends
+beside an asteroid therefore tries 1 km (`FINE_REACH`); other flights are solved
+as before.
+
+## Going round
+
+A path that leads through a planet or an asteroid, or closer to it than 1.05
+radii, counts as blocked. A further leg first tries its other plans (shares of
+the thrust, sides of the orbit) and waits on its orbit for another place to start
+from. If that does not do, `mission::around` lets the thrust lean sideways during
+the first half of the boost (`Plan::tilt`) and solves boost and braking again
+(`sim::autopilot::sidestep`), so that the flight ends exactly as before. It tries
+to either side, above and below, with leans of 0.02, 0.05, 0.12 and 0.3, in this
+order, and takes the first path that keeps clear of everything. The tilt is part
+of the plan and saved with it. Only if nothing keeps clear is the first path that
+misses the body flown after all. Fresh journeys and replanning lean round too,
+but do not wait. The Sun is not gone round: such a flight is still refused.
+
+With this, none of 1,440 flights to and from the asteroids and their stations
+(60 dates each, 0.3 g and 0.1 g) passes closer than 1.05 radii
+(`belt_scan` in `mission::leg`); before, 6 did, one by 38 m.
+
 ## Orbit mode
 
 `Mode::Orbit` removes the velocity error to a circular orbit (time constant

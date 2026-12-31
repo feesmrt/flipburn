@@ -24,17 +24,23 @@ pub enum Site {
     Harbor1,
     /// Depot 2 around Mars.
     Depot2,
+    /// Ceres Port around Ceres.
+    CeresPort,
+    /// Vesta Post around Vesta.
+    VestaPost,
 }
 
 impl Site {
     /// All of them.
-    pub const ALL: [Self; 2] = [Self::Harbor1, Self::Depot2];
+    pub const ALL: [Self; 4] = [Self::Harbor1, Self::Depot2, Self::CeresPort, Self::VestaPost];
 
     /// The station's name in the current language.
     pub fn name(self) -> &'static str {
         match self {
             Self::Harbor1 => t!("Hafen 1", "Harbor 1"),
             Self::Depot2 => t!("Depot 2", "Depot 2"),
+            Self::CeresPort => t!("Ceres-Hafen", "Ceres Port"),
+            Self::VestaPost => t!("Vesta-Kontor", "Vesta Post"),
         }
     }
 
@@ -43,6 +49,8 @@ impl Site {
         match self {
             Self::Harbor1 => Body::Earth,
             Self::Depot2 => Body::Mars,
+            Self::CeresPort => Body::Ceres,
+            Self::VestaPost => Body::Vesta,
         }
     }
 
@@ -52,6 +60,9 @@ impl Site {
             // Geostationary, where the first flight starts.
             Self::Harbor1 => START_RADIUS,
             Self::Depot2 => 20_428e3,
+            // Far inside the sphere of influence, 3 radii and more from the middle.
+            Self::CeresPort => 1_500e3,
+            Self::VestaPost => 900e3,
         }
     }
 
@@ -69,7 +80,8 @@ impl Site {
     pub fn ports(self) -> &'static [Port] {
         match self {
             Self::Harbor1 => &HARBOR_DOCKS,
-            Self::Depot2 => &DEPOT_DOCKS,
+            // The same model as Depot 2, until they get one of their own.
+            Self::Depot2 | Self::CeresPort | Self::VestaPost => &DEPOT_DOCKS,
         }
     }
 
@@ -78,7 +90,7 @@ impl Site {
     pub fn radius(self) -> f64 {
         match self {
             Self::Harbor1 => 215.1,
-            Self::Depot2 => 153.91,
+            Self::Depot2 | Self::CeresPort | Self::VestaPost => 153.91,
         }
     }
 
@@ -86,7 +98,7 @@ impl Site {
     pub fn ring(self) -> Option<Vec3> {
         match self {
             Self::Harbor1 => Some(Vec3::new(27.916, -0.0054, -0.064)),
-            Self::Depot2 => None,
+            Self::Depot2 | Self::CeresPort | Self::VestaPost => None,
         }
     }
 
@@ -94,7 +106,7 @@ impl Site {
     pub fn file(self) -> &'static str {
         match self {
             Self::Harbor1 => "hafen1.glb",
-            Self::Depot2 => "depot2.glb",
+            Self::Depot2 | Self::CeresPort | Self::VestaPost => "depot2.glb",
         }
     }
 }

@@ -49,6 +49,8 @@ pub fn to_json(look: &Look, label: Label) -> Value {
         // Harbor 1 keeps the name it had when it was the only one.
         Focus::Station(Site::Harbor1) => "station".to_string(),
         Focus::Station(Site::Depot2) => "depot".to_string(),
+        Focus::Station(Site::CeresPort) => "ceres_port".to_string(),
+        Focus::Station(Site::VestaPost) => "vesta_post".to_string(),
         Focus::Body(body) => format!("{body:?}"),
     });
     let mut out = json!({
@@ -144,6 +146,12 @@ pub fn read(v: &Value, fallback: Look, closest: f64) -> Look {
             look.focus = Some(Focus::Station(Site::Harbor1));
         }
         Value::String(name) if name == "depot" => look.focus = Some(Focus::Station(Site::Depot2)),
+        Value::String(name) if name == "ceres_port" => {
+            look.focus = Some(Focus::Station(Site::CeresPort));
+        }
+        Value::String(name) if name == "vesta_post" => {
+            look.focus = Some(Focus::Station(Site::VestaPost));
+        }
         Value::String(name) => {
             if let Some(body) = Body::ALL.into_iter().find(|b| format!("{b:?}") == *name) {
                 look.focus = Some(Focus::Body(body));

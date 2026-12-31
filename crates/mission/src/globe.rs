@@ -180,6 +180,7 @@ pub fn air(body: Body) -> Option<Air> {
     let grey = |x: f32| [x; 3];
     match body {
         Body::Sun | Body::Mercury | Body::Moon => None,
+        Body::Ceres | Body::Vesta | Body::Pallas | Body::Hygiea => None,
         Body::Venus => of(
             [0.001, 0.001, 0.0012],
             [0.76, 0.66, 0.46],
@@ -261,7 +262,7 @@ pub fn air(body: Body) -> Option<Air> {
 /// The look of a body.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
-    /// Surface map in `assets/planets`.
+    /// Surface map in `assets/planets`; empty for the asteroids, whose surface is computed.
     pub map: &'static str,
     /// The maps are oversaturated: 1 unchanged, 0 grey.
     pub saturation: f32,
@@ -289,6 +290,12 @@ pub fn look(body: Body) -> Look {
         Body::Saturn => of("saturn.jpg", 0.8, 0.95, 0.3),
         Body::Uranus => of("uranus.jpg", 0.8, 0.9, 0.35),
         Body::Neptune => of("neptune.jpg", 0.65, 0.9, 0.35),
+        // No map: the surface is computed (`planet.wgsl`). Brightness: the albedo of each against
+        // the others, chosen by eye.
+        Body::Ceres => of("", 1.0, 0.85, 0.0),
+        Body::Vesta => of("", 1.0, 1.35, 0.0),
+        Body::Pallas => of("", 1.0, 1.0, 0.0),
+        Body::Hygiea => of("", 1.0, 0.75, 0.0),
     }
 }
 
@@ -477,7 +484,7 @@ mod tests {
     #[test]
     fn only_bodies_with_an_atmosphere_get_one() {
         for body in Body::ALL {
-            let airless = matches!(body, Body::Sun | Body::Mercury | Body::Moon);
+            let airless = matches!(body, Body::Sun | Body::Mercury | Body::Moon) || body.is_small();
             assert_eq!(air(body).is_none(), airless, "{body:?}");
         }
     }

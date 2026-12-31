@@ -180,7 +180,7 @@ pub struct Anchor {
     /// sets it back to [`Choice::Auto`].
     pub choice: Choice,
     /// The stations that count.
-    pub near: [Option<Near>; 2],
+    pub near: [Option<Near>; 4],
 }
 
 impl Anchor {

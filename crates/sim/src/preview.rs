@@ -22,6 +22,7 @@
 
 use crate::{
     AU, Body, State, Vec3,
+    ephemeris::faint,
     integrator::{Tolerance, dopri5_bounded},
     ship::Ship,
     time::DAY,
@@ -177,6 +178,7 @@ fn spacing(body: Body) -> f64 {
     match body {
         Body::Mercury | Body::Earth | Body::Moon => DAY,
         Body::Venus | Body::Mars => 2.0 * DAY,
+        Body::Ceres | Body::Vesta | Body::Pallas | Body::Hygiea => 2.0 * DAY,
         _ => 16.0 * DAY,
     }
 }
@@ -238,6 +240,11 @@ impl Sky {
             let (body, at) = (Body::ALL[i], places[i]);
             let d = at - pos;
             let core = 0.5 * body.radius();
+            // As the flight takes them, see [`faint`].
+            if body.is_small() {
+                acc += faint(body, if d.dot(d) < core * core { d.normalize() * core } else { d });
+                continue;
+            }
             let r2 = d.dot(d).max(core * core);
             acc += d * (body.mu() / (r2 * r2.sqrt()));
             if body != Body::Sun {
