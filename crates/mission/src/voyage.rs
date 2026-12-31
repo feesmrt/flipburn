@@ -13,7 +13,7 @@ use crate::{
     Destination, Flight, FlightConfig, Planner,
     array_control::{ArrayProgram, Exercise, Report, START_ENERGY},
     burn::{self, Burn, End, Engine},
-    control::step_g,
+    control::{step_g, thrust_steps},
     defence::Defence,
     docking::{self, keys},
     flight::orbit_target,
@@ -683,6 +683,7 @@ impl Voyage {
             self.clock.slower();
         }
         self.vessel.set_docking(Some(Docking { station, port, align: false, ship: id }));
+        self.fit_thrust(self.mode());
     }
 
     fn undock(&mut self) {
@@ -950,6 +951,17 @@ impl Voyage {
     /// Strength of the main engine, 0 to 1; 0 means off.
     pub fn exhaust(&self) -> f64 {
         self.activity.main
+    }
+
+    /// Acceleration by the main engine in g.
+    pub fn thrust_g(&self) -> f64 {
+        self.activity.main * self.vessel.max_accel() / G0
+    }
+
+    /// How strong the jet of the engine looks, 0 to 1: by the root of the share of what the ship
+    /// can do, so that a gentle flight still shows one.
+    pub fn jet(&self) -> f64 {
+        (self.thrust_g() / self.ship_id().spec().thrust_g.1).clamp(0.0, 1.0).sqrt()
     }
 
     /// Engines and rotation in the next control step, as of the last frame.
@@ -1265,12 +1277,8 @@ impl Voyage {
         }
         // A little below, as the plan at another thrust meets the planet elsewhere.
         let most = 0.97 * flight.config.g * (ship.delta_v() / needed).powi(2);
-        let step = (most * 20.0).floor() / 20.0;
-        Some(if step >= ship.id.spec().thrust_g.0 {
-            Refusal::Fuel(Some(step))
-        } else {
-            Refusal::Range(ship.id)
-        })
+        let step = thrust_steps(ship.id).rev().find(|&s| s <= most);
+        Some(step.map_or(Refusal::Range(ship.id), |step| Refusal::Fuel(Some(step))))
     }
 
     /// A new journey with `ship`: the flight of `config` with its thrust, or with the highest
@@ -1520,6 +1528,7 @@ impl Voyage {
         }
         self.error = None;
         self.legs.refusal = None;
+        self.fit_thrust(Mode::Autopilot);
         let early = self.disturbed && self.vessel.state().t < self.flight.plan.start.t;
         let stale = early || self.left_plan;
         if self.vessel.plan().is_some() && !self.vessel.needs_replan() && !stale {
@@ -1567,6 +1576,7 @@ impl Voyage {
             self.show_hint(SUN_HINT);
             return;
         }
+        self.fit_thrust(Mode::Orbit);
         self.cancel_planning();
         self.error = None;
         self.legs.refusal = None;
@@ -1595,7 +1605,19 @@ impl Voyage {
         }
         self.vessel.set_input(self.input);
         self.vessel.set_mode(mode);
+        self.fit_thrust(mode);
         self.prediction_age = None;
+    }
+
+    /// By hand the throttle reaches the full thrust of the ship; plans, the orbit autopilot and
+    /// the learning mode keep the thrust chosen for the flight.
+    fn fit_thrust(&mut self, mode: Mode) {
+        let g = if mode == Mode::Manual && !self.learning() {
+            self.ship_id().spec().thrust_g.1
+        } else {
+            self.flight.config.g
+        };
+        self.vessel.set_max_accel(g * G0);
     }
 
     /// Switches attitude hold on or off.
@@ -2308,6 +2330,46 @@ mod tests {
         v.toggle_manual();
         v.control(yaw, 0.1);
         assert_eq!(v.hint(), None);
+    }
+
+    /// The full thrust of the ship only by hand; the autopilot and the orbit keep what was chosen.
+    #[test]
+    fn full_thrust_only_by_hand() {
+        for (ship, full) in [(ShipId::Kestrel, 5.0), (ShipId::Swift, 9.0), (ShipId::Heron, 0.6)] {
+            let mut v = Voyage::with_ship(voyage().flight, ship);
+            let chosen = v.flight.config.g;
+            let limit = |v: &Voyage| v.vessel.max_accel() / G0;
+            assert!((limit(&v) - chosen).abs() < 1e-12);
+            v.toggle_manual();
+            v.set_throttle(1.0);
+            let before = v.vessel.state();
+            v.advance(1.0);
+            assert!((v.thrust_g() - full).abs() < 1e-9 && v.jet() == 1.0, "{}", v.thrust_g());
+            let after = v.vessel.state();
+            let gained = (after.vel - before.vel).length() / (after.t - before.t) / G0;
+            assert!((gained - full).abs() < 0.03, "{ship:?}: {gained}");
+            v.orbit();
+            assert!((limit(&v) - chosen).abs() < 1e-12);
+            v.toggle_manual();
+            assert!((limit(&v) - full).abs() < 1e-12);
+            v.coast();
+            assert!((limit(&v) - chosen).abs() < 1e-12);
+            v.toggle_manual();
+            v.autopilot();
+            assert!((limit(&v) - chosen).abs() < 1e-12);
+        }
+        // Docking leads to manual control too.
+        let mut v = voyage();
+        v.coast();
+        v.toggle_docking();
+        v.toggle_docking();
+        assert_eq!(v.mode(), Mode::Manual);
+        assert!((v.vessel.max_accel() / G0 - 5.0).abs() < 1e-12);
+        // The learning mode heats and measures its engine with the thrust of the flight.
+        let mut v = voyage();
+        v.set_systems(Some(Systems::default()));
+        v.set_mode(Mode::Manual);
+        assert!((v.vessel.max_accel() / G0 - v.flight.config.g).abs() < 1e-12);
     }
 
     #[test]

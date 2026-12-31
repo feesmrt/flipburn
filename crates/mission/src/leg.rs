@@ -9,7 +9,9 @@
 //! rate or time warp.
 
 use crate::{
-    DESTINATIONS, Destination, Flight, FlightConfig, Voyage, closest, docking,
+    DESTINATIONS, Destination, Flight, FlightConfig, Voyage, closest,
+    control::thrust_steps,
+    docking,
     fleet::design,
     flight::parking_radius,
     hud, orbit,
@@ -534,10 +536,7 @@ impl Problem {
     /// reason.
     fn suggestion(&self, g: f64) -> Refusal {
         let mut other = None;
-        for step in (1..=20_u32).rev().map(|k| f64::from(k) / 20.0).filter(|&s| {
-            let (least, most) = self.vessel.ship().id.spec().thrust_g;
-            s < g - 1e-9 && s >= least && s <= most
-        }) {
+        for step in thrust_steps(self.vessel.ship().id).rev().filter(|&s| s < g - 1e-9) {
             // The estimate has to pass as it will when the step is asked for.
             let (_, delta_v) = self.estimate(step);
             if !self.holds(delta_v * (1.0 + ESTIMATE_ERROR)) {

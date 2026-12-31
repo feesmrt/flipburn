@@ -224,6 +224,28 @@ pub(crate) fn travel(seconds: f64) -> String {
     }
 }
 
+/// Time left, to the second in the last hour: "2 T 14 h", "5 h 20 min", "12:05 min" or "40 s".
+fn left(seconds: f64) -> String {
+    if seconds < 3600.0 { span(seconds) } else { travel(seconds) }
+}
+
+/// "Bremsschub in 1 T 15 h · Ziel in 3 T 6 h"; once the ship brakes only the time to the
+/// destination. `None` without the autopilot and after the arrival.
+fn countdown(voyage: &Voyage) -> Option<String> {
+    let now = voyage.clock().time();
+    let [_, (brake, _), (end, _)] = voyage.flight().plan.phases();
+    if voyage.mode() != Mode::Autopilot || voyage.crash().is_some() || now >= end {
+        return None;
+    }
+    let goal = left(end - now);
+    let goal = t!(format!("Ziel in {goal}"), format!("Arrival in {goal}"));
+    if now >= brake {
+        return Some(goal);
+    }
+    let brake = left(brake - now);
+    Some(t!(format!("Bremsschub in {brake} · {goal}"), format!("Braking burn in {brake} · {goal}")))
+}
+
 /// The line about the next leg and whether the tank is too small for it. While a leg is being
 /// prepared it names that one.
 fn leg_line(voyage: &Voyage) -> (String, bool) {
@@ -697,6 +719,8 @@ pub struct Instruments {
     pub mode: &'static str,
     /// Flight phase, only on autopilot.
     pub phase: Option<&'static str>,
+    /// Time until the braking burn and until the arrival, only on autopilot before the arrival.
+    pub countdown: Option<String>,
     /// The destination.
     pub target: TargetInfo,
     /// Speed relative to the reference body and "relativ zur Erde" ("relative to the Earth").
@@ -709,6 +733,8 @@ pub struct Instruments {
     pub throttle: Gauge,
     /// What the main engine really does.
     pub engine: Gauge,
+    /// Acceleration by the main engine: "0,30 g"; `None` while it is off.
+    pub thrust: Option<String>,
     /// Remaining delta-v, as a share of a full ship.
     pub delta_v: Gauge,
     /// Remaining propellant, as a share of a full ship.
@@ -795,6 +821,7 @@ pub fn instruments(voyage: &Voyage) -> Instruments {
                 None => voyage.flight().phase(clock.time()).label(),
             }
         }),
+        countdown: countdown(voyage),
         target: match voyage.approach() {
             // While docking everything refers to the chosen dock.
             Some((port, r)) => TargetInfo {
@@ -825,6 +852,7 @@ pub fn instruments(voyage: &Voyage) -> Instruments {
         speed_switch: voyage.switchable(),
         throttle: percent(voyage.throttle()),
         engine: percent(voyage.exhaust()),
+        thrust: (voyage.exhaust() > 0.0).then(|| format!("{} g", grouped(voyage.thrust_g(), 2))),
         delta_v: gauge(
             format!("{} km/s", grouped(vessel.ship().delta_v() / 1e3, 0)),
             vessel.ship().delta_v() / full.delta_v(),
@@ -1121,6 +1149,14 @@ mod tests {
         assert!(i.alerts.is_empty() && i.destroyed.is_none() && i.hints.is_empty());
         assert_eq!(i.next_flight, "Enter: Depot 2 (Mars) · 0,30 g · 3 T 6 h · 121 t");
         assert!(!i.next_flight_short);
+        let [_, (brake, _), (end, _)] = voyage.flight().plan.phases();
+        assert_eq!(i.countdown.as_deref(), Some("Bremsschub in 1 T 15 h · Ziel in 3 T 6 h"));
+        let start = voyage.clock().time();
+        assert_eq!(
+            (travel(brake - start), travel(end - start)),
+            ("1 T 15 h".into(), "3 T 6 h".into())
+        );
+        assert_eq!((left(3599.0), left(3600.0)), ("59:59 min".into(), "1 h 0 min".into()));
 
         voyage.coast();
         // Against the orbit, not the station beside the start.

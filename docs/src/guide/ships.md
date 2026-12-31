@@ -16,7 +16,7 @@ the ship: they start again with what you fly, only the menu asks.
 | dry mass | 40 t | 500 t | 600 t | 2,500 t |
 | propellant | 8 t | 250 t | 600 t | 900 t |
 | range Δv | 820 km/s | 1,823 km/s | 3,117 km/s | 1,383 km/s |
-| thrust | 0.05–1.5 g | 0.05–1.0 g | 0.05–0.6 g | 0.05–0.4 g |
+| thrust | 0.05–9 g | 0.05–5 g | 0.05–0.6 g | 0.05–0.4 g |
 | turning | 30°/s | 10°/s | 6°/s | 4°/s |
 | guns | 2, ahead only | 4 | 2 | 6 |
 | magazine | 3,000 | 6,000 | 3,000 | 9,000 |
@@ -27,7 +27,9 @@ the ship: they start again with what you fly, only the menu asks.
 
 A flight needs the more Δv, the harder it pushes and the further it goes. The
 planner only offers what the full tank allows and says so otherwise: lower the
-thrust (`F`) or choose another destination. The **Swift** reaches Mercury, Venus
+thrust (`F`) or choose another destination. The highest thrust is for flying by hand
+and for short ways: from the Earth to Mars the full tank of the Kestrel allows a
+little more than 1 g, that of the Swift about 0.3 g. The **Swift** reaches Mercury, Venus
 and Mars from the Earth at low to middle thrust, depending on the date, but not
 Jupiter. The **Heron** reaches everything.
 

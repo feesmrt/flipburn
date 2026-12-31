@@ -210,6 +210,8 @@ pub enum Field {
     Pause,
     /// Control mode and flight phase.
     Mode,
+    /// Time to the braking burn and to the arrival, only on autopilot.
+    Countdown,
     /// The flight selected next.
     Next,
     /// Solar arrays and battery, only while there is something to tell.
@@ -394,6 +396,7 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
         commands.spawn((text(label, 15.0, 0.0, 0.0, color), ChildOf(row)));
     }
     commands.spawn((text(L::Mode, 12.0, 1.5, 4.0, DIM), Detail, ChildOf(top)));
+    commands.spawn((text(L::Countdown, 12.0, 0.0, 4.0, ICE), Detail, ChildOf(top)));
     commands.spawn((text(L::Next, 11.0, 0.0, 9.0, DIM), Detail, ChildOf(top)));
     commands.spawn((text(L::Solar, 11.0, 0.0, 5.0, DIM), Detail, ChildOf(top)));
     let row = Node { column_gap: Val::Px(12.0), align_items: AlignItems::FlexEnd, ..default() };
@@ -641,6 +644,7 @@ fn content(label: Field, i: &Instruments, mode: Mode) -> (String, Option<Color>)
             Some(phase) => format!("{} · {phase}", i.mode).to_uppercase(),
             None => i.mode.to_uppercase(),
         },
+        L::Countdown => i.countdown.clone().unwrap_or_default(),
         L::Solar => match &i.solar {
             Some((line, low)) => return (line.clone(), Some(if *low { AMBER } else { DIM })),
             None => String::new(),
@@ -669,7 +673,10 @@ fn content(label: Field, i: &Instruments, mode: Mode) -> (String, Option<Color>)
                 format!("THRUST · THROTTLE {}", i.throttle.text)
             )
         }
-        L::ThrustName => t!("SCHUB", "THRUST").into(),
+        L::ThrustName => {
+            let name = t!("SCHUB", "THRUST");
+            i.thrust.as_ref().map_or_else(|| name.into(), |g| format!("{name} · {g}"))
+        }
         L::Angle => {
             return match assist {
                 Some(a) => (a.angle.clone(), Some(color(a.aim))),
@@ -1098,7 +1105,11 @@ pub fn update(
         };
         if own {
             // A line without anything to tell takes no room.
-            let empty = label == Some(&Field::Solar) && i.solar.is_none();
+            let empty = match label {
+                Some(Field::Solar) => i.solar.is_none(),
+                Some(Field::Countdown) => i.countdown.is_none(),
+                _ => false,
+            };
             let mut new = node.clone();
             new.display = if empty { Display::None } else { detail };
             node.set_if_neq(new);

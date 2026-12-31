@@ -28,7 +28,7 @@ where you type with your own layout. `Z` and `Y` both work for the next target.
 | Key | Effect |
 |---|---|
 | `Z` / `Y` | next destination |
-| `G` / `F` | thrust for the next flight ±0.05 g |
+| `G` / `F` | more / less thrust for the next flight |
 | `Enter` | [fly on](planning.md#flying-on) from here to the destination; docked: leave the dock first |
 | `←` / `→` (with `Shift`) | date of a fresh journey ±1 day (±30) |
 | `Shift`+`Enter` | [fresh journey](planning.md#a-fresh-journey) from Earth on that date, full tank |

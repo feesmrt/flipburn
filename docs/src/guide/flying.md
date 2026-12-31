@@ -16,7 +16,7 @@ have to turn to.
 
 | Where | What |
 |---|---|
-| top left | date, time warp, mode, and the choice for the next flight |
+| top left | date, time warp, mode, on autopilot the time to the braking burn and to the arrival, and the choice for the next flight |
 | top right | target, distance and relative speed |
 | bottom middle | the **course lens** with the numbers beside it |
 | below the lens | the five [pointing aids](aiming.md) |
@@ -65,7 +65,7 @@ The keys refer to the position on a US keyboard.
 | `A` / `D` | nose left / right |
 | `Q` / `E` | roll left / right |
 | `H` | stop spinning by itself, on / off (on by default) |
-| `V` / `C` | more / less main engine thrust (0 to full in 2 s) |
+| `V` / `C` | more / less main engine thrust (0 to the full thrust of the [ship](ships.md) in 2 s) |
 | `B` / `X` | full thrust / thrust off |
 | `I` / `K` | thrusters forward / back |
 | `J` / `L` | thrusters left / right |

@@ -17,7 +17,7 @@ time and propellant. It is counted from now and follows your ship.
 | Key | Choice |
 |---|---|
 | `Z` or `Y` | next destination: Harbor 1 (Earth), Earth, Depot 2 (Mars), Mars, Venus, Mercury, Jupiter |
-| `G` / `F` | more / less thrust, in steps of 0.05 g (from 0.05 g up to what the [ship](ships.md) can do, 1 g for the Kestrel) |
+| `G` / `F` | more / less thrust, from 0.05 g up to what the [ship](ships.md) can do (5 g for the Kestrel), in steps of 0.05 g, above 1 g of 0.25 g and above 3 g of 0.5 g. The autopilot never uses more than this; only by hand the throttle reaches the full thrust of the ship |
 | `Enter` | fly on from here |
 
 A station and its planet are two destinations. You can also choose on the

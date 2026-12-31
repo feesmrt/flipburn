@@ -68,5 +68,5 @@ With the station as the reference, `6` can bring you to a full stop:
 4. While `6` stays on, the thrusters hold you there. A thruster key moves you
    along its axis as usual.
 
-Braking takes distance: from 200 m/s at 0.3 g you need about 7 km and the time to
-turn. Nothing keeps you from flying into the station, so start early.
+Braking takes distance: from 200 m/s you need about 7 km at 0.3 g and 400 m at the
+full 5 g of the Kestrel, plus the time to turn. Nothing keeps you from flying into the station, so start early.

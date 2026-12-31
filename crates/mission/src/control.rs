@@ -44,13 +44,27 @@ pub fn cycle_focus(focus: Option<Focus>, back: bool) -> Focus {
     CYCLE[next % len]
 }
 
-/// Raises or lowers the thrust by `steps` steps of 0.05 g, kept within the range of the ship
-/// ([`sim::fleet::Spec::thrust_g`]). `g` and the result are in units of g.
-pub fn step_g(g: f64, steps: i32, ship: ShipId) -> f64 {
+/// The thrust steps of a ship in units of g, rising: 0.05 g apart up to 1 g, 0.25 g up to 3 g and
+/// 0.5 g above, within its range ([`sim::fleet::Spec::thrust_g`]).
+pub fn thrust_steps(ship: ShipId) -> impl DoubleEndedIterator<Item = f64> {
     let (least, most) = ship.spec().thrust_g;
-    let (least, most) = (((least * 20.0).ceil() as i32).max(1), (most * 20.0).floor() as i32);
-    // Counted in whole steps so that rounding errors cannot accumulate.
-    f64::from(((g * 20.0).round() as i32 + steps).clamp(least, most)) / 20.0
+    // Counted in twentieths of a g so that rounding errors cannot accumulate.
+    let (least, most) = (((least * 20.0).ceil() as u32).max(1), (most * 20.0).floor() as u32);
+    (least..=most)
+        .filter(|k| match k {
+            0..=20 => true,
+            21..=60 => k % 5 == 0,
+            _ => k % 10 == 0,
+        })
+        .map(|k| f64::from(k) / 20.0)
+}
+
+/// Raises or lowers the thrust by `steps` of the [`thrust_steps`]. `g` and the result are in units
+/// of g; a value between two steps counts as the lower one.
+pub fn step_g(g: f64, steps: i32, ship: ShipId) -> f64 {
+    let all: Vec<f64> = thrust_steps(ship).collect();
+    let at = all.iter().rposition(|&s| s <= g + 1e-9).unwrap_or(0) as i32;
+    all[(at + steps).clamp(0, all.len() as i32 - 1) as usize]
 }
 
 #[cfg(test)]
@@ -73,10 +87,21 @@ mod tests {
     #[test]
     fn thrust_steps() {
         let mut g = 0.3;
-        for _ in 0..40 {
+        for _ in 0..14 {
             g = step_g(g, 1, ShipId::Kestrel);
         }
         assert_eq!(g, 1.0);
+        for expected in [1.25, 1.5] {
+            g = step_g(g, 1, ShipId::Kestrel);
+            assert_eq!(g, expected);
+        }
+        for _ in 0..40 {
+            g = step_g(g, 1, ShipId::Kestrel);
+        }
+        assert_eq!(g, 5.0);
+        assert_eq!(step_g(1.3, 0, ShipId::Kestrel), 1.25);
+        assert_eq!(step_g(20.0, 0, ShipId::Swift), 9.0);
+        assert_eq!(step_g(5.0, 0, ShipId::Heron), 0.6);
         for _ in 0..40 {
             g = step_g(g, -1, ShipId::Kestrel);
         }

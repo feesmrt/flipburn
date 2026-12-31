@@ -74,6 +74,11 @@ to date with every change), the next steps in `PLAN.md`.
 - Arrays and battery advance per control step of the ship (`tend_power`);
   anything that advances the vessel must call it. Stowed they are at turn 0,
   which `sim::hull` and the gun arcs assume.
+- A material of our own with `AlphaMode::Add` must return alpha 0, otherwise it
+  darkens what is behind it (`plume.wgsl`).
+- By hand the throttle reaches the ship's full thrust, elsewhere the thrust chosen
+  for the flight (`Voyage::fit_thrust`, needed at every mode change; not in the learning
+  mode). So 100 % means different accelerations.
 - `ContactShadows` needs TAA: with MSAA a dot pattern appears.
 - Shadows of point lights cost six passes: three lamps with shadows were +8 ms
   per frame, three spotlights +1.5 ms.

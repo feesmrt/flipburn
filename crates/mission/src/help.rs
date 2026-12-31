@@ -1023,7 +1023,7 @@ impl Sheet {
         );
         let target = t!("Ziel (Z oder Y, egal)", "target (Z or Y)");
         self.row(&mut l, &[I::Letter('Z'), I::Letter('Y')], target, free);
-        let thrust = t!("mehr / weniger Schub", "more / less thrust");
+        let thrust = t!("Schub des Autopiloten", "thrust of the autopilot");
         self.row(&mut l, &[I::Letter('G'), I::Letter('F')], thrust, free);
         self.row(&mut l, &[I::Enter], t!("losfliegen", "set off"), free);
         self.paragraph(
