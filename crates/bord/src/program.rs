@@ -5,7 +5,10 @@
 
 use crate::{Object, Problem, System, systems::Kind};
 use lang::t;
-use mission::defence::{Gunner, RockView};
+use mission::{
+    array_control::{ArrayProgram, Reading, Situation},
+    defence::{Gunner, RockView},
+};
 use sim::{Helm, Pilot, Vec3, debris::MAX_ROCKS};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use wasmi::{
@@ -60,6 +63,34 @@ fn pack_rocks(rocks: &[RockView]) -> Vec<u8> {
         numbers.extend([p.length(), r.miss.unwrap_or(f64::NAN), r.time]);
     }
     numbers.into_iter().flat_map(f64::to_le_bytes).collect()
+}
+
+/// Numbers of the functions of chapter 7.
+const MAY_OPEN: usize = 0;
+const POWER: usize = 1;
+const STEER: usize = 2;
+
+/// An array as the frame of chapter 7 reads it: area, angle past the Sun, turn and where the
+/// Sun is.
+pub(crate) type ArrayRecord = [f64; 4];
+
+/// The arrays as the frame reads them: count, distance to the Sun in AU, shadow, then the
+/// records. The frame `frame/solar.rs` repeats the sizes.
+fn pack_arrays(arrays: &[ArrayRecord], distance: f64, shadow: f64) -> Vec<u8> {
+    let arrays = &arrays[..arrays.len().min(8)];
+    let mut numbers = vec![arrays.len() as f64, distance, shadow];
+    numbers.extend(arrays.iter().flatten());
+    numbers.into_iter().flat_map(f64::to_le_bytes).collect()
+}
+
+/// The two numbers that stand for a situation.
+pub(crate) fn situation_numbers(situation: Situation) -> [f64; 2] {
+    match situation {
+        Situation::Cruise => [0.0, 0.0],
+        Situation::Thrust(g) => [1.0, g],
+        Situation::Docking => [2.0, 0.0],
+        Situation::Alarm => [3.0, 0.0],
+    }
 }
 
 /// A loaded player program of one [`System`], running in the sandbox.
@@ -152,7 +183,7 @@ impl Machine {
             .map(|f| instance.get_typed_func(&store, f.name))
             .collect::<Result<_, _>>()?;
         let list = match system {
-            System::Scanner | System::Defence => {
+            System::Scanner | System::Defence | System::Solar => {
                 let buffer = instance.get_typed_func::<(), u32>(&store, "list")?;
                 Some(buffer.call(&mut store, ())? as usize)
             }
@@ -241,6 +272,9 @@ pub(crate) fn call_text(system: System, function: usize, args: [f64; 3]) -> Stri
             Kind::List => "objects".to_string(),
             Kind::Rock => "r".to_string(),
             Kind::Rocks => "rocks".to_string(),
+            Kind::Situation => "s".to_string(),
+            Kind::Array => "sun".to_string(),
+            Kind::Arrays => "arrays".to_string(),
             Kind::Sensors => format!("angle {}, turn_rate {}", args[0], args[1]),
             Kind::Engine => {
                 format!("speed {}, goal {}, temperature {}", args[0], args[1], args[2])
@@ -484,6 +518,42 @@ impl Program {
         Some(Vec3::new(part(0.0)?, part(1.0)?, part(2.0)?))
     }
 
+    /// Chapter 7: whether the program wants the arrays out in this situation.
+    pub(crate) fn call_may_open(&self, situation: Situation) -> Option<bool> {
+        let [case, g] = situation_numbers(situation);
+        let fits = self.system == System::Solar;
+        fits.then(|| self.call_fn(MAY_OPEN, [case, g, 0.0]))?.map(|x| x != 0.0)
+    }
+
+    /// Chapter 7: the power the program works out for one array.
+    pub(crate) fn call_power(
+        &self,
+        area: f64,
+        angle: f64,
+        distance: f64,
+        shadow: f64,
+    ) -> Option<f64> {
+        let list = pack_arrays(&[[area, angle, 0.0, 0.0]], distance, shadow);
+        let fits = self.system == System::Solar;
+        fits.then(|| self.run().call_fn(POWER, [0.0; 3], list))?
+    }
+
+    /// Chapter 7: the motor speed the program sets for every array.
+    pub(crate) fn call_steer(&self, arrays: &[ArrayRecord]) -> Option<Vec<f64>> {
+        if self.system != System::Solar {
+            return None;
+        }
+        let list = pack_arrays(arrays, 1.0, 0.0);
+        let mut run = self.run();
+        (0..arrays.len()).map(|i| run.call_fn(STEER, [i as f64, 0.0, 0.0], list.clone())).collect()
+    }
+
+    /// Chapter 7: the power of all arrays in W by the program's `power`, for the display;
+    /// `arrays` holds area and angle past the Sun.
+    pub fn solar_power(&self, arrays: &[(f64, f64)], distance: f64, shadow: f64) -> Option<f64> {
+        arrays.iter().map(|&(area, angle)| self.call_power(area, angle, distance, shadow)).sum()
+    }
+
     /// The source text of this program.
     pub(crate) fn source(&self) -> String {
         self.run().source.clone()
@@ -604,6 +674,16 @@ impl Gunner for Program {
     }
     fn fire(&self, rock: &RockView, error: f64) -> bool {
         self.call_rocks(FIRE, std::slice::from_ref(rock), error) == Some(1.0)
+    }
+}
+
+impl ArrayProgram for Program {
+    fn open(&self, situation: Situation) -> Option<bool> {
+        self.call_may_open(situation)
+    }
+    fn motors(&self, arrays: &[Reading]) -> Option<Vec<f64>> {
+        let records: Vec<ArrayRecord> = arrays.iter().map(|r| [0.0, 0.0, r.turn, r.sun]).collect();
+        self.call_steer(&records)
     }
 }
 

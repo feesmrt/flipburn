@@ -19,6 +19,7 @@ const EVERYTHING: Systems = Systems {
     engine: false,
     drill: false,
     guns: false,
+    arrays: false,
 };
 
 fn voyage(source: &str) -> Voyage {

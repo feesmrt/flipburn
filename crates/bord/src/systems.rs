@@ -17,7 +17,9 @@
 
 use lang::Text;
 
-use crate::tasks::{ATTITUDE, DEFENCE, EMERGENCY_POWER, ENGINE, MANUAL_CONTROL, SCANNER, Task};
+use crate::tasks::{
+    ATTITUDE, DEFENCE, EMERGENCY_POWER, ENGINE, MANUAL_CONTROL, SCANNER, SOLAR, Task,
+};
 
 /// In the order of the chapters: one becomes available when the previous one is
 /// done.
@@ -36,6 +38,8 @@ pub enum System {
     Scanner,
     /// Chapter 6: the fire control of the guns.
     Defence,
+    /// Chapter 7: folding and turning the solar arrays.
+    Solar,
 }
 
 /// Kind of a value in one of the player's functions.
@@ -63,6 +67,12 @@ pub(crate) enum Kind {
     Index,
     /// Three numbers.
     Vector,
+    /// What the ship is doing, as two numbers: which case and the acceleration.
+    Situation,
+    /// One solar array with the Sun, filled through the frame's buffer.
+    Array,
+    /// The list of the arrays, likewise.
+    Arrays,
 }
 
 /// A function the ship calls.
@@ -357,18 +367,61 @@ static CHAPTERS: [Chapter; System::COUNT] = [
         ),
         done_text: Text::new(
             "Alle drei Aufgaben geschafft: Shift+B übt mit deinem Programm. Dabei feuert Strg \
-                    von Hand, Tab wählt, Shift+P schaltet dein Programm ab und an. Weitere Kapitel \
-                    kommen in einem späteren Stand.",
+                    von Hand, Tab wählt, Shift+P schaltet dein Programm ab und an. Weiter mit den \
+                    Solarzellen (Reiter im Terminal).",
             "All three tasks done: Shift+B practises with your program. During it Ctrl fires by \
-            hand, Tab chooses, and Shift+P switches your program off and on. More chapters will \
-            come in a later version.",
+            hand, Tab chooses, and Shift+P switches your program off and on. Next up are the \
+            solar arrays (tab in the terminal).",
+        ),
+    },
+    Chapter {
+        name: Text::new("Solarzellen", "Solar Arrays"),
+        file: "solar.rs",
+        template: template!("solar.rs"),
+        frame: frame!("solar.rs"),
+        functions: &[
+            Function {
+                name: "may_open",
+                signature: "pub fn may_open(s: Situation) -> bool",
+                params: &[Kind::Situation],
+                returns: Kind::Bool,
+            },
+            Function {
+                name: "power",
+                signature: "pub fn power(&self, sun: &Sun) -> f64",
+                params: &[Kind::Array],
+                returns: Kind::Number,
+            },
+            Function {
+                name: "steer",
+                signature: "pub fn steer(arrays: &mut [Array])",
+                params: &[Kind::Arrays],
+                returns: Kind::Number,
+            },
+        ],
+        tasks: &SOLAR,
+        intro: Text::new(
+            "Der Reaktor läuft ab jetzt nur noch mit dem Triebwerk, und die Solarzellen folgen \
+                 der Sonne nicht mehr. Die Batterie wird leerer: Schreib ihre Steuerung.",
+            "From now on the reactor only runs with the drive, and the solar arrays no longer \
+            follow the Sun. The battery is running down: write their control.",
+        ),
+        outro: Text::new(
+            "Strom von der Sonne, und die Batterie füllt sich. So kann man leben.",
+            "Power from the Sun, and the battery is filling up. I could live like this.",
+        ),
+        done_text: Text::new(
+            "Alle drei Aufgaben geschafft: Die Solarzellen laufen mit deinem Programm. Shift+T \
+                    übt noch einmal. Weitere Kapitel kommen in einem späteren Stand.",
+            "All three tasks done: the solar arrays run on your program. Shift+T repeats the \
+            exercise. More chapters will come in a later version.",
         ),
     },
 ];
 
 impl System {
     /// Number of systems.
-    pub const COUNT: usize = 6;
+    pub const COUNT: usize = 7;
     /// All systems in chapter order.
     pub const ALL: [Self; Self::COUNT] = [
         Self::EmergencyPower,
@@ -377,6 +430,7 @@ impl System {
         Self::Engine,
         Self::Scanner,
         Self::Defence,
+        Self::Solar,
     ];
 
     /// Position in [`System::ALL`]; the chapter number is one more.

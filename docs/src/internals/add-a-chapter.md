@@ -70,7 +70,8 @@ The order of the `System` variants is the order of the chapters.
    in `systems()` in `crates/game/src/outage.rs`, pass the program to the voyage
    in `connect` there, and update the help texts in `mission::help`.
 10. **Tests:** add the chapter to the solution tables in `tests/english.rs`
-    (`steps`), and update the count assertion in `tests/scanner.rs`. Old saves
+    (`steps`) and the progress arrays in `tests/chapters.rs` and `tests/engine.rs`,
+    and the walk through all chapters in `crates/game/src/outage/tests.rs`. Old saves
     without the new chapter still load.
 
 ## Test

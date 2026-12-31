@@ -25,6 +25,7 @@ const EVERYTHING: Systems = Systems {
     engine: true,
     drill: false,
     guns: false,
+    arrays: false,
 };
 
 /// With the sensor corrected.
@@ -240,7 +241,10 @@ fn the_texts_fit_and_old_progress_is_still_read() {
     fs::write(dir.join(PROGRESS_FILE), old).unwrap();
     let progress = load_progress(&dir);
     fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(progress, [[true; 3], [true; 3], [true; 3], [false; 3], [false; 3], [false; 3]]);
+    assert_eq!(
+        progress,
+        [[true; 3], [true; 3], [true; 3], [false; 3], [false; 3], [false; 3], [false; 3],]
+    );
     let s = Session::with_progress(progress);
     assert_eq!((s.current(), s.message()), (WORKS, Some(chapter.intro.get())));
 }

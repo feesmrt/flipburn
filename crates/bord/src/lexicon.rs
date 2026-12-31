@@ -60,6 +60,12 @@ pub enum Topic {
     Struct,
     /// Finding mistakes.
     Debugging,
+    /// A type with a fixed set of cases (`enum`).
+    Enum,
+    /// Functions that belong to a value (`impl`, `self`).
+    Method,
+    /// Changing what was borrowed (`&mut`).
+    MutBorrow,
 }
 
 /// Search words and phrases per language.
@@ -92,7 +98,7 @@ pub struct LexiconEntry {
 
 impl Topic {
     /// Number of topics.
-    pub const COUNT: usize = 25;
+    pub const COUNT: usize = 28;
     /// In the order of `ENTRIES`, which is the order of the variants.
     pub const ALL: [Self; Self::COUNT] = [
         Self::Function,
@@ -120,6 +126,9 @@ impl Topic {
         Self::Index,
         Self::Struct,
         Self::Debugging,
+        Self::Enum,
+        Self::Method,
+        Self::MutBorrow,
     ];
 
     /// The entry of this topic.
@@ -989,6 +998,65 @@ static ENTRIES: [LexiconEntry; Topic::COUNT] = [
                    {\n    guests * 2.0 // 3.0 * 2.0 ist 6.0, stimmt\n}",
             "// Goal: two cookies per guest. With 3 guests: 6.\nfn cookies(guests: f64) -> f64 \
                    {\n    guests * 2.0 // 3.0 * 2.0 is 6.0, correct\n}",
+        ),
+    },
+    LexiconEntry {
+        title: Text::new("enum (ein Fall von mehreren)", "enum (one of several cases)"),
+        words: Phrases {
+            de: &["enum", "situation", "fälle", "variante", "varianten", "::"],
+            en: &["enum", "situation", "cases", "variant", "variants", "::"],
+        },
+        text: Text::new(
+            "Ein enum zählt alle Fälle auf, die es gibt. Ein Fall kann eine Zahl mitbringen, wie \
+               Situation::Thrust(g). Mit match behandelst du jeden.",
+            "An enum lists all the cases there are. A case can carry a number, like \
+            Situation::Thrust(g). With match you deal with each one.",
+        ),
+        example: Text::new(
+            "// Zucker je Getränk.\nenum Drink {\n    Water,\n    Coffee(f64),\n}\n\nfn sugar(drink: Drink) -> f64 {\n    \
+             match drink {\n        Drink::Water => 0.0,\n        Drink::Coffee(cups) => cups * \
+             2.0,\n    }\n}",
+            "// Sugar for each drink.\nenum Drink {\n    Water,\n    Coffee(f64),\n}\n\nfn sugar(drink: Drink) -> f64 {\n    \
+             match drink {\n        Drink::Water => 0.0,\n        Drink::Coffee(cups) => cups * \
+             2.0,\n    }\n}",
+        ),
+    },
+    LexiconEntry {
+        title: Text::new("Methode (impl, self)", "Method (impl, self)"),
+        words: Phrases {
+            de: &["methode", "methoden", "impl", "self", "cos", "to_radians", "bogenmaß", "max"],
+            en: &["method", "methods", "impl", "self", "cos", "to_radians", "radians", "max"],
+        },
+        text: Text::new(
+            "Eine Methode gehört zu einem Ding und steht in impl Name { }. self ist das Ding, das \
+               gefragt wird. Auch Zahlen haben Methoden: angle.to_radians().cos().",
+            "A method belongs to a thing and stands in impl Name { }. self is the thing that is \
+            asked. Numbers have methods too: angle.to_radians().cos().",
+        ),
+        example: Text::new(
+            "// Die Fläche eines Zimmers.\nstruct Room {\n    width: f64,\n    length: f64,\n}\n\nimpl Room {\n    fn floor(&self) \
+             -> f64 {\n        self.width * self.length\n    }\n}",
+            "// The floor of a room.\nstruct Room {\n    width: f64,\n    length: f64,\n}\n\nimpl Room {\n    fn floor(&self) \
+             -> f64 {\n        self.width * self.length\n    }\n}",
+        ),
+    },
+    LexiconEntry {
+        title: Text::new("&mut (ändern dürfen)", "&mut (allowed to change)"),
+        words: Phrases {
+            de: &["&mut", "iter_mut", "ändern darf", "hineinschreiben", "veränderlich"],
+            en: &["&mut", "iter_mut", "change them", "write into", "mutable reference"],
+        },
+        text: Text::new(
+            "&mut heißt: Du darfst das Geliehene ändern. for thing in list gibt dir eines nach dem \
+               anderen, und du schreibst thing.wert = ... Eine Antwort braucht es nicht.",
+            "&mut means: you may change what you borrowed. for thing in list hands you one after \
+            the other, and you write thing.value = ... No answer is needed.",
+        ),
+        example: Text::new(
+            "// Alle Tassen vollschenken.\nstruct Cup {\n    fill: f64,\n}\n\nfn pour(cups: &mut [Cup]) {\n    for cup in cups \
+             {\n        cup.fill = 1.0;\n    }\n}",
+            "// Fill every cup.\nstruct Cup {\n    fill: f64,\n}\n\nfn pour(cups: &mut [Cup]) {\n    for cup in cups \
+             {\n        cup.fill = 1.0;\n    }\n}",
         ),
     },
 ];

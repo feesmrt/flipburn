@@ -67,6 +67,20 @@ pub fn solution(system: System, number: usize) -> &'static str {
     tip.split_once(lead).map_or(tip, |(_, code)| code)
 }
 
+/// The template of chapter 7 (either language) with the place of task `n` replaced by `body`:
+/// a match or value, the line of a method, or the loop.
+pub fn solar_task(source: &str, n: usize, body: &str) -> String {
+    let loop_at = ["    // Your loop goes here.\n", "    // Hier kommt deine Schleife hin.\n"];
+    let place = match n {
+        0 => "    false\n}",
+        1 => "        0.0\n",
+        _ => loop_at.into_iter().find(|p| source.contains(p)).expect("loop"),
+    };
+    assert!(source.contains(place), "{n}");
+    let new = if n == 0 { format!("    {body}\n}}") } else { format!("{body}\n") };
+    source.replacen(place, &new, 1)
+}
+
 /// `source` with this body for the function `name`.
 pub fn with_body_of(source: &str, name: &str, body: &str) -> String {
     let start = source.find(&format!("pub fn {name}(")).unwrap_or_else(|| panic!("{name}"));

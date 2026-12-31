@@ -12,9 +12,9 @@
 use lang::Text;
 
 use crate::Topic::{
-    self, AndOr, Arithmetic, Bool, Brackets, Comparison, Debugging, ElseIf, Fields, Float, IfElse,
-    Index, List, Loops, Match, Mut, Optional, OwnFunction, ReturnValue, Semicolon, Sign, Struct,
-    Variable,
+    self, AndOr, Arithmetic, Bool, Brackets, Comparison, Debugging, ElseIf, Enum, Fields, Float,
+    IfElse, Index, List, Loops, Match, Method, Mut, MutBorrow, Optional, OwnFunction, ReturnValue,
+    Semicolon, Sign, Struct, Variable,
 };
 
 /// Stands in the last hint in front of the code.
@@ -52,6 +52,10 @@ pub(crate) enum Expect {
     Object(Option<usize>),
     /// A point ahead of the rock, where a round meets it.
     Aim,
+    /// The power of an array in W, with this share of the Sun hidden.
+    Watts(f64),
+    /// A speed for every motor that brings these arrays (turn, Sun) there.
+    Motors,
 }
 
 /// A rock of a fixed test: where it is, how it flies, how close it passes and when.
@@ -84,26 +88,33 @@ pub(crate) struct Case {
     pub list: TestList,
     /// The rocks for the defence, otherwise empty.
     pub rocks: &'static [TestRock],
+    /// The arrays to turn: where each points and where the Sun is, otherwise empty.
+    pub arrays: &'static [(f64, f64)],
     pub expected: Expect,
 }
 
 const fn case(function: usize, a: f64, b: f64, expected: Expect) -> Case {
-    Case { function, args: [a, b, 0.0], list: &[], rocks: &[], expected }
+    Case { function, args: [a, b, 0.0], list: &[], rocks: &[], arrays: &[], expected }
 }
 
 const fn case3(function: usize, a: f64, b: f64, c: f64, expected: Expect) -> Case {
-    Case { function, args: [a, b, c], list: &[], rocks: &[], expected }
+    Case { function, args: [a, b, c], list: &[], rocks: &[], arrays: &[], expected }
 }
 
 const fn list_case(function: usize, list: TestList, expected: Expect) -> Case {
-    Case { function, args: [0.0; 3], list, rocks: &[], expected }
+    Case { function, args: [0.0; 3], list, rocks: &[], arrays: &[], expected }
 }
 
 const fn rock_case(function: usize, rocks: &'static [TestRock], expected: Expect) -> Case {
-    Case { function, args: [0.0; 3], list: &[], rocks, expected }
+    Case { function, args: [0.0; 3], list: &[], rocks, arrays: &[], expected }
 }
 
-use Expect::{Aim, Equals, Negative, Object, Positive};
+/// Arrays for the motors of chapter 7.
+const fn turn_case(arrays: &'static [(f64, f64)]) -> Case {
+    Case { function: 2, args: [0.0; 3], list: &[], rocks: &[], arrays, expected: Motors }
+}
+
+use Expect::{Aim, Equals, Motors, Negative, Object, Positive, Watts};
 
 /// Tasks of chapter 1.
 pub(crate) const EMERGENCY_POWER: [Task; 3] = [
@@ -875,6 +886,150 @@ pub(crate) const DEFENCE: [Task; 3] = [
                  dann, und wovon hängt das ab?",
             "A ball rolling past: you do not throw to where it is. Where then, and what does it \
             depend on?",
+        ),
+    },
+];
+
+/// The functions of chapter 7 are checked by `solar.rs` of this crate with these values.
+pub(crate) const SOLAR: [Task; 3] = [
+    Task {
+        function: "may_open",
+        title: Text::new("Auf oder zu?", "Open or fold?"),
+        instruction: Text::new(
+            "may_open (darf offen sein) sagt, ob die Solarzellen draußen sein sollen: true im \
+                  freien Flug und bei sanftem Schub (g höchstens 0.05), sonst false. Nimm match.",
+            "may_open says whether the solar arrays should be out: true while cruising and \
+            with gentle thrust (g at most 0.05), false otherwise. Use match.",
+        ),
+        tips: [
+            Text::new(
+                "match s { } fragt, welcher Fall s gerade ist.",
+                "match s { } asks which case s is.",
+            ),
+            Text::new(
+                "Eine Zeile je Fall: Situation::Cruise => true, und Situation::Thrust(g) => mit \
+             einem Vergleich.",
+                "One line per case: Situation::Cruise => true, and Situation::Thrust(g) => with \
+             a comparison.",
+            ),
+            Text::new(
+                "Ersetze die Zeile false durch: match s {\n    Situation::Cruise => true,\n    \
+             Situation::Thrust(g) => g <= 0.05,\n    _ => false,\n}",
+                "Replace the line false with: match s {\n    Situation::Cruise => true,\n    \
+             Situation::Thrust(g) => g <= 0.05,\n    _ => false,\n}",
+            ),
+        ],
+        cases: &[
+            case(0, 0.0, 0.0, Equals(1.0)),
+            case(0, 2.0, 0.0, Equals(0.0)),
+            case(0, 3.0, 0.0, Equals(0.0)),
+            case(0, 1.0, 0.3, Equals(0.0)),
+            case(0, 1.0, 1.0, Equals(0.0)),
+            case(0, 1.0, 0.01, Equals(1.0)),
+            case(0, 1.0, 0.05, Equals(1.0)),
+        ],
+        needs_flight: false,
+        needs: &[Enum, Match, Comparison, Bool, Float],
+        approach_hint: Text::new(
+            "Geh die vier Fälle einzeln durch: Wo stören ausgefahrene Flügel aus Glas? Nur bei \
+                 einem hängt die Antwort von einer Zahl ab.",
+            "Go through the four cases one by one: where would big glass panels be in the way? \
+            Only in one does the answer depend on a number.",
+        ),
+    },
+    Task {
+        function: "power",
+        title: Text::new("Wie viel Strom?", "How much power?"),
+        instruction: Text::new(
+            "power (Leistung) rechnet aus, wie viel Watt ein Feld liefert: CELL_POWER mal Fläche \
+                  mal cos vom Winkel, durch den Abstand hoch 2. Im Schatten weniger, von hinten 0.",
+            "power works out how many watts one array gives: CELL_POWER times area times cos \
+            of the angle, divided by the distance squared. Less in shadow, 0 from behind.",
+        ),
+        tips: [
+            Text::new(
+                "Rechne Schritt für Schritt und merk dir Zwischenwerte mit let. Die Werte holst du \
+             mit dem Punkt: self.area, self.angle, sun.distance, sun.shadow.",
+                "Work step by step and keep values in between with let. You get the values with a \
+             dot: self.area, self.angle, sun.distance, sun.shadow.",
+            ),
+            Text::new(
+                "Der Anteil, den der Winkel übrig lässt: self.angle.to_radians().cos().max(0.0). \
+             Im Schatten bleibt 1.0 - sun.shadow übrig.",
+                "The share the angle leaves: self.angle.to_radians().cos().max(0.0). Of the \
+             sunlight, 1.0 - sun.shadow is left.",
+            ),
+            Text::new(
+                "Ersetze die Zeile 0.0 durch: let facing = self.angle.to_radians().cos().max(0.0);\n\
+             let square = sun.distance * sun.distance;\n\
+             CELL_POWER * self.area * facing / square * (1.0 - sun.shadow)",
+                "Replace the line 0.0 with: let facing = self.angle.to_radians().cos().max(0.0);\n\
+             let square = sun.distance * sun.distance;\n\
+             CELL_POWER * self.area * facing / square * (1.0 - sun.shadow)",
+            ),
+        ],
+        cases: &[
+            case3(1, 233.0, 0.0, 1.0, Watts(0.0)),
+            case3(1, 200.0, 60.0, 1.0, Watts(0.0)),
+            case3(1, 233.0, 30.0, 2.0, Watts(0.0)),
+            case3(1, 233.0, 120.0, 1.0, Watts(0.0)),
+            case3(1, 100.0, 45.0, 1.5, Watts(0.5)),
+            case3(1, 233.0, 0.0, 1.0, Watts(1.0)),
+        ],
+        needs_flight: false,
+        needs: &[Method, Fields, Arithmetic, Variable, Float],
+        approach_hint: Text::new(
+            "Vier Dinge verändern den Strom: die Fläche, wie schräg das Licht fällt, wie weit die \
+                 Sonne ist und wie viel davon verdeckt ist. Was tut jedes?",
+            "Four things change the power: the area, how slanted the light falls, how far the Sun \
+            is and how much of it is hidden. What does each one do?",
+        ),
+    },
+    Task {
+        function: "steer",
+        title: Text::new("Zur Sonne drehen", "Turn to the Sun"),
+        instruction: Text::new(
+            "steer (steuern) setzt für jedes Feld array.motor: zur Sonne hin, auf dem kurzen Weg, \
+                  höchstens MOTOR_MAX, und 0.0, wenn es schon passt. Danach die Übung: Shift+T.",
+            "steer sets array.motor for every array: toward the Sun, the short way, at most \
+            MOTOR_MAX, and 0.0 when it already fits. Then the exercise: Shift+T.",
+        ),
+        tips: [
+            Text::new(
+                "Erst für ein Feld: Wie weit ist es von turn bis sun? Ist dieser Weg positiv, dreht \
+             der Motor positiv. Dann mit for für alle.",
+                "First for one array: how far is it from turn to sun? If that way is positive, the \
+             motor turns positive. Then for all with for.",
+            ),
+            Text::new(
+                "for array in arrays { } geht alle durch. Darin: let way = shortest(array.sun - \
+             array.turn); und dann array.motor = ..., mit way.clamp(-MOTOR_MAX, MOTOR_MAX).",
+                "for array in arrays { } goes through them all. Inside: let way = \
+             shortest(array.sun - array.turn); then array.motor = ..., with \
+             way.clamp(-MOTOR_MAX, MOTOR_MAX).",
+            ),
+            Text::new(
+                "Ersetze die Kommentarzeile durch: for array in arrays {\n    let way = \
+             shortest(array.sun - array.turn);\n    array.motor = way.clamp(-MOTOR_MAX, \
+             MOTOR_MAX);\n}",
+                "Replace the comment line with: for array in arrays {\n    let way = \
+             shortest(array.sun - array.turn);\n    array.motor = way.clamp(-MOTOR_MAX, \
+             MOTOR_MAX);\n}",
+            ),
+        ],
+        cases: &[
+            turn_case(&[(0.0, 90.0), (0.0, -90.0), (10.0, 10.0)]),
+            turn_case(&[(0.0, 120.0), (0.0, -60.0), (-90.0, 0.0)]),
+            turn_case(&[(170.0, -170.0), (-170.0, 170.0)]),
+            turn_case(&[(40.0, 41.0), (-40.0, -41.0)]),
+        ],
+        needs_flight: true,
+        needs: &[MutBorrow, Loops, Fields, OwnFunction, Arithmetic, Sign, Variable],
+        approach_hint: Text::new(
+            "Jedes Feld steht bei turn und will zu sun. In welche Richtung, und wie schnell, \
+                 wenn es fast da ist?",
+            "Every array is at turn and wants to get to sun. Which way, and how fast when it is \
+            nearly there?",
         ),
     },
 ];

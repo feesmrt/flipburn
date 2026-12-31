@@ -103,6 +103,9 @@ pub(crate) fn rule_for(src: &SourceText, found: &Found, system: System) -> Optio
     if let Some(r) = (system == System::Defence).then(|| defence(l)).flatten() {
         return Some(r);
     }
+    if let Some(r) = (system == System::Solar).then(|| solar(l)).flatten() {
+        return Some(r);
+    }
     let rules: [fn(&RuleContext) -> Option<Rule>; 15] = [
         increment,
         decimal_comma,
@@ -471,6 +474,105 @@ fn defence(l: &RuleContext) -> Option<Rule> {
                 "In den eckigen Klammern steht ein Platz, gezählt ab 0: rocks[0] oder rocks[index].",
                 "Between the square brackets stands a place, counted from 0: rocks[0] or \
                  rocks[index]."
+            ),
+        ));
+    }
+    None
+}
+
+/// Beginner mistakes with the arrays: cases of an enum, methods, and writing into a list.
+fn solar(l: &RuleContext) -> Option<Rule> {
+    let Found { code, label, message, name, .. } = *l.found;
+    let text = format!("{message} {label}");
+    let has = |s: &str| text.contains(s);
+    let case = ["Cruise", "Thrust", "Docking", "Alarm"].contains(&name);
+    if code == "E0170" || matches!(code, "E0425" | "E0408" | "E0531" | "E0532") && case {
+        return Some(rule(
+            t!("Vor dem Fall fehlt Situation::", "Situation:: is missing before the case"),
+            Topic::Enum,
+            t!(
+                "Die Fälle gehören zu Situation. Schreibe sie so: Situation::Cruise => ...",
+                "The cases belong to Situation. Write them like this: Situation::Cruise => ..."
+            ),
+        ));
+    }
+    if code == "E0004" {
+        return Some(rule(
+            t!("Im match fehlt ein Fall", "A case is missing in the match"),
+            Topic::Enum,
+            t!(
+                "match muss jeden Fall kennen: Cruise, Thrust(g), Docking und Alarm.",
+                "match has to cover every case: Cruise, Thrust(g), Docking and Alarm."
+            ),
+        ));
+    }
+    if matches!(code, "E0532" | "E0023" | "E0533") && has("Thrust") {
+        return Some(rule(
+            t!("Thrust bringt eine Zahl mit", "Thrust carries a number"),
+            Topic::Enum,
+            t!(
+                "Gib der Zahl in Klammern einen Namen: Situation::Thrust(g) => g <= 0.05",
+                "Give the number in parentheses a name: Situation::Thrust(g) => g <= 0.05"
+            ),
+        ));
+    }
+    let fields = ["area", "angle", "distance", "shadow", "turn", "sun", "motor"];
+    if code == "E0425" && fields.contains(&name) {
+        let owner = match name {
+            "area" | "angle" => "self",
+            "distance" | "shadow" => "sun",
+            _ => "array",
+        };
+        return Some(rule(
+            t!(format!("{name} gehört zu etwas"), format!("{name} belongs to something")),
+            Topic::Method,
+            t!(
+                format!("Schreibe {owner}.{name}: erst, wem der Wert gehört, dann ein Punkt."),
+                format!("Write {owner}.{name}: first whose value it is, then a dot.")
+            ),
+        ));
+    }
+    if code == "E0425" && matches!(name, "cos" | "to_radians" | "max") {
+        return Some(rule(
+            t!(format!("{name} steht hinter der Zahl"), format!("{name} goes after the number")),
+            Topic::Method,
+            t!(
+                "Mit einem Punkt, etwa: self.angle.to_radians().cos().max(0.0)",
+                "With a dot, such as: self.angle.to_radians().cos().max(0.0)"
+            ),
+        ));
+    }
+    if code == "E0594" || code == "E0596" {
+        return Some(rule(
+            t!("Hier darfst du nur lesen", "You may only read here"),
+            Topic::MutBorrow,
+            t!(
+                "Zum Ändern geh so durch die Liste: for array in arrays { } (oder \
+                 arrays.iter_mut()). Mit iter() darfst du nur lesen.",
+                "To change them, go through the list like this: for array in arrays { } (or \
+                 arrays.iter_mut()). With iter() you may only read."
+            ),
+        ));
+    }
+    if matches!(code, "E0609" | "E0615") && has("[") {
+        return Some(rule(
+            t!("Eine Liste hat keinen Motor", "A list has no motor"),
+            Topic::MutBorrow,
+            t!(
+                "arrays sind alle Felder. Nimm eines nach dem anderen: for array in arrays { \
+                 array.motor = ... }",
+                "arrays is all of them. Take one after the other: for array in arrays { \
+                 array.motor = ... }"
+            ),
+        ));
+    }
+    if matches!(code, "E0369" | "E0277" | "E0599") && l.current_line().any(|i| l.is(i, "^")) {
+        return Some(rule(
+            t!("Für hoch 2 gibt es kein ^", "There is no ^ for powers"),
+            Topic::Arithmetic,
+            t!(
+                "Schreibe den Wert zweimal: sun.distance * sun.distance",
+                "Write the value twice: sun.distance * sun.distance"
             ),
         ));
     }

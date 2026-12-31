@@ -43,6 +43,7 @@ mod program;
 mod progress;
 mod rules;
 pub mod saves;
+mod solar;
 mod source_text;
 mod systems;
 mod tasks;

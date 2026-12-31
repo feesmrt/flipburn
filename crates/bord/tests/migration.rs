@@ -99,6 +99,7 @@ fn old_files_move_to_the_english_names_and_keep_working() {
     expected[WORKS.number()][1] = false;
     expected[System::Scanner.number()] = [false; 3];
     expected[System::Defence.number()] = [false; 3];
+    expected[System::Solar.number()] = [false; 3];
     assert_eq!(progress, expected);
     assert_eq!(load_progress(&dir.0), expected, "gleich gespeichert");
     let notice = notices.join(" ");

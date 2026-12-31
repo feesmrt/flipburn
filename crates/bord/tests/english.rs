@@ -7,7 +7,7 @@ use bord::{
     Abort, BoardComputer, Context, Conversation, Document, PROGRESS_FILE, Progress, Readout,
     RunState, Session, System, TEMPLATE, Topic, answer, compile_for, migrate, saves, trick,
 };
-use common::{COMPASS_FIX, SENSOR_FIX, german_leftover, load, solution, with_body_of};
+use common::{COMPASS_FIX, SENSOR_FIX, german_leftover, load, solar_task, solution, with_body_of};
 use lang::{Lang, Text};
 use std::{
     fs,
@@ -181,6 +181,7 @@ fn steps(system: System) -> Vec<(&'static str, &'static str)> {
         System::Engine => ["thrust", "mean", "thrust"],
         System::Scanner => ["count", "nearby", "nearest"],
         System::Defence => ["on_course", "most_urgent", "aim"],
+        System::Solar => ["may_open", "power", "steer"],
     };
     let right = |n| match (system, n) {
         (System::Attitude, 1) => COMPASS_FIX,
@@ -207,7 +208,10 @@ fn a_whole_playthrough_in_english_has_no_german() {
                 // First the unchanged template, then the solution.
                 s.load_program(load(system, &source));
                 board(&s, system, Some(&RunState::Running), &mut lines);
-                source = with_body_of(&source, name, body);
+                source = match system {
+                    System::Solar => solar_task(&source, n, body),
+                    _ => with_body_of(&source, name, body),
+                };
                 s.load_program(load(system, &source));
                 board(&s, system, Some(&RunState::Running), &mut lines);
                 // What only succeeds in flight.
@@ -229,6 +233,9 @@ fn a_whole_playthrough_in_english_has_no_german() {
                 }
                 if system == System::Defence && n == 2 {
                     practices(&mut s, &mut lines);
+                }
+                if system == System::Solar && n == 2 {
+                    exercises(&mut s, &mut lines);
                 }
                 if system == System::Engine && n != 1 {
                     engine_flight(&mut s, &source, &mut lines);
@@ -271,6 +278,22 @@ fn a_whole_playthrough_in_english_has_no_german() {
     });
 }
 
+/// An exercise in every phase, one failed for every reason and one passed.
+fn exercises(s: &mut Session, lines: &mut Vec<String>) {
+    use mission::array_control::{Flaw, Phase, Report};
+    let system = System::Solar;
+    for phase in [Phase::Start, Phase::Roll, Phase::Shadow, Phase::Burn] {
+        s.set_exercise(Some((phase, 40)));
+        board(s, system, Some(&RunState::Running), lines);
+    }
+    s.set_exercise(None);
+    for flaw in [Flaw::NotOpen, Flaw::OpenInBurn, Flaw::NotTurned, Flaw::Away, Flaw::Lagging] {
+        s.record_exercise(Report { percent: 40, passed: false, flaw: Some(flaw) });
+        board(s, system, Some(&RunState::Running), lines);
+    }
+    s.record_exercise(Report { percent: 99, passed: true, flaw: None });
+}
+
 /// A practice running, one failed for every reason and one passed.
 fn practices(s: &mut Session, lines: &mut Vec<String>) {
     use mission::defence::{DrillReport, Flaw};
@@ -305,6 +328,7 @@ fn engine_flight(s: &mut Session, source: &str, lines: &mut Vec<String>) {
         engine: true,
         drill: false,
         guns: false,
+        arrays: false,
     };
     let hot = with_body_of(source, "thrust", "1.0");
     let weak = with_body_of(source, "thrust", "if e.speed < 2.0 { 0.2 } else { 0.0 }");

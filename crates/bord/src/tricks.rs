@@ -248,4 +248,43 @@ static TRICKS: [[Trick; 3]; System::COUNT] = [
             after_code: "let t = r.distance / SHOT_SPEED;\nr.position + r.velocity * t",
         },
     ],
+    [
+        Trick {
+            title: Text::new("Zwei Fälle in einer Zeile", "Two cases in one line"),
+            text: Text::new(
+                "Mit | stehen mehrere Fälle in einer Zeile. Ein _ nähme alle übrigen, doch wer \
+                   jeden nennt, dem sagt Rust, wenn ein neuer Fall dazukommt.",
+                "With | several cases share one line. A _ would take all the rest, but if you name \
+            every one, Rust tells you when a new case is added.",
+            ),
+            before_code: "match s {\n    Situation::Cruise => true,\n    Situation::Thrust(g) => g <= \
+                     0.05,\n    Situation::Docking => false,\n    Situation::Alarm => false,\n}",
+            after_code: "match s {\n    Situation::Cruise => true,\n    Situation::Thrust(g) => g <= \
+                     0.05,\n    Situation::Docking | Situation::Alarm => false,\n}",
+        },
+        Trick {
+            title: Text::new("powi statt zweimal", "powi instead of twice"),
+            text: Text::new(
+                "powi(2) rechnet eine Zahl hoch 2. So steht der Name nur einmal da.",
+                "powi(2) squares a number. That way the name is written only once.",
+            ),
+            before_code: "let facing = self.angle.to_radians().cos().max(0.0);\nCELL_POWER * \
+                     self.area * facing / (sun.distance * sun.distance)\n    * (1.0 - sun.shadow)",
+            after_code: "let facing = self.angle.to_radians().cos().max(0.0);\nCELL_POWER * \
+                     self.area * facing / sun.distance.powi(2)\n    * (1.0 - sun.shadow)",
+        },
+        Trick {
+            title: Text::new("Alles in einer Kette", "All in one chain"),
+            text: Text::new(
+                "Was eine Methode liefert, kann gleich die nächste bekommen. Die Zwischennamen \
+                   fallen weg.",
+                "What one method gives can go straight into the next. The names in between are \
+            not needed.",
+            ),
+            before_code: "for array in arrays {\n    let way = shortest(array.sun - array.turn);\n    \
+                     array.motor = way.clamp(-MOTOR_MAX, MOTOR_MAX);\n}",
+            after_code: "for array in arrays {\n    array.motor = shortest(array.sun - \
+                     array.turn).clamp(-MOTOR_MAX, MOTOR_MAX);\n}",
+        },
+    ],
 ];

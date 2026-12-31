@@ -98,6 +98,7 @@ fn braking_needs_h_a_turn_and_two_quiet_seconds() {
             [false; 3],
             [false; 3],
             [false; 3],
+            [false; 3],
         ]);
         s.load_program(load(HAND, &solved(HAND, 2)));
         let mut time_at = 0.0;
@@ -268,6 +269,7 @@ fn progress_survives_and_a_broken_file_starts_over() {
         [true, false, false],
         [false, false, true],
         [true, true, false],
+        [false, true, true],
     ];
     save_progress(&dir.0, &progress).unwrap();
     assert_eq!(load_progress(&dir.0), progress);
