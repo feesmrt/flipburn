@@ -1,7 +1,8 @@
 # Asteroid defence
 
-Swarms of rock, four guns (PDCs) on the hull and the damage they are to
-prevent. Real asteroid fields are almost empty: **these swarms are invented**.
+Swarms of rock, the guns (PDCs) on the hull and the damage they are to
+prevent. The numbers are the Kestrel's; places of the guns, rounds and toughness
+of the other ships are in `mission::fleet`. Real asteroid fields are almost empty: **these swarms are invented**.
 The orbit data of the game has no such objects.
 
 What the player sees and does is in [Asteroid defence](../guide/defence.md), how
@@ -101,8 +102,8 @@ A save holds hull, rounds, mode, the schedule and a running swarm with its
 rounds. A save from before has a whole hull, a full magazine and automatic
 defence.
 
-In the learning mode there are no swarms and no guns, except in a practice (see
-below). The ship never explodes there.
+In the learning mode there are no swarms and no guns, except in a practice of
+chapter 6 (see below). The ship never explodes there.
 
 ## The practice of the learning mode
 

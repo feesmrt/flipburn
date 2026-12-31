@@ -17,7 +17,7 @@ time and propellant. It is counted from now and follows your ship.
 | Key | Choice |
 |---|---|
 | `Z` or `Y` | next destination: Harbor 1 (Earth), Earth, Depot 2 (Mars), Mars, Venus, Mercury, Jupiter |
-| `G` / `F` | more / less thrust, in steps of 0.05 g (from 0.05 g to 1 g) |
+| `G` / `F` | more / less thrust, in steps of 0.05 g (from 0.05 g up to what the [ship](ships.md) can do, 1 g for the Kestrel) |
 | `Enter` | fly on from here |
 
 A station and its planet are two destinations. You can also choose on the
@@ -52,6 +52,7 @@ Nothing changes then, and a message says why:
 | Message | What to do |
 |---|---|
 | *Not enough propellant: at most 0.15 g (key F)* | press `F` until the line shows that thrust, then `Enter` |
+| *Out of range for the …* | even a full tank is too small at any thrust: choose another destination or another [ship](ships.md) |
 | *Not enough propellant: refuel first* | dock at Harbor 1 or Depot 2 and [refuel](docking.md#docked) |
 | *The way leads through Earth* | wait a while, or choose another destination |
 | *Already there: …* | choose another destination with `Z` |
@@ -71,8 +72,8 @@ While you change the date, the line at the top left shows it for a few seconds.
 | `Shift`+`←` / `→` | 30 days earlier / later |
 | `Shift`+`Enter` | fresh journey from Earth (not to Harbor 1, where it starts, nor to Earth) |
 
-The game starts with a flight on 10 September 2035 to Depot 2 at Mars at 0.3 g. While a
-fresh journey is being planned, the current one keeps running.
+The game starts with a flight on 10 September 2035 to Depot 2 at Mars at 0.3 g
+(less for a [ship](ships.md#range) with a small tank). While a fresh journey is being planned, the current one keeps running.
 
 ## Starting over
 

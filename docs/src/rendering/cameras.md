@@ -21,7 +21,8 @@ without changing how large they look (angle-preserving), and keeps them at least
 about one pixel in size. `scene::apparent` holds only for the current camera
 position.
 
-The camera circles the ship in the inertial frame between 60 m and 20 km.
+The camera circles the ship in the inertial frame between 60 m (for the Kestrel;
+each ship has its own closest distance) and 20 km.
 `CameraMode::Cockpit` is prepared for a later first-person view.
 
 While docking, `scene::DockCamera` replaces the free camera by one that circles

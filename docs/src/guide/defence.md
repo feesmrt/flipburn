@@ -1,7 +1,7 @@
 # Asteroid defence
 
-Now and then a swarm of rocks crosses your way on a long flight. Four guns
-(point defence cannons) on the hull shoot the ones that would hit you. Left
+Now and then a swarm of rocks crosses your way on a long flight. Guns
+(point defence cannons, four on the Kestrel) on the hull shoot the ones that would hit you. Left
 alone they do that by themselves; you can also aim and fire by hand.
 
 **The swarms are invented.** Real asteroids are so far apart that you would
@@ -72,8 +72,9 @@ desktop), and `Ctrl` with a click counts as a right click there. Fire with
 | medium | 20 | two small ones | 18 % |
 | large | 90 | three medium ones | 45 % |
 
-The Kestrel carries 6,000 rounds ([other ships](ships.md) 3,000 to 9,000); a swarm fought by the automatic takes about
-1,200. A hit shakes the view and costs hull. At 0 % the ship is destroyed, and
+The Kestrel carries 6,000 rounds ([other ships](ships.md) 3,000 to 9,000); a swarm
+fought by the automatic takes about 1,200. The damage is the Kestrel's: a hit
+costs the Swift more and the larger ships less. A hit shakes the view and costs hull. At 0 % the ship is destroyed, and
 `R` leads back to the last dock.
 
 [Docked](docking.md#docked) at a station, `6` repairs the hull and `7` loads

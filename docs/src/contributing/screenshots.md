@@ -107,6 +107,13 @@ sips -z 360 640 swift.png --out crates/game/assets/portraits/swift.png
 | `FLIPBURN_SETTINGS=<file>` | settings file |
 | `FLIPBURN_LANGUAGE=de\|en` | language at start; saved only if you change it yourself |
 
+### Tests
+
+| Variable | Meaning |
+|---|---|
+| `FLIPBURN_OLD_PROGRAMS=<folder>` | also try the conversion of old player files on a copy of this folder (`bord`, `tests/migration.rs`) |
+| `FLIPBURN_SCAN=quick\|low`, `FLIPBURN_SCAN_RADII=<km,…>` | shorten the ignored test `parking_orbit_scan` (`mission::leg`) or choose its radii |
+
 ## Scripted runs
 
 `FLIPBURN_PLAY` plays input into the running game, with a real window, clock and

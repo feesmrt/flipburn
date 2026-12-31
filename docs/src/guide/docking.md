@@ -2,7 +2,7 @@
 
 Docking mode helps you fly the last kilometre to a dock of a station with the
 attitude thrusters. Arrive slowly and straight and the clamps catch the ship;
-docked, you can refuel.
+docked, you can refuel, repair the hull and reload the guns.
 
 There are two stations:
 
@@ -34,8 +34,10 @@ The learning mode shows the planet throughout.
 
 ## In docking mode
 
-In docking mode is locked,
-- the thrusters are fine (0.05 m/s²), and `Shift` held gives full force (0.5 m/s²),
+- the main engine is locked,
+- the thrusters are fine (0.05 m/s²), and `Shift` held gives full force (0.5 m/s²);
+  these and the turn rates below are the Kestrel's, a larger [ship](ships.md) is
+  gentler and the Swift quicker,
 - the ship turns more slowly close to the dock: as fast as ever beyond 50 m, 1° per
   second within 5 m. `Shift` held allows 3° per second there when you turn by hand,
 - **without a thruster key the ship brakes by itself** and comes to rest next to
@@ -176,7 +178,7 @@ row:
 
 | Action | Key | Notes |
 |---|---|---|
-| Refuel | `5` | 5 t per second, a whole tank takes 50 s; press again to stop |
+| Refuel | `5` | 5 t per second, the Kestrel's whole tank takes 50 s; press again to stop |
 | Repair hull | `6` | 2 % per second; only needed after [hits by rock](../physics/defence.md) |
 | Reload guns | `7` | 256 rounds per second, a full magazine holds 3,000 to 9,000, [by ship](ships.md) |
 | Fly on | `Enter` | the row shows destination, flight time and propellant; `Z` and `G` / `F` change them |

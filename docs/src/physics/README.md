@@ -18,3 +18,5 @@ Pages:
 - [Attitude control](attitude.md)
 - [Orbits and impact](orbits.md)
 - [Asteroid defence](defence.md)
+- [Solar arrays and power](solar.md)
+- [Warp gates (proof of concept)](warp.md)

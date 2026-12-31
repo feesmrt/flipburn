@@ -10,7 +10,7 @@ about any game engine, so it can be tested quickly.
 | `crates/mission` | flights, the running journey, asteroid defence and its effects, map mathematics, HUD and help texts, layout, saves of the flight, numbers for the rendering | `lang`, `sim`, `serde_json` |
 | `crates/bord` | the learning mode: compile and run player code, tasks and chapters, editor, board computer, saved games | `lang`, `mission`, `sim`, `wasmi`, `serde_json` |
 | `crates/cli` | console demo Earth to Mars | `lang`, `mission`, `sim` |
-| `crates/game` | the Bevy game: input and drawing | all of the above, `bevy` 0.19 |
+| `crates/game` | the Bevy game: input and drawing | all of the above except `cli`, `bevy` 0.19 |
 
 ```text
               lang        sim
@@ -58,8 +58,8 @@ input do not run (`run_if(menu::closed)`).
 
 ## Ships
 
-Nothing assumes one ship. A `sim::ShipId` (a small `Copy` enum, so far only
-`Kestrel`) is carried by `sim::ship::Ship`, and leads to two descriptions:
+Nothing assumes one ship. A `sim::ShipId` (a small `Copy` enum: `Swift`,
+`Kestrel`, `Heron`, `Albatross`) is carried by `sim::ship::Ship`, and leads to two descriptions:
 
 | Description | Content |
 |---|---|
@@ -68,7 +68,7 @@ Nothing assumes one ship. A `sim::ShipId` (a small `Copy` enum, so far only
 
 The numbers of engines, guns, arrays and nozzles differ per ship, so state that
 exists once for each (turrets, turns of the arrays) is a `Vec`. The feature
-`test-ship` adds a second ship, `Probe`, for tests only; see
+`test-ship` adds another ship, `Probe`, for tests only; see
 [Add a ship](internals/add-a-ship.md).
 
 ## Fixed time steps

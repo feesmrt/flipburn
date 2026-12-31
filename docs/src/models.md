@@ -1,6 +1,6 @@
 # Models and textures
 
-The ship and the station are built by Python scripts that run in Blender 5.3.
+The ships and the stations are built by Python scripts that run in Blender 5.3.
 The finished `.glb` files are committed with **Git LFS** (see
 `.gitattributes`), so you only need Blender to change a model. The planet maps
 are ordinary files. They are not embedded in the program.

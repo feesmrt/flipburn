@@ -29,5 +29,5 @@ The game speaks German and English. It starts in German; the
 ## Status
 
 This is a prototype under active development. Flying, the map, planning, saves
-and seven chapters of the learning mode work, and you can dock at Harbor 1 and at Depot 2 around Mars and
-refuel. See [Known limits](known-limits.md).
+and seven chapters of the learning mode work, there are four ships to choose
+from, and you can dock at Harbor 1 and at Depot 2 around Mars and refuel. See [Known limits](known-limits.md).

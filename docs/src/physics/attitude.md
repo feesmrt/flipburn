@@ -4,11 +4,13 @@ Attitude is a unit quaternion from body to world (`sim::attitude`). The nose is
 the body +X axis. The ship has a uniform moment of inertia, so torque only
 limits angular acceleration and gyroscopic effects are left out.
 
-| Limit | Value |
+| Limit | Kestrel |
 |---|---|
 | angular acceleration | 2°/s² |
 | angular rate | 10°/s |
 | 180° turn | about 23 s |
+
+The other ships have their own limits (`sim::fleet::Spec::limits`).
 
 `steer` computes the new rates so that the nose reaches the target direction
 without overshooting: it plans a braking ramp far out and settles exactly in two
@@ -29,6 +31,6 @@ In the learning mode the built-in control has “failed”. The vessel then asks
 manual keys, holding and the throttle lever. An answer may depend only on the
 values passed in, because steps are also computed on trial.
 
-Thrusters are pure geometry: `mission::thrusters` places 32 nozzles and decides
-which fire. The same positions are in `tools/ship/thrusters.py`; change both
+Thrusters are pure geometry: `mission::thrusters` decides which of the ship's 32
+nozzles fire. The Kestrel's positions are also in `tools/ship/thrusters.py`; change both
 together (`crates/mission/tests/kestrel_glb.rs` checks them against the model).

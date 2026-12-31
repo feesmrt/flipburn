@@ -8,8 +8,10 @@
 | Git LFS | the ship and station models are stored with it |
 | the `wasm32-unknown-unknown` target | only for the learning mode and the `bord` tests |
 
-The game has been developed and tried on macOS (Apple silicon). Windows and
-Linux are intended targets but have not been tested. On Linux, Bevy usually
+The game is developed on macOS (Apple silicon). On Windows 11 it builds and draws
+correctly with Vulkan, which it chooses by itself; see
+[Known limits](known-limits.md#other) for DirectX 12. Linux is an intended target
+but has not been tested. There, Bevy usually
 needs some system packages; see Bevy's own setup instructions.
 
 ## Get the code

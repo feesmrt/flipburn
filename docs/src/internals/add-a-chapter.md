@@ -9,7 +9,7 @@ Every chapter has **exactly three tasks**. The number 3 is part of the types
 Adding a fourth task means changing all of those; replacing one does not.
 
 1. In `tasks.rs`, edit the entry in the chapter's array (`EMERGENCY_POWER`,
-   `MANUAL_CONTROL`, `ATTITUDE`, `ENGINE` or `SCANNER`):
+   `MANUAL_CONTROL`, `ATTITUDE`, `ENGINE`, `SCANNER`, ...):
    - `function`: the function the player edits,
    - `title`, `instruction`, `approach_hint`: in German **and** English,
    - `tips`: three, the last one nearly the solution. Put the code after

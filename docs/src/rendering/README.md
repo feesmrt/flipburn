@@ -9,6 +9,7 @@ without graphics.
 | `planet.wgsl` | planet surfaces, atmosphere, Saturn's rings |
 | `instruments.wgsl` | the HUD |
 | `blast.wgsl`, `blast_show.wgsl` | the explosion |
+| `warp/lens.wgsl` | the black hole of the [warp gates](../physics/warp.md), only with the feature `warp` |
 
 Text uses Fira Mono from `crates/game/fonts`, because Bevy's built-in font has
 no German umlauts.

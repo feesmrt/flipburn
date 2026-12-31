@@ -30,6 +30,8 @@ A recorded or planned path is sampled with cubic Hermite interpolation
 
 ## Engine
 
-`sim::Ship` follows the rocket equation: 500 t dry mass, 250 t fuel, exhaust
-velocity 1.5 % of the speed of light (about 1,820 km/s of delta-v). The exhaust
+`sim::Ship` follows the rocket equation. The Kestrel has 500 t dry mass and 250 t
+fuel; the exhaust velocity is 1.5 % of the speed of light for every ship (about
+1,820 km/s of delta-v for the Kestrel, the others are in
+[The ships](../guide/ships.md)). The exhaust
 velocity is the most important balancing value.

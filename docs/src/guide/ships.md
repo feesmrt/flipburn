@@ -27,7 +27,7 @@ the ship: they start again with what you fly, only the menu asks.
 
 A flight needs the more Δv, the harder it pushes and the further it goes. The
 planner only offers what the full tank allows and says so otherwise: lower the
-thrust (`↓`) or choose another destination. The **Swift** reaches Mercury, Venus
+thrust (`F`) or choose another destination. The **Swift** reaches Mercury, Venus
 and Mars from the Earth at low to middle thrust, depending on the date, but not
 Jupiter. The **Heron** reaches everything.
 

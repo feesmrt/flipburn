@@ -43,8 +43,7 @@ Done when: a disturbed flight still arrives in the target orbit.
 - [x] Asteroid defence in the game: guns, rocks, tracers, marks, keys, setting,
       help and book (`docs/superpowers/specs/2026-12-31-defence-design.md`, stages
       A to C); real keyboard, mouse, feel and balance still to be judged
-- [ ] Asteroid defence, later: a chapter of the learning mode (`Gunner`), sound,
-      swarms on the map
+- [ ] Asteroid defence, later: sound, swarms on the map
 
 ## Solar arrays and fleet (`docs/superpowers/specs/2026-12-31-solar-and-fleet-design.md`)
 - [x] Stage 1: folding arrays and short radiators in the Kestrel, sunlight and
@@ -113,6 +112,7 @@ The game teaches Rust: failed ship systems are restarted with your own code.
 - [x] Chapter 6 "Defence": the player programs the fire control of the guns,
       with practice rocks; real keyboard, mouse and understandability still to
       be judged
+- [x] Chapter 7 "Solar arrays", see above
 - [ ] Then radio message (text) and chapter 8 sequence and orbit (states)
 - [x] Program code in English: names in player code (functions, fields, files)
       and in `bord`; existing player files converted, with a backup copy

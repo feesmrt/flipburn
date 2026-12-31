@@ -2,23 +2,24 @@
 
 ## Ship
 
-The ship is `crates/game/assets/kestrel.glb` (see
-[Models and textures](../models.md)). `glb.rs` loads it, builds mipmaps in the
+Each ship has its own model, for example `crates/game/assets/kestrel.glb` (see
+[Models and textures](../models.md)); `refit.rs` swaps it when a new journey or a
+save has another ship. `glb.rs` loads it, builds mipmaps in the
 background and only then shows it. The exhaust plume and the 32 thruster puffs
 are meshes from `mission::model` and `mission::thrusters`.
 
 ## Solar arrays
 
-`mission::arrays` gives the transform of every node of the three arrays for a
+`mission::arrays` gives the transform of every node of the arrays for a
 fold share and a turn (the formula of `tools/ship/fold.py`, tested against
 `arrays.json`). `arrays.rs` in `game` finds the nodes by name when the model is
 ready and writes their transforms only when share or turns change. They cast
 shadows with the rest of the ship in the same passes; opened they reach 37 m
-from the axis, inside the ship's shadow range and the closest camera distance.
+from the Kestrel's axis, inside the ship's shadow range and the closest camera distance.
 
 ## Guns and swarms
 
-`guns.rs` puts four instances of `pdc.glb` on the ship and drives their nodes
+`guns.rs` puts one instance of `pdc.glb` on every mount of the ship and drives their nodes
 `Turret`, `Cradle` and `Barrels` from `Voyage::defence()`, one tick behind and
 interpolated between ticks. The barrels are drawn turning more slowly than they
 do, so that they do not seem to stand still or run backwards.
@@ -32,7 +33,7 @@ do, so that they do not seem to stand still or run backwards.
 - everything that glows (tracers, muzzle flashes, sparks, flashes) as one
   additive mesh and the dust as one blended mesh, both rebuilt every frame from
   `mission::defence::effects`
-- four small point lights at the muzzles, without shadows
+- one small point light per muzzle, without shadows
 
 The effects are only looks: they never go back into the simulation. A hit shakes
 the ship camera and tints the screen for a moment. `defence_hud.rs` draws panel
@@ -42,9 +43,10 @@ and marks; places come from `mission::layout`.
 
 `station.rs` loads a model the first time the ship is within 5,000 km of its
 station (`mission::station::wants_model`), so a flight never pays for one it does
-not see. `hafen1.glb` and `depot2.glb` are placed by `station.rs` from `sim::station` (position, attitude,
-ring angle) and `mission::station` (size, ring centre, docks). Its ring is the
-node `hub.ring`. Sunlight has its own shadow cascades for a nearby station.
+not see. `hafen1.glb` and `depot2.glb` are placed by `station.rs` from
+`sim::station` (position, attitude, ring angle) and `mission::station` (size, ring
+centre, docks). The ring of Harbor 1 is the node `hub.ring`. For the Swift
+`station.rs` puts `dock_adapter.glb` on the chosen port. Sunlight has its own shadow cascades for a nearby station.
 
 ## Blast
 

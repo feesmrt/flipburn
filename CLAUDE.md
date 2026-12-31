@@ -68,6 +68,12 @@ to date with every change), the next steps in `PLAN.md`.
   A layer used twice showed the explosion in the map.
 - Planets have their own material (`game/src/planet.wgsl`) with a Sun direction
   per body; a shared lamp would give wrong phases.
+- `Tonemapping::ReinhardLuminance` turns pure black into NaN. Metal hides it, on
+  Windows text and lines get holes at those pixels: every 3D camera with it
+  needs `ship_view::grading`. DirectX 12 (only when forced) draws wrongly anyway.
+- Arrays and battery advance per control step of the ship (`tend_power`);
+  anything that advances the vessel must call it. Stowed they are at turn 0,
+  which `sim::hull` and the gun arcs assume.
 - `ContactShadows` needs TAA: with MSAA a dot pattern appears.
 - Shadows of point lights cost six passes: three lamps with shadows were +8 ms
   per frame, three spotlights +1.5 ms.
@@ -233,7 +239,23 @@ to date with every change), the next steps in `PLAN.md`.
   keyboard, mouse and understandability still to be judged. `frame/defence.rs`
   and `pack_rocks` in `program.rs` change together. A practice pretends an
   acceleration (`DRILL_THRUST`), otherwise rocks on course need no lead. Orbit
-  is chapter 7.
+  is chapter 8.
+- Solar arrays (`sim::solar`, `mission::power`, `mission::arrays`,
+  `game/src/arrays.rs`, `Shift`+`T`): power, shadow, battery, folding by itself at
+  docking, thrust and alarm; tests green, checked on screenshots and scripted
+  runs. Real keyboard, looks in motion and understandability still to be judged.
+  The learning mode keeps them folded until chapter 7.
+- Chapter 7 "Solar arrays" of the learning mode (`bord` `frame/solar.rs`,
+  `mission::array_control`, `Shift`+`T` exercise): tests green; understandability
+  still to be judged.
+- Four ships (`sim::fleet`, `mission::fleet`, `mission::shipyard`,
+  `game/src/{refit,menu/ships}.rs`): Swift, Kestrel, Heron, Albatross, chosen at a
+  full restart; the learning mode always flies the Kestrel. Nothing may assume one
+  ship; feature `test-ship` adds `Probe` for tests. How to add one:
+  `docs/src/internals/add-a-ship.md`. Tests green, checked on screenshots; feel
+  and balance still to be judged. The Swift does not reach Mars on every date.
+- Warp gates: proof of concept only (`mission::warp`, `game/src/warp`), needs the
+  feature `warp` and the argument `warp`; not part of the game.
 - Documentation: book in `docs/src`, English throughout.
 - Later: first-person view in the cockpit that switches to the ship view
   (`CameraMode::Cockpit` is prepared).

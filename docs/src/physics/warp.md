@@ -83,7 +83,8 @@ tables (384 rays with 128 points along each) are computed again every frame on t
 Developer switches: `FLIPBURN_WARP=<s>` holds the jump at that time (also with
 `FLIPBURN_SCREENSHOT` and `FLIPBURN_MEASURE`), `FLIPBURN_WARP_RETURN=1` makes it the jump back,
 `FLIPBURN_WARP_RECORD=<folder>` writes a picture for every thirtieth of a second (or for the times
-in `FLIPBURN_WARP_TIMES=8,12.5`) at the size of `FLIPBURN_WINDOW` and exits.
+in `FLIPBURN_WARP_TIMES=8,12.5`) at the size of `FLIPBURN_WINDOW` and exits;
+`FLIPBURN_WARP_FPS` changes the thirty.
 
 ## Limits
 

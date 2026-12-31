@@ -9,8 +9,8 @@ save).
 
 ## The in-game help
 
-`0` or `F1` opens the help with tabs: *First steps*, *Flying*, *Pointing*, *Map*,
-*Plan a flight* and, in the learning mode, *Terminal*. It opens on the tab that
+`0` or `F1` opens the help with tabs: *First steps*, *Flying*, *Pointing*, *Docking*,
+*Defence*, *Map*, *Plan a flight* and, in the learning mode, *Terminal*. It opens on the tab that
 fits your situation. Switch tabs with `←` / `→`, `Tab` or a click. Locked keys
 are dimmed in the learning mode and name the missing system.
 

@@ -56,7 +56,9 @@ learning mode `Enter` starts a fresh journey on the chosen date.
 
 ## Asteroid defence
 
-Not in the learning mode. See [Asteroid defence](defence.md).
+In the learning mode these keys belong to
+[chapter 6](../learning/chapters.md#the-guns-in-chapter-6). See
+[Asteroid defence](defence.md).
 
 | Key | Effect |
 |---|---|

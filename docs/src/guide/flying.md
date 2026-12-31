@@ -78,8 +78,9 @@ While [docking](docking.md#which-way-is-which) these six keys push differently:
 All directions are relative to the ship. So if the ship lies in the ecliptic
 with its top to the north, `A` turns it counter-clockwise on the map.
 
-The ship turns with at most 2°/s² and 10°/s, so a half turn takes about 23
-seconds. The small thrusters push with 0.5 m/s² when you fly by hand. Turning
+The Kestrel turns with at most 2°/s² and 10°/s, so a half turn takes about 23
+seconds, and its small thrusters push with 0.5 m/s² when you fly by hand; the
+[other ships](ships.md) are quicker or slower. Turning
 costs no fuel; the main engine and the thrusters do.
 
 ## Orbit autopilot

@@ -34,6 +34,9 @@ Each of these has cost time before.
 ## Rendering and performance
 
 - Planets have their own material with their own Sun direction.
+- `Tonemapping::ReinhardLuminance` divides by the luminance: pure black becomes NaN.
+  Metal hides that; on Windows text and lines get holes at those pixels. Every 3D
+  camera with it needs `ship_view::grading`.
 - `ContactShadows` needs TAA; with MSAA it makes a dot pattern.
 - Point-light shadows cost six passes (three lamps +8 ms per frame; three
   spotlights +1.5 ms).

@@ -1,9 +1,9 @@
 # Solar arrays and battery
 
 The Kestrel carries three solar arrays on the spine; the [other ships](ships.md)
-have their own number and size, and the figures on this page are the Kestrel's. Each unfolds like a
-concertina from its box and then turns about its mast towards the Sun. They
-supply the ship and charge its battery while the main engine is off.
+have their own number and size, and the figures on this page are the Kestrel's.
+Each unfolds like a concertina from its box and then turns about its mast towards
+the Sun. They supply the ship and charge its battery while the main engine is off.
 
 ## Opening and folding
 
@@ -46,7 +46,7 @@ One line at the top left, below the next flight, shows the output of the arrays
 in kW, in brackets the balance, and the charge of the battery:
 
 ```text
-Solar 190 kW (+160) · Akku 100 %
+Solar 190 kW (+160) · battery 100%
 ```
 
 It appears while the arrays are out or moving, while the battery is below 25 %,
