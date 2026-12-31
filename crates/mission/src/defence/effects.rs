@@ -168,7 +168,7 @@ impl Effects {
             }
             Event::Break { pos, vel, size } => {
                 let radius = size.radius();
-                self.spawn(Kind::Flash, pos, vel, 2.5 * radius + 2.0, 0.22);
+                self.spawn(Kind::Flash, pos, vel, 2.5 * radius + 2.0, 0.5);
                 for _ in 0..6 {
                     let out = rng.direction();
                     let speed = rng.range(0.6, 2.2) * radius;
@@ -346,7 +346,7 @@ impl Effects {
                     let swell = 0.55 + 0.45 * (1.0 - left);
                     let color = [6.0, 3.2, 1.3].map(|c| c * left * left);
                     // A rock that breaks far away still shows: a few pixels per metre of glow.
-                    let least = (1.1 * p.size).min(16.0) * pixel * (at - eye).length();
+                    let least = (1.6 * p.size).min(24.0) * pixel * (at - eye).length();
                     let radius = (p.size * swell).max(least * swell);
                     glow_disc(&mut mesh, eye, at, radius, color);
                 }
