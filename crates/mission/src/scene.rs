@@ -8,8 +8,9 @@
 //! so `quat_to_scene(attitude)` is directly its rotation; in the body frame of `sim` the nose is +X
 //! and up is +Z. Screen positions are normalised device coordinates (x right, y up, -1 to 1).
 
+use crate::fleet::design;
 use crate::galaxy::{self, Frame};
-use sim::{AU, Aim, Body, Quat, State, Vec3, docking::HATCH};
+use sim::{AU, Aim, Body, Quat, ShipId, State, Vec3};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 /// Ecliptic -> scene: (x, y, z) -> (x, z, -y).
@@ -35,7 +36,7 @@ pub fn quat_from_scene(q: Quat) -> Quat {
     Quat { w: q.w, x: a.x, y: a.y, z: a.z }
 }
 
-/// Smallest camera distance in m, for a ship of about 100 m length.
+/// Smallest camera distance in m for the Kestrel; see [`crate::fleet::Cameras`].
 pub const MIN_DISTANCE: f64 = 60.0;
 /// Largest camera distance in m.
 pub const MAX_DISTANCE: f64 = 20e3;
@@ -44,10 +45,7 @@ pub const MAX_PITCH: f64 = FRAC_PI_2 - 0.01;
 const RAD_PER_PIXEL: f64 = 0.005;
 const ZOOM_STEP: f64 = 1.2;
 
-/// Seat in the body frame of the ship in m: near the nose, a little above the axis.
-pub const COCKPIT: Vec3 = Vec3::new(40.0, 0.0, 3.0);
-
-/// The eye of the hatch camera is this far outside [`HATCH`], in m; less right in front of a port
+/// The eye of the hatch camera is this far outside the hatch, in m; less right in front of a port
 /// ([`crate::docking::view::hatch_eye`]).
 pub const HATCH_EYE: f64 = 0.5;
 
@@ -89,11 +87,12 @@ impl OrbitCamera {
         }
     }
 
-    /// Positive steps move closer.
-    pub fn zoom(&mut self, steps: f64) {
+    /// Positive steps move closer, at most to `closest` m
+    /// ([`crate::fleet::Cameras::min_distance`]).
+    pub fn zoom(&mut self, steps: f64, closest: f64) {
         if steps.is_finite() {
             let d = self.distance * ZOOM_STEP.powf(-steps);
-            self.distance = d.clamp(MIN_DISTANCE, MAX_DISTANCE);
+            self.distance = d.clamp(closest, MAX_DISTANCE);
         }
     }
 
@@ -175,11 +174,13 @@ pub struct DockCamera {
     on: Option<bool>,
     /// 0 free camera, 1 docking view.
     progress: f64,
+    /// Distance at which the docking view starts, m ([`crate::fleet::Cameras::dock_distance`]).
+    pub start: f64,
 }
 
 impl Default for DockCamera {
     fn default() -> Self {
-        Self { orbit: DOCK_VIEW, on: None, progress: 0.0 }
+        Self { orbit: DOCK_VIEW, on: None, progress: 0.0, start: DOCK_VIEW.distance }
     }
 }
 
@@ -189,7 +190,7 @@ impl DockCamera {
     pub fn step(&mut self, on: bool, jump: bool, real_dt: f64) {
         let end = f64::from(u8::from(on));
         if on && self.on != Some(true) && self.progress == 0.0 {
-            self.orbit = DOCK_VIEW;
+            self.orbit = OrbitCamera { distance: self.start, ..DOCK_VIEW };
         }
         if jump || self.on.is_none() {
             self.progress = end;
@@ -223,7 +224,7 @@ pub enum CameraMode {
     /// Outside, circling the ship ([`OrbitCamera`]).
     #[default]
     Orbit,
-    /// In the seat at [`COCKPIT`], looking along the nose.
+    /// In the pilot's seat ([`crate::fleet::Cameras::cockpit`]), looking along the nose.
     Cockpit,
     /// Just outside the hatch, looking out of it: nose to the left, +Z of the ship up, as in the
     /// docking display. Only while docking ([`crate::docking::view`]).
@@ -233,37 +234,38 @@ pub enum CameraMode {
 impl CameraMode {
     /// Position and rotation of the camera in the scene. `ship_attitude` is the attitude from `sim`
     /// (body -> ecliptic).
-    pub fn pose(self, orbit: &OrbitCamera, ship_attitude: Quat) -> (Vec3, Quat) {
+    pub fn pose(self, id: ShipId, orbit: &OrbitCamera, ship_attitude: Quat) -> (Vec3, Quat) {
         match self {
             Self::Orbit => (orbit.eye(), orbit.rotation()),
             Self::Cockpit => {
                 // Turns the view -Z onto the nose +X, up stays +Y.
                 let ahead = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), -FRAC_PI_2);
                 let ship = quat_to_scene(ship_attitude);
-                (ship.rotate(to_scene(COCKPIT)), ship * ahead)
+                (ship.rotate(to_scene(design(id).cameras.cockpit)), ship * ahead)
             }
-            Self::Hatch => hatch_pose(ship_attitude, HATCH_EYE),
+            Self::Hatch => hatch_pose(id, ship_attitude, HATCH_EYE),
         }
     }
 }
 
-/// Position and rotation of the hatch camera with the eye `out` m outside [`HATCH`].
-pub fn hatch_pose(ship_attitude: Quat, out: f64) -> (Vec3, Quat) {
+/// Position and rotation of the hatch camera with the eye `out` m outside the hatch of the ship.
+pub fn hatch_pose(id: ShipId, ship_attitude: Quat, out: f64) -> (Vec3, Quat) {
     let turned = out_of_hatch();
     let ship = quat_to_scene(ship_attitude);
-    let eye = HATCH.position + HATCH.axis * out;
+    let hatch = id.spec().hatch;
+    let eye = hatch.position + hatch.axis * out;
     (ship.rotate(to_scene(eye)), ship * turned)
 }
 
-/// No corner of the ship lies further from the origin.
+/// No corner of the Kestrel lies further from the origin; see [`crate::fleet::Design::radius`].
 pub const SHIP_RADIUS: f64 = 58.0;
 /// Further away the ship is too small for shadows on it to matter.
 const SHADOW_LIMIT: f64 = 3e3;
 
 /// Depth range (near, far) in front of the camera that the shadow map has to cover: tight around
-/// the ship. `None`: no shadows.
-pub fn shadow_range(distance: f64) -> Option<(f64, f64)> {
-    let margin = SHIP_RADIUS + 2.0;
+/// the ship of this radius. `None`: no shadows.
+pub fn shadow_range(distance: f64, radius: f64) -> Option<(f64, f64)> {
+    let margin = radius + 2.0;
     (distance <= SHADOW_LIMIT).then(|| ((distance - margin).max(0.5), distance + margin))
 }
 
@@ -279,8 +281,12 @@ pub struct Cascades {
 /// The cascade of the ship stays exactly [`shadow_range`], a station gets its own before and behind
 /// it. `station`: depth of its middle along the view and bounding radius, `None` if it needs no
 /// shadows. Result `None`: no shadows.
-pub fn shadow_cascades(distance: f64, station: Option<(f64, f64)>) -> Option<Cascades> {
-    let ship = shadow_range(distance);
+pub fn shadow_cascades(
+    distance: f64,
+    ship_radius: f64,
+    station: Option<(f64, f64)>,
+) -> Option<Cascades> {
+    let ship = shadow_range(distance, ship_radius);
     let station = station
         .map(|(depth, radius)| ((depth - radius).max(0.5), depth + radius))
         .filter(|(near, far)| far > near);
@@ -579,8 +585,8 @@ mod tests {
 
     #[test]
     fn station_shadows_leave_the_ship_cascade_alone() {
-        let ship = shadow_range(300.0).unwrap();
-        let alone = shadow_cascades(300.0, None).unwrap();
+        let ship = shadow_range(300.0, SHIP_RADIUS).unwrap();
+        let alone = shadow_cascades(300.0, SHIP_RADIUS, None).unwrap();
         assert_eq!((alone.near, alone.bounds), (ship.0, vec![ship.1]));
         // The cascade that ends and begins with the depth of the ship.
         let has_ship = |c: &Cascades| {
@@ -588,7 +594,7 @@ mod tests {
             near.zip(&c.bounds).any(|(a, &b)| (a, b) == ship)
         };
         for station in [(1300.0, 214.0), (100.0, 50.0), (200.0, 214.0), (800.0, 600.0)] {
-            let c = shadow_cascades(300.0, Some(station)).unwrap();
+            let c = shadow_cascades(300.0, SHIP_RADIUS, Some(station)).unwrap();
             assert!(has_ship(&c), "{station:?}: {c:?}");
             assert!(c.bounds.len() <= 3, "{c:?}");
             assert!(c.near < c.bounds[0] && c.bounds.windows(2).all(|w| w[0] < w[1]), "{c:?}");
@@ -597,11 +603,14 @@ mod tests {
             assert!(*c.bounds.last().unwrap() >= station.0 + station.1, "{c:?}");
         }
         // Behind the camera: nothing added.
-        assert_eq!(shadow_cascades(300.0, Some((-900.0, 214.0))), shadow_cascades(300.0, None));
+        assert_eq!(
+            shadow_cascades(300.0, SHIP_RADIUS, Some((-900.0, 214.0))),
+            shadow_cascades(300.0, SHIP_RADIUS, None)
+        );
         // Far from the ship only the station counts.
-        let far = shadow_cascades(MAX_DISTANCE, Some((500.0, 214.0))).unwrap();
+        let far = shadow_cascades(MAX_DISTANCE, SHIP_RADIUS, Some((500.0, 214.0))).unwrap();
         assert_eq!((far.near, far.bounds), (286.0, vec![714.0]));
-        assert_eq!(shadow_cascades(MAX_DISTANCE, None), None);
+        assert_eq!(shadow_cascades(MAX_DISTANCE, SHIP_RADIUS, None), None);
     }
 
     #[test]
@@ -647,14 +656,14 @@ mod tests {
         cam.drag(10.0, 10.0);
         assert!(cam.eye().x < 0.0 && cam.eye().y > 0.0);
         let d = cam.distance;
-        cam.zoom(2.0);
+        cam.zoom(2.0, MIN_DISTANCE);
         assert!((cam.distance - d / 1.44).abs() < 1e-9);
-        cam.zoom(-1e4);
+        cam.zoom(-1e4, MIN_DISTANCE);
         assert_eq!(cam.distance, MAX_DISTANCE);
-        cam.zoom(1e4);
+        cam.zoom(1e4, MIN_DISTANCE);
         assert_eq!(cam.distance, MIN_DISTANCE);
         let before = cam;
-        cam.zoom(f64::NAN);
+        cam.zoom(f64::NAN, MIN_DISTANCE);
         cam.drag(f64::INFINITY, 0.0);
         assert_eq!(cam, before);
     }
@@ -673,11 +682,11 @@ mod tests {
     #[test]
     fn shadows_enclose_the_ship() {
         for distance in [MIN_DISTANCE, 150.0, 2e3] {
-            let (near, far) = shadow_range(distance).unwrap();
+            let (near, far) = shadow_range(distance, SHIP_RADIUS).unwrap();
             assert!(near > 0.0 && near <= distance - SHIP_RADIUS);
             assert!(far >= distance + SHIP_RADIUS && far <= distance + 80.0);
         }
-        assert_eq!(shadow_range(MAX_DISTANCE), None);
+        assert_eq!(shadow_range(MAX_DISTANCE, SHIP_RADIUS), None);
     }
 
     #[test]
@@ -702,11 +711,14 @@ mod tests {
             Quat::look_along(Vec3::new(0.2, -0.5, 0.7), Z),
             Quat::from_axis_angle(Vec3::new(1.0, 1.0, -1.0), 2.5),
         ] {
-            let (eye, q) = CameraMode::Cockpit.pose(&orbit, attitude);
+            let (eye, q) = CameraMode::Cockpit.pose(ShipId::Kestrel, &orbit, attitude);
             assert!(close(q.rotate(-Z), to_scene(attitude.rotate(NOSE))));
             assert!(close(q.rotate(Y), to_scene(attitude.rotate(Z))));
-            assert!((eye - to_scene(attitude.rotate(COCKPIT))).length() < 1e-9);
-            assert_eq!(CameraMode::Orbit.pose(&orbit, attitude).0, orbit.eye());
+            assert!(
+                (eye - to_scene(attitude.rotate(design(ShipId::Kestrel).cameras.cockpit))).length()
+                    < 1e-9
+            );
+            assert_eq!(CameraMode::Orbit.pose(ShipId::Kestrel, &orbit, attitude).0, orbit.eye());
         }
     }
 

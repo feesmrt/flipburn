@@ -3,11 +3,12 @@
 //! automatic defence. A running swarm is saved with its rounds. The practice of the learning mode
 //! is not saved.
 
-use super::{AMMUNITION, Course, Defence, Frequency, HULL, Schedule, Turret};
+use super::{Course, Defence, Frequency, HULL, Schedule, Turret};
+use crate::fleet::design;
 use crate::save::{bad, boolean, field, int, list, optional, read_vec3, vec3};
 use serde_json::{Value, json};
 use sim::{
-    Vec3,
+    ShipId, Vec3,
     debris::{Field, MAX_ROCKS, MAX_ROUNDS, ROUND_LIFE, Rng, Rock, Round, Size},
 };
 
@@ -18,7 +19,7 @@ const TICKS: u64 = 1 << 53;
 
 pub(crate) fn write(d: &Defence) -> Option<Value> {
     let fresh = d.hull == HULL
-        && d.ammunition == AMMUNITION
+        && d.ammunition == design(d.ship).ammunition
         && d.automatic
         && d.frequency == Frequency::Off
         && d.schedule == Schedule::default()
@@ -100,12 +101,12 @@ fn point(v: &Value, key: &str, max: f64) -> Result<Vec3, String> {
 }
 
 /// The defence of a save at clock tick `now`.
-pub(crate) fn read(v: &Value, now: u64) -> Result<Defence, String> {
+pub(crate) fn read(v: &Value, now: u64, ship: ShipId) -> Result<Defence, String> {
     let small = |key: &str, max: u32| int(v, key, max.into()).map(|n| n as u32);
     let due = list(v, "due", 16)?.iter().map(|t| whole(t, "due", TICKS));
     let mut d = Defence {
         hull: small("hull", HULL)?,
-        ammunition: small("ammunition", AMMUNITION)?,
+        ammunition: small("ammunition", design(ship).ammunition)?,
         automatic: boolean(v, "automatic")?,
         frequency: frequency(field(v, "swarms")?, "swarms")?,
         schedule: Schedule {
@@ -115,7 +116,7 @@ pub(crate) fn read(v: &Value, now: u64) -> Result<Defence, String> {
         },
         practice: int(v, "practice", TICKS)?,
         tick: now,
-        ..Defence::default()
+        ..Defence::new(ship)
     };
     if let Some(service) = v.get("service") {
         let [repairing, reloading, repaired] = row::<3>(service, "service")?;
@@ -135,6 +136,7 @@ pub(crate) fn read(v: &Value, now: u64) -> Result<Defence, String> {
         .transpose()?;
     let id = |x: &Value, key: &str| whole(x, key, u32::MAX.into()).map(|n| n as u32);
     let mut out = Field::new(0);
+    out.ship = ship;
     out.rng = Rng(field(f, "rng")?.as_u64().ok_or_else(|| bad("rng"))?);
     out.last_id = id(field(f, "last_id")?, "last_id")?;
     for rock in list(f, "rocks", MAX_ROCKS)? {
@@ -156,7 +158,7 @@ pub(crate) fn read(v: &Value, now: u64) -> Result<Defence, String> {
             vel: point(vel, "rounds", FAST)?,
             age: whole(age, "rounds", ROUND_LIFE.into())? as u32,
             target: id(target, "rounds")?,
-            gun: whole(gun, "rounds", 3)? as u8,
+            gun: whole(gun, "rounds", d.turrets.len() as u64 - 1)? as u8,
         });
     }
     d.field = out;
@@ -165,8 +167,8 @@ pub(crate) fn read(v: &Value, now: u64) -> Result<Defence, String> {
         let hit = (!hit.is_null()).then(|| whole(hit, "courses", TICKS)).transpose()?;
         d.courses.push(Course { rock: id(rock, "courses")?, hit });
     }
-    let turrets = list(f, "turrets", 4)?;
-    if turrets.len() != 4 {
+    let turrets = list(f, "turrets", d.turrets.len())?;
+    if turrets.len() != d.turrets.len() {
         return Err(bad("turrets"));
     }
     for (turret, saved) in d.turrets.iter_mut().zip(turrets) {
@@ -187,6 +189,7 @@ pub(crate) fn read(v: &Value, now: u64) -> Result<Defence, String> {
             wanted,
             target: (!target.is_null()).then(|| id(target, "turrets")).transpose()?,
             flash: flash.as_bool().ok_or_else(|| bad("turrets"))?,
+            stow: turret.stow,
             load: angle(load)?,
         };
     }

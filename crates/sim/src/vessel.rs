@@ -52,14 +52,13 @@ use crate::{
     autopilot::{PLAN_MARGIN, Plan, Target},
     clock::TICKS_PER_SECOND,
     docking::{
-        CONTACT_RADIUS, DEPART_DISTANCE, DEPART_SPEED, DOCK_ACCEL, DOCK_RATE, DOCK_RATE_FULL,
-        Docked, Docking, HATCH, PULL_IN, REFUEL_RATE, Touch, UNDOCK_DISTANCE, UNDOCK_SPEED, judge,
-        turn_rate,
+        CONTACT_RADIUS, DEPART_DISTANCE, DEPART_SPEED, DOCK_RATE, Docked, Docking, PULL_IN,
+        REFUEL_RATE, Touch, UNDOCK_DISTANCE, UNDOCK_SPEED, judge, turn_rate,
     },
     ephemeris::{gravity, gravity_from, positions},
     impact::{self, Impact, Obstacle},
     integrator::{Tolerance, dopri5_bounded, leapfrog},
-    ship::{Ship, TANK},
+    ship::Ship,
 };
 use std::{f64::consts::PI, fmt::Debug, sync::Arc};
 
@@ -292,6 +291,8 @@ struct Core {
     ship: Ship,
     /// Acceleration by the own engines in the last step (m/s², world).
     thrust: Vec3,
+    /// The share of the main engine in it, m/s².
+    main: f64,
     /// Target orbit from the end of the plan on.
     hold: Option<State>,
     /// Places of the bodies at `state.t`, for the contact test of the next
@@ -373,6 +374,7 @@ impl Vessel {
             rates: Vec3::ZERO,
             ship,
             thrust: Vec3::ZERO,
+            main: 0.0,
             hold: None,
             bodies,
             orbit: None,
@@ -390,7 +392,7 @@ impl Vessel {
             core,
             epoch: state.t,
             max_accel,
-            limits: Limits::default(),
+            limits: ship.id.spec().limits,
             mode: Mode::Coast,
             input: ManualInput::default(),
             assist: None,
@@ -408,7 +410,7 @@ impl Vessel {
             core,
             epoch,
             max_accel,
-            limits: _, // always the default
+            limits: _, // those of the ship
             mode,
             input,
             assist,
@@ -426,6 +428,7 @@ impl Vessel {
             rates,
             ship,
             thrust: _, // of the last step only
+            main: _,   // likewise
             hold,
             bodies: _,
             orbit,
@@ -490,6 +493,7 @@ impl Vessel {
             rates: s.rates,
             ship: s.ship,
             thrust: Vec3::ZERO,
+            main: 0.0,
             hold: s.hold,
             bodies,
             orbit: s.orbit,
@@ -507,7 +511,7 @@ impl Vessel {
             core,
             epoch: s.epoch,
             max_accel: s.max_accel,
-            limits: Limits::default(),
+            limits: s.ship.id.spec().limits,
             mode: s.mode,
             input: s.input,
             assist: s.assist,
@@ -519,6 +523,15 @@ impl Vessel {
         })
     }
 
+    /// Acceleration of the main engine in the last full control step in m/s², without the
+    /// thrusters. Zero after loading until the first step.
+    pub fn main_engine(&self) -> f64 {
+        self.core.main
+    }
+    /// Places of the bodies ([`Body::ALL`]) at the time of [`Vessel::state`].
+    pub fn bodies(&self) -> &[Vec3; Body::ALL.len()] {
+        &self.core.bodies
+    }
     /// State at the last full control step.
     pub fn state(&self) -> State {
         self.core.state
@@ -598,12 +611,12 @@ impl Vessel {
             && core.impact.is_none()
             && self.input.rotate == Vec3::ZERO
             && self.assist.is_some_and(|a| a.aim == Aim::Retrograde);
-        active.then(|| core.anchor.station(core.state, core.attitude)).flatten()
+        active.then(|| core.anchor.station(core.ship.id, core.state, core.attitude)).flatten()
     }
     /// The direction of `assist` for a ship in the state `at`, with the
     /// reference that holds for `core`.
     fn direction(&self, assist: Assist, core: &Core, at: State) -> Option<Vec3> {
-        assist.direction_in(at, core.anchor.station(core.state, core.attitude))
+        assist.direction_in(at, core.anchor.station(core.ship.id, core.state, core.attitude))
     }
     /// The docking mode, if on.
     pub fn docking(&self) -> Option<Docking> {
@@ -683,7 +696,8 @@ impl Vessel {
     /// Starts or stops refuelling. Starting needs a secured ship with room in
     /// the tank; it ends by itself when the tank is full.
     pub fn set_refuelling(&mut self, on: bool) {
-        self.core.refuelling = on && self.secured() && self.core.ship.propellant < TANK;
+        self.core.refuelling =
+            on && self.secured() && self.core.ship.propellant < self.core.ship.id.spec().tank;
     }
     /// Opens the clamps of a secured ship and pushes it off along the port
     /// axis. Docking mode stays on; its braking lets the ship move away until
@@ -786,6 +800,12 @@ impl Vessel {
         self.core.attitude = attitude.normalize();
         self.core.rates = Vec3::ZERO;
     }
+    /// Sets attitude and body rates (rad/s) directly, for a scripted motion such as an
+    /// exercise.
+    pub fn set_motion(&mut self, attitude: Quat, rates: Vec3) {
+        self.core.attitude = attitude.normalize();
+        self.core.rates = rates;
+    }
     /// Takes effect from the next control step. Every mode except manual
     /// control switches the pointing assist and docking off.
     pub fn set_mode(&mut self, mode: Mode) {
@@ -800,6 +820,8 @@ impl Vessel {
     /// the pointing assist off. Switching off opens the clamps; while they
     /// hold, nothing else can be changed.
     pub fn set_docking(&mut self, docking: Option<Docking>) {
+        let id = self.core.ship.id;
+        let docking = docking.map(|d| Docking { ship: id, ..d });
         if docking.is_none() {
             return self.end_docking();
         }
@@ -958,7 +980,7 @@ impl Vessel {
             _ => self.fly(core, control, part, &bodies),
         }
         core.bodies = bodies;
-        core.anchor.settle(core.state, core.attitude);
+        core.anchor.settle(core.ship.id, core.state, core.attitude);
         self.check_orbit(core);
         // After the end of the plan the reference is the place beside the
         // station, or an orbit of its own: the final target state, carried
@@ -990,12 +1012,14 @@ impl Vessel {
     ) {
         if core.refuelling {
             let span = (ticks - core.ticks) as f64 / f64::from(TICKS_PER_SECOND);
-            core.ship.propellant = (core.ship.propellant + REFUEL_RATE * span).min(TANK);
-            core.refuelling = core.ship.propellant < TANK;
+            let tank = core.ship.id.spec().tank;
+            core.ship.propellant = (core.ship.propellant + REFUEL_RATE * span).min(tank);
+            core.refuelling = core.ship.propellant < tank;
         }
         (core.state, core.attitude) = docked.pose(&docking, ticks, self.time(ticks));
         core.rates = Vec3::ZERO;
         core.thrust = Vec3::ZERO;
+        core.main = 0.0;
         core.gravity = gravity_from(bodies, core.state.pos);
         core.ticks = ticks;
     }
@@ -1035,6 +1059,8 @@ impl Vessel {
         core.ticks = ticks;
         core.state = state;
         core.thrust = thrust;
+        // Nothing without propellant.
+        core.main = if thrust == Vec3::ZERO { 0.0 } else { main };
         core.gravity = g;
         if part == control {
             core.impact = impact::contact((s, &core.bodies), (state, bodies));
@@ -1092,7 +1118,7 @@ impl Vessel {
             core.rates + (rates - core.rates) * 0.5,
             0.5 * h,
         );
-        let rcs_body = clamp_length(middle.inverse().rotate(need), RCS_MANUAL);
+        let rcs_body = clamp_length(middle.inverse().rotate(need), core.ship.id.spec().rcs_manual);
         Command { rates, action: Action::Direct { main: 0.0, rcs_body }, axis: None }
     }
 
@@ -1156,7 +1182,7 @@ impl Vessel {
                     normal: Vec3::ZERO,
                     // Of the hatch, as judged.
                     velocity: (core.state.vel - docking.velocity(t))
-                        + core.attitude.rotate(core.rates.cross(HATCH.position)),
+                        + core.attitude.rotate(core.rates.cross(docking.hatch_of_ship().position)),
                 });
                 core.rates = Vec3::ZERO;
             }
@@ -1181,7 +1207,7 @@ impl Vessel {
                 let nose = middle.rotate(NOSE);
                 let aligned = main && angle_between(nose, accel) < THRUST_CONE;
                 let main = if aligned { accel.dot(nose).clamp(0.0, self.max_accel) } else { 0.0 };
-                (main, clamp_length(accel - nose * main, RCS_ACCEL))
+                (main, clamp_length(accel - nose * main, core.ship.id.spec().rcs_accel))
             }
         };
         (middle, main, rcs)
@@ -1233,7 +1259,7 @@ impl Vessel {
     fn manual(&self, core: &Core, h: f64) -> Command {
         let input = &self.input;
         let main = input.throttle.clamp(0.0, 1.0) * self.max_accel;
-        let rcs_body = clamp_length(input.translate, 1.0) * RCS_MANUAL;
+        let rcs_body = clamp_length(input.translate, 1.0) * core.ship.id.spec().rcs_manual;
         let action = Action::Direct { main, rcs_body };
         if let Some(assist) = self.assist.filter(|_| input.rotate == Vec3::ZERO) {
             if let Some(station) = self.stop_station(core) {
@@ -1286,7 +1312,7 @@ impl Vessel {
             let held = self.input.translate;
             let free = |key: f64, value: f64| if key == 0.0 { value } else { 0.0 };
             let brake = Vec3::new(free(held.x, need.x), free(held.y, need.y), free(held.z, need.z));
-            rcs_body += clamp_length(brake, RCS_MANUAL);
+            rcs_body += clamp_length(brake, core.ship.id.spec().rcs_manual);
         }
         let main = limited(middle.rotate(NOSE));
         Command { rates, action: Action::Direct { main, rcs_body }, axis: None }
@@ -1320,7 +1346,8 @@ impl Vessel {
         let t = core.state.t;
         let still = input.rotate == Vec3::ZERO;
         // Shift is also held to brake: only turning by hand gets faster with it.
-        let least = if input.full && !still { DOCK_RATE_FULL } else { DOCK_RATE };
+        let spec = core.ship.id.spec();
+        let least = if input.full && !still { spec.dock_rate_full } else { DOCK_RATE };
         let distance = docking.hatch(core.state, core.attitude).length();
         let rate = turn_rate(distance).max(least).min(self.limits.rate);
         let limits = Limits { rate, ..self.limits };
@@ -1334,7 +1361,7 @@ impl Vessel {
         // A ship that already turns faster is braked, not stopped at once.
         let rates = attitude::slew(core.rates, clamp_length(wanted, rate), limits.accel * h);
 
-        let force = if input.full { RCS_MANUAL } else { DOCK_ACCEL };
+        let force = if input.full { spec.rcs_manual } else { spec.dock_accel };
         let keys = input.translate;
         let mut rcs_body = clamp_length(keys, 1.0) * force;
         if input.hold {
@@ -1470,13 +1497,13 @@ impl Vessel {
         if let Some((pos, vel)) = self.deviation(route, core) {
             // With a large deviation approach only so fast that the thrusters
             // can still brake in time.
-            let speed = (2.0 * RCS_ACCEL * pos.length()).sqrt();
+            let speed = (2.0 * core.ship.id.spec().rcs_accel * pos.length()).sqrt();
             accel += (vel + clamp_length(pos * (KP / KD), speed)) * KD;
         }
 
         let arrived = t >= route.end;
         let burning = feed != Vec3::ZERO;
-        let correcting = arrived && accel.length() > RCS_ACCEL;
+        let correcting = arrived && accel.length() > core.ship.id.spec().rcs_accel;
         // While burning or correcting point along the acceleration; otherwise
         // turn early into the direction of the next burn.
         let aim = if burning || correcting {
@@ -1527,7 +1554,7 @@ impl Vessel {
 
         // Orbit reached: hold it with the thrusters only.
         if goal.radius.is_some() {
-            let accel = clamp_length(error * ORBIT_KD + up * weight, RCS_ACCEL);
+            let accel = clamp_length(error * ORBIT_KD + up * weight, core.ship.id.spec().rcs_accel);
             return Command {
                 rates: attitude::steer(core.attitude, core.rates, Vec3::ZERO, self.limits, h),
                 action: Action::Track { accel, main: false },
@@ -1558,7 +1585,7 @@ impl Vessel {
             tangential = clamp_length(tangential, (limit * limit - radial * radial).sqrt());
         }
         let accel = up * radial + tangential;
-        let main = accel.length() > RCS_ACCEL;
+        let main = accel.length() > core.ship.id.spec().rcs_accel;
         let aim = if main { accel } else { Vec3::ZERO };
         Command {
             rates: attitude::steer(core.attitude, core.rates, aim, self.limits, h),
@@ -1607,7 +1634,8 @@ impl Vessel {
         let Some(route) = &self.route else { return false };
         let Some((pos, vel)) = self.deviation(route, &self.core) else { return false };
         let left = (route.end - self.core.state.t).max(0.0);
-        let spare = (self.max_accel - route.plan.accel).max(0.0) + RCS_ACCEL;
+        let spare =
+            (self.max_accel - route.plan.accel).max(0.0) + self.core.ship.id.spec().rcs_accel;
         pos.length() > (spare * left * left / 16.0).clamp(5e3, 1e6)
             || vel.length() > (spare * left / 4.0).clamp(5.0, 200.0)
     }

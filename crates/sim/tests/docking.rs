@@ -2,7 +2,7 @@
 //! the clamps, undocking and refuelling.
 
 use sim::{
-    Aim, Assist, Body, G0, ManualInput, Mode, Obstacle, Quat, State, Station, Vec3, Vessel,
+    Aim, Assist, Body, G0, ManualInput, Mode, Obstacle, Quat, ShipId, State, Station, Vec3, Vessel,
     attitude::Limits,
     autopilot::{Target, flip_and_burn},
     docking::{
@@ -41,7 +41,7 @@ fn station() -> Station {
 }
 
 fn docking(align: bool) -> Docking {
-    Docking { station: station(), port: PORTS[0], align }
+    Docking { station: station(), port: PORTS[0], align, ship: ShipId::Kestrel }
 }
 
 /// A docking ship that moves with `velocity` relative to the station.
@@ -291,7 +291,7 @@ fn relative_state_matches_an_independent_calculation() {
     let y = (-at.pos).cross(Vec3::Z).normalize();
     let frame: Matrix = [Vec3::Z, y, Vec3::Z.cross(y)];
     for port in PORTS {
-        let d = Docking { station: st, port, align: false };
+        let d = Docking { station: st, port, align: false, ship: ShipId::Kestrel };
         let (nose, axis) = (apply(frame, port.nose), apply(frame, port.axis));
         let docked: Matrix = [nose, axis, nose.cross(axis)];
         for (angle, n) in [
@@ -473,7 +473,12 @@ impl Approach {
             - q.rotate(self.rates.cross(HATCH.position));
         let ship = Ship { propellant: self.propellant, ..Ship::default() };
         let mut v = Vessel::new(State { t, pos, vel }, ship, 0.3 * G0);
-        v.set_docking(Some(Docking { station: station(), port: self.port, align: false }));
+        v.set_docking(Some(Docking {
+            station: station(),
+            port: self.port,
+            align: false,
+            ship: ShipId::Kestrel,
+        }));
         v.set_attitude(q);
         let mut s = v.snapshot();
         s.rates = self.rates;
@@ -737,7 +742,12 @@ fn the_clamps_hold_until_asked() {
     v.advance_to(8 + PULL_IN);
     assert!(v.secured());
     // The port cannot change, keys and aids do nothing.
-    v.set_docking(Some(Docking { station: station(), port: PORTS[1], align: true }));
+    v.set_docking(Some(Docking {
+        station: station(),
+        port: PORTS[1],
+        align: true,
+        ship: ShipId::Kestrel,
+    }));
     assert_eq!(v.docking().unwrap().port, port);
     let attitude = |v: &Vessel| docked_attitude(port, v.state().t).angle_to(v.attitude());
     v.set_input(ManualInput { rotate: Vec3::Z, ..held(X, true, true) });

@@ -4,10 +4,8 @@
 //! While something is flying, ship and swarm are advanced tick by tick; otherwise the ship flies
 //! as ever and at most stops at the tick at which a swarm is due.
 
-use super::{
-    AMMUNITION, DRILL_AMMUNITION, Defence, DrillReport, Env, Event, Frequency, Gunner, HULL, swarm,
-};
-use crate::{Crash, Voyage, flight::Phase, station::Site};
+use super::{DRILL_AMMUNITION, Defence, DrillReport, Env, Event, Frequency, Gunner, HULL, swarm};
+use crate::{Crash, Voyage, fleet::design, flight::Phase, station::Site};
 use lang::Text;
 use sim::{Body, Mode, Obstacle, Vec3, clock::TICKS_PER_SECOND, docking};
 use std::sync::Arc;
@@ -90,7 +88,8 @@ impl Voyage {
         }
         let (ship, attitude) = self.render_state();
         let near = Site::ALL.iter().any(|&site| {
-            docking::distance(&self.station(site), ship, attitude) < PRACTICE_DISTANCE
+            docking::distance(self.ship_id(), &self.station(site), ship, attitude)
+                < PRACTICE_DISTANCE
         });
         let busy = self.vessel.docking().is_some()
             || self.departing()
@@ -144,7 +143,8 @@ impl Voyage {
         let defence = &mut self.defence;
         defence.clear();
         defence.set_gunner(None);
-        (defence.drill, defence.hull, defence.ammunition) = (false, HULL, AMMUNITION);
+        let rounds = design(defence.ship).ammunition;
+        (defence.drill, defence.hull, defence.ammunition) = (false, HULL, rounds);
         defence.automatic = true;
     }
 

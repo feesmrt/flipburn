@@ -1,6 +1,10 @@
 //! The defence in a voyage and against single rocks.
 
-use super::{mounts::MOUNTS, *};
+use super::{
+    mounts::{MOUNTS, MUZZLE},
+    *,
+};
+use crate::fleet::design;
 use crate::{Destination, Flight, FlightConfig, Voyage, docking::Service, voyage::CONFIRM_TIME};
 use lang::Lang;
 use sim::{AU, Body, G0, Obstacle, attitude::NOSE, time::from_date};
@@ -43,7 +47,7 @@ fn underway() -> Voyage {
     v
 }
 
-type State = (u64, Vec<u64>, u32, u32, Vec<Rock>, Vec<Round>, [Turret; 4]);
+type State = (u64, Vec<u64>, u32, u32, Vec<Rock>, Vec<Round>, Vec<Turret>);
 
 /// Vessel, clock and everything about the defence, as numbers that must match to the bit.
 fn state(v: &Voyage) -> State {
@@ -54,7 +58,7 @@ fn state(v: &Voyage) -> State {
         .to_vec();
     let d = &v.defence;
     let rocks = d.field.rocks.clone();
-    (v.clock.ticks(), ship, d.hull, d.ammunition, rocks, d.field.rounds.clone(), d.turrets)
+    (v.clock.ticks(), ship, d.hull, d.ammunition, rocks, d.field.rounds.clone(), d.turrets.clone())
 }
 
 /// Flies with swarms on until the first one is there.
@@ -533,4 +537,34 @@ fn every_text_speaks_english() {
             assert!(hint.get().is_ascii());
         }
     });
+}
+
+#[test]
+fn only_a_rock_outside_every_field_of_fire_is_marked() {
+    let mut v = underway();
+    assert!(v.practice_alarm());
+    let attitude = v.render_state().1;
+    let marked = |v: &Voyage| {
+        let display = v.defence_display().unwrap();
+        v.defence
+            .rocks()
+            .iter()
+            .zip(display.marks)
+            .filter(|(r, _)| v.defence.time_to_hit(r.id).is_some())
+            .filter(|(_, m)| m.label.ends_with("no gun bears") || m.label.ends_with("Schussfeld"))
+            .count()
+    };
+    let out_of_reach = v
+        .defence
+        .rocks()
+        .iter()
+        .filter(|r| v.defence.time_to_hit(r.id).is_some())
+        .filter(|r| {
+            let body = attitude.inverse().rotate(r.pos).normalize();
+            !design(v.ship_id()).mounts.iter().any(|m| m.reaches(body))
+        })
+        .count();
+    assert_eq!(marked(&v), out_of_reach);
+    let coming = v.defence.rocks().iter().filter(|r| v.defence.time_to_hit(r.id).is_some()).count();
+    assert!(out_of_reach < coming, "the four guns of the Kestrel reach {coming} rocks");
 }

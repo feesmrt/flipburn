@@ -3,14 +3,16 @@
 //! The drive has no thrust limit here; the largest acceleration is a property
 //! of [`crate::Vessel`].
 
-use crate::C;
+use crate::fleet::ShipId;
 
-/// Propellant in a full tank, in kg.
+/// Propellant in a full tank of the Kestrel, in kg.
 pub const TANK: f64 = 250e3;
 
 /// Masses and drive of a ship.
 #[derive(Clone, Copy, Debug)]
 pub struct Ship {
+    /// Which ship it is; its other data are in [`ShipId::spec`].
+    pub id: ShipId,
     /// Mass without propellant in kg.
     pub dry_mass: f64,
     /// Propellant mass in kg.
@@ -20,6 +22,16 @@ pub struct Ship {
 }
 
 impl Ship {
+    /// The ship `id` as it leaves the yard, with a full tank.
+    pub fn new(id: ShipId) -> Self {
+        let spec = id.spec();
+        Self {
+            id,
+            dry_mass: spec.dry_mass,
+            propellant: spec.tank,
+            exhaust_velocity: spec.exhaust_velocity,
+        }
+    }
     /// Total mass in kg.
     pub fn mass(&self) -> f64 {
         self.dry_mass + self.propellant
@@ -47,9 +59,9 @@ impl Ship {
 }
 
 impl Default for Ship {
-    /// 500 t dry mass, 250 t propellant, exhaust velocity 1.5 % c.
+    /// The Kestrel with a full tank.
     fn default() -> Self {
-        Self { dry_mass: 500e3, propellant: TANK, exhaust_velocity: 0.015 * C }
+        Self::new(ShipId::Kestrel)
     }
 }
 

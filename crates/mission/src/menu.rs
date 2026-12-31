@@ -5,9 +5,11 @@ pub mod text;
 
 use crate::{
     FlightConfig, Voyage,
+    fleet::design,
     settings::{Entry, Settings},
+    shipyard::{self, SHIPS},
 };
-use sim::Mode;
+use sim::{Mode, ShipId};
 
 /// Numbered save slots; slot 0 is "Automatic".
 pub const PLACES: u8 = 5;
@@ -35,6 +37,8 @@ pub enum Page {
     Delete(u8),
     /// Confirmation before the complete restart.
     Restart,
+    /// Choosing the ship of the new journey (free game).
+    Ships,
     /// Saving on quit failed: quit anyway?
     QuitFailed,
 }
@@ -60,6 +64,8 @@ pub enum Action {
     Help,
     /// Complete restart, confirmed.
     Restart,
+    /// A new journey with this ship.
+    Start(ShipId),
     /// Quit the game, saving first.
     Quit,
     /// Quit although saving failed.
@@ -235,7 +241,12 @@ impl Menu {
             Page::Load => rows.iter().position(|r| r[0].action.is_some()).unwrap_or(0),
             _ => 0,
         };
-        self.select(row, 0);
+        // The ship chosen last is under the cursor.
+        let column = match page {
+            Page::Ships => SHIPS.iter().position(|&s| s == context.settings.ship).unwrap_or(0),
+            _ => 0,
+        };
+        self.select(row, column);
     }
 
     /// Returns to the page before; on the first page nothing happens.
@@ -388,17 +399,25 @@ impl Menu {
                 (text::TITLE_DELETE.get(), body, confirm(text::DELETE.get(), Action::Delete(n)))
             }
             Page::Restart => {
-                let (body, erase) = if context.outage {
-                    (text::ERASE_WARNING.get(), text::ERASE.get())
+                let (body, erase, next) = if context.outage {
+                    (text::ERASE_WARNING.get(), text::ERASE.get(), Action::Restart)
                 } else {
-                    (text::START_WARNING.get(), text::START_AGAIN.get())
+                    let ships = Action::Open(Page::Ships);
+                    (text::START_WARNING.get(), text::START_AGAIN.get(), ships)
                 };
                 let rows = vec![
                     vec![item(text::SAVE_FIRST.get(), Action::Open(Page::Save))],
-                    vec![item(erase, Action::Restart)],
+                    vec![item(erase, next)],
                     vec![item(text::CANCEL.get(), Action::Back)],
                 ];
                 (text::TITLE_RESTART.get(), body.to_string(), rows)
+            }
+            Page::Ships => {
+                let ships = SHIPS
+                    .into_iter()
+                    .map(|ship| item(design(ship).name.get(), Action::Start(ship)))
+                    .collect();
+                (shipyard::TITLE.get(), String::new(), vec![ships, back()])
             }
             Page::QuitFailed => {
                 let rows = confirm(text::QUIT_ANYWAY.get(), Action::ForceQuit);

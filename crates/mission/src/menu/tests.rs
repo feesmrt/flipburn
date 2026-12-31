@@ -1,5 +1,6 @@
 use super::*;
 use crate::Flight;
+use sim::ShipId;
 use sim::{Body, time::from_date};
 
 fn places() -> Vec<Place> {
@@ -128,7 +129,18 @@ fn a_restart_preselects_cancel_and_can_save_first() {
     let free = Context { outage: false, ..c };
     menu.home();
     pick(&mut menu, &free, text::RESTART.get());
-    assert_eq!(pick(&mut menu, &free, text::START_AGAIN.get()), Some(Action::Restart));
+    assert_eq!(pick(&mut menu, &free, text::START_AGAIN.get()), None);
+    // The free game chooses the ship of the new journey; the last one is under the cursor.
+    assert_eq!(menu.page(), Page::Ships);
+    assert_eq!(menu.press(Key::Enter, &free), Some(Action::Start(ShipId::Kestrel)));
+    menu.press(Key::Left, &free);
+    assert_eq!(menu.press(Key::Enter, &free), Some(Action::Start(ShipId::Swift)));
+    for _ in 0..5 {
+        menu.press(Key::Right, &free);
+    }
+    assert_eq!(menu.press(Key::Enter, &free), Some(Action::Start(ShipId::Albatross)));
+    menu.press(Key::Back, &free);
+    assert_eq!(menu.page(), Page::Restart);
 }
 
 #[test]

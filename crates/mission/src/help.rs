@@ -229,6 +229,8 @@ pub enum Need {
     Guns,
     /// Practice rocks, from the chapter about the guns on.
     Drill,
+    /// The exercise of the solar arrays, from the chapter about them on.
+    Arrays,
     /// Autopilot and orbit do not come back.
     Autopilot,
 }
@@ -249,6 +251,7 @@ impl Need {
             Self::Engine => s.engine,
             Self::Guns => s.guns,
             Self::Drill => s.drill,
+            Self::Arrays => s.arrays,
             Self::Autopilot => false,
         }
     }
@@ -260,6 +263,7 @@ impl Need {
             Self::Engine => t!("Triebwerk", "Engine"),
             Self::Autopilot => "Autopilot",
             Self::Guns | Self::Drill => t!("Abwehr", "Defence"),
+            Self::Arrays => t!("Solarzellen", "Solar arrays"),
             _ => t!("Handsteuerung", "Manual control"),
         }
     }
@@ -600,9 +604,15 @@ impl Sheet {
         self.row(&mut c, &[I::Letter('V'), I::Letter('C')], more, N::Throttle);
         self.row(&mut c, &[I::Letter('B')], t!("voller Schub", "full thrust"), N::Boost);
         self.row(&mut c, &[I::Letter('X')], t!("Schub aus", "thrust off"), N::Nothing);
-        if !self.context.outage {
-            self.heading(&mut c, t!("Zeit", "Time"));
+        if self.context.outage {
+            let text = t!("Übung der Solarzellen an / aus", "Solar array exercise on / off");
+            self.row(&mut c, &[I::Shift, I::Letter('T')], text, N::Arrays);
+        } else {
+            // Their names say enough without a heading of their own.
+            c.y += 8.0;
             self.time(&mut c);
+            let text = t!("Solarzellen aus- / einklappen", "Solar arrays open / fold");
+            self.row(&mut c, &[I::Shift, I::Letter('T')], text, N::Nothing);
         }
 
         let mut c = Column::new(PAD + INNER - right, right, 0.0);

@@ -29,12 +29,22 @@ pub struct Turret {
     pub target: Option<u32>,
     /// It fired a round in the last tick: a muzzle flash.
     pub flash: bool,
+    /// Yaw at which it rests ([`Mount::stow_yaw`]), rad.
+    pub stow: f64,
     /// Rounds due and not yet fired.
     pub(crate) load: f64,
 }
 
 /// Along the hull, pointing aft.
 const STOWED: (f64, f64) = (PI, 0.0);
+
+impl Turret {
+    /// A gun resting on `mount`.
+    pub(crate) fn resting_on(mount: &Mount) -> Self {
+        let yaw = mount.stow_yaw();
+        Self { yaw, stow: yaw, ..Self::default() }
+    }
+}
 
 impl Default for Turret {
     fn default() -> Self {
@@ -46,6 +56,7 @@ impl Default for Turret {
             wanted: None,
             target: None,
             flash: false,
+            stow: STOWED.0,
             load: 0.5,
         }
     }
@@ -60,7 +71,7 @@ impl Turret {
     /// One tick of turning towards [`Turret::wanted`] (stowed without it) and of the barrels.
     /// Returns whether it now looks where it wants to.
     pub(crate) fn turn(&mut self, firing: bool) -> bool {
-        let (yaw, elevation) = self.wanted.unwrap_or(STOWED);
+        let (yaw, elevation) = self.wanted.unwrap_or((self.stow, STOWED.1));
         let elevation = elevation.clamp(ELEVATION.0.to_radians(), ELEVATION.1.to_radians());
         let most = TRAVERSE * TICK;
         // The shorter way round.

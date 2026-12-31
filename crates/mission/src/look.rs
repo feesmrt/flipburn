@@ -99,8 +99,9 @@ pub fn label(v: &Value) -> Option<Label> {
     Some(Label { date, destination })
 }
 
-/// Reads a look from JSON; everything missing or unusable is taken from `fallback`.
-pub fn read(v: &Value, fallback: Look) -> Look {
+/// Reads a look from JSON; everything missing or unusable is taken from `fallback`. `closest`
+/// is the least camera distance of the ship.
+pub fn read(v: &Value, fallback: Look, closest: f64) -> Look {
     let mut look = fallback;
     let number = |value: &Value| value.as_f64().filter(|x| x.is_finite());
     match v["view"].as_str() {
@@ -119,7 +120,7 @@ pub fn read(v: &Value, fallback: Look) -> Look {
     look.orbit.distance = number(&v["distance"]).unwrap_or(look.orbit.distance);
     // Without movement and without a step only the limits apply.
     look.orbit.drag(0.0, 0.0);
-    look.orbit.zoom(0.0);
+    look.orbit.zoom(0.0, closest);
     let center: Vec<f64> = (0..3).filter_map(|i| number(&v["center"][i])).collect();
     if let [x, y, z] = center[..]
         && [x, y, z].iter().all(|c| c.abs() <= FAR)
@@ -184,16 +185,19 @@ mod tests {
         };
         let flight = Label { date: 1.0e9, destination: Destination::usual(Body::Mars) };
         let json = to_json(&look, flight);
-        assert_eq!(read(&json, fallback()), look);
+        assert_eq!(read(&json, fallback(), crate::scene::MIN_DISTANCE), look);
         assert_eq!(label(&json), Some(flight));
         let stations = Site::ALL.map(|s| Some(Focus::Station(s)));
         for focus in [Some(Focus::Ship), stations[0], stations[1], Some(Focus::Body(Body::Mars))] {
             let look = Look { focus, ..look };
-            assert_eq!(read(&to_json(&look, flight), fallback()).focus, focus);
+            assert_eq!(
+                read(&to_json(&look, flight), fallback(), crate::scene::MIN_DISTANCE).focus,
+                focus
+            );
         }
         for camera in [CameraMode::Orbit, CameraMode::Cockpit, CameraMode::Hatch] {
             let look = Look { camera, ..look };
-            assert_eq!(read(&to_json(&look, flight), fallback()), look);
+            assert_eq!(read(&to_json(&look, flight), fallback(), crate::scene::MIN_DISTANCE), look);
         }
     }
 
@@ -204,13 +208,21 @@ mod tests {
             json!([1, 2]),
             json!({ "view": 3, "yaw": "x", "center": [1e99, 0, 0], "scale": -1, "focus": "Pluto" }),
         ] {
-            assert_eq!(read(&v, fallback()), fallback(), "{v}");
+            assert_eq!(read(&v, fallback(), crate::scene::MIN_DISTANCE), fallback(), "{v}");
         }
-        let look = read(&json!({ "distance": 1e30, "pitch": 9.0, "scale": 1e99 }), fallback());
+        let look = read(
+            &json!({ "distance": 1e30, "pitch": 9.0, "scale": 1e99 }),
+            fallback(),
+            crate::scene::MIN_DISTANCE,
+        );
         assert_eq!(look.orbit.distance, crate::scene::MAX_DISTANCE);
         assert!(look.orbit.pitch < 1.6);
         assert_eq!(look.map.distance, MAX_DISTANCE);
-        let look = read(&json!({ "map": { "distance": 1.0, "pitch": 9.0 } }), fallback());
+        let look = read(
+            &json!({ "map": { "distance": 1.0, "pitch": 9.0 } }),
+            fallback(),
+            crate::scene::MIN_DISTANCE,
+        );
         assert_eq!(look.map.distance, crate::map::MIN_DISTANCE);
         assert!(look.map.pitch < 1.6);
     }
@@ -223,14 +235,15 @@ mod tests {
             "center": [1.5e11, -2e10, 3.0], "scale": 5e8, "focus": null,
             "date": 1.0e9, "destination": "Mars",
         });
-        let look = read(&old, fallback());
+        let look = read(&old, fallback(), crate::scene::MIN_DISTANCE);
         assert_eq!((look.view, look.focus), (ViewKind::Map, None));
         assert_eq!(look.map.point, Vec3::new(1.5e11, -2e10, 3.0));
         // At 720 lines the section reached 360 pixels upwards.
         let half = look.map.distance * (0.5 * crate::map::FOV_Y).tan();
         assert!((half - 360.0 * 5e8).abs() < 1.0, "{half}");
         assert!(label(&old).is_some());
-        let focused = read(&json!({ "scale": 1e3, "focus": "Mars" }), fallback());
+        let focused =
+            read(&json!({ "scale": 1e3, "focus": "Mars" }), fallback(), crate::scene::MIN_DISTANCE);
         assert_eq!(focused.focus, Some(Focus::Body(Body::Mars)));
     }
 }

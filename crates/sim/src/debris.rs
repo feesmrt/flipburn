@@ -7,14 +7,14 @@
 //!
 //! All hits are swept, so nothing tunnels through: a round strikes a rock if their straight paths
 //! through the tick come closer than the rock's radius, and a rock strikes the ship if its path in
-//! the body frame touches the shapes of [`crate::hull`]. A rock that has taken enough rounds
+//! the body frame touches the shapes of the ship's [`crate::hull::Hull`]. A rock that has taken enough rounds
 //! breaks: a large one into three medium ones, a medium one into two small ones, a small one into
 //! dust.
 //!
 //! The only chance is a small generator of its own ([`Rng`]), used in the order of the events, so
 //! the result depends on the sequence of ticks alone.
 
-use crate::{Quat, Vec3, clock::TICKS_PER_SECOND, hull};
+use crate::{Quat, Vec3, clock::TICKS_PER_SECOND, fleet::ShipId};
 use std::f64::consts::TAU;
 
 /// Length of one tick, s.
@@ -175,6 +175,8 @@ pub struct Strike {
 /// All rocks and rounds around the ship.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Field {
+    /// Whose hull the rocks can strike.
+    pub ship: ShipId,
     /// In the order of their appearance.
     pub rocks: Vec<Rock>,
     /// In the order in which they were fired.
@@ -292,10 +294,11 @@ impl Field {
     fn strike(&mut self, shift: Vec3, from: Quat, to: Quat) -> Vec<Strike> {
         let (back_from, back_to) = (from.inverse(), to.inverse());
         let mut strikes = Vec::new();
+        let hull = self.ship.spec().hull;
         self.rocks.retain(|rock| {
             let after = rock.pos + rock.vel * TICK + shift;
             let (a, b) = (back_from.rotate(rock.pos), back_to.rotate(after));
-            let Some(at) = hull::sweep(a, b, rock.size.radius()) else { return true };
+            let Some(at) = hull.sweep(a, b, rock.size.radius()) else { return true };
             strikes.push(Strike { size: rock.size, at: a + (b - a) * at, velocity: rock.vel });
             false
         });

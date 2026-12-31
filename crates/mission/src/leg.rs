@@ -10,6 +10,7 @@
 
 use crate::{
     DESTINATIONS, Destination, Flight, FlightConfig, Voyage, closest, docking,
+    fleet::design,
     flight::parking_radius,
     hud, orbit,
     scene::reference_body,
@@ -19,7 +20,7 @@ use crate::{
 use lang::t;
 use serde_json::Value;
 use sim::{
-    Body, G0, State, Station, Vec3, Vessel,
+    Body, G0, ShipId, State, Station, Vec3, Vessel,
     autopilot::{
         FALLBACK_MARGINS, PLAN_MARGIN, Plan, REPLAN_FLIP_TIME, Target, estimate, replan_moving_at,
         replan_moving_near,
@@ -75,6 +76,8 @@ const DATE_TIME: f64 = 5.0;
 pub enum Refusal {
     /// Too little propellant; the highest thrust step in g that suffices, `None`: no step does.
     Fuel(Option<f64>),
+    /// Not even a full tank is enough for the destination, at any thrust.
+    Range(ShipId),
     /// Every way found leads through this body.
     Through(Body),
     /// Arrival after the end of the orbit data.
@@ -112,6 +115,13 @@ impl Refusal {
             Self::Fuel(None) => {
                 t!("Treibstoff reicht nicht: erst auftanken", "Not enough propellant: refuel first")
                     .into()
+            }
+            Self::Range(ship) => {
+                let name = design(ship).name.get();
+                t!(
+                    format!("Zu weit für die {name}: anderes Ziel wählen"),
+                    format!("Out of range for the {name}: choose another destination")
+                )
             }
             Self::Through(body) => t!(
                 format!("Der Weg führt {}", through(body)),
@@ -524,7 +534,10 @@ impl Problem {
     /// reason.
     fn suggestion(&self, g: f64) -> Refusal {
         let mut other = None;
-        for step in (1..=20_u32).rev().map(|k| f64::from(k) / 20.0).filter(|&s| s < g - 1e-9) {
+        for step in (1..=20_u32).rev().map(|k| f64::from(k) / 20.0).filter(|&s| {
+            let (least, most) = self.vessel.ship().id.spec().thrust_g;
+            s < g - 1e-9 && s >= least && s <= most
+        }) {
             // The estimate has to pass as it will when the step is asked for.
             let (_, delta_v) = self.estimate(step);
             if !self.holds(delta_v * (1.0 + ESTIMATE_ERROR)) {
@@ -541,12 +554,21 @@ impl Problem {
         other.unwrap_or(Refusal::Fuel(None))
     }
 
+    fn full(&self) -> bool {
+        let ship = self.vessel.ship();
+        ship.propellant >= 0.99 * ship.id.spec().tank
+    }
+
     /// The flight with the thrust `g`, or why there is none.
     fn plan(&self, g: f64) -> Result<Flight, Refusal> {
         let (_, delta_v) = self.estimate(g);
         let short = delta_v.is_finite() && !self.holds(delta_v);
         match if short { Err(Refusal::Fuel(None)) } else { self.solve(g) } {
-            Err(Refusal::Fuel(_)) => Err(self.suggestion(g)),
+            Err(Refusal::Fuel(_)) => Err(match self.suggestion(g) {
+                // With a full tank there is nothing to refuel.
+                Refusal::Fuel(None) if self.full() => Refusal::Range(self.vessel.ship().id),
+                refusal => refusal,
+            }),
             other => other,
         }
     }
@@ -593,7 +615,8 @@ impl Voyage {
             Destination::Station(site) => {
                 let station = self.station(site);
                 let speed = (ship.vel - station.state(ship.t).vel).length();
-                docking::distance(&station, ship, attitude) <= docking::RANGE && speed < THERE_SPEED
+                docking::distance(self.ship_id(), &station, ship, attitude) <= docking::RANGE
+                    && speed < THERE_SPEED
             }
             Destination::Planet(body) => {
                 let Some(radius) = parking_radius(body) else { return false };

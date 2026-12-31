@@ -41,7 +41,7 @@ plus a line test against simple shapes of the hull, checked against `kestrel.glb
 - Display: alarm with count and time to the first hit, hull, rounds; brackets on rocks, red if on a collision course,
   the chosen one emphasised. Tracers, muzzle flash, sparks, breaking rocks, spinning barrels. Hidden in the map.
 
-## 5. Chapter 6 "Defence" of the learning mode (the planned orbit chapter becomes 7)
+## 5. Chapter 6 "Defence" of the learning mode (the planned orbit chapter moves back, today to 8)
 File `defence.rs`, opens after the scanner. Practice swarms, gentler than in free flight; being hit
 costs hull but in the learning mode the ship never explodes: at 0 the drill starts again.
 1. **Will it hit?** `on_course(r: &Rock) -> bool`: comes closer and passes nearer than the ship is long.

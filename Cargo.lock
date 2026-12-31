@@ -3329,6 +3329,7 @@ name = "mission"
 version = "0.1.0"
 dependencies = [
  "lang",
+ "mission",
  "serde_json",
  "sim",
 ]

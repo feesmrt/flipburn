@@ -13,7 +13,7 @@ use crate::{
     scene::{CameraMode, HATCH_EYE},
     station,
 };
-use sim::{Vec3, docking::HATCH, docking::Relative};
+use sim::{Vec3, docking::Relative};
 
 /// Below this speed relative to the station, in m/s, the ship counts as at rest.
 pub const QUIET: f64 = 0.02;
@@ -62,12 +62,13 @@ pub struct Marks {
 
 /// The marks of the 3D view for the state `r` of hatch and port.
 pub fn marks(r: &Relative) -> Marks {
+    let hatch = r.ship.spec().hatch.position;
     let speed = r.velocity.length();
     let ahead = (speed >= QUIET).then(|| r.velocity * (r.offset.length() / speed));
     Marks {
-        port: HATCH.position + r.offset,
-        prograde: ahead.map(|a| HATCH.position + a),
-        retrograde: ahead.map(|a| HATCH.position - a),
+        port: hatch + r.offset,
+        prograde: ahead.map(|a| hatch + a),
+        retrograde: ahead.map(|a| hatch - a),
     }
 }
 
@@ -116,8 +117,9 @@ pub struct Ring {
 pub fn rings(r: &Relative) -> impl Iterator<Item = Ring> {
     let inside = r.aside.length() <= FUNNEL + WIDENING * r.along;
     let r = *r;
+    let hatch = r.ship.spec().hatch.position;
     RINGS.into_iter().filter(move |&d| d < r.along).map(move |d| Ring {
-        center: HATCH.position + r.offset + r.axis * d,
+        center: hatch + r.offset + r.axis * d,
         axis: r.axis,
         radius: FUNNEL + WIDENING * d,
         inside,

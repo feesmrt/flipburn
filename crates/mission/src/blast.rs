@@ -7,23 +7,20 @@
 //! ([`lobes`]), followed by secondary explosions. The motion is prescribed, not simulated: drag is
 //! imitated by an exponential slow-down and only the ground and gravity of [`Site`] are considered.
 
-use crate::{model::MeshData, noise::hash};
-use sim::{Quat, Vec3};
+use crate::{fleet::design, model::MeshData, noise::hash};
+use sim::{Quat, ShipId, Vec3};
 use std::f64::consts::TAU;
 
 /// From here on the flash; before it the ship glows up.
 pub const FLASH_AT: f64 = 1.0;
 /// From here on the ship is gone (at the brightest moment of the flash).
 pub const GONE_AT: f64 = 1.05;
-/// Half length and half thickness of the ship in m, see [`lift`].
-const HALF_LENGTH: f64 = 50.0;
-const HALF_WIDTH: f64 = 18.0;
-
 /// How far the ship rises after the touch, so that it lies on the ground instead of half inside it;
 /// `axis` is its long axis, `up` the normal.
-pub fn lift(axis: Vec3, up: Vec3) -> Vec3 {
+pub fn lift(ship: ShipId, axis: Vec3, up: Vec3) -> Vec3 {
     let along = axis.dot(up).abs().min(1.0);
-    up * (HALF_LENGTH * along + HALF_WIDTH * (1.0 - along * along).sqrt())
+    let ship = design(ship);
+    up * (ship.nose_x * along + ship.half_width * (1.0 - along * along).sqrt())
 }
 /// The camera pulls back to this distance, in m.
 pub const PULL_DISTANCE: f64 = 640.0;
@@ -72,6 +69,8 @@ pub struct Site {
     pub gravity: f64,
     /// Additional speed of the debris in m/s from the impact, along the surface.
     pub drift: Vec3,
+    /// Size of the whole explosion, 1 for the Kestrel ([`crate::fleet::Design::blast_size`]).
+    pub size: f64,
 }
 
 impl Site {
@@ -97,7 +96,13 @@ impl Site {
             }
         }
         let gravity = if up.is_some() && gravity.is_finite() { gravity.max(0.0) } else { 0.0 };
-        Self { up, axis, gravity, drift }
+        Self { up, axis, gravity, drift, size: 1.0 }
+    }
+
+    /// The explosion of a ship of this size: every place and length grows with it.
+    pub fn sized(mut self, size: f64) -> Self {
+        self.size = size;
+        self
     }
 
     /// Mirrors a direction out of the ground and raises it a little.
@@ -231,6 +236,14 @@ fn burst(s: f64, decay: f64) -> f64 {
 
 /// All flashes at time `t`; the first is the big one.
 pub fn flashes(site: &Site, t: f64) -> [Glow; FLASHES] {
+    unsized_flashes(site, t).map(|g| Glow {
+        center: g.center * site.size,
+        radius: g.radius * site.size,
+        ..g
+    })
+}
+
+fn unsized_flashes(site: &Site, t: f64) -> [Glow; FLASHES] {
     let t = clean(t);
     std::array::from_fn(|i| {
         if i == 0 {
@@ -277,6 +290,14 @@ pub struct Lobe {
 /// The lobes: first jets of flame out of the hull, then the fireball, the secondary explosions and,
 /// on the ground, a ring of dust.
 pub fn lobes(site: &Site, t: f64) -> [Lobe; LOBES] {
+    unsized_lobes(site, t).map(|l| Lobe {
+        center: l.center * site.size,
+        radius: l.radius * site.size,
+        ..l
+    })
+}
+
+fn unsized_lobes(site: &Site, t: f64) -> [Lobe; LOBES] {
     let t = clean(t);
     let (e1, e2) = site.plane();
     // Everything drifts away at the end.
@@ -398,7 +419,7 @@ pub fn light(site: &Site, t: f64) -> (Vec3, f64) {
             SECONDARY.iter().map(|&at| 1.5 * burst(t - at, 0.15)).sum::<f64>() * (1.0 - 0.1 * s);
         12.0 * (-s / 0.12).exp() + 2.0 * (-s / 1.8).exp() + after.max(0.0)
     };
-    (site.lift(Vec3::ZERO, 25.0), strength * (1.0 - smooth(9.0, 12.0, t)))
+    (site.lift(Vec3::ZERO, 25.0) * site.size, strength * (1.0 - smooth(9.0, 12.0, t)))
 }
 
 /// Reflection on the ground: radius and strength.
@@ -434,6 +455,14 @@ pub struct Fragment {
 
 /// Fragment `i` at time `t`; `None` before the flash.
 pub fn fragment(site: &Site, i: usize, t: f64) -> Option<Fragment> {
+    unsized_fragment(site, i, t).map(|f| Fragment {
+        position: f.position * site.size,
+        size: f.size * site.size,
+        ..f
+    })
+}
+
+fn unsized_fragment(site: &Site, i: usize, t: f64) -> Option<Fragment> {
     let s = clean(t) - GONE_AT;
     if s < 0.0 {
         return None;
@@ -552,6 +581,8 @@ fn streak(
 pub fn sparks(site: &Site, eye: Vec3, t: f64) -> MeshData {
     let t = clean(t);
     let mut mesh = MeshData::default();
+    // Worked out for the usual size and grown at the end.
+    let eye = eye * (1.0 / site.size);
     let s = t - FLASH_AT;
     if s < 0.0 {
         return mesh;
@@ -592,7 +623,7 @@ pub fn sparks(site: &Site, eye: Vec3, t: f64) -> MeshData {
         if power <= 0.0 {
             continue;
         }
-        let at = |back: f64| fragment(site, i, t - back).map(|f| f.position);
+        let at = |back: f64| unsized_fragment(site, i, t - back).map(|f| f.position);
         for k in 0..TRAIL {
             let step = 0.07;
             let (Some(head), Some(tail)) = (at(step * k as f64), at(step * (k + 1) as f64)) else {
@@ -604,6 +635,8 @@ pub fn sparks(site: &Site, eye: Vec3, t: f64) -> MeshData {
             streak(&mut mesh, eye, [tail, head], 1.1 * (1.0 - 0.7 * age), color, 0.8);
         }
     }
+    let size = site.size as f32;
+    mesh.positions.iter_mut().for_each(|p| *p = p.map(|x| x * size));
     mesh
 }
 
@@ -806,9 +839,11 @@ mod tests {
     #[test]
     fn lifted_ship_rests_on_the_ground() {
         let up = Vec3::new(0.0, 1.0, 0.0);
-        assert!((lift(Vec3::new(1.0, 0.0, 0.0), up) - up * HALF_WIDTH).length() < 1e-9);
-        assert!((lift(-up, up) - up * HALF_LENGTH).length() < 1e-9);
-        assert_eq!(lift(up, Vec3::ZERO), Vec3::ZERO);
+        assert!((lift(ShipId::Kestrel, Vec3::new(1.0, 0.0, 0.0), up) - up * 18.0).length() < 1e-9);
+        assert!(
+            (lift(ShipId::Kestrel, -up, up) - up * design(ShipId::Kestrel).nose_x).length() < 1e-9
+        );
+        assert_eq!(lift(ShipId::Kestrel, up, Vec3::ZERO), Vec3::ZERO);
     }
 
     #[test]

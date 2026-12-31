@@ -5,6 +5,7 @@
 //! All directions are unit vectors in world coordinates (heliocentric ecliptic
 //! J2000), and all but the target ones are relative to a reference body.
 
+use crate::fleet::ShipId;
 use crate::{Body, Quat, State, Station, Vec3, docking};
 
 /// Below this relative speed (m/s) the velocity has no usable direction.
@@ -184,7 +185,7 @@ pub struct Anchor {
 
 impl Anchor {
     /// The station the ship's velocity refers to; `None`: the orbit.
-    pub fn station(&self, ship: State, attitude: Quat) -> Option<Station> {
+    pub fn station(&self, id: ShipId, ship: State, attitude: Quat) -> Option<Station> {
         let range = |n: &Near| match self.choice {
             Choice::Auto => n.auto,
             Choice::Orbit => -1.0,
@@ -193,21 +194,21 @@ impl Anchor {
         self.near
             .iter()
             .flatten()
-            .find(|n| docking::distance(&n.station, ship, attitude) <= range(n))
+            .find(|n| docking::distance(id, &n.station, ship, attitude) <= range(n))
             .map(|n| n.station)
     }
 
     /// Whether a station is near enough to choose between it and the orbit.
-    pub fn switchable(&self, ship: State, attitude: Quat) -> bool {
+    pub fn switchable(&self, id: ShipId, ship: State, attitude: Quat) -> bool {
         self.near
             .iter()
             .flatten()
-            .any(|n| docking::distance(&n.station, ship, attitude) <= n.choose)
+            .any(|n| docking::distance(id, &n.station, ship, attitude) <= n.choose)
     }
 
     /// Back to [`Choice::Auto`] where there is nothing left to choose.
-    pub(crate) fn settle(&mut self, ship: State, attitude: Quat) {
-        if self.choice != Choice::Auto && !self.switchable(ship, attitude) {
+    pub(crate) fn settle(&mut self, id: ShipId, ship: State, attitude: Quat) {
+        if self.choice != Choice::Auto && !self.switchable(id, ship, attitude) {
             self.choice = Choice::Auto;
         }
     }

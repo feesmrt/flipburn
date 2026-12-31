@@ -4,8 +4,15 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
+[features]
+# The second ship of `sim` and here, for tests only.
+test-ship = ["sim/test-ship"]
+
 [dependencies]
 lang = { path = "../lang" }
 sim = { path = "../sim" }
 # `float_roundtrip`: saves must come back bit for bit.
 serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[dev-dependencies]
+mission = { path = ".", features = ["test-ship"] }
