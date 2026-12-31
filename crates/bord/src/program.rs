@@ -5,7 +5,8 @@
 
 use crate::{Object, Problem, System, systems::Kind};
 use lang::t;
-use sim::{Helm, Pilot};
+use mission::defence::{Gunner, RockView};
+use sim::{Helm, Pilot, Vec3, debris::MAX_ROCKS};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use wasmi::{
     Caller, Config, Engine, Error, Linker, Memory, Module, Store, StoreLimits, StoreLimitsBuilder,
@@ -41,6 +42,24 @@ fn pack(objects: &[Object]) -> Vec<u8> {
         bytes.resize(bytes.len() + NAME - name.len(), 0);
     }
     bytes
+}
+
+/// Numbers of the functions of the defence.
+pub(crate) const MOST_URGENT: usize = 1;
+const AIM: usize = 2;
+const FIRE: usize = 3;
+
+/// The rocks as the frame reads them: the count, then per rock position, velocity, distance, miss
+/// (not a number for none) and time. The frame `frame/defence.rs` repeats the sizes.
+fn pack_rocks(rocks: &[RockView]) -> Vec<u8> {
+    let rocks = &rocks[..rocks.len().min(MAX_ROCKS)];
+    let mut numbers = vec![rocks.len() as f64];
+    for r in rocks {
+        let (p, v) = (r.position, r.velocity);
+        numbers.extend([p.x, p.y, p.z, v.x, v.y, v.z]);
+        numbers.extend([p.length(), r.miss.unwrap_or(f64::NAN), r.time]);
+    }
+    numbers.into_iter().flat_map(f64::to_le_bytes).collect()
 }
 
 /// A loaded player program of one [`System`], running in the sandbox.
@@ -133,7 +152,7 @@ impl Machine {
             .map(|f| instance.get_typed_func(&store, f.name))
             .collect::<Result<_, _>>()?;
         let list = match system {
-            System::Scanner => {
+            System::Scanner | System::Defence => {
                 let buffer = instance.get_typed_func::<(), u32>(&store, "list")?;
                 Some(buffer.call(&mut store, ())? as usize)
             }
@@ -211,12 +230,17 @@ impl Run {
 /// The call as one would write it in Rust, such as `time_left(12.0, 3.0)`.
 pub(crate) fn call_text(system: System, function: usize, args: [f64; 3]) -> String {
     let f = &system.chapter().functions[function];
+    // The rock comes first and takes no number.
+    let numbers =
+        if f.params.first() == Some(&Kind::Rock) { [0.0, args[0], args[1]] } else { args };
     let values: Vec<String> = f
         .params
         .iter()
-        .zip(args)
+        .zip(numbers)
         .map(|(&kind, x)| match kind {
             Kind::List => "objects".to_string(),
+            Kind::Rock => "r".to_string(),
+            Kind::Rocks => "rocks".to_string(),
             Kind::Sensors => format!("angle {}, turn_rate {}", args[0], args[1]),
             Kind::Engine => {
                 format!("speed {}, goal {}, temperature {}", args[0], args[1], args[2])
@@ -234,6 +258,9 @@ pub(crate) fn value(kind: Kind, x: f64) -> String {
     }
     if kind == Kind::Count {
         return format!("{x:.0}");
+    }
+    if kind == Kind::Index {
+        return if x < 0.0 { "None".into() } else { format!("Some({x:.0})") };
     }
     let rounded = (x * 1e3).round() / 1e3;
     // Turns -0.0 into 0.0.
@@ -340,6 +367,15 @@ fn trap_problem(
                  objects: this loop stops by itself at the end of the list."
             ),
         ),
+        Some(TrapCode::OutOfFuel) if system == System::Defence => (
+            too_long,
+            t!(
+                "Dein Programm wird nicht fertig, wahrscheinlich eine Endlosschleife. Nimm for \
+                 index in 0..rocks.len(): Diese Schleife hört am Ende der Liste von selbst auf.",
+                "Your program never finishes, probably an endless loop. Use for index in \
+                 0..rocks.len(): this loop stops by itself at the end of the list."
+            ),
+        ),
         Some(TrapCode::OutOfFuel) => (
             too_long,
             t!(
@@ -432,6 +468,20 @@ impl Program {
     /// The same for a function of the scanner.
     pub(crate) fn call_list(&self, function: usize, objects: &[Object]) -> Option<f64> {
         self.run().call_fn(function, [0.0; 3], pack(objects))
+    }
+
+    /// The same for a function of the defence, with its rocks and at most one number.
+    pub(crate) fn call_rocks(&self, function: usize, rocks: &[RockView], x: f64) -> Option<f64> {
+        let fits = self.system == System::Defence && !rocks.is_empty();
+        // Without rocks only the list function may be asked.
+        let fits = fits || self.system == System::Defence && function == MOST_URGENT;
+        fits.then(|| self.run().call_fn(function, [x, 0.0, 0.0], pack_rocks(rocks)))?
+    }
+
+    /// The point the program aims at for this rock.
+    pub(crate) fn call_aim(&self, rock: &RockView) -> Option<Vec3> {
+        let part = |i| self.call_rocks(AIM, std::slice::from_ref(rock), i);
+        Some(Vec3::new(part(0.0)?, part(1.0)?, part(2.0)?))
     }
 
     /// The source text of this program.
@@ -541,6 +591,19 @@ impl Helm for Program {
     }
     fn lever(&self, lever: f64) -> Option<f64> {
         self.call_for(System::ManualControl, 2, lever, 0.0)
+    }
+}
+
+impl Gunner for Program {
+    fn choose(&self, rocks: &[RockView]) -> Option<usize> {
+        let place = self.call_rocks(MOST_URGENT, rocks, 0.0)?;
+        (place >= 0.0).then_some(place as usize)
+    }
+    fn aim(&self, rock: &RockView) -> Option<Vec3> {
+        self.call_aim(rock)
+    }
+    fn fire(&self, rock: &RockView, error: f64) -> bool {
+        self.call_rocks(FIRE, std::slice::from_ref(rock), error) == Some(1.0)
     }
 }
 

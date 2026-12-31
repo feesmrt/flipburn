@@ -199,6 +199,10 @@ pub struct Systems {
     pub aim: bool,
     /// The engine program, see [`Voyage::ignite`].
     pub engine: bool,
+    /// The practice against rocks can be started (the chapter about the guns is reached).
+    pub drill: bool,
+    /// The guns by hand and automatic defence on or off (that chapter is done).
+    pub guns: bool,
 }
 
 impl Systems {
@@ -2540,6 +2544,8 @@ mod tests {
         boost: false,
         aim: false,
         engine: false,
+        drill: false,
+        guns: false,
     };
 
     /// Every key and every button that could change something on the ship.
@@ -2614,7 +2620,7 @@ mod tests {
                     throttle: true,
                     boost: true,
                     aim: false,
-                    engine: false,
+                    ..LOCKED
                 },
                 &["A", "D", "W", "Q", "I", "O", "H", "M", "V", "C", "B"],
             ),
@@ -2626,7 +2632,7 @@ mod tests {
                     throttle: true,
                     boost: true,
                     aim: true,
-                    engine: false,
+                    ..LOCKED
                 },
                 &["A", "D", "W", "Q", "I", "O", "H", "M", "V", "C", "B", "5-9"],
             ),
@@ -2671,6 +2677,8 @@ mod tests {
             boost: true,
             aim: false,
             engine: false,
+            drill: true,
+            guns: true,
         };
         let mut v = outage(all);
         let up = Controls { throttle: 1.0, ..Controls::default() };

@@ -17,7 +17,7 @@
 
 use lang::Text;
 
-use crate::tasks::{ATTITUDE, EMERGENCY_POWER, ENGINE, MANUAL_CONTROL, SCANNER, Task};
+use crate::tasks::{ATTITUDE, DEFENCE, EMERGENCY_POWER, ENGINE, MANUAL_CONTROL, SCANNER, Task};
 
 /// In the order of the chapters: one becomes available when the previous one is
 /// done.
@@ -34,6 +34,8 @@ pub enum System {
     Engine,
     /// Chapter 5: reading the scanner's list.
     Scanner,
+    /// Chapter 6: the fire control of the guns.
+    Defence,
 }
 
 /// Kind of a value in one of the player's functions.
@@ -53,6 +55,14 @@ pub(crate) enum Kind {
     Count,
     /// `Option<&Object>`: the index in the list or -1 for `None`.
     Optional,
+    /// One rock, filled through the frame's buffer.
+    Rock,
+    /// The list of rocks, likewise.
+    Rocks,
+    /// `Option<usize>`: a place in the list or -1 for `None`.
+    Index,
+    /// Three numbers.
+    Vector,
 }
 
 /// A function the ship calls.
@@ -296,19 +306,78 @@ static CHAPTERS: [Chapter; System::COUNT] = [
         ),
         done_text: Text::new(
             "Alle drei Aufgaben geschafft: Der Scanner läuft, und die Tafel zeigt, was er \
-                    sieht. Weitere Kapitel kommen in einem späteren Stand.",
+                    sieht. Weiter mit der Abwehr (Reiter im Terminal).",
             "All three tasks done: the scanner is running, and the board shows what it sees. \
-            More chapters will come in a later version.",
+            Next up is the defence (tab in the terminal).",
+        ),
+    },
+    Chapter {
+        name: Text::new("Abwehr", "Defence"),
+        file: "defence.rs",
+        template: template!("defence.rs"),
+        frame: frame!("defence.rs"),
+        functions: &[
+            Function {
+                name: "on_course",
+                signature: "pub fn on_course(r: &Rock) -> bool",
+                params: &[Kind::Rock],
+                returns: Kind::Bool,
+            },
+            Function {
+                name: "most_urgent",
+                signature: "pub fn most_urgent(rocks: &[Rock]) -> Option<usize>",
+                params: &[Kind::Rocks],
+                returns: Kind::Index,
+            },
+            Function {
+                name: "aim",
+                signature: "pub fn aim(r: &Rock) -> Vector",
+                params: &[Kind::Rock],
+                returns: Kind::Vector,
+            },
+            Function {
+                name: "fire",
+                signature: "pub fn fire(r: &Rock, error: f64) -> bool",
+                params: &[Kind::Rock, Kind::Number],
+                returns: Kind::Bool,
+            },
+        ],
+        tasks: &DEFENCE,
+        intro: Text::new(
+            "Draußen treibt Schutt, und die Geschütze warten auf Befehle. Sag ihnen, worauf sie \
+                 schießen und wohin.",
+            "There is rubble drifting out there, and the guns are waiting for orders. Tell them \
+            what to shoot at and where.",
+        ),
+        outro: Text::new(
+            "Die Geschütze gehorchen. Ab jetzt wehren sie sich mit deinem Programm, und du \
+                 darfst selbst ran.",
+            "The guns obey. From now on they defend with your program, and you may take over \
+            yourself.",
+        ),
+        done_text: Text::new(
+            "Alle drei Aufgaben geschafft: Shift+B übt mit deinem Programm. Dabei feuert Strg \
+                    von Hand, Tab wählt, Shift+P schaltet dein Programm ab und an. Weitere Kapitel \
+                    kommen in einem späteren Stand.",
+            "All three tasks done: Shift+B practises with your program. During it Ctrl fires by \
+            hand, Tab chooses, and Shift+P switches your program off and on. More chapters will \
+            come in a later version.",
         ),
     },
 ];
 
 impl System {
     /// Number of systems.
-    pub const COUNT: usize = 5;
+    pub const COUNT: usize = 6;
     /// All systems in chapter order.
-    pub const ALL: [Self; Self::COUNT] =
-        [Self::EmergencyPower, Self::ManualControl, Self::Attitude, Self::Engine, Self::Scanner];
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::EmergencyPower,
+        Self::ManualControl,
+        Self::Attitude,
+        Self::Engine,
+        Self::Scanner,
+        Self::Defence,
+    ];
 
     /// Position in [`System::ALL`]; the chapter number is one more.
     pub fn number(self) -> usize {

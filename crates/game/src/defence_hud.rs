@@ -160,8 +160,8 @@ fn setup(mut commands: Commands) {
 }
 
 /// Keys, buttons and clicks: held Ctrl (or the FIRE button) fires, Shift+P switches the automatic
-/// defence, Shift+B calls a practice alarm, a click on a bracket chooses the rock. Nothing of it
-/// in the learning mode.
+/// defence, Shift+B calls a practice alarm, a click on a bracket chooses the rock. In the learning
+/// mode only once the chapter is done; there Shift+B is the practice of `outage`.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn controls(
     keys: Res<ButtonInput<KeyCode>>,
@@ -176,7 +176,9 @@ pub fn controls(
     mut click: Local<Option<Click>>,
 ) {
     let voyage = game.voyage();
-    if voyage.learning() {
+    // In the learning mode the guns are the player's only after the chapter about them.
+    if !voyage.armed() {
+        voyage.set_fire(false);
         return;
     }
     let ship = screen.0.view == ViewKind::Ship;
@@ -286,7 +288,11 @@ pub fn panel(
         10.0 + f64::from(perf.size.y * perf.inverse_scale_factor)
     };
     let swarm = d.alarm.is_some();
-    let places = l.defence(below, swarm);
+    let mut places = l.defence(below, swarm);
+    // Without the guns in the player's hand there are no buttons, and the panel ends above them.
+    if !d.armed {
+        places.panel.size[1] = places.buttons[0].min[1] - places.panel.min[1];
+    }
     occupied.0.push(places.panel);
     let px = |v: f64| Val::Px(v as f32);
     let mut new = node.clone();
@@ -340,7 +346,11 @@ pub fn panel(
                 continue;
             }
             Part::Button(i) => {
-                new.display = if swarm { bevy::ui::Display::Flex } else { bevy::ui::Display::None };
+                new.display = if swarm && d.armed {
+                    bevy::ui::Display::Flex
+                } else {
+                    bevy::ui::Display::None
+                };
                 new.border_radius = BorderRadius::all(px(4.0 * s));
                 // Fire glows while the key or the button is held, auto while it is on.
                 let (on, accent) = if i == 0 { (held, AMBER) } else { (d.automatic, TEAL) };

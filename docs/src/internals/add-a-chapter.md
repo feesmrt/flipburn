@@ -35,7 +35,7 @@ The order of the `System` variants is the order of the chapters.
    `name`, `file`, `template!("x.rs")`, `frame!("x.rs")`, `functions` (name,
    signature, parameter kinds, return kind), `tasks`, `intro`, `outro`,
    `done_text`. Also update the `done_text` of the previous chapter, which now
-   has a successor (the scanner's says that more chapters will come later).
+   has a successor (the last one's says that more chapters will come later).
 2. **`tasks.rs`**: a `const X: [Task; 3]`.
 3. **`template/x.rs` and `template/en/x.rs`**: identical code, only comments
    differ; English lines at most 70 characters.

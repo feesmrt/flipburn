@@ -100,6 +100,9 @@ pub(crate) fn rule_for(src: &SourceText, found: &Found, system: System) -> Optio
     if let Some(r) = in_scanner.then(|| scanner(l)).flatten() {
         return Some(r);
     }
+    if let Some(r) = (system == System::Defence).then(|| defence(l)).flatten() {
+        return Some(r);
+    }
     let rules: [fn(&RuleContext) -> Option<Rule>; 15] = [
         increment,
         decimal_comma,
@@ -404,6 +407,70 @@ fn scanner(l: &RuleContext) -> Option<Rule> {
             t!(
                 format!("Schreibe unter die Schleife den Namen ohne Semikolon: {reply}"),
                 format!("Below the loop, write the name without a semicolon: {reply}")
+            ),
+        ));
+    }
+    None
+}
+
+/// Beginner mistakes with the rocks: the box around `miss`, places in the list and vectors.
+fn defence(l: &RuleContext) -> Option<Rule> {
+    let Found { code, label, message, .. } = *l.found;
+    let text = format!("{message} {label}");
+    let has = |s: &str| text.contains(s);
+    let mentions_miss = l.current_line().any(|i| l.is(i, "miss"));
+    if matches!(code, "E0308" | "E0369" | "E0599" | "E0614") && mentions_miss && has("Option<") {
+        return Some(rule(
+            t!("miss ist eine Schachtel", "miss is a box"),
+            Topic::Match,
+            t!(
+                "miss ist eine Option: Es steht eine Zahl darin oder nichts. Öffne sie zuerst: \
+                 match r.miss { Some(m) => ..., None => ... }",
+                "miss is an Option: there is a number in it or nothing. Open it first: match \
+                 r.miss { Some(m) => ..., None => ... }"
+            ),
+        ));
+    }
+    if code == "E0308" && has("expected `Option<usize>`") && has("found `usize`") {
+        return Some(rule(
+            t!("Da fehlt Some", "Some is missing"),
+            Topic::Optional,
+            t!(
+                "Die Antwort ist eine Option. Einen gefundenen Platz packst du in Some(...), etwa \
+                 Some(index). Keiner gefunden ist None.",
+                "The answer is an Option. Wrap a place you found in Some(...), such as \
+                 Some(index). Nothing found is None."
+            ),
+        ));
+    }
+    if code == "E0308" && has("expected `Vector`") {
+        return Some(rule(
+            t!("Gefragt ist ein Vector", "A Vector is wanted"),
+            Topic::Struct,
+            t!(
+                "Die Antwort hat drei Zahlen: Vector { x: ..., y: ..., z: ... }",
+                "The answer has three numbers: Vector { x: ..., y: ..., z: ... }"
+            ),
+        ));
+    }
+    if code == "E0063" {
+        return Some(rule(
+            t!("Im Vector fehlt eine Zahl", "A number is missing in the Vector"),
+            Topic::Struct,
+            t!(
+                "Ein Vector braucht alle drei: x, y und z.",
+                "A Vector needs all three: x, y and z."
+            ),
+        ));
+    }
+    if code == "E0608" || code == "E0277" && has("cannot be indexed") {
+        return Some(rule(
+            t!("Der Platz ist eine ganze Zahl", "A place is a whole number"),
+            Topic::Index,
+            t!(
+                "In den eckigen Klammern steht ein Platz, gezählt ab 0: rocks[0] oder rocks[index].",
+                "Between the square brackets stands a place, counted from 0: rocks[0] or \
+                 rocks[index]."
             ),
         ));
     }
@@ -893,7 +960,8 @@ pub(crate) fn placeholder_value(system: System, name: &str) -> &'static str {
     match functions.iter().find(|f| f.name == name).map(|f| f.returns) {
         Some(crate::systems::Kind::Bool) => "false",
         Some(crate::systems::Kind::Count) => "0",
-        Some(crate::systems::Kind::Optional) => "None",
+        Some(crate::systems::Kind::Optional | crate::systems::Kind::Index) => "None",
+        Some(crate::systems::Kind::Vector) => "r.position",
         _ => "0.0",
     }
 }

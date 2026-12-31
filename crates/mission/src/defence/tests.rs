@@ -293,7 +293,10 @@ struct Program {
 
 impl Gunner for Program {
     fn choose(&self, rocks: &[RockView]) -> Option<usize> {
-        (!rocks.is_empty()).then_some(0)
+        let coming = rocks.iter().enumerate().filter(|(_, r)| r.miss.is_some_and(|m| m < 50.0));
+        let soonest = coming.min_by(|a, b| a.1.time.total_cmp(&b.1.time)).map(|(i, _)| i);
+        // Otherwise the first one, for the tests with a single rock.
+        soonest.or((rocks.len() == 1).then_some(0))
     }
     fn aim(&self, r: &RockView) -> Option<Vec3> {
         let time = r.position.length() / fire::MUZZLE_SPEED;
@@ -441,31 +444,64 @@ fn the_learning_mode_has_guns_only_in_its_practice() {
     v.start_outage();
     v.set_swarms(Frequency::Often);
     assert!(!v.practice_alarm() && !v.defence.running());
-    v.set_fire(true);
-    v.toggle_automatic();
-    assert!(!v.defence.fire && v.defence.automatic);
     let mut free = voyage();
     free.start_drill(1, None);
     assert!(!free.defence.drilling());
 
-    v.start_drill(1, Some(Arc::new(Program { lead: true, fire: false })));
+    v.start_drill(1, Some(Arc::new(Program { lead: true, fire: true })));
     assert!(v.defence.drilling() && v.defence.running());
-    assert!(v.defence.rocks().len() <= 6);
+    assert_eq!(v.defence.rocks().len(), 9);
     assert!(v.defence.rocks().iter().all(|r| r.size != Size::Large));
-    // The ship never explodes: the drill starts again.
-    v.defence.hull = 1;
-    let practice = v.defence.practice;
-    let mut seed = 1;
-    let mut tick = v.clock.ticks();
-    while v.defence.practice == practice && tick < 200 * 64 {
-        tick += 64;
-        run_to(&mut v, tick, 0.05, &mut seed);
-    }
-    assert!(v.defence.practice > practice && v.crash().is_none());
-    assert_eq!(v.defence.hull, HULL);
-    assert!(v.defence.running() && v.to_json().unwrap().get("defence").is_none());
+    assert!(v.to_json().unwrap().get("defence").is_none());
+    // Locked until the chapter is done: keys do nothing to the program's guns.
+    v.set_fire(true);
+    v.toggle_automatic();
+    v.select_next_rock(false);
+    assert!(!v.defence.fire && v.defence.automatic && v.defence.selected.is_none());
+    assert!(!v.defence_display().unwrap().armed);
+    v.set_systems(Some(crate::Systems { guns: true, ..Default::default() }));
+    v.toggle_automatic();
+    assert!(!v.defence.automatic && v.defence_display().unwrap().armed);
     v.stop_drill();
     assert!(!v.defence.running() && !v.defence.drilling() && v.defence.automatic);
+    assert_eq!(v.take_drill_report(), None);
+}
+
+/// The practice with this program to its end, in frames of about `frame` seconds.
+fn drill(number: u64, program: Program, frame: f64) -> (DrillReport, u32, u64) {
+    let mut v = voyage();
+    v.start_outage();
+    v.start_drill(number, Some(Arc::new(program)));
+    let (mut tick, mut seed, mut least) = (v.clock.ticks(), number, AMMUNITION);
+    while v.defence.drilling() {
+        tick += 64;
+        run_to(&mut v, tick, frame, &mut seed);
+        if v.defence.drilling() {
+            least = v.defence.ammunition;
+        }
+        assert!(v.crash().is_none() && tick < 300 * 64);
+    }
+    assert_eq!((v.defence.hull, v.defence.running()), (HULL, false));
+    let report = v.take_drill_report().unwrap();
+    assert_eq!(v.take_drill_report(), None);
+    (report, least, v.clock.ticks() / 64)
+}
+
+#[test]
+fn a_practice_is_the_same_at_every_frame_rate() {
+    let run = |frame| drill(3, Program { lead: true, fire: true }, frame);
+    let fine = run(1.0 / 144.0);
+    assert_eq!(fine, run(1.0 / 30.0));
+    assert_eq!(fine, run(0.1));
+    assert!(fine.0.passed, "{fine:?}");
+}
+
+#[test]
+fn a_practice_says_why_it_failed() {
+    let (report, ..) = drill(3, Program { lead: false, fire: true }, 0.1);
+    assert!(!report.passed && report.flaw == Some(Flaw::NoLead), "{report:?}");
+    let (report, ..) = drill(3, Program { lead: true, fire: false }, 0.1);
+    assert!(!report.passed && report.flaw == Some(Flaw::NoFire), "{report:?}");
 }
 
 #[test]

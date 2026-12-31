@@ -78,8 +78,14 @@ fn player_span(span: &Value) -> Option<&Value> {
 }
 
 /// The files of all systems; each run has only one of them in the folder.
-const PLAYER_FILES: [&str; System::COUNT] =
-    ["emergency_power.rs", "manual_control.rs", "attitude.rs", "engine.rs", "scanner.rs"];
+const PLAYER_FILES: [&str; System::COUNT] = [
+    "emergency_power.rs",
+    "manual_control.rs",
+    "attitude.rs",
+    "engine.rs",
+    "scanner.rs",
+    "defence.rs",
+];
 
 fn primary(diagnose: &Value) -> Option<&Value> {
     list(diagnose, "spans").iter().filter(|s| s["is_primary"] == true).find_map(player_span)
@@ -431,6 +437,22 @@ fn explain(diagnose: &Value, span: &Value, source: &str, system: System) -> Prob
             Numbers themselves have no fields.")
                 .into(),
         ),
+        "E0609" | "E0610" if system == System::Defence => (
+            Text::new("Unbekanntes Feld", "Unknown field"),
+            t!("Ein Brocken hat position, velocity, distance, miss und time, etwa r.distance. \
+             position und velocity haben x, y und z. miss ist eine Option: Die musst du erst mit \
+             match öffnen.", "A rock has position, velocity, distance, miss and time, such as r.distance. \
+            position and velocity have x, y and z. miss is an Option: you have to open it with \
+            match first.")
+                .into(),
+        ),
+        "E0004" => (
+            Text::new("Ein Fall fehlt", "A case is missing"),
+            t!("match muss alle Fälle nennen. Bei einer Option sind das Some(...) und None: \
+             Ergänze None => ... mit der Antwort für die leere Schachtel.", "match has to name every case. For an Option these are Some(...) and None: add \
+            None => ... with the answer for the empty box.")
+                .into(),
+        ),
         "E0609" | "E0610" if system == System::Engine => (
             Text::new("Unbekanntes Feld", "Unknown field"),
             t!("Das Triebwerk hat genau drei Werte: e.speed, e.goal und e.temperature. Zahlen selbst \
@@ -502,6 +524,7 @@ fn explain(diagnose: &Value, span: &Value, source: &str, system: System) -> Prob
         "Ganze Zahl statt Kommazahl" | "Kommazahl und ganze Zahl gemischt" => Some(Topic::Float),
         "Hier wird true oder false gebraucht" => Some(Topic::Bool),
         "Unbekanntes Feld" => Some(Topic::Fields),
+        "Ein Fall fehlt" => Some(Topic::Match),
         "Da fehlt ein mut" => Some(Topic::Mut),
         "Eine Klammer passt nicht" => Some(Topic::Brackets),
         _ => None,

@@ -525,8 +525,8 @@ fn reading(r: Reading) -> Value {
 }
 
 fn free_keys(s: Systems) -> Value {
-    let Systems { yaw, thrusters, hold, throttle, boost, aim, engine } = s;
-    json!({
+    let Systems { yaw, thrusters, hold, throttle, boost, aim, engine, drill, guns } = s;
+    let mut keys = json!({
         "yaw": yaw,
         "thrusters": thrusters,
         "hold": hold,
@@ -534,7 +534,14 @@ fn free_keys(s: Systems) -> Value {
         "boost": boost,
         "aim": aim,
         "engine": engine,
-    })
+    });
+    // Only when set, so that saves from before stay as they were.
+    for (key, on) in [("drill", drill), ("guns", guns)] {
+        if on {
+            keys[key] = true.into();
+        }
+    }
+    keys
 }
 
 fn run(b: Burn) -> Value {
@@ -952,6 +959,9 @@ fn read_keys(v: &Value) -> Result<Systems, String> {
         boost: boolean(v, "boost")?,
         aim: boolean(v, "aim")?,
         engine: boolean(v, "engine")?,
+        // Saves from before the chapter about the guns have neither.
+        drill: v.get("drill").is_some() && boolean(v, "drill")?,
+        guns: v.get("guns").is_some() && boolean(v, "guns")?,
     })
 }
 

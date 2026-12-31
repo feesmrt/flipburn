@@ -13,10 +13,14 @@ use crate::{
     program::{call_text, value},
     source_text::SourceText,
     systems::Kind,
-    tasks::{BrakeCheck, CODE_LEAD, Case, Expect},
+    tasks::{BrakeCheck, CODE_LEAD, Case, Expect, TestRock},
 };
 use lang::{Lang, Text, t};
-use mission::burn::{self, Burn, End};
+use mission::{
+    burn::{self, Burn, End},
+    defence::{DrillReport, Flaw, PASS_HULL, RockView},
+};
+use sim::Vec3;
 use std::{collections::VecDeque, path::Path, sync::Arc};
 
 /// Character width per point of font size (Fira Mono).
@@ -187,6 +191,254 @@ pub struct Session {
     /// What the player's functions say about it, as far as solved: name, kind
     /// and value.
     answers: Vec<(&'static str, Kind, f64)>,
+    /// The practice against rocks that is running: rocks left and hull.
+    drill: Option<(usize, u32)>,
+    /// How the last practice went.
+    drill_report: Option<DrillReport>,
+}
+
+/// Speed of a round, as the player's program has it, m/s.
+const SHOT_SPEED: f64 = 1500.0;
+
+impl TestRock {
+    fn view(&self, number: usize) -> RockView {
+        RockView {
+            id: number as u32 + 1,
+            position: self.position.into_vec(),
+            velocity: self.velocity.into_vec(),
+            radius: 2.0,
+            time_to_hit: None,
+            miss: self.miss,
+            time: self.time,
+        }
+    }
+}
+
+trait IntoVec {
+    fn into_vec(self) -> Vec3;
+}
+
+impl IntoVec for [f64; 3] {
+    fn into_vec(self) -> Vec3 {
+        Vec3::new(self[0], self[1], self[2])
+    }
+}
+
+fn views(rocks: &[TestRock]) -> Vec<RockView> {
+    rocks.iter().enumerate().map(|(i, r)| r.view(i)).collect()
+}
+
+/// The flight times of a round that count as right: the simple one (distance by speed) and the
+/// one to the place where they meet, with a little room.
+fn flight_times(rock: &TestRock) -> (f64, f64) {
+    let (p, v) = (rock.position.into_vec(), rock.velocity.into_vec());
+    let simple = p.length() / SHOT_SPEED;
+    // |p + v t| = speed t, by going round a few times.
+    let exact = (0..20).fold(simple, |t, _| (p + v * t).length() / SHOT_SPEED);
+    (0.9 * simple.min(exact), 1.1 * simple.max(exact))
+}
+
+/// Whether `point` is a fair place to aim at: on the path of the rock, about as far ahead as the
+/// round takes.
+fn aim_fits(rock: &TestRock, point: Vec3) -> bool {
+    let (p, v) = (rock.position.into_vec(), rock.velocity.into_vec());
+    let (low, high) = flight_times(rock);
+    let speed = v.dot(v);
+    let t = if speed > 0.0 { ((point - p).dot(v) / speed).clamp(low, high) } else { 0.0 };
+    (point - (p + v * t)).length() <= 2.0 + 0.002 * p.length()
+}
+
+/// "(1500, 150, 0)".
+fn triple(v: Vec3) -> String {
+    let n = |x: f64| format!("{:.0}", x + 0.0).replace("-0", "0");
+    let short = |x: f64| if x.abs() < 0.5 { "0".into() } else { n(x) };
+    format!("({}, {}, {})", short(v.x), short(v.y), short(v.z))
+}
+
+/// "Some(10.0)" or "None".
+fn option_text(x: Option<f64>) -> String {
+    x.map_or_else(|| "None".into(), |x| format!("Some({x:?})"))
+}
+
+/// What is wrong with an answer of the defence for a test case; `None` if it fits.
+fn rock_mismatch(case: &Case, is: f64, point: Vec3) -> Option<String> {
+    let rocks = case.rocks;
+    match case.expected {
+        Expect::Equals(expected) => {
+            if is == expected {
+                return None;
+            }
+            let miss = rocks.first().and_then(|r| r.miss);
+            let (expected, got) = (expected != 0.0, is != 0.0);
+            let shown = option_text(miss);
+            let mut text = t!(
+                format!(
+                    "Bei einem Brocken mit miss = {shown} sollte on_course {expected} liefern, \
+                     dein Programm liefert {got}."
+                ),
+                format!(
+                    "For a rock with miss = {shown}, on_course should return {expected}, but your \
+                     program returns {got}."
+                )
+            );
+            if miss.is_none() && got {
+                text.push(' ');
+                text += t!(
+                    "None heißt: Er kommt nie näher, er fliegt weg.",
+                    "None means: it never gets closer, it is flying away."
+                );
+            }
+            Some(text)
+        }
+        Expect::Object(expected) => {
+            let wanted = expected.map_or(-1.0, |n| n as f64);
+            if is == wanted {
+                return None;
+            }
+            let list: Vec<String> = rocks
+                .iter()
+                .enumerate()
+                .map(|(i, r)| {
+                    let miss = option_text(r.miss);
+                    format!("{i}: miss {miss}, time {:?}", r.time)
+                })
+                .collect();
+            let shown = value(Kind::Index, wanted);
+            let got = value(Kind::Index, is);
+            let at = match list.is_empty() {
+                true => t!("Bei einer leeren Liste", "With an empty list").into(),
+                false => t!(
+                    format!("Bei den Brocken [{}]", list.join(" | ")),
+                    format!("With the rocks [{}]", list.join(" | "))
+                ),
+            };
+            let mut text = t!(
+                format!("{at} sollte most_urgent {shown} liefern, dein Programm liefert {got}."),
+                format!("{at}, most_urgent should return {shown}, but your program returns {got}.")
+            );
+            let chosen = (is >= 0.0).then(|| rocks.get(is as usize)).flatten();
+            let why = match chosen {
+                Some(r) if r.miss.is_none_or(|m| m >= 50.0) => Some(t!(
+                    format!("Der Brocken auf Platz {is:.0} ist nicht auf Kurs."),
+                    format!("The rock at place {is:.0} is not on course.")
+                )),
+                Some(_) => Some(
+                    t!(
+                        "Ein anderer auf Kurs ist früher da: Gesucht ist das kleinste time.",
+                        "Another one on course gets here sooner: wanted is the smallest time."
+                    )
+                    .into(),
+                ),
+                None if is >= 0.0 => Some(
+                    t!(
+                        "So viele Plätze hat die Liste nicht: Gezählt wird ab 0.",
+                        "The list does not have that many places: counting starts at 0."
+                    )
+                    .into(),
+                ),
+                None if wanted >= 0.0 => Some(
+                    t!(
+                        "Es ist einer auf Kurs, dein Programm findet ihn nicht.",
+                        "One is on course, but your program does not find it."
+                    )
+                    .into(),
+                ),
+                None => None,
+            };
+            if let Some(why) = why {
+                text.push(' ');
+                text += &why;
+            }
+            Some(text)
+        }
+        Expect::Aim => {
+            let rock = rocks.first()?;
+            if aim_fits(rock, point) {
+                return None;
+            }
+            let (p, v) = (rock.position.into_vec(), rock.velocity.into_vec());
+            let t = p.length() / SHOT_SPEED;
+            let (at, speed) = (triple(p), triple(v));
+            let (wanted, got) = (triple(p + v * t), triple(point));
+            let mut text = t!(
+                format!(
+                    "Ein Brocken bei {at} fliegt mit {speed}. aim sollte etwa {wanted} liefern, \
+                     dein Programm liefert {got}."
+                ),
+                format!(
+                    "A rock at {at} flies with {speed}. aim should return about {wanted}, but your \
+                     program returns {got}."
+                )
+            );
+            let along = if v.dot(v) > 0.0 { (point - p).dot(v) / v.dot(v) } else { 0.0 };
+            let why = if (point - p).length() < 1.0 {
+                Some(t!(
+                    "Du zielst dorthin, wo er jetzt ist. Bis das Geschoss ankommt, ist er weiter.",
+                    "You aim at where it is now. By the time the round arrives, it has moved on."
+                ))
+            } else if along < -0.5 * t {
+                Some(t!(
+                    "Du zielst hinter ihn: Die Bewegung kommt mit plus dazu.",
+                    "You aim behind it: the movement is added with a plus."
+                ))
+            } else if along > 3.0 * t {
+                Some(t!(
+                    "Viel zu weit voraus: Die Flugzeit ist Entfernung geteilt durch SHOT_SPEED.",
+                    "Far too far ahead: the time of flight is distance divided by SHOT_SPEED."
+                ))
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                text.push(' ');
+                text += why;
+            }
+            Some(text)
+        }
+        Expect::Negative | Expect::Positive => None,
+    }
+}
+
+/// Why a practice was not passed.
+fn flaw_text(flaw: Flaw) -> &'static str {
+    match flaw {
+        Flaw::NoTarget => t!(
+            "Oft hatten die Geschütze kein Ziel, obwohl Brocken kamen. Sieh dir on_course und \
+             most_urgent an.",
+            "The guns often had no target although rocks were coming. Look at on_course and \
+             most_urgent."
+        ),
+        Flaw::Passing => t!(
+            "Falscher Brocken: Du hast auf welche geschossen, die vorbeifliegen. Sieh dir \
+             on_course und most_urgent an.",
+            "Wrong rock: you fired at ones that fly past. Look at on_course and most_urgent."
+        ),
+        Flaw::Order => t!(
+            "Falsche Reihenfolge: Du hast nicht den Brocken genommen, der zuerst da ist. Sieh dir \
+             most_urgent an.",
+            "Wrong order: you did not take the rock that gets here first. Look at most_urgent."
+        ),
+        Flaw::NoLead => t!(
+            "Vorbei ohne Vorhalt: Die Schüsse gingen dorthin, wo der Brocken gerade war. Sieh dir \
+             aim an.",
+            "Missed for lack of lead: the rounds went to where the rock was. Look at aim."
+        ),
+        Flaw::BadLead => t!(
+            "Der Vorhalt stimmt nicht: Die Schüsse gingen am Brocken vorbei. Sieh dir t in aim an.",
+            "The lead is wrong: the rounds passed the rock. Look at t in aim."
+        ),
+        Flaw::NoFire => t!(
+            "Die Geschütze haben nie geschossen: fire hat nie true geliefert, oder es gab kein \
+             Ziel.",
+            "The guns never fired: fire never returned true, or there was no target."
+        ),
+        Flaw::Hits => t!(
+            "Knapp: Es sind zu viele Brocken durchgekommen. Sieh dir an, wen most_urgent zuerst \
+             nimmt und wohin aim zielt.",
+            "Close: too many rocks got through. Look at which one most_urgent takes first and \
+             where aim points."
+        ),
+    }
 }
 
 /// A distance in millions of km, rounded, but always with a decimal point.
@@ -225,7 +477,7 @@ fn list_mismatch(system: System, case: &Case, objects: &[Object], is: f64) -> Op
             (is == expected, object_name(objects, expected), object_name(objects, is))
         }
         Expect::Equals(x) => ((is - x).abs() <= 0.01, value(f.returns, x), value(f.returns, is)),
-        Expect::Negative | Expect::Positive => return None,
+        Expect::Negative | Expect::Positive | Expect::Aim => return None,
     };
     if fits {
         return None;
@@ -263,6 +515,8 @@ struct Finding {
     system: System,
     case: &'static Case,
     is: f64,
+    /// The point aimed at, for the defence.
+    point: Vec3,
     returns_inside_loop: bool,
     /// The task had already been solved.
     warning: bool,
@@ -276,8 +530,10 @@ impl std::fmt::Debug for Finding {
 
 impl Finding {
     fn text(&self) -> String {
-        let Self { system, case, is, .. } = *self;
-        let mut text = if system == System::Scanner {
+        let Self { system, case, is, point, .. } = *self;
+        let mut text = if system == System::Defence {
+            rock_mismatch(case, is, point).unwrap_or_default()
+        } else if system == System::Scanner {
             let mut text = list_mismatch(system, case, &objects_of(case), is).unwrap_or_default();
             if self.returns_inside_loop {
                 text.push(' ');
@@ -295,7 +551,7 @@ impl Finding {
                 Expect::Equals(x) => value(kind, x),
                 Expect::Negative => t!("eine Zahl unter 0.0", "a number below 0.0").into(),
                 Expect::Positive => t!("eine Zahl über 0.0", "a number above 0.0").into(),
-                Expect::Object(_) => String::new(),
+                Expect::Object(_) | Expect::Aim => String::new(),
             };
             let call = call_text(system, case.function, case.args);
             let is = value(kind, is);
@@ -322,8 +578,20 @@ fn check_cases(system: System, number: usize, program: &Program) -> Result<(), O
     let chapter = system.chapter();
     for case in chapter.tasks[number].cases {
         let finding = |is, returns_inside_loop| {
-            Some(Finding { system, case, is, returns_inside_loop, warning: false })
+            let point = Vec3::ZERO;
+            Some(Finding { system, case, is, point, returns_inside_loop, warning: false })
         };
+        if system == System::Defence {
+            let rocks = views(case.rocks);
+            let (is, point) = match case.expected {
+                Expect::Aim => (0.0, program.call_aim(&rocks[0]).ok_or(None)?),
+                _ => (program.call_rocks(case.function, &rocks, 0.0).ok_or(None)?, Vec3::ZERO),
+            };
+            if rock_mismatch(case, is, point).is_none() {
+                continue;
+            }
+            return Err(finding(is, false).map(|f| Finding { point, ..f }));
+        }
         if system == System::Scanner {
             let objects = objects_of(case);
             let Some(is) = program.call_list(case.function, &objects) else {
@@ -342,7 +610,7 @@ fn check_cases(system: System, number: usize, program: &Program) -> Result<(), O
             Expect::Equals(x) => (is - x).abs() <= 0.01,
             Expect::Negative => is < 0.0,
             Expect::Positive => is > 0.0,
-            Expect::Object(_) => continue,
+            Expect::Object(_) | Expect::Aim => continue,
         };
         if !fits {
             return Err(finding(is, false));
@@ -506,6 +774,9 @@ impl Session {
     pub fn load_program(&mut self, program: Arc<Program>) {
         let system = program.system();
         self.programs[system.number()] = Some(program);
+        if system == System::Defence {
+            self.drill_report = None;
+        }
         if system == System::Engine {
             self.report = None;
         }
@@ -618,6 +889,31 @@ impl Session {
         }
     }
 
+    /// Whether the player's program can be tried against rocks now.
+    pub fn can_drill(&self) -> bool {
+        let system = System::Defence;
+        self.is_unlocked(system) && self.programs[system.number()].is_some()
+    }
+
+    /// Once per frame: the practice that is running, as rocks left and hull in percent.
+    pub fn set_drill(&mut self, drill: Option<(usize, u32)>) {
+        self.drill = drill;
+    }
+
+    /// A practice has ended. Passed, it is the check in flight of the last task.
+    pub fn record_drill(&mut self, report: DrillReport) {
+        let system = System::Defence;
+        self.drill = None;
+        self.drill_report = Some(report);
+        if report.passed
+            && self.awaiting_flight[system.number()]
+            && let Some(n) = self.open_task(system)
+        {
+            self.awaiting_flight[system.number()] = false;
+            self.solve(system, n);
+        }
+    }
+
     /// A reading for manual control: flight time in s, turn rate in °/s, whether
     /// H is on and whether a turn key is held.
     pub fn record_rotation(&mut self, time_at: f64, rotation: f64, hold: bool, key_down: bool) {
@@ -634,6 +930,7 @@ impl Session {
 
     /// New program or restart: attempts under way expire, solved tasks stay.
     pub fn new_attempt(&mut self) {
+        (self.drill, self.drill_report) = (None, None);
         self.attitude_check.new_attempt();
         self.brake_check = BrakeCheck::default();
         (self.burn, self.report) = (None, None);
@@ -804,7 +1101,17 @@ impl Session {
         }
         let missing = matches!(a.status, Some(RunState::MissingTool(..)) | None);
         let open_task = self.open_task(system);
+        // While rocks are coming the board stays small: they are what to watch.
+        let drilling = self.drill.filter(|_| system == System::Defence && !a.terminal);
+        // Once the trial is what it is about, it comes without the text before it, which on a
+        // small board would push it out of sight.
+        let trial = system == System::Defence
+            && !a.terminal
+            && (self.drill.is_some()
+                || self.drill_report.is_some()
+                || self.awaiting_flight[system.number()]);
         match open_task {
+            _ if trial => {}
             Some(n) => {
                 out.gap();
                 let (number, name) = (n + 1, tasks[n].title);
@@ -828,6 +1135,9 @@ impl Session {
         if !missing {
             out.gap();
             self.readings(a, level, &mut out);
+        }
+        if drilling.is_some() && problem.is_none() {
+            return out.lines;
         }
 
         match (a.status, problem) {
@@ -902,9 +1212,12 @@ impl Session {
             }
             _ => {}
         }
+        if a.system == System::Defence {
+            self.practice(a, out);
+        }
         if let Some(findings) = &self.findings[s] {
             out.paragraph(&findings.text(), Tone::Caution, 1.0);
-        } else if self.awaiting_flight[s] {
+        } else if self.awaiting_flight[s] && a.system == System::ManualControl {
             let text = t!(
                 "Die Rechnung stimmt. Jetzt im Flug: Esc, A, dann H.",
                 "The math is right. Now in flight: Esc, A, then H."
@@ -936,6 +1249,72 @@ impl Session {
         }
         if let Some(message) = a.message {
             out.clamped(&format!("report!: {message}"), Tone::Text, 1.0, 2);
+        }
+    }
+
+    /// The practice against rocks: running, over, or still to come.
+    fn practice(&self, a: &Readout, out: &mut Page) {
+        let s = System::Defence.number();
+        let done = self.is_done(System::Defence);
+        if let Some((rocks, hull)) = self.drill {
+            let text = t!(
+                format!("PROBE LÄUFT: {rocks} Brocken, Rumpf {hull} %"),
+                format!("TRIAL RUNNING: {rocks} rocks, hull {hull}%")
+            );
+            out.paragraph(&text, Tone::Caution, 1.0);
+            let text = t!(
+                format!("Bestanden mit mindestens {PASS_HULL} % Rumpf. Die Munition ist knapp."),
+                format!("Passed with {PASS_HULL}% hull or more. Rounds are scarce.")
+            );
+            out.paragraph(&text, Tone::Quiet, 1.0);
+            // The next try has started by itself: why the last one failed stays.
+            if let Some(flaw) = self.drill_report.and_then(|r| r.flaw) {
+                out.paragraph(t!("Letztes Mal:", "Last time:"), Tone::Quiet, 1.0);
+                out.paragraph(flaw_text(flaw), Tone::Caution, 1.0);
+            }
+        } else if let Some(report) = self.drill_report {
+            let DrillReport { hull, hits, passed, flaw } = report;
+            let text = if passed {
+                t!(
+                    format!("Probe bestanden: Rumpf {hull} %, {hits} Treffer."),
+                    format!("Trial passed: hull {hull}%, {hits} hits.")
+                )
+            } else {
+                t!(
+                    format!("Probe nicht bestanden: Rumpf {hull} %, {hits} Treffer."),
+                    format!("Trial not passed: hull {hull}%, {hits} hits.")
+                )
+            };
+            out.paragraph(&text, if passed { Tone::Good } else { Tone::Problem }, 1.0);
+            if let Some(flaw) = flaw {
+                out.paragraph(flaw_text(flaw), Tone::Caution, 1.0);
+                let text = if done {
+                    t!(
+                        "Passiert ist nichts. Noch einmal: Shift+B.",
+                        "No harm done. Once more: Shift+B."
+                    )
+                } else {
+                    t!(
+                        "Passiert ist nichts, gleich geht es von vorn los. Erst den Code ändern: \
+                         Terminal öffnen.",
+                        "No harm done, it starts again in a moment. To change the code first, open \
+                         the terminal."
+                    )
+                };
+                out.paragraph(text, Tone::Quiet, 1.0);
+            }
+        } else if self.awaiting_flight[s] {
+            let text = t!(
+                "Die Rechnung stimmt. Jetzt die Probe: Terminal schließen (Esc), dann Shift+B.",
+                "The math is right. Now the trial: close the terminal (Esc), then Shift+B."
+            );
+            out.paragraph(text, Tone::Good, 1.0);
+        } else if a.has_program && self.findings[s].is_none() {
+            let text = t!(
+                "Shift+B: Übungsbrocken. Die Geschütze tun genau, was dein Code sagt.",
+                "Shift+B: practice rocks. The guns do exactly what your code says."
+            );
+            out.paragraph(text, Tone::Quiet, 1.0);
         }
     }
 

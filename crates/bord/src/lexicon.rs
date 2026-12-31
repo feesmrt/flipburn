@@ -52,6 +52,12 @@ pub enum Topic {
     Loops,
     /// `Option`: `Some` and `None`.
     Optional,
+    /// `match`: looking into a box.
+    Match,
+    /// Places in a list, counted from 0.
+    Index,
+    /// Values bundled into one (`struct`).
+    Struct,
     /// Finding mistakes.
     Debugging,
 }
@@ -86,7 +92,7 @@ pub struct LexiconEntry {
 
 impl Topic {
     /// Number of topics.
-    pub const COUNT: usize = 22;
+    pub const COUNT: usize = 25;
     /// In the order of `ENTRIES`, which is the order of the variants.
     pub const ALL: [Self; Self::COUNT] = [
         Self::Function,
@@ -110,6 +116,9 @@ impl Topic {
         Self::List,
         Self::Loops,
         Self::Optional,
+        Self::Match,
+        Self::Index,
+        Self::Struct,
         Self::Debugging,
     ];
 
@@ -883,6 +892,74 @@ static ENTRIES: [LexiconEntry; Topic::COUNT] = [
                    {\n        None\n    } else {\n        Some(guests[0])\n    }\n}",
             "fn first_guest(guests: &[f64]) -> Option<f64> {\n    if guests.is_empty() \
                    {\n        None\n    } else {\n        Some(guests[0])\n    }\n}",
+        ),
+    },
+    LexiconEntry {
+        title: Text::new("match (Schachtel öffnen)", "match (open the box)"),
+        words: Phrases {
+            de: &["match", "schachtel öffnen", "auspacken", "if let", "fall fehlt", "inhalt"],
+            en: &["match", "open the box", "unpack", "if let", "what is inside", "missing case"],
+        },
+        text: Text::new(
+            "match öffnet eine Option und sagt für jeden Fall, was gilt: Some(name) holt den \
+               Inhalt heraus, None ist die leere Schachtel. Kurz für nur einen Fall: if let \
+               Some(name) = schachtel { }.",
+            "match opens an Option and says for every case what counts: Some(name) takes out what \
+            is inside, None is the empty box. Short for just one case: if let Some(name) = box \
+            { }.",
+        ),
+        example: Text::new(
+            "fn scoops(wish: Option<f64>) -> f64 {\n    match wish {\n        Some(number) => \
+                   number,\n        None => 1.0,\n    }\n}",
+            "fn scoops(wish: Option<f64>) -> f64 {\n    match wish {\n        Some(number) => \
+                   number,\n        None => 1.0,\n    }\n}",
+        ),
+    },
+    LexiconEntry {
+        title: Text::new("Platz in der Liste", "Place in a list"),
+        words: Phrases {
+            de: &["platz", "index", "stelle in der liste", "wievielte", "eckige klammern"],
+            en: &[
+                "index",
+                "place in the list",
+                "position in the list",
+                "square brackets",
+                "which place",
+                "which number is it",
+            ],
+        },
+        text: Text::new(
+            "Jeder Eintrag hat einen Platz, gezählt ab 0: list[0] ist der erste. 0..list.len() \
+               sind alle Plätze nacheinander. Ein Platz ist eine ganze Zahl (usize).",
+            "Every entry has a place, counted from 0: list[0] is the first. 0..list.len() are all \
+            the places one after the other. A place is a whole number (usize).",
+        ),
+        example: Text::new(
+            "fn last_long_queue(queues: &[f64]) -> Option<usize> {\n    let mut found = None;\n    \
+                   for index in 0..queues.len() {\n        if queues[index] > 9.0 {\n            \
+                   found = Some(index);\n        }\n    }\n    found\n}",
+            "fn last_long_queue(queues: &[f64]) -> Option<usize> {\n    let mut found = None;\n    \
+                   for index in 0..queues.len() {\n        if queues[index] > 9.0 {\n            \
+                   found = Some(index);\n        }\n    }\n    found\n}",
+        ),
+    },
+    LexiconEntry {
+        title: Text::new("struct (Werte bündeln)", "struct (bundle values)"),
+        words: Phrases {
+            de: &["struct", "vector", "vektor", "bündeln", "pfeil mit drei zahlen"],
+            en: &["struct", "vector", "bundle", "arrow with three numbers"],
+        },
+        text: Text::new(
+            "Ein struct bündelt mehrere Werte unter einem Namen, neu angelegt mit Name { feld: \
+               wert, ... }. Jeden Wert holst du mit dem Punkt wieder heraus.",
+            "A struct bundles several values under one name, made with Name { field: value, ... }. \
+            With a dot you take each value out again.",
+        ),
+        example: Text::new(
+            "struct Spot {\n    x: f64,\n    y: f64,\n}\n\nfn one_step_right(spot: Spot) -> Spot \
+                   {\n    Spot { x: spot.x + 1.0, y: spot.y }\n}",
+            "struct Spot {\n    x: f64,\n    y: f64,\n}\n\nfn one_step_right(spot: Spot) -> Spot \
+                   {\n    Spot { x: spot.x + 1.0, y: spot.y }\n}",
         ),
     },
     LexiconEntry {

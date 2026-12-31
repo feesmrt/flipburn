@@ -77,7 +77,7 @@ turns the ship between runs and pictures cannot be compared.
 | `FLIPBURN_OUTAGE=1` | learning mode (like the argument `outage`) |
 | `FLIPBURN_PROGRAMS=<folder>` | program folder |
 | `FLIPBURN_CHAPTER=<n>` | unlock chapter n without saving that |
-| `FLIPBURN_SEQUENCE=A:2,H:6,5:6` | key and seconds of flight, one after another (pictures only) |
+| `FLIPBURN_SEQUENCE=A:2,H:6,5:6` | key and seconds of flight, one after another (pictures only); `drill:20` starts a practice of chapter 6 |
 | `FLIPBURN_HINTS=<n>` | reveal hints |
 | `FLIPBURN_TERMINAL=1\|selection\|conflict\|template` | terminal open (with its own `FLIPBURN_PROGRAMS`) |
 | `FLIPBURN_QUESTION="text"` | ask the board computer; `need`, `error`, `trick` press buttons, `type:text` leaves text in the line |

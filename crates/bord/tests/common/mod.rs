@@ -34,8 +34,34 @@ pub fn problem_in(system: System, source: &str) -> Problem {
     }
 }
 
-/// The last hint of a task, without the lead-in.
+/// The body of the sabotaged function of chapter 6 with both places put right; its last hint
+/// names only the two lines.
+pub const URGENT_FIX: &str = "let mut best = None;
+let mut soonest = f64::INFINITY;
+for index in 0..rocks.len() {
+    let r = &rocks[index];
+    if on_course(r) && r.time < soonest {
+        best = Some(index);
+        soonest = r.time;
+    }
+}
+best";
+
+/// The body of `aim` of chapter 6; its last hint shows the lines for `t` and `x`.
+pub const AIM_BODY: &str = "let t = r.distance / SHOT_SPEED;
+Vector {
+    x: r.position.x + r.velocity.x * t,
+    y: r.position.y + r.velocity.y * t,
+    z: r.position.z + r.velocity.z * t,
+}";
+
+/// The last hint of a task, without the lead-in; for a sabotaged function the whole body.
 pub fn solution(system: System, number: usize) -> &'static str {
+    match (system, number) {
+        (System::Defence, 1) => return URGENT_FIX,
+        (System::Defence, 2) => return AIM_BODY,
+        _ => {}
+    }
     let tip = system.chapter().tasks[number].tips[2].get();
     let lead = lang::t!("durch: ", "with: ");
     tip.split_once(lead).map_or(tip, |(_, code)| code)

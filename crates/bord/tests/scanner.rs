@@ -45,7 +45,7 @@ fn board(s: &Session) -> String {
 
 #[test]
 fn the_scanner_is_chapter_five_and_the_template_solves_nothing() {
-    assert_eq!((System::COUNT, SCAN.number()), (5, 4));
+    assert_eq!((System::COUNT, SCAN.number()), (6, 4));
     let mut s = session(0);
     s.load_program(load(SCAN, SCAN.chapter().template.get()));
     assert_eq!(s.open_task(SCAN), Some(0));

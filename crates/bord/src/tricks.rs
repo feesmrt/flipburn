@@ -206,4 +206,46 @@ static TRICKS: [[Trick; 3]; System::COUNT] = [
             after_code: "objects.iter().min_by(|a, b| a.distance.total_cmp(&b.distance))",
         },
     ],
+    [
+        Trick {
+            title: Text::new("Ja oder nein in einer Zeile", "Yes or no in one line"),
+            text: Text::new(
+                "is_some_and öffnet die Schachtel und fragt den Inhalt. Ist sie leer, ist die \
+                   Antwort false. |m| heißt: den Inhalt nenne ich m.",
+                "is_some_and opens the box and asks about what is inside. If it is empty, the \
+            answer is false. |m| means: I call what is inside m.",
+            ),
+            before_code: "match r.miss {\n    Some(m) => m < 50.0,\n    None => false,\n}",
+            after_code: "r.miss.is_some_and(|m| m < 50.0)",
+        },
+        Trick {
+            title: Text::new("Sieben und das Kleinste nehmen", "Filter and take the smallest"),
+            text: Text::new(
+                "enumerate zählt die Plätze mit, filter behält die auf Kurs, min_by nimmt das \
+                   kleinste time, und map gibt nur den Platz zurück.",
+                "enumerate keeps the places, filter keeps those on course, min_by takes the \
+            smallest time, and map gives back only the place.",
+            ),
+            before_code: "let mut best = None;\nlet mut soonest = f64::INFINITY;\nfor index in \
+                     0..rocks.len() {\n    let r = &rocks[index];\n    if on_course(r) && r.time < \
+                     soonest {\n        best = Some(index);\n        soonest = r.time;\n    }\n}\nbest",
+            after_code: "rocks\n    .iter()\n    .enumerate()\n    .filter(|(_, r)| on_course(r))\n    \
+                     .min_by(|a, b| a.1.time.total_cmp(&b.1.time))\n    .map(|(index, _)| index)",
+        },
+        Trick {
+            title: Text::new("Mit Pfeilen rechnen", "Calculate with arrows"),
+            text: Text::new(
+                "Ein Vector lässt sich addieren und mal eine Zahl nehmen, alle drei Werte auf \
+                   einmal. Noch genauer: Nimm als Weg die Entfernung zum neuen Punkt, \
+                   (r.position + r.velocity * t).length(), und rechne t neu.",
+                "A Vector can be added and multiplied by a number, all three values at once. More \
+            exact still: take as distance the one to the new point, \
+            (r.position + r.velocity * t).length(), and work out t again.",
+            ),
+            before_code: "let t = r.distance / SHOT_SPEED;\nVector {\n    x: r.position.x + \
+                     r.velocity.x * t,\n    y: r.position.y + r.velocity.y * t,\n    z: r.position.z \
+                     + r.velocity.z * t,\n}",
+            after_code: "let t = r.distance / SHOT_SPEED;\nr.position + r.velocity * t",
+        },
+    ],
 ];

@@ -80,7 +80,7 @@ pub fn keys(
     } else if keys.just_pressed(KeyCode::Tab)
         && screen.0.view == ViewKind::Ship
         && voyage.defence().running()
-        && !voyage.learning()
+        && voyage.armed()
     {
         voyage.select_next_rock(shift);
     } else if keys.just_pressed(KeyCode::Tab) {
@@ -93,7 +93,8 @@ pub fn keys(
         voyage.toggle_manual();
     }
     // With Shift, P and B belong to the defence (`defence_hud::controls`).
-    let taken = shift && !voyage.learning();
+    let practice = voyage.systems().is_some_and(|s| s.drill);
+    let taken = shift && (!voyage.learning() || practice);
     if keys.just_pressed(KeyCode::KeyP) && !taken {
         voyage.autopilot();
     }

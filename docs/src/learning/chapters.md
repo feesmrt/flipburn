@@ -20,6 +20,7 @@ Each chapter has three tasks, and every task has three hints.
 | 3 | Attitude Control | `attitude.rs` | struct fields, `let`, finding a bug | pointing aids `5` to `9` |
 | 4 | Engine | `engine.rs` | conditions, a second bug hunt | `,` runs your engine program |
 | 5 | Scanner | `scanner.rs` | lists, `for` loops, `Option` | celestial bodies on the board |
+| 6 | Defence | `defence.rs` | `match`, places in a list, values bundled in a `struct` | the four guns, in practices and by hand |
 
 The tasks, by name:
 
@@ -30,6 +31,7 @@ The tasks, by name:
 | Attitude Control | Signs of life | Sabotaged compass | Holding still |
 | Engine | Ignition | Sabotaged sensor | Do not overheat |
 | Scanner | How many? | Close by | The nearest one |
+| Defence | On course? | Sabotaged targeting | Aim ahead |
 
 The functions you write:
 
@@ -40,11 +42,39 @@ The functions you write:
 | 3 | `align`, `shortest_way` |
 | 4 | `thrust`, `mean` |
 | 5 | `count`, `nearby`, `nearest` |
+| 6 | `on_course`, `most_urgent`, `aim` (`fire` is given) |
 
 In chapters 3 and 4 the second task is a bug hunt: the template already contains
 `shortest_way` or `mean` with two mistakes. The ship computes `s.angle` and
 `e.temperature` with these functions. The scanner looks again about once a
 second and gives distances to the surface in million kilometres.
+
+## The guns in chapter 6
+
+Your program is the fire control of the four [guns](../guide/defence.md). The
+first task opens a box (`match` on `Option`), the second is a bug hunt in the
+choice of the target, the third aims ahead: the rock is at `position +
+velocity * t` when the round arrives, with `t = distance / speed`. For a rock
+3,000 m away the round needs 2 s; flying 100 m/s sideways, the rock is 200 m
+further on by then. That simple rule is enough; working `t` out again with the
+distance to the new point is better.
+
+The third task also needs a **trial**: press `Shift`+`B` (or the **Trial**
+button). About nine rocks cross your way, the guns do exactly what your code
+says, and you watch. The trial is passed with at least 76 % hull. The magazine
+holds 1,900 rounds, so rounds fired past a rock or at rocks that miss the ship
+are missed at the end. If it goes wrong, the board says why (no lead, wrong
+rock, wrong order, no fire, ...) and ten seconds later the next trial starts;
+opening the terminal or pressing `Shift`+`B` stops that. The ship is never lost,
+and nothing is used up. The rocks come the same way for the same trial number at
+any frame rate, and time runs at 1x.
+
+The board computer asks your program eight times per second of flight time. A
+program that never finishes is stopped with a message, and the game goes on.
+
+After the chapter `Shift`+`B` still starts trials with your program; during them
+`Ctrl` fires by hand, `Tab` chooses a rock and `Shift`+`P` switches your program
+off and on. The lessons have no swarms of their own.
 
 ## How progress works
 

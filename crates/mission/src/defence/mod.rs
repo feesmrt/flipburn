@@ -7,6 +7,7 @@
 //! is part of a journey (schedule, alarm, time warp, crash) is in `voyage`.
 
 pub mod display;
+mod drill;
 pub mod effects;
 pub mod fire;
 pub mod mounts;
@@ -19,6 +20,7 @@ mod turret;
 mod voyage;
 
 pub use display::{Display, Mark};
+pub use drill::{DrillReport, Flaw, PASS_HULL};
 pub use fire::{Gunner, RockView};
 pub(crate) use save::{read, write};
 pub use sim::debris::{Event, Rock, Round, Size, Strike};
@@ -40,6 +42,9 @@ use std::sync::Arc;
 pub const HULL: u32 = 100;
 /// Rounds on board.
 pub const AMMUNITION: u32 = 6000;
+/// Rounds in the magazines of a practice. So few that rounds fired past the rocks, or at rocks
+/// that pass anyway, are missed at the end.
+pub const DRILL_AMMUNITION: u32 = 1900;
 /// Ticks of repair for one percent of hull: 2 % per second.
 const REPAIR_TICKS: u32 = 32;
 /// Rounds loaded per tick: 256 per second.
@@ -125,6 +130,12 @@ pub struct Defence {
     drill: bool,
     gunner: Option<Arc<dyn Gunner>>,
     order: Option<fire::Order>,
+    /// The acceleration a practice pretends, ecliptic axes.
+    drill_thrust: Vec3,
+    /// What the program did in the practice.
+    record: drill::Record,
+    /// How the practice that ended last went, until it is taken.
+    report: Option<DrillReport>,
     repairing: bool,
     reloading: bool,
     /// Ticks of repair not yet turned into hull.
@@ -151,6 +162,9 @@ impl Default for Defence {
             drill: false,
             gunner: None,
             order: None,
+            drill_thrust: Vec3::ZERO,
+            record: drill::Record::default(),
+            report: None,
             repairing: false,
             reloading: false,
             repaired: 0,
@@ -203,6 +217,10 @@ impl Defence {
     /// The practice of the learning mode is on.
     pub fn drilling(&self) -> bool {
         self.drill
+    }
+    /// The practice that ended since the last call, once.
+    pub(crate) fn take_report(&mut self) -> Option<DrillReport> {
+        self.report.take()
     }
     /// Something is still flying and has to be advanced tick by tick.
     pub(crate) fn active(&self) -> bool {
@@ -281,7 +299,11 @@ impl Defence {
         self.courses.clear();
         (self.selected, self.order) = (None, None);
         (self.tick, self.since) = (tick, tick);
-        swarm::spawn(&mut self.field, thrust, attitude, self.drill);
+        if self.drill {
+            swarm::spawn_drill(&mut self.field, thrust);
+        } else {
+            swarm::spawn(&mut self.field, thrust, attitude);
+        }
         self.judge(thrust, attitude, true);
     }
 
@@ -316,7 +338,7 @@ impl Defence {
         let mut out = Outcome::default();
         let running = self.running();
         self.judge(env.thrust, env.from, self.tick.is_multiple_of(COURSE_TICKS));
-        self.shoot(env.from, &mut out);
+        self.shoot(env, &mut out);
         let strikes = self.field.step(env.thrust, env.from, env.to);
         self.tick += 1;
         for strike in strikes {
@@ -340,13 +362,15 @@ impl Defence {
     }
 
     /// The tasks of the guns for the coming tick.
-    fn tasks(&mut self, attitude: Quat) -> [Option<fire::Task>; 4] {
+    fn tasks(&mut self, env: Env) -> [Option<fire::Task>; 4] {
+        let attitude = env.from;
         if !self.running() {
             return [None; 4];
         }
-        if let Some(gunner) = self.gunner.clone() {
+        // A program takes the place of the automatic defence.
+        if let Some(gunner) = self.gunner.clone().filter(|_| self.automatic && !self.fire) {
             if self.tick.is_multiple_of(fire::GUNNER_TICKS) {
-                self.order = self.ask(&*gunner, attitude);
+                self.order = self.ask(&*gunner, env);
             }
             return self.order.map_or([None; 4], |order| {
                 fire::ordered(&self.field, &order, self.tick, attitude)
@@ -367,25 +391,34 @@ impl Defence {
     }
 
     /// Asks the program of the player.
-    fn ask(&self, gunner: &dyn Gunner, attitude: Quat) -> Option<fire::Order> {
+    fn ask(&mut self, gunner: &dyn Gunner, env: Env) -> Option<fire::Order> {
+        let attitude = env.from;
         let views: Vec<RockView> = self
             .field
             .rocks
             .iter()
-            .map(|r| RockView {
-                id: r.id,
-                position: r.pos,
-                velocity: r.vel,
-                radius: r.size.radius(),
-                time_to_hit: self.time_to_hit(r.id),
+            .map(|r| {
+                let (miss, time) = fire::closest(r.pos, r.vel, env.thrust);
+                RockView {
+                    id: r.id,
+                    position: r.pos,
+                    velocity: r.vel,
+                    radius: r.size.radius(),
+                    time_to_hit: self.time_to_hit(r.id),
+                    miss,
+                    time,
+                }
             })
             .collect();
-        let view = views.get(gunner.choose(&views)?)?;
+        let chosen = gunner.choose(&views);
+        self.record.choice(&views, chosen);
+        let view = views.get(chosen?)?;
         let point = gunner.aim(view)?;
         let finite = [point.x, point.y, point.z].iter().all(|x| x.is_finite());
         if !finite {
             return None;
         }
+        self.record.aim(view, point);
         let permit = std::array::from_fn(|gun| {
             let mount = &MOUNTS[gun];
             let wanted = attitude.inverse().rotate(point) - mount.pivot();
@@ -396,8 +429,9 @@ impl Defence {
     }
 
     /// Turns the guns and fires the rounds due in this tick.
-    fn shoot(&mut self, attitude: Quat, out: &mut Outcome) {
-        let tasks = self.tasks(attitude);
+    fn shoot(&mut self, env: Env, out: &mut Outcome) {
+        let tasks = self.tasks(env);
+        let attitude = env.from;
         for (gun, task) in tasks.into_iter().enumerate() {
             let mount = &MOUNTS[gun];
             let turret = &mut self.turrets[gun];

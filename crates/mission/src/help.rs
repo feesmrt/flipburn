@@ -58,7 +58,8 @@ pub enum Tab {
 pub fn tabs(outage: bool) -> &'static [Tab] {
     const NORMAL: [Tab; 7] =
         [Tab::Start, Tab::Fly, Tab::Aim, Tab::Dock, Tab::Defence, Tab::Map, Tab::Plan];
-    const OUTAGE: [Tab; 6] = [Tab::Start, Tab::Fly, Tab::Aim, Tab::Map, Tab::Plan, Tab::Terminal];
+    const OUTAGE: [Tab; 7] =
+        [Tab::Start, Tab::Fly, Tab::Aim, Tab::Defence, Tab::Map, Tab::Plan, Tab::Terminal];
     if outage { &OUTAGE } else { &NORMAL }
 }
 
@@ -224,6 +225,10 @@ pub enum Need {
     Aim,
     /// The engine program.
     Engine,
+    /// The guns, at the player's command after the chapter about them.
+    Guns,
+    /// Practice rocks, from the chapter about the guns on.
+    Drill,
     /// Autopilot and orbit do not come back.
     Autopilot,
 }
@@ -242,6 +247,8 @@ impl Need {
             Self::Boost => s.boost,
             Self::Aim => s.aim,
             Self::Engine => s.engine,
+            Self::Guns => s.guns,
+            Self::Drill => s.drill,
             Self::Autopilot => false,
         }
     }
@@ -252,6 +259,7 @@ impl Need {
             Self::Aim => t!("Lageregelung", "Attitude control"),
             Self::Engine => t!("Triebwerk", "Engine"),
             Self::Autopilot => "Autopilot",
+            Self::Guns | Self::Drill => t!("Abwehr", "Defence"),
             _ => t!("Handsteuerung", "Manual control"),
         }
     }
@@ -849,15 +857,22 @@ impl Sheet {
         let [mut l, mut r] = Self::columns(112.0);
         r.keys = 0.0;
         self.heading(&mut l, t!("Tasten", "Keys"));
-        for (keys, text) in [
-            (vec![I::Control], t!("halten: feuern", "hold: fire")),
-            (vec![I::Tab], t!("nächsten Brocken wählen", "choose the next rock")),
-            (vec![I::Shift, I::Tab], t!("vorigen wählen", "choose the previous one")),
-            (vec![I::Click], t!("auf eine Marke: wählen", "on a mark: choose it")),
-            (vec![I::Shift, I::Letter('P')], t!("Automatik an / aus", "automatic on / off")),
-            (vec![I::Shift, I::Letter('B')], t!("Übungsalarm", "practice alarm")),
+        let lessons = self.context.outage;
+        let guns = if lessons { Need::Guns } else { free };
+        let (practice, needed) = if lessons {
+            (t!("Probe mit Brocken an / aus", "start / stop a trial"), Need::Drill)
+        } else {
+            (t!("Übungsalarm", "practice alarm"), free)
+        };
+        for (keys, text, need) in [
+            (vec![I::Control], t!("halten: feuern", "hold: fire"), guns),
+            (vec![I::Tab], t!("nächsten Brocken wählen", "choose the next rock"), guns),
+            (vec![I::Shift, I::Tab], t!("vorigen wählen", "choose the previous one"), guns),
+            (vec![I::Click], t!("auf eine Marke: wählen", "on a mark: choose it"), guns),
+            (vec![I::Shift, I::Letter('P')], t!("Automatik an / aus", "automatic on / off"), guns),
+            (vec![I::Shift, I::Letter('B')], practice, needed),
         ] {
-            self.row(&mut l, &keys, text, free);
+            self.row(&mut l, &keys, text, need);
         }
         self.paragraph(
             &mut l,
@@ -867,14 +882,18 @@ impl Sheet {
             ),
             Tone::Text,
         );
-        self.paragraph(
-            &mut l,
+        let note = if lessons {
+            t!(
+                "Die Geschütze gehören dir nach Kapitel 6. In der Probe lenkt sie dein Programm, und das Schiff geht nie verloren.",
+                "The guns are yours after chapter 6. In a trial your program aims them, and the ship is never lost."
+            )
+        } else {
             t!(
                 "Übungsalarm: nur im freien Flug, weiter als 10 km von einer Station.",
                 "Practice alarm: only in free flight, more than 10 km from a station."
-            ),
-            Tone::Dim,
-        );
+            )
+        };
+        self.paragraph(&mut l, note, Tone::Dim);
 
         self.heading(&mut r, t!("Die Marken", "The marks"));
         self.paragraph(
@@ -885,6 +904,10 @@ impl Sheet {
             ),
             Tone::Text,
         );
+        // There are no swarms under way in the lessons, only trials.
+        if lessons {
+            return;
+        }
         self.heading(&mut r, t!("Treffer", "Hits"));
         self.paragraph(
             &mut r,

@@ -16,7 +16,7 @@ pub(crate) fn functions(system: System) -> Pairs {
         }
         System::Attitude => &[("ausrichten", "align")],
         System::Engine => &[("schub", "thrust")],
-        System::Scanner => &[],
+        System::Scanner | System::Defence => &[],
     }
 }
 

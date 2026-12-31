@@ -1,8 +1,12 @@
 //! Balance of the defence, measured over 200 seeded swarms thrusting at 0.3 g and coasting, with
 //! the automatic defence and with nothing at all. Run with `--nocapture` for the table.
 
-use mission::defence::{AMMUNITION, Defence, Env, HULL};
-use sim::{G0, Quat, attitude::NOSE, debris::Rng};
+use mission::{
+    Destination, Flight, FlightConfig, Voyage,
+    defence::{AMMUNITION, Defence, DrillReport, Env, Flaw, Gunner, HULL, RockView},
+};
+use sim::{Body, G0, Quat, Vec3, attitude::NOSE, debris::Rng, time::from_date};
+use std::sync::Arc;
 
 const RUNS: u64 = 200;
 
@@ -80,6 +84,136 @@ fn balance_of_two_hundred_swarms() {
             } else {
                 assert!((30.0..=90.0).contains(&s.lost), "{g}: {}", s.lost);
             }
+        }
+    }
+}
+
+/// What a program of the player might do.
+#[derive(Clone, Copy, Debug)]
+enum Player {
+    /// The tasks as asked, with the simple aim ahead.
+    Simple,
+    /// The better aim: the flight time worked out again for the new place.
+    Better,
+    NoLead,
+    /// The one that is coming and arrives last.
+    Latest,
+    /// The smallest time, whether it comes or not.
+    AnyTime,
+    /// The first one in the list that is coming.
+    First,
+}
+
+impl Gunner for Player {
+    fn choose(&self, rocks: &[RockView]) -> Option<usize> {
+        let coming = |r: &RockView| r.miss.is_some_and(|m| m < 50.0);
+        let mut list = rocks.iter().enumerate();
+        let by_time =
+            |a: &(usize, &RockView), b: &(usize, &RockView)| a.1.time.total_cmp(&b.1.time);
+        match self {
+            Self::Latest => list.filter(|(_, r)| coming(r)).max_by(by_time),
+            Self::AnyTime => list.min_by(by_time),
+            Self::First => list.find(|(_, r)| coming(r)),
+            _ => list.filter(|(_, r)| coming(r)).min_by(by_time),
+        }
+        .map(|(i, _)| i)
+    }
+
+    fn aim(&self, r: &RockView) -> Option<Vec3> {
+        let time = r.position.length() / 1500.0;
+        let simple = r.position + r.velocity * time;
+        Some(match self {
+            Self::NoLead => r.position,
+            Self::Better => r.position + r.velocity * (simple.length() / 1500.0),
+            _ => simple,
+        })
+    }
+
+    fn fire(&self, _: &RockView, error: f64) -> bool {
+        error < 0.02
+    }
+}
+
+/// One practice to its end.
+fn practice(number: u64, player: Player) -> DrillReport {
+    let config = FlightConfig {
+        date: from_date(2035, 9, 10),
+        g: 0.3,
+        destination: Destination::usual(Body::Mars),
+    };
+    let mut v = Voyage::new(Flight::new(config).unwrap());
+    v.start_outage();
+    v.start_drill(number, Some(Arc::new(player)));
+    for _ in 0..1500 {
+        v.advance(0.25);
+        if let Some(report) = v.take_drill_report() {
+            return report;
+        }
+    }
+    panic!("practice {number} does not end");
+}
+
+/// The first `count` practices of a player, on all cores.
+fn practices(player: Player, count: u64) -> Vec<DrillReport> {
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
+    std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..cores)
+            .map(|c| {
+                let numbers = (c..count).step_by(cores as usize);
+                scope.spawn(move || numbers.map(|n| practice(n, player)).collect::<Vec<_>>())
+            })
+            .collect();
+        threads.into_iter().flat_map(|t| t.join().expect("practice")).collect()
+    })
+}
+
+#[test]
+fn balance_of_two_hundred_practices() {
+    println!("player    passed  hull lost (most)  most frequent reason");
+    for player in [
+        Player::Simple,
+        Player::Better,
+        Player::NoLead,
+        Player::Latest,
+        Player::AnyTime,
+        Player::First,
+    ] {
+        let reports = practices(player, RUNS);
+        let passed = reports.iter().filter(|r| r.passed).count() as u64;
+        let lost = reports.iter().map(|r| f64::from(HULL - r.hull)).sum::<f64>() / RUNS as f64;
+        let most = reports.iter().map(|r| HULL - r.hull).max().unwrap();
+        let flaws: Vec<Flaw> = reports.iter().filter_map(|r| r.flaw).collect();
+        let count = |f: Flaw| flaws.iter().filter(|&&x| x == f).count();
+        let all = [
+            Flaw::NoTarget,
+            Flaw::Passing,
+            Flaw::Order,
+            Flaw::NoLead,
+            Flaw::BadLead,
+            Flaw::NoFire,
+            Flaw::Hits,
+        ];
+        let reasons: Vec<String> = all
+            .into_iter()
+            .filter(|&f| count(f) > 0)
+            .map(|f| format!("{f:?} {}", count(f)))
+            .collect();
+        println!(
+            "{player:<9?} {:>5.1}%  {lost:>5.1}% ({most:>3}%)  {}",
+            passed as f64 * 100.0 / RUNS as f64,
+            reasons.join(", ")
+        );
+        match player {
+            Player::Simple => assert!(passed * 100 >= 97 * RUNS, "{passed}"),
+            Player::Better => assert!(passed * 100 >= 99 * RUNS, "{passed}"),
+            // Without lead a practice must clearly fail, and say why.
+            Player::NoLead => {
+                assert!(passed * 100 <= 8 * RUNS, "{passed}");
+                assert!(count(Flaw::NoLead) as u64 * 100 >= 80 * RUNS);
+            }
+            Player::Latest | Player::AnyTime => assert!(passed * 100 <= 35 * RUNS, "{passed}"),
+            // The tests of the task catch it; in flight it only does worse.
+            Player::First => assert!(passed * 100 <= 92 * RUNS, "{passed}"),
         }
     }
 }

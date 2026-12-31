@@ -69,7 +69,11 @@ the air should be enough, which gives bursts.
 **By hand** the player chooses a rock and holds the fire key; all guns that can
 see it aim ahead by themselves. A program (`Gunner`, for the learning mode) can
 take the guns instead: it chooses a rock, names the point to fire at and says
-whether a gun may fire. It is asked eight times per second of simulated time.
+whether a gun may fire. It is asked eight times per second of simulated time and
+only while the automatic defence is on and the fire key is not held. Besides
+place, speed and size it learns how close each rock will pass the ship's centre
+(`miss`, none if it never gets closer than now) and when (`time`), both within
+90 s and with the ship's thrust. A program's shot is only fired within 3 km.
 
 ## Swarms
 
@@ -96,9 +100,38 @@ A save holds hull, rounds, mode, the schedule and a running swarm with its
 rounds. A save from before has a whole hull, a full magazine and automatic
 defence.
 
-In the learning mode there are no swarms and no guns, except in a practice that
-a chapter starts: fewer and slower rocks, no large ones, and the ship never
-explodes.
+In the learning mode there are no swarms and no guns, except in a practice (see
+below). The ship never explodes there.
+
+## The practice of the learning mode
+
+A practice has six rocks aimed within 4 m of the ship's centre (three medium,
+three small), arriving 20 s after the alarm and then every 7 s in shuffled
+order, and three medium ones that pass more than 200 m away but get there
+sooner or in between. The aimed ones fly at 90 to 130 m/s.
+
+A rock on a collision course with a ship that does not accelerate keeps the same
+bearing, so shooting at where it is would hit it anyway, and aiming ahead would
+teach nothing. A practice therefore **pretends an acceleration of 2 m/s²** in a
+random direction: rocks and rounds are shifted as if the ship burned, so the
+rocks cross the view. The ship itself is not moved. The lead of a round stays
+exactly `p + v t`, because the acceleration shifts both alike.
+
+The magazine holds 1,900 rounds. A practice is passed with at least 76 % hull;
+otherwise the report names the most frequent mistake seen (no target, passing
+rock, wrong order, no lead, wrong lead, never fired, too many hits).
+
+200 practices each, run by `defence_balance.rs` with programs written in Rust
+(`crates/bord/tests/defence.rs` runs the real player code):
+
+| Program | Passed |
+|---|---|
+| the tasks as asked (simple lead) | 99.5 % |
+| better lead (time worked out again) | 100 % |
+| no lead | 4 % |
+| takes the rock that arrives last | 16 % |
+| takes the smallest time, coming or not | 29 % |
+| takes the first one on course in the list | 72 % |
 
 ## Balance
 

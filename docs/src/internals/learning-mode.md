@@ -30,7 +30,8 @@ temporary folder: frame.rs + your file
 program.wasm
    | wasmi: 2,000,000 fuel per call, 8 MiB memory
    v
-Program  --implements-->  sim::Pilot, sim::Helm, mission::burn::Program
+Program  --implements-->  sim::Pilot, sim::Helm, mission::burn::Program,
+                          mission::defence::Gunner
    v
 Voyage asks it in every control step
 ```
@@ -59,5 +60,7 @@ interface exists.
 ## Calling convention
 
 Every exported function takes three `f64` and returns one `f64`; `bool` is 0.0
-or 1.0. The scanner's list is written into a buffer in the program's memory
-before each call. A result that is not finite stops the program.
+or 1.0. The scanner's list and the rocks of the defence are written into a
+buffer in the program's memory before each call; `aim` is called three times,
+once for each number of its point. `Program` implements
+`mission::defence::Gunner`, so the same calls take the guns in a practice. A result that is not finite stops the program.

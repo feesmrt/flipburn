@@ -88,7 +88,7 @@ fn hint(system: System, task: usize) -> &'static str {
     tip.split_once("durch: ").map_or(tip, |(_, code)| code)
 }
 
-fn open_tasks(state: &State) -> [Option<usize>; 5] {
+fn open_tasks(state: &State) -> [Option<usize>; 6] {
     System::ALL.map(|s| state.session.open_task(s))
 }
 
@@ -146,6 +146,45 @@ fn chapter_five(state: &mut State, v: &mut Voyage) {
     assert_eq!(state.since_scan, 0.5);
 }
 
+/// Chapter 6 with the last hints: `Shift`+`B`, fly until the practice is over.
+fn chapter_six(state: &mut State, v: &mut Voyage) {
+    let guns = System::Defence;
+    let urgent = "let mut best = None;\n    let mut soonest = f64::INFINITY;\n    \
+                  for index in 0..rocks.len() {\n        let r = &rocks[index];\n        \
+                  if on_course(r) && r.time < soonest {\n            best = Some(index);\n            \
+                  soonest = r.time;\n        }\n    }\n    best";
+    let aim = "let t = r.distance / SHOT_SPEED;\n    r.position + r.velocity * t";
+    assert!(systems(&state.session).drill && !systems(&state.session).guns && !v.armed());
+    let mut source = guns.chapter().template.to_string();
+    for (task, (name, body)) in
+        [("on_course", hint(guns, 0)), ("most_urgent", urgent), ("aim", aim)]
+            .into_iter()
+            .enumerate()
+    {
+        source = with_body(&source, name, body);
+        save(state, v, guns, &source);
+        // The last task also needs a practice.
+        assert_eq!(open_tasks(state)[5], Some((task + 1).min(2)));
+    }
+    state.toggle_drill(v);
+    assert!(v.defence().drilling());
+    // A second time ends it.
+    state.toggle_drill(v);
+    assert!(!v.defence().drilling());
+    state.toggle_drill(v);
+    for _ in 0..2000 {
+        state.connect(v);
+        v.advance(0.1);
+        state.check(v);
+        if !v.defence().drilling() {
+            break;
+        }
+    }
+    assert_eq!(open_tasks(state)[5], None);
+    state.connect(v);
+    assert!(state.retry.is_none() && systems(&state.session).guns && v.armed());
+}
+
 #[test]
 fn releases_follow_the_tasks() {
     let at = |not: usize, hand: usize| {
@@ -173,7 +212,7 @@ fn releases_follow_the_tasks() {
 }
 
 #[test]
-fn a_beginner_gets_through_all_five_chapters_from_fresh_templates() {
+fn a_beginner_gets_through_all_six_chapters_from_fresh_templates() {
     let dir = Folder::new("weg");
     let mut outage = Outage::in_folder(dir.0.clone());
     let state = outage.state();
@@ -183,7 +222,7 @@ fn a_beginner_gets_through_all_five_chapters_from_fresh_templates() {
         let chapter = system.chapter();
         assert_eq!(fs::read_to_string(dir.0.join(chapter.file)).unwrap(), chapter.template.get());
     }
-    assert_eq!(open_tasks(state), [Some(0); 5]);
+    assert_eq!(open_tasks(state), [Some(0); 6]);
     assert!(!state.electricity(1.0).on);
 
     let not = System::EmergencyPower;
@@ -250,12 +289,13 @@ fn a_beginner_gets_through_all_five_chapters_from_fresh_templates() {
     assert_eq!(open_tasks(state)[..3], [None; 3]);
     chapter_four(state, &mut v);
     chapter_five(state, &mut v);
-    assert_eq!(open_tasks(state), [None; 5]);
+    chapter_six(state, &mut v);
+    assert_eq!(open_tasks(state), [None; 6]);
 
     // At the next start everything is still there.
     state.save();
     let mut again = Outage::in_folder(dir.0.clone());
-    assert_eq!(open_tasks(again.state()), [None; 5]);
+    assert_eq!(open_tasks(again.state()), [None; 6]);
     assert_eq!(fs::read_to_string(dir.0.join("manual_control.rs")).unwrap(), source);
 }
 

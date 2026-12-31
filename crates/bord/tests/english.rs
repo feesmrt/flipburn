@@ -180,6 +180,7 @@ fn steps(system: System) -> Vec<(&'static str, &'static str)> {
         System::Attitude => ["align", "shortest_way", "align"],
         System::Engine => ["thrust", "mean", "thrust"],
         System::Scanner => ["count", "nearby", "nearest"],
+        System::Defence => ["on_course", "most_urgent", "aim"],
     };
     let right = |n| match (system, n) {
         (System::Attitude, 1) => COMPASS_FIX,
@@ -226,6 +227,9 @@ fn a_whole_playthrough_in_english_has_no_german() {
                     }
                     _ => {}
                 }
+                if system == System::Defence && n == 2 {
+                    practices(&mut s, &mut lines);
+                }
                 if system == System::Engine && n != 1 {
                     engine_flight(&mut s, &source, &mut lines);
                 }
@@ -267,6 +271,27 @@ fn a_whole_playthrough_in_english_has_no_german() {
     });
 }
 
+/// A practice running, one failed for every reason and one passed.
+fn practices(s: &mut Session, lines: &mut Vec<String>) {
+    use mission::defence::{DrillReport, Flaw};
+    let system = System::Defence;
+    s.set_drill(Some((9, 100)));
+    board(s, system, Some(&RunState::Running), lines);
+    for flaw in [
+        Flaw::NoTarget,
+        Flaw::Passing,
+        Flaw::Order,
+        Flaw::NoLead,
+        Flaw::BadLead,
+        Flaw::NoFire,
+        Flaw::Hits,
+    ] {
+        s.record_drill(DrillReport { hull: 40, hits: 5, passed: false, flaw: Some(flaw) });
+        board(s, system, Some(&RunState::Running), lines);
+    }
+    s.record_drill(DrillReport { hull: 94, hits: 1, passed: true, flaw: None });
+}
+
 /// A run with too much thrust and, with the program from `source`, a good one.
 fn engine_flight(s: &mut Session, source: &str, lines: &mut Vec<String>) {
     use mission::{Flight, FlightConfig, Systems, Voyage, burn};
@@ -278,6 +303,8 @@ fn engine_flight(s: &mut Session, source: &str, lines: &mut Vec<String>) {
         boost: true,
         aim: true,
         engine: true,
+        drill: false,
+        guns: false,
     };
     let hot = with_body_of(source, "thrust", "1.0");
     let weak = with_body_of(source, "thrust", "if e.speed < 2.0 { 0.2 } else { 0.0 }");

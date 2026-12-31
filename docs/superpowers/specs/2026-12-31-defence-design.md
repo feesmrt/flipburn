@@ -52,6 +52,11 @@ costs hull but in the learning mode the ship never explodes: at 0 the drill star
 The guns do exactly what the code says. Each task has a template, three hints, fixed checks, one check in flight, a
 shorter way of writing it afterwards, answers of the board computer, German and English.
 
+As built (stage D): three tasks, `fire` is given in the template; one check in flight, for task 3 (the whole program
+takes the guns). The second task is a bug hunt. A practice pretends an acceleration of the ship, because otherwise a
+rock on a collision course stays on one bearing and needs no lead. It is failed below 76 % hull (not only at 0), with
+1,900 rounds, and starts again after ten seconds.
+
 ## Order of the work
 A gun model; B `sim`/`mission` logic with tests; C drawing, input, sounds none; D chapter; each checked and committed
 on its own. Frame time during a swarm at most 1 ms above that without.

@@ -46,6 +46,8 @@ pub struct Display {
     pub mode: String,
     /// The guns fire by themselves.
     pub automatic: bool,
+    /// The player may give the guns orders: then the buttons show.
+    pub armed: bool,
     /// One per rock.
     pub marks: Vec<Mark>,
 }
@@ -121,6 +123,7 @@ impl Voyage {
                 t!("Abwehr: von Hand", "Defence: by hand").into()
             },
             automatic: d.automatic,
+            armed: self.armed(),
             marks,
         })
     }

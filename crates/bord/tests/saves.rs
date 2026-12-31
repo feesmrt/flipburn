@@ -476,7 +476,10 @@ fn a_save_from_before_a_new_chapter_stays_readable() {
     let name = "systemausfall-1.json";
     let mut json: serde_json::Value = serde_json::from_str(&dir.read(name)).unwrap();
     for part in ["progress", "programs"] {
-        json["learning"][part].as_object_mut().unwrap().remove("scanner").unwrap();
+        let part = json["learning"][part].as_object_mut().unwrap();
+        // A save of chapter 4 knows neither the scanner nor the defence.
+        part.remove("scanner").unwrap();
+        part.remove("defence").unwrap();
     }
     dir.write(name, json.to_string());
     assert_eq!(used(&dir.0, mode, slot).learning, Some(before));

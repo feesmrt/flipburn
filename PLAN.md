@@ -95,7 +95,10 @@ The game teaches Rust: failed ship systems are restarted with your own code.
 - [ ] Playthrough by the user, then adjust texts, hints and difficulty
 - [x] Board computer for questions, tips after each task
 - [x] More variety: two bug hunts (chapters 3 and 4), chapter 5 scanner with lists
-- [ ] Then radio message (text) and chapter 6 sequence and orbit (`enum`)
+- [x] Chapter 6 "Defence": the player programs the fire control of the guns,
+      with practice rocks; real keyboard, mouse and understandability still to
+      be judged
+- [ ] Then radio message (text) and chapter 7 sequence and orbit (`enum`)
 - [x] Program code in English: names in player code (functions, fields, files)
       and in `bord`; existing player files converted, with a backup copy
 - [ ] Board computer with an LLM: first locally (e.g. Gemma), then also

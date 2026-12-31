@@ -217,21 +217,23 @@ to date with every change), the next steps in `PLAN.md`.
   with `planet` (without it the station). Tests green, checked on screenshots and
   scripted runs; real mouse, keyboard and understandability still to be judged.
   At 0.05 g flights to the low orbits from far away often find no way.
-- Asteroid defence stage B (`sim::debris`, `sim::hull`, `mission::defence`,
-  spec `docs/superpowers/specs/2026-12-31-defence-design.md`, book page
-  `physics/defence.md`): logic, saves, station repair and reload, balance test;
-  tests green. **Drawing and input are still missing**, so the game calls
-  `Voyage::set_swarms` with `Off` (`game/src/input.rs`), the pause menu has no
-  asteroid setting yet and nothing has been seen on screen. Chapter 6 (stage D)
-  is missing too. `sim::hull` and `kestrel.glb` change together
+- Asteroid defence, logic (`sim::debris`, `sim::hull`, `mission::defence`, book
+  page `physics/defence.md`): saves, station repair and reload, balance test;
+  tests green. `sim::hull` and `kestrel.glb` change together
   (`defence_hull.rs`), `mounts` and `tools/pdc/mounts.json` too.
 - Asteroid defence (spec `docs/superpowers/specs/2026-12-31-defence-design.md`):
   `sim::debris`, `mission::defence`, shown by `game/src/{guns,rocks,defence_hud}.rs`;
   keys held `Ctrl` fire, `Tab` rocks, `Shift`+`P` automatic, `Shift`+`B` practice
   alarm, setting off / rare / often. Looks only live in `mission::defence::effects`.
   Tests green, checked on screenshots and scripted runs; real keyboard, mouse,
-  feel, motion of tracers and balance still to be judged. No learning chapter and
-  no rocks on the map yet.
+  feel, motion of tracers and balance still to be judged. No rocks on the map yet.
+- Chapter 6 "Defence" of the learning mode (`bord` `frame/defence.rs`,
+  `mission::defence::drill`, `Shift`+`B` practice): tests with real compilation,
+  balance over 200 practices, checked on screenshots and scripted runs; real
+  keyboard, mouse and understandability still to be judged. `frame/defence.rs`
+  and `pack_rocks` in `program.rs` change together. A practice pretends an
+  acceleration (`DRILL_THRUST`), otherwise rocks on course need no lead. Orbit
+  is chapter 7.
 - Documentation: book in `docs/src`, English throughout.
 - Later: first-person view in the cockpit that switches to the ship view
   (`CameraMode::Cockpit` is prepared).

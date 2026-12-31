@@ -4,7 +4,9 @@
 //! While something is flying, ship and swarm are advanced tick by tick; otherwise the ship flies
 //! as ever and at most stops at the tick at which a swarm is due.
 
-use super::{AMMUNITION, Defence, Env, Event, Frequency, Gunner, HULL, swarm};
+use super::{
+    AMMUNITION, DRILL_AMMUNITION, Defence, DrillReport, Env, Event, Frequency, Gunner, HULL, swarm,
+};
 use crate::{Crash, Voyage, flight::Phase, station::Site};
 use lang::Text;
 use sim::{Body, Mode, Obstacle, Vec3, clock::TICKS_PER_SECOND, docking};
@@ -44,10 +46,10 @@ impl Voyage {
         self.defence.frequency = frequency;
     }
 
-    /// Whether the guns are at the player's command: not after a crash, in the learning mode only
-    /// during its practice.
-    fn armed(&self) -> bool {
-        self.crash.is_none() && (!self.learning() || self.defence.drill)
+    /// Whether the guns are at the player's command: not after a crash, and in the learning mode
+    /// only once the chapter about them is done ([`crate::Systems::guns`]).
+    pub fn armed(&self) -> bool {
+        self.crash.is_none() && (!self.learning() || self.systems.is_some_and(|s| s.guns))
     }
 
     /// Switches the automatic defence on or off.
@@ -107,21 +109,31 @@ impl Voyage {
         true
     }
 
-    /// The practice of the learning mode: gentle swarms, the ship never explodes. A `gunner`
-    /// takes the guns. Only in the learning mode; `number` picks the swarm.
+    /// The practice of the learning mode: a small swarm that crosses the view, and the ship never
+    /// explodes. A `gunner` takes the guns. It ends by itself; [`Voyage::take_drill_report`] then
+    /// tells how it went. Only in the learning mode; `number` picks the swarm.
     pub fn start_drill(&mut self, number: u64, gunner: Option<Arc<dyn Gunner>>) {
         if !self.learning() || self.crash.is_some() {
             return;
         }
         let defence = &mut self.defence;
         defence.clear();
-        (defence.drill, defence.hull, defence.ammunition) = (true, HULL, AMMUNITION);
-        defence.automatic = gunner.is_none();
+        (defence.drill, defence.hull, defence.ammunition) = (true, HULL, DRILL_AMMUNITION);
+        (defence.automatic, defence.fire) = (true, false);
         defence.set_gunner(gunner);
         defence.practice = number;
+        defence.report = None;
+        defence.record = Default::default();
         let now = self.clock.ticks();
         self.defence.idle(now, false);
-        self.alarm(swarm::seed(&[number]), now);
+        let seed = swarm::seed(&[number]);
+        self.defence.drill_thrust = swarm::drill_thrust(seed);
+        self.alarm(seed, now);
+    }
+
+    /// How the practice went that ended since the last call, if one did.
+    pub fn take_drill_report(&mut self) -> Option<DrillReport> {
+        self.defence.take_report()
     }
 
     /// Ends the practice: rocks gone, hull whole.
@@ -144,11 +156,16 @@ impl Voyage {
     /// A swarm appears at tick `tick`, where clock and ship are.
     fn alarm(&mut self, seed: u64, tick: u64) {
         self.hold_warp_at_one();
-        let thrust = self.vessel.thrust_ahead();
+        let thrust = self.defence_thrust();
         let attitude = self.vessel.render_state(tick).1;
         self.defence.start_swarm(seed, tick, thrust, attitude);
         self.prediction_age = None;
         self.show_hint(ALARM_HINT);
+    }
+
+    /// The acceleration the swarm feels: that of the ship, in a practice the pretended one.
+    fn defence_thrust(&self) -> Vec3 {
+        if self.defence.drill { self.defence.drill_thrust } else { self.vessel.thrust_ahead() }
     }
 
     fn hold_warp_at_one(&mut self) {
@@ -260,7 +277,7 @@ impl Voyage {
     fn defended_tick(&mut self) {
         let tick = self.defence.tick + 1;
         let env = Env {
-            thrust: self.vessel.thrust_ahead(),
+            thrust: self.defence_thrust(),
             from: self.vessel.render_state(tick - 1).1,
             to: self.vessel.render_state(tick).1,
         };
@@ -272,17 +289,22 @@ impl Voyage {
         if out.over {
             self.show_hint(OVER_HINT);
         }
-        let Some(strike) = out.strike else { return };
-        self.show_hint(HIT_HINT);
-        if self.defence.hull > 0 {
+        if out.strike.is_some() {
+            self.show_hint(HIT_HINT);
+            self.defence.record.hit();
+        }
+        // The ship of the learning mode never explodes: its practice just ends.
+        if self.defence.drill {
+            if out.over || self.defence.hull == 0 {
+                let fired = DRILL_AMMUNITION - self.defence.ammunition;
+                let report = self.defence.record.report(self.defence.hull, fired);
+                self.defence.report = Some(report);
+                self.stop_drill();
+            }
             return;
         }
-        if self.defence.drill {
-            // The drill starts again; the ship of the learning mode never explodes.
-            self.defence.practice += 1;
-            let seed = swarm::seed(&[self.defence.practice]);
-            (self.defence.hull, self.defence.ammunition) = (HULL, AMMUNITION);
-            self.alarm(seed, tick);
+        let Some(strike) = out.strike else { return };
+        if self.defence.hull > 0 {
             return;
         }
         self.wreck(

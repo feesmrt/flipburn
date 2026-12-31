@@ -243,6 +243,8 @@ fn outage() -> Voyage {
         boost: true,
         aim: true,
         engine: true,
+        drill: false,
+        guns: false,
     }));
     v.start_outage();
     programs(&mut v);

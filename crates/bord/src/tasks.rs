@@ -13,7 +13,8 @@ use lang::Text;
 
 use crate::Topic::{
     self, AndOr, Arithmetic, Bool, Brackets, Comparison, Debugging, ElseIf, Fields, Float, IfElse,
-    List, Loops, Mut, Optional, OwnFunction, ReturnValue, Semicolon, Sign, Variable,
+    Index, List, Loops, Match, Mut, Optional, OwnFunction, ReturnValue, Semicolon, Sign, Struct,
+    Variable,
 };
 
 /// Stands in the last hint in front of the code.
@@ -49,6 +50,27 @@ pub(crate) enum Expect {
     Positive,
     /// The object with this index in the list, `None`: none.
     Object(Option<usize>),
+    /// A point ahead of the rock, where a round meets it.
+    Aim,
+}
+
+/// A rock of a fixed test: where it is, how it flies, how close it passes and when.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TestRock {
+    pub position: [f64; 3],
+    pub velocity: [f64; 3],
+    pub miss: Option<f64>,
+    pub time: f64,
+}
+
+/// A rock that only matters by its miss and time.
+const fn passing(miss: Option<f64>, time: f64) -> TestRock {
+    TestRock { position: [2000.0, 0.0, 0.0], velocity: [-100.0, 0.0, 0.0], miss, time }
+}
+
+/// A rock to aim at.
+const fn flying(position: [f64; 3], velocity: [f64; 3]) -> TestRock {
+    TestRock { position, velocity, miss: Some(10.0), time: 10.0 }
 }
 
 /// A fixed test list: name and distance in millions of km.
@@ -60,22 +82,28 @@ pub(crate) struct Case {
     pub args: [f64; 3],
     /// The list for the scanner, otherwise empty.
     pub list: TestList,
+    /// The rocks for the defence, otherwise empty.
+    pub rocks: &'static [TestRock],
     pub expected: Expect,
 }
 
 const fn case(function: usize, a: f64, b: f64, expected: Expect) -> Case {
-    Case { function, args: [a, b, 0.0], list: &[], expected }
+    Case { function, args: [a, b, 0.0], list: &[], rocks: &[], expected }
 }
 
 const fn case3(function: usize, a: f64, b: f64, c: f64, expected: Expect) -> Case {
-    Case { function, args: [a, b, c], list: &[], expected }
+    Case { function, args: [a, b, c], list: &[], rocks: &[], expected }
 }
 
 const fn list_case(function: usize, list: TestList, expected: Expect) -> Case {
-    Case { function, args: [0.0; 3], list, expected }
+    Case { function, args: [0.0; 3], list, rocks: &[], expected }
 }
 
-use Expect::{Equals, Negative, Object, Positive};
+const fn rock_case(function: usize, rocks: &'static [TestRock], expected: Expect) -> Case {
+    Case { function, args: [0.0; 3], list: &[], rocks, expected }
+}
+
+use Expect::{Aim, Equals, Negative, Object, Positive};
 
 /// Tasks of chapter 1.
 pub(crate) const EMERGENCY_POWER: [Task; 3] = [
@@ -685,6 +713,168 @@ pub(crate) const SCANNER: [Task; 3] = [
                  Was musst du dir dabei merken?",
             "You are looking for the smallest value on a note you may read only once. What do \
             you have to remember on the way?",
+        ),
+    },
+];
+
+const NEAR: &[TestRock] = &[passing(Some(10.0), 20.0)];
+const CLOSE: &[TestRock] = &[passing(Some(45.0), 20.0)];
+const BESIDE: &[TestRock] = &[passing(Some(80.0), 20.0)];
+const FAR_OFF: &[TestRock] = &[passing(Some(600.0), 20.0)];
+const LEAVING: &[TestRock] = &[passing(None, 0.0)];
+const MIXED: &[TestRock] = &[
+    passing(Some(300.0), 5.0),
+    passing(Some(10.0), 40.0),
+    passing(Some(5.0), 20.0),
+    passing(Some(20.0), 30.0),
+];
+const SOONEST_FIRST: &[TestRock] = &[passing(Some(10.0), 8.0), passing(Some(10.0), 25.0)];
+const SOONEST_LAST: &[TestRock] =
+    &[passing(Some(10.0), 30.0), passing(Some(10.0), 20.0), passing(Some(10.0), 10.0)];
+const NONE_COMING: &[TestRock] = &[passing(Some(400.0), 3.0), passing(None, 0.0)];
+const ONE_LEAVING: &[TestRock] = &[passing(None, 0.0), passing(Some(20.0), 12.0)];
+const SIDEWAYS: &[TestRock] = &[flying([3000.0, 0.0, 0.0], [0.0, 150.0, 0.0])];
+const DOWNWARDS: &[TestRock] = &[flying([0.0, -3000.0, 0.0], [0.0, 0.0, -100.0])];
+const APPROACHING: &[TestRock] = &[flying([600.0, 800.0, 0.0], [-30.0, 0.0, 60.0])];
+const STILL: &[TestRock] = &[flying([0.0, 0.0, 1500.0], [0.0, 0.0, 0.0])];
+
+/// Tasks of chapter 6.
+pub(crate) const DEFENCE: [Task; 3] = [
+    Task {
+        function: "on_course",
+        title: Text::new("Auf Kurs?", "On course?"),
+        instruction: Text::new(
+            "on_course (auf Kurs) soll true antworten, wenn der Brocken näher als 50 m am Schiff \
+                  vorbeikommt. Ist miss None, kommt er nie näher: dann false.",
+            "on_course should answer true when the rock passes the ship closer than 50 m. If miss \
+            is None, it never gets closer: then false.",
+        ),
+        tips: [
+            Text::new(
+                "miss ist keine Zahl, sondern eine Schachtel (Option). Mit einer Zahl vergleichen \
+             kannst du erst, was darin liegt.",
+                "miss is not a number but a box (Option). You can only compare what is inside it \
+             with a number.",
+            ),
+            Text::new(
+                "match r.miss { } öffnet die Schachtel. Darin stehen zwei Zeilen: eine für \
+             Some(m), die mit m vergleicht, und eine für None.",
+                "match r.miss { } opens the box. It has two lines inside: one for Some(m), which \
+             compares with m, and one for None.",
+            ),
+            Text::new(
+                "Ersetze die Zeile false durch: match r.miss {\n    Some(m) => m < 50.0,\n    None \
+             => false,\n}",
+                "Replace the line false with: match r.miss {\n    Some(m) => m < 50.0,\n    None \
+             => false,\n}",
+            ),
+        ],
+        cases: &[
+            rock_case(0, NEAR, Equals(1.0)),
+            rock_case(0, CLOSE, Equals(1.0)),
+            rock_case(0, BESIDE, Equals(0.0)),
+            rock_case(0, FAR_OFF, Equals(0.0)),
+            rock_case(0, LEAVING, Equals(0.0)),
+        ],
+        needs_flight: false,
+        needs: &[Match, Optional, Comparison, Fields, Float],
+        approach_hint: Text::new(
+            "Der Scanner sagt nicht immer, wie knapp es wird. Was soll gelten, wenn die \
+                 Schachtel leer ist, und was, wenn eine Zahl darin liegt?",
+            "The scanner does not always say how close it gets. What should count when the box \
+            is empty, and what when there is a number inside?",
+        ),
+    },
+    Task {
+        function: "most_urgent",
+        title: Text::new("Sabotage an der Zielwahl", "Sabotaged targeting"),
+        instruction: Text::new(
+            "most_urgent (am dringendsten) wurde verfälscht: Zwei Stellen sind falsch. Gesucht ist \
+                  der Platz des Brockens auf Kurs, der zuerst da ist, oder None.",
+            "most_urgent has been sabotaged: two places are wrong. Wanted is the place of the rock \
+            on course that gets here first, or None.",
+        ),
+        tips: [
+            Text::new(
+                "Spiel Computer mit zwei Brocken, beide auf Kurs, time 30 und 10. Was steht am \
+             Ende in best?",
+                "Play computer with two rocks, both on course, time 30 and 10. What is in best at \
+             the end?",
+            ),
+            Text::new(
+                "Sieh dir zwei Stellen an: Womit beginnt die Suche nach dem Kleinsten, und müssen \
+             beide Bedingungen zugleich gelten? Gib report!(\"{}\", index) aus, wenn du sehen \
+             willst, was passiert.",
+                "Look at two places: what does the search for the smallest start with, and must \
+             both conditions hold at once? Use report!(\"{}\", index) to see what happens.",
+            ),
+            Text::new(
+                "soonest beginnt bei f64::INFINITY, und statt || (oder) muss && (und) stehen. \
+             Ersetze die beiden Zeilen durch: let mut soonest = f64::INFINITY;\nif on_course(r) \
+             && r.time < soonest {",
+                "soonest starts at f64::INFINITY, and && (and) has to stand in place of || (or). \
+             Replace the two lines with: let mut soonest = f64::INFINITY;\nif on_course(r) \
+             && r.time < soonest {",
+            ),
+        ],
+        cases: &[
+            rock_case(1, MIXED, Object(Some(2))),
+            rock_case(1, SOONEST_FIRST, Object(Some(0))),
+            rock_case(1, SOONEST_LAST, Object(Some(2))),
+            rock_case(1, ONE_LEAVING, Object(Some(1))),
+            rock_case(1, NONE_COMING, Object(None)),
+            rock_case(1, &[], Object(None)),
+        ],
+        needs_flight: false,
+        needs: &[Debugging, Index, Loops, AndOr, Comparison, IfElse, Variable, Mut, Optional],
+        approach_hint: Text::new(
+            "Geh die Schleife mit zwei Brocken durch. Wann darf best sich ändern, und wann \
+                 nicht?",
+            "Walk through the loop with two rocks. When is best allowed to change, and when not?",
+        ),
+    },
+    Task {
+        function: "aim",
+        title: Text::new("Vorhalten", "Aim ahead"),
+        instruction: Text::new(
+            "aim (zielen) soll den Punkt liefern, an dem der Brocken ist, wenn das Geschoss \
+                  ankommt. Rechne t aus und ergänze x, y und z. Danach die Probe: Shift+B.",
+            "aim should give the point where the rock will be when the round arrives. Work out t \
+            and complete x, y and z. Then the trial: Shift+B.",
+        ),
+        tips: [
+            Text::new(
+                "Erst die Flugzeit: Wie lange braucht ein Geschoss mit SHOT_SPEED für die \
+             Entfernung r.distance?",
+                "First the time of flight: how long does a round with SHOT_SPEED need for the \
+             distance r.distance?",
+            ),
+            Text::new(
+                "let t = r.distance / SHOT_SPEED; Dann jede Zeile: wo er jetzt ist, plus wie er \
+             fliegt mal t.",
+                "let t = r.distance / SHOT_SPEED; Then every line: where it is now, plus how it \
+             flies times t.",
+            ),
+            Text::new(
+                "Mach es bei y und z genauso wie bei x. Ersetze die Zeilen von let t und x durch: \
+             let t = r.distance / SHOT_SPEED;\nx: r.position.x + r.velocity.x * t,",
+                "Do y and z just like x. Replace the lines of let t and x with: let t = \
+             r.distance / SHOT_SPEED;\nx: r.position.x + r.velocity.x * t,",
+            ),
+        ],
+        cases: &[
+            rock_case(2, SIDEWAYS, Aim),
+            rock_case(2, DOWNWARDS, Aim),
+            rock_case(2, APPROACHING, Aim),
+            rock_case(2, STILL, Aim),
+        ],
+        needs_flight: true,
+        needs: &[Struct, Fields, Arithmetic, Variable, Float],
+        approach_hint: Text::new(
+            "Ein Ball, der an dir vorbeirollt: Du wirfst nicht dorthin, wo er ist. Wohin \
+                 dann, und wovon hängt das ab?",
+            "A ball rolling past: you do not throw to where it is. Where then, and what does it \
+            depend on?",
         ),
     },
 ];

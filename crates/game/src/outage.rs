@@ -13,7 +13,8 @@
 //!
 //! - `FLIPBURN_SEQUENCE=A:2,H:6,5:6,-9:40`: key and that many seconds of flight time, one after the
 //!   other. `5` to `9` (with a minus: Shift), `A D W S V C` held, `H M B X` pressed once, `Z`
-//!   ignites or aborts (comma key), `ok` dismisses a message.
+//!   ignites or aborts (comma key), `drill` starts a practice against rocks (`Shift`+`B`), `ok`
+//!   dismisses a message.
 //! - `FLIPBURN_HINTS=<n>`: then reveal this many hints.
 //!
 //! [`OutagePlugin`] registers its setups and the terminal's at `Startup`. In `Update`, chained
@@ -40,6 +41,7 @@ use lang::t;
 use mission::{
     Controls, Systems, Voyage,
     burn::{self, End},
+    defence::Gunner,
     hud,
     layout::Layout,
     light,
@@ -73,6 +75,8 @@ const CHARGING: f64 = 0.5;
 const LONG_AGO: f64 = 10.0;
 /// How often the scanner asks again, in seconds of real time.
 const SCAN: f64 = 1.0;
+/// This long after a failed practice the next one starts, in seconds: time to read why.
+const RETRY: f64 = 10.0;
 
 /// Whether the learning mode was asked for on the command line or environment.
 pub fn requested() -> bool {
@@ -103,6 +107,8 @@ pub fn systems(session: &Session) -> Systems {
         boost: solved(2),
         aim: session.is_unlocked(System::Attitude),
         engine: session.is_unlocked(System::Engine),
+        drill: session.is_unlocked(System::Defence),
+        guns: session.is_done(System::Defence),
     }
 }
 
@@ -142,6 +148,10 @@ pub struct State {
     journey: u64,
     /// Errors from opening the external editor.
     open_errors: (Sender<String>, Receiver<String>),
+    /// Practices against rocks started, which picks the next swarm.
+    drills: u64,
+    /// Seconds until a failed practice starts again by itself.
+    retry: Option<f64>,
     /// Seconds since power was switched on.
     power: Option<f64>,
     /// Battery content in kWh.
@@ -228,6 +238,8 @@ impl State {
             saved: chapter.is_none().then_some(progress),
             journey: 0,
             open_errors: mpsc::channel(),
+            drills: 0,
+            retry: None,
             power: powered.then_some(LONG_AGO),
             charge: if charged { FULL } else { LOW },
             since_scan: SCAN,
@@ -369,6 +381,8 @@ impl State {
     /// Compiles what is unlocked, checks new programs and gives them to the ship; a new journey
     /// starts from scratch.
     fn connect(&mut self, voyage: &mut Voyage) {
+        // A new program takes over a running practice from the start.
+        let mut renewed = false;
         // In order: a solved chapter unlocks the next one within the same frame.
         for system in System::ALL {
             if !self.session.is_unlocked(system) {
@@ -381,6 +395,7 @@ impl State {
                 station.generation = computer.generation();
                 if let Some(program) = computer.program() {
                     self.session.load_program(program);
+                    renewed |= system == System::Defence;
                 }
             }
         }
@@ -392,6 +407,7 @@ impl State {
                 }
             }
             self.session.new_attempt();
+            self.retry = None;
         }
         voyage.set_systems(Some(systems(&self.session)));
         let program = |system| {
@@ -401,6 +417,60 @@ impl State {
         voyage.set_pilot(program(System::Attitude).map(|p| p as Arc<dyn Pilot>));
         let engine = program(System::Engine).map(|p| p as Arc<dyn burn::Program>);
         voyage.set_engine_program(engine, self.session.long_goal());
+        if voyage.defence().drilling() {
+            let crashed =
+                self.station(System::Defence).program().is_none_or(|p| p.problem().is_some());
+            if crashed {
+                // The board shows what went wrong.
+                voyage.stop_drill();
+            } else if renewed {
+                self.start_drill(voyage);
+            }
+        }
+        let defence = voyage.defence();
+        let running = defence.drilling().then(|| (defence.rocks().len(), defence.hull()));
+        self.session.set_drill(running);
+    }
+
+    /// Starts a practice against rocks with the player's program, if there is one.
+    fn start_drill(&mut self, voyage: &mut Voyage) {
+        if !self.session.can_drill() {
+            return;
+        }
+        if let Ok(computer) = &mut self.stations[System::Defence.number()].computer {
+            // Forgets an earlier crash.
+            computer.restart();
+        }
+        let Some(program) = self.station(System::Defence).program() else { return };
+        self.drills += 1;
+        self.retry = None;
+        voyage.start_drill(self.drills, Some(program as Arc<dyn Gunner>));
+    }
+
+    /// `Shift`+`B` and the button: start a practice, or end the one that is running.
+    fn toggle_drill(&mut self, voyage: &mut Voyage) {
+        if voyage.defence().drilling() {
+            self.retry = None;
+            voyage.stop_drill();
+        } else {
+            self.start_drill(voyage);
+        }
+    }
+
+    /// Counts down to the next try after a failed practice. Opening the terminal ends the wait:
+    /// then the code comes first.
+    fn try_again(&mut self, dt: f64, terminal_open: bool, voyage: &mut Voyage) {
+        if terminal_open {
+            self.retry = None;
+        }
+        if let Some(left) = self.retry {
+            if left > dt {
+                self.retry = Some(left - dt);
+            } else {
+                self.start_drill(voyage);
+                self.retry = None;
+            }
+        }
     }
 
     /// Feeds flight readings and burns of the voyage into the session.
@@ -414,6 +484,11 @@ impl State {
         }
         let engine = voyage.engine();
         self.session.set_burn(engine.burning(), engine.temperature());
+        if let Some(report) = voyage.take_drill_report() {
+            self.session.record_drill(report);
+            let again = !report.passed && !self.session.is_done(System::Defence);
+            self.retry = again.then_some(RETRY);
+        }
     }
 
     /// After `dt` seconds: at most once per second the scanner looks again, from the ship to the
@@ -569,6 +644,7 @@ impl State {
             "B" => voyage.set_throttle(1.0),
             "X" => voyage.set_throttle(0.0),
             "Z" => voyage.ignite(),
+            "drill" => self.toggle_drill(voyage),
             "ok" => self.session.dismiss_message(),
             _ => {
                 let Ok(number) = key.parse::<i32>() else { return };
@@ -612,6 +688,7 @@ struct Line(usize);
 enum Knob {
     Tip,
     Open,
+    Drill,
 }
 /// Text of a button.
 #[derive(Component)]
@@ -706,8 +783,9 @@ fn setup(mut commands: Commands) {
     for i in 0..LINES {
         commands.spawn((line(""), BackgroundColor(Color::NONE), Line(i), ChildOf(panel)));
     }
-    let knobs = commands.spawn((Node::default(), ChildOf(panel))).id();
-    for knob in [Knob::Tip, Knob::Open] {
+    let row = Node { flex_wrap: FlexWrap::Wrap, ..default() };
+    let knobs = commands.spawn((row, ChildOf(panel))).id();
+    for knob in [Knob::Tip, Knob::Open, Knob::Drill] {
         let node = Node {
             border: UiRect::all(Val::Px(1.0)),
             justify_content: JustifyContent::Center,
@@ -807,7 +885,10 @@ fn engine(
     let l = options.layout([f64::from(window.x), f64::from(window.y)]);
     let s = l.scale;
     let px = |v: f64| Val::Px(v as f32);
-    let ship = screen.0.view == ViewKind::Ship && power.on && voyage.crash().is_none();
+    let ship = screen.0.view == ViewKind::Ship
+        && power.on
+        && voyage.crash().is_none()
+        && !voyage.defence().drilling();
     let engine = voyage.engine();
     let run = engine.shown();
     let burning = engine.burning().is_some();
@@ -934,6 +1015,10 @@ fn keys(
     if clicked(Knob::Open) {
         terminal.show();
     }
+    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    if shift && keys.just_pressed(KeyCode::KeyB) || clicked(Knob::Drill) {
+        state.toggle_drill(game.voyage());
+    }
 }
 
 /// Every frame before the clock: hands the programs to the voyage, runs the picture script, saves
@@ -1012,6 +1097,7 @@ pub(crate) fn check(
     mut game: ResMut<Game>,
     mut outage: ResMut<Outage>,
     mut power: ResMut<Power>,
+    terminal: Res<Terminal>,
 ) {
     let state = outage.state();
     // With the menu open the time on board stands still too.
@@ -1026,6 +1112,7 @@ pub(crate) fn check(
         });
     }
     state.check(game.voyage());
+    state.try_again(dt, terminal.open, game.voyage());
     state.scan(dt, game.voyage());
     state.save();
     let now = state.electricity(dt);
@@ -1063,7 +1150,10 @@ fn overlay(
     let s = l.scale;
     let calm = game.voyage().crash().is_none();
     let message = state.session.message().filter(|_| calm);
-    let battery = (calm && power.on && screen.0.view == ViewKind::Ship).then(|| state.battery());
+    // In a practice the defence panel stands where the battery does.
+    let quiet = !game.voyage().defence().drilling();
+    let battery =
+        (calm && quiet && power.on && screen.0.view == ViewKind::Ship).then(|| state.battery());
     // Below everything the performance display takes at the top right.
     let below = occupied.0.iter().filter(|r| r.min[1] <= 10.0 && r.min[0] > window_right(&l));
     let below = below.map(|r| r.min[1] + r.size[1]).fold(0.0, f64::max);
@@ -1226,13 +1316,29 @@ fn draw(
     let tip = next.filter(|_| state.tips_shown());
     // In a tiny window the long names do not fit side by side.
     let narrow = area.size[0] < 300.0 * s;
+    let practice = system == System::Defence && state.session.can_drill();
+    // Three buttons beside each other need the short names sooner.
+    let narrow = narrow || practice && area.size[0] < 450.0 * s;
     let label = |knob| match knob {
+        Knob::Tip if narrow && practice => next.map_or_else(
+            || t!("Tipp", "Hint").into(),
+            |n| t!(format!("Tipp {n}"), format!("Hint {n}")),
+        ),
         Knob::Tip => next.map_or_else(
             || t!("Keine Tipps", "No hints").into(),
             |n| t!(format!("Tipp {n}  (3)"), format!("Hint {n}  (3)")),
         ),
         Knob::Open if narrow => "Code (.)".into(),
         Knob::Open => t!("Programmieren (.)", "Write code (.)").into(),
+        Knob::Drill if voyage.defence().drilling() => {
+            if narrow {
+                t!("Abbrechen", "Stop").into()
+            } else {
+                t!("Abbrechen (Shift+B)", "Stop (Shift+B)").into()
+            }
+        }
+        Knob::Drill if narrow => t!("Probe", "Trial").into(),
+        Knob::Drill => t!("Probe (Shift+B)", "Trial (Shift+B)").into(),
     };
 
     for (mut text, mut font, mut tint, mut node, row, bg, title, status, knob) in &mut texts {
@@ -1264,8 +1370,9 @@ fn draw(
     }
 
     for (&knob, interaction, mut node, mut bg, mut border) in &mut knobs {
-        let on = knob == Knob::Open || tip.is_some();
+        let on = knob != Knob::Tip || tip.is_some();
         let mut new = node.clone();
+        new.display = if knob == Knob::Drill && !practice { Display::None } else { Display::Flex };
         new.margin = UiRect { top: px(7.0 * s), right: px(7.0 * s), ..default() };
         new.padding = UiRect::axes(px(8.0 * s), px(3.0 * s));
         new.border_radius = BorderRadius::all(px(4.0 * s));

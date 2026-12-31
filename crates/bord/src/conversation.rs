@@ -102,7 +102,7 @@ impl Context<'_> {
 
 /// Questions about using the terminal and about words that are not a building
 /// block. Each is recognised by its first German phrase further below.
-const CANNED: [(Phrases, Text); 5] = [
+const CANNED: [(Phrases, Text); 7] = [
     (
         Phrases {
             de: &[
@@ -154,6 +154,31 @@ const CANNED: [(Phrases, Text); 5] = [
              geht. Den Wert, der dort schon steht, ersetzt du.",
             "In the box with the code, between { and } of the function the task is about. \
              Replace the value that is already there.",
+        ),
+    ),
+    (
+        Phrases {
+            de: &["vorhalt", "vorhalten", "vorhaltepunkt", "warum treffe ich nicht"],
+            en: &["aim ahead", "lead the target", "leading", "why do i miss"],
+        },
+        Text::new(
+            "Das Geschoss braucht Zeit. Der Brocken fliegt in der Zeit weiter. Du zielst also \
+             nicht dorthin, wo er ist, sondern wo er sein wird: jetziger Ort plus velocity mal \
+             Flugzeit.",
+            "The round takes time. The rock moves on in that time. So you do not aim at where it \
+             is but at where it will be: its place now plus velocity times the time of flight.",
+        ),
+    ),
+    (
+        Phrases {
+            de: &["was ist miss", "was bedeutet miss", "was heißt miss"],
+            en: &["what is miss", "what does miss mean"],
+        },
+        Text::new(
+            "miss sagt, wie nah der Brocken am Schiff vorbeikommt, in Metern. Es ist eine Option: \
+             None heißt, dass er nie näher kommt als jetzt. Dann fliegt er weg.",
+            "miss says how close the rock will pass the ship, in meters. It is an Option: None \
+             means that it never gets closer than now. Then it is flying away.",
         ),
     ),
     (
@@ -372,8 +397,12 @@ pub fn answer(question: &str, context: &Context) -> Answer {
     // answers. And "how do i save a value" means the variable.
     let stores_value = lang::current() == Lang::English
         && words.iter().any(|w| ["value", "number", "result"].contains(&w.as_str()));
+    // Lead and miss only mean something where there are rocks.
+    let lists = matches!(context.system, System::Scanner | System::Defence);
     let applies = |first_item: &str| {
-        (context.system != System::Scanner || first_item != "&" && first_item != "schleife")
+        (!lists || first_item != "&" && first_item != "schleife")
+            && (context.system == System::Defence
+                || first_item != "vorhalt" && first_item != "was ist miss")
             && !(stores_value && first_item == "wie speichere ich")
     };
     if let Some((_, text)) = CANNED
@@ -625,7 +654,10 @@ fn words(text: &str) -> Vec<String> {
 /// be wrong.
 const EVERYDAY_WORDS: Phrases = Phrases {
     de: &["komme", "kommt", "keiner", "werte", "machen", "leite", "schreiben"],
-    en: &["point", "there", "where", "three", "right", "write", "while", "would", "start"],
+    en: &[
+        "point", "there", "where", "three", "right", "write", "while", "would", "start", "math",
+        "watch", "catch",
+    ],
 };
 
 /// In English a plural s hardly counts: "loops" is "loop".

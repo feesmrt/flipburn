@@ -83,6 +83,8 @@ flight.
 The rocks drift relative to you: what was aimed at the ship while the engine
 burned can miss once you cut it.
 
-The learning mode has no swarms.
+The learning mode has no swarms of its own. Its [chapter 6](../learning/chapters.md#the-guns-in-chapter-6)
+lets you program the guns and starts practices with `Shift`+`B`; only after that
+chapter are fire, choice and automatic yours there.
 
 How it is computed: [Asteroid defence](../physics/defence.md).

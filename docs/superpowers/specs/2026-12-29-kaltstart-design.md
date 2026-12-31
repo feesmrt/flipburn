@@ -23,7 +23,8 @@ system after another, and then really flies with it.
 | 3 | Attitude control | `lageregelung.rs` | arithmetic with measured values, `let` | Nose turns to the target |
 | 4 | Engine | `triebwerk.rs` | several conditions, own function | Ship accelerates |
 | 5 | Sensors | `sensoren.rs` | lists, `for`, `Option`, `match` | Names, map, distances |
-| 6 | Orbit | `orbit.rs` | `enum`, states | own orbit autopilot |
+| 6 | Defence | `defence.rs` | `match`, bug hunt, `struct` | fire control of the guns (see the defence design) |
+| 7 | Orbit | `orbit.rs` | `enum`, states | own orbit autopilot |
 
 After that: asteroids and PDCs, station and docking.
 
@@ -73,7 +74,7 @@ manually. Manual control is unlocked again before attitude control, with a simpl
 - Locked until then, including via buttons: turn, hold, attitude thrusters, thrust.
   A note names the failed system.
 - Unlocked per task, see chapter 2.
-- Autopilot (P) and orbit (4) remain locked until chapter 6.
+- Autopilot (P) and orbit (4) remain locked until chapter 7.
 - X (thrust off) is always allowed as an emergency stop.
 
 ## Technical
@@ -89,4 +90,4 @@ manually. Manual control is unlocked again before attitude control, with a simpl
 ## Order
 First the on-board terminal, then several systems with chapters 1 and 2 before the
 existing attitude control, then chapter 4. After that the user should play before
-chapters 5 and 6 are made.
+chapters 5 to 7 are made.

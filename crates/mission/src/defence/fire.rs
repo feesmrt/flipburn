@@ -73,6 +73,32 @@ pub struct RockView {
     pub radius: f64,
     /// s until it strikes, if it is on its way here.
     pub time_to_hit: Option<f64>,
+    /// How close its centre will come to the middle of the ship, m; `None` if it never gets
+    /// closer than it is now.
+    pub miss: Option<f64>,
+    /// s until it is closest.
+    pub time: f64,
+}
+
+/// When a rock is closest to the middle of the ship within the next 90 s, and how close, if
+/// thrust (m/s², ecliptic axes) stays as it is: `(miss, time)`; the miss is `None` if it is
+/// closest now.
+pub(crate) fn closest(position: Vec3, velocity: Vec3, thrust: Vec3) -> (Option<f64>, f64) {
+    let at = |t: f64| position + velocity * t - thrust * (0.5 * t * t);
+    let (mut best, mut time) = (position.length(), 0.0);
+    let mut from = position;
+    for i in 1..=(AHEAD / PIECE) as u32 {
+        let to = at(f64::from(i) * PIECE);
+        // Closest point of this straight piece.
+        let way = to - from;
+        let along = (-from.dot(way) / way.dot(way).max(f64::MIN_POSITIVE)).clamp(0.0, 1.0);
+        let d = (from + way * along).length();
+        if d < best {
+            (best, time) = (d, (f64::from(i - 1) + along) * PIECE);
+        }
+        from = to;
+    }
+    ((time > 0.0).then_some(best), time)
 }
 
 /// The guns in the hands of a program. It is asked a fixed number of times per second of
@@ -213,10 +239,12 @@ pub(crate) fn ordered(
         let mount = &MOUNTS[gun];
         let point = order.point + rock.vel * since - attitude.rotate(mount.pivot());
         let direction = attitude.inverse().rotate(point).normalize();
+        // Beyond the range a round would only be wasted.
+        let close = point.length() <= RANGE;
         mount.reaches(direction).then_some(Task {
             rock: order.rock,
             direction,
-            fire: order.permit[gun],
+            fire: order.permit[gun] && close,
         })
     })
 }
