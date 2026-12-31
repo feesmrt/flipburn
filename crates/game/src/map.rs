@@ -173,6 +173,7 @@ pub fn setup(
             ..default()
         }),
         Tonemapping::ReinhardLuminance,
+        crate::ship_view::grading(),
         crate::ship_view::bloom(),
         Transform::default(),
         layer(SCENE_LAYER),

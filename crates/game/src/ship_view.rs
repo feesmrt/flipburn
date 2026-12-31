@@ -25,6 +25,7 @@ use bevy::{
     mesh::{Indices, PrimitiveTopology},
     post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter},
     prelude::*,
+    render::view::{ColorGrading, ColorGradingSection},
 };
 use mission::{
     blast,
@@ -58,6 +59,8 @@ pub const NEAR: f32 = 0.5;
 const HATCH_NEAR: f32 = 0.05;
 /// Fill light in cd/m², colourless: just enough that the outline does not vanish.
 const AMBIENT: f32 = 6.0;
+/// Added to dark colours by [`grading`]; far below the first step of an 8 bit sRGB image (3e-4).
+const BLACK_LIFT: f32 = 1e-6;
 /// Only from this brightness (after exposure) does light spread: glow, windows, plume, Sun and
 /// bright stars, but not the paint in sunlight.
 const BLOOM_THRESHOLD: f32 = 1.6;
@@ -166,6 +169,13 @@ pub fn ambient() -> GlobalAmbientLight {
     GlobalAmbientLight { color: Color::WHITE, brightness: AMBIENT, ..default() }
 }
 
+/// Lifts pure black by an invisible amount before tonemapping. `ReinhardLuminance` divides by the
+/// luminance, so exactly black pixels become NaN: Metal turns that into 0, but on Windows
+/// whatever is blended over them later (text, borders, soft shadows) got holes there.
+pub fn grading() -> ColorGrading {
+    ColorGrading { shadows: ColorGradingSection { lift: BLACK_LIFT, ..default() }, ..default() }
+}
+
 /// Spreads only bright spots and takes nothing away from the rest.
 pub fn bloom() -> Bloom {
     Bloom {
@@ -200,6 +210,7 @@ pub fn setup(
         }),
         // Keeps the hues: TonyMcMapface made the orange-red glow look pale.
         Tonemapping::ReinhardLuminance,
+        grading(),
         bloom(),
         Transform::default(),
         environment,
