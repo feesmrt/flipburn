@@ -8,6 +8,7 @@ use crate::fleet::design;
 use lang::t;
 use sim::{
     Quat, Vec3,
+    attitude::NOSE,
     debris::{Field, Rng, Size},
 };
 
@@ -88,39 +89,89 @@ pub(crate) fn due(seed: u64, frequency: Frequency, windows: [(u64, u64); 2]) -> 
         .collect()
 }
 
-/// Share of rocks aimed at the ship.
-const AIMED: f64 = 0.6;
+/// Share of rocks that meet the ship if it goes on as it is.
+const ON_PATH: f64 = 0.45;
+/// Share of rocks that meet it if it switches its engine off (or on): whoever evades like that
+/// flies into them instead.
+const BESIDE: f64 = 0.25;
+/// Half the opening angle of the stream, as the largest sideways part of a direction.
+const WIDTH: f64 = 0.45;
+/// Acceleration that evading by switching the engine on is judged with, m/s².
+const EVASION: f64 = 3.0;
 
-/// Puts a new swarm into the field: rocks 6 to 10 km away at 120 to 300 m/s. The aimed ones meet
-/// the ship if `thrust` (m/s², ecliptic axes) and `attitude` stay as they are.
-pub(crate) fn spawn(field: &mut Field, thrust: Vec3, attitude: Quat) {
-    let mut rng = field.rng;
+/// What the ship accelerates with (m/s², ecliptic axes) once it has switched its engine off, or on
+/// if it is off.
+pub(crate) fn switched(thrust: Vec3, attitude: Quat) -> Vec3 {
+    if thrust.length() > 0.05 { Vec3::ZERO } else { attitude.rotate(NOSE) * EVASION }
+}
+
+/// Ticks after the alarm at which the waves of a stream come.
+const WAVES: [u64; 3] = [0, 9 * 64, 18 * 64];
+
+/// What is still to come of a swarm: a wide stream of rocks from one side. It arrives in waves, and
+/// each wave meets the course the ship is on when the wave comes into sight. So evading helps
+/// against the rocks that are there already, not against the whole stream.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Stream {
+    /// Where the rocks come from, unit vector, ecliptic axes.
+    pub source: Vec3,
+    /// Ticks of the waves still to come, in order.
+    pub waves: Vec<u64>,
+    /// Its own chance: what the guns do meanwhile does not matter.
+    pub rng: Rng,
+}
+
+impl Stream {
+    /// A stream that begins at `tick`.
+    pub fn new(seed: u64, tick: u64) -> Self {
+        let mut rng = Rng(seed);
+        let source = rng.direction();
+        Self { source, waves: WAVES.map(|t| tick + t).to_vec(), rng }
+    }
+
+    /// Puts the waves due at `tick` into the field; `true` if one came. `thrust` (m/s²,
+    /// ecliptic axes) and `attitude` are those of the ship now.
+    pub fn advance(&mut self, field: &mut Field, tick: u64, thrust: Vec3, attitude: Quat) -> bool {
+        let due = self.waves.iter().take_while(|&&t| t <= tick).count();
+        for _ in self.waves.drain(..due) {
+            wave(field, &mut self.rng, self.source, thrust, attitude);
+        }
+        due > 0
+    }
+}
+
+/// One wave: rocks 6 to 10 km away at 150 to 300 m/s. Some meet the ship if `thrust` and
+/// `attitude` stay as they are, some if the engine is switched, the others pass by.
+fn wave(field: &mut Field, rng: &mut Rng, source: Vec3, thrust: Vec3, attitude: Quat) {
     let reach = design(field.ship).swarm_aim;
-    let count = 5 + rng.bits() % 10;
+    let evading = switched(thrust, attitude);
+    let count = 3 + rng.bits() % 2;
     for i in 0..count {
         let size = match rng.unit() {
             x if x < 0.55 => Size::Small,
             x if x < 0.90 => Size::Medium,
             _ => Size::Large,
         };
-        let from = rng.direction();
+        let from = (source + rng.direction() * (WIDTH * rng.unit())).normalize();
         let distance = rng.range(6e3, 10e3);
-        let speed = rng.range(120.0, 300.0);
+        let speed = rng.range(150.0, 300.0);
         let pos = from * distance;
         // The first one always comes our way.
-        let goal = if rng.unit() < AIMED || i == 0 {
-            attitude.rotate(Vec3::new(rng.range(-reach, reach), 0.0, 0.0))
+        let fate = if i == 0 { 0.0 } else { rng.unit() };
+        let mut hull = || attitude.rotate(Vec3::new(rng.range(-reach, reach), 0.0, 0.0));
+        let (goal, along) = if fate < ON_PATH {
+            (hull(), thrust)
+        } else if fate < ON_PATH + BESIDE {
+            (hull(), evading)
         } else {
             let aside = rng.direction();
             let aside = (aside - from * aside.dot(from)).normalize();
-            aside * rng.range(250.0, 1200.0)
+            (aside * rng.range(250.0, 1200.0), thrust)
         };
         let time = distance / speed;
-        let vel = (goal - pos) * (1.0 / time) + thrust * (0.5 * time);
+        let vel = (goal - pos) * (1.0 / time) + along * (0.5 * time);
         field.add(size, pos, vel);
     }
-    // Spin and breaking go on with the same chance.
-    field.rng = Rng(rng.bits() ^ field.rng.0);
 }
 
 /// Acceleration that a practice swarm pretends the ship has, m/s². It makes the rocks cross, so

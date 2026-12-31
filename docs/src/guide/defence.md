@@ -77,8 +77,17 @@ costs the Swift more and the larger ships less. A hit shakes the view and costs 
 rounds. Both are free. Hull, rounds, mode and a running swarm are saved with the
 flight.
 
-The rocks drift relative to you: what was aimed at the ship while the engine
-burned can miss once you cut it.
+## Evading
+
+The rocks fly straight; what meets you depends on your thrust. The panel tells
+both: **on course 6 · engine off 3** means that six rocks strike if you fly on
+and three if you cut the engine (`P` takes over by hand, `X` cuts it). Coasting it
+says *engine on* instead. Turning the nose aside helps too, but takes time.
+
+The rocks come in three waves from one side, and each wave meets the course you are
+on by then. One evasion therefore avoids only a part, and the guns do the rest;
+whoever keeps watching and switches again avoids more. Afterwards `P` lets the
+autopilot plan anew. It never evades by itself.
 
 The learning mode has no swarms of its own. Its [chapter 6](../learning/chapters.md#the-guns-in-chapter-6)
 lets you program the guns and starts practices with `Shift`+`B`; only after that

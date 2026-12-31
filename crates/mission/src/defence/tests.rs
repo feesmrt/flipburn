@@ -363,6 +363,31 @@ fn a_save_in_the_middle_of_a_swarm_goes_on_the_same() {
 }
 
 #[test]
+fn a_save_with_waves_still_to_come_goes_on_the_same() {
+    let mut v = underway();
+    assert!(v.practice_alarm());
+    let start = v.clock.ticks();
+    let save = v.to_json().unwrap();
+    assert_eq!(save["defence"]["field"]["stream"][1].as_array().unwrap().len(), 2);
+    let mut loaded = Voyage::from_json(&save).unwrap();
+    let (mut seed, mut other) = (3, 8);
+    let first = v.defence.field.last_id;
+    for k in 1..=25 {
+        run_to(&mut v, start + k * 64, 0.05, &mut seed);
+        run_to(&mut loaded, start + k * 64, 0.11, &mut other);
+        assert_eq!(state(&v), state(&loaded), "{k}");
+    }
+    assert!(v.defence.field.last_id > first, "the later waves came");
+    // A save from before the waves: its rocks are all there are.
+    let mut old = save;
+    old["defence"]["field"].as_object_mut().unwrap().remove("stream");
+    let mut old = Voyage::from_json(&old).unwrap();
+    old.defence.automatic = false;
+    run_to(&mut old, start + 20 * 64, 0.05, &mut seed);
+    assert_eq!(old.defence.field.last_id, first);
+}
+
+#[test]
 fn an_old_save_is_whole_full_and_automatic() {
     let v = voyage();
     let save = v.to_json().unwrap();

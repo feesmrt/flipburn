@@ -162,9 +162,9 @@ own design, is built and then tried by the user.
       impossible or too late; the autopilot's old plan disappears by hand. Built so that manoeuvre
       points (variant C, also set by programs) fit in later; book `guide/map.md`, `physics/preview.md`;
       feel and understandability still to be judged
-- [ ] 1c. (proposal) Evading rocks as a real tactic: today cutting the engine makes every aimed rock
-      miss, because all of them are aimed at the thrust of that moment. A swarm as a wide
-      stream instead: evading avoids part of it, the guns do the rest
+- [x] 1c. Evading rocks as a real tactic (`docs/superpowers/specs/2026-12-31-evading-design.md`):
+      a stream from one side in three waves, some rocks wait for whoever evades; the panel says how
+      many strike either way. Feel still to be judged
 - [ ] 2. One game instead of two: prologue, then free play; scanner, defence and
       solar arrays become projects in any order. Every program can be written or
       bought (dear: several good trading flights). Harbor 1 gives an emergency

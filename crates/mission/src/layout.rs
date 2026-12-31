@@ -654,7 +654,8 @@ impl Layout {
         // No line lower than its text.
         let text = |height: f64, points: f64| (height * s).max(1.25 * self.font(points));
         let shown = |height: f64| if swarm { height } else { 0.0 };
-        let alarm = line(shown(text(15.0, 11.0)), shown(2.0));
+        // Two lines of text.
+        let alarm = line(shown(2.0 * text(14.0, 11.0)), shown(2.0));
         let gauge = line(text(13.0, 10.5), 1.0);
         let bar = line(3.0 * s, shown(5.0));
         let button = line(shown(text(19.0, 10.0) + 2.0), 0.0);

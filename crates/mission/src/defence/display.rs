@@ -32,7 +32,8 @@ pub struct Mark {
 /// Everything about the defence that the ship view shows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Display {
-    /// Count and time to the first hit while a swarm is around.
+    /// While a swarm is around, in two lines: count and time to the first hit; then how many are
+    /// on course now and how many would be with the engine switched.
     pub alarm: Option<String>,
     /// "Rumpf 82 %".
     pub hull: String,
@@ -116,6 +117,20 @@ impl Voyage {
                 format!("Asteroiden: {count} · keiner auf Kurs"),
                 format!("Asteroids: {count} · none on course")
             ),
+        });
+        // The practice pretends a thrust that no switch can change.
+        let alarm = alarm.map(|first| {
+            if d.drill {
+                return first;
+            }
+            let (now, other) = d.threats();
+            let burning = self.vessel.main_engine() > 0.05;
+            let switched =
+                if burning { t!("ohne Schub", "engine off") } else { t!("mit Schub", "engine on") };
+            t!(
+                format!("{first}\nauf Kurs {now} · {switched} {other}"),
+                format!("{first}\non course {now} · {switched} {other}")
+            )
         });
         let (hull, rounds) = (d.hull, hud::grouped(f64::from(d.ammunition), 0));
         Some(Display {

@@ -3,7 +3,7 @@
 //! automatic defence. A running swarm is saved with its rounds. The practice of the learning mode
 //! is not saved.
 
-use super::{Course, Defence, Frequency, HULL, Schedule, Turret};
+use super::{Course, Defence, Frequency, HULL, Schedule, Turret, swarm::Stream};
 use crate::fleet::design;
 use crate::save::{bad, boolean, field, int, list, optional, read_vec3, vec3};
 use serde_json::{Value, json};
@@ -75,6 +75,9 @@ pub(crate) fn write(d: &Defence) -> Option<Value> {
             "courses": courses,
             "turrets": turrets,
         });
+        if let Some(stream) = d.stream.as_ref().filter(|s| !s.waves.is_empty()) {
+            out["field"]["stream"] = json!([vec3(stream.source), stream.waves, stream.rng.0]);
+        }
     }
     Some(out)
 }
@@ -162,6 +165,16 @@ pub(crate) fn read(v: &Value, now: u64, ship: ShipId) -> Result<Defence, String>
         });
     }
     d.field = out;
+    // Saves from before had all rocks in sight at once.
+    if let Some(stream) = f.get("stream") {
+        let [source, waves, rng] = row::<3>(stream, "stream")?;
+        let waves = waves.as_array().filter(|w| w.len() <= 8).ok_or_else(|| bad("stream"))?;
+        d.stream = Some(Stream {
+            source: point(source, "stream", 1.1)?,
+            waves: waves.iter().map(|t| whole(t, "stream", TICKS)).collect::<Result<_, _>>()?,
+            rng: Rng(rng.as_u64().ok_or_else(|| bad("stream"))?),
+        });
+    }
     for course in list(f, "courses", 2 * MAX_ROCKS)? {
         let [rock, hit] = row::<2>(course, "courses")?;
         let hit = (!hit.is_null()).then(|| whole(hit, "courses", TICKS)).transpose()?;

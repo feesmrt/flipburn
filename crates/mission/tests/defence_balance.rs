@@ -288,10 +288,20 @@ fn defend(ship: ShipId, helm: Helm, g: f64) -> (f64, f64, f64) {
 #[test]
 fn balance_of_every_ship() {
     println!("ship       helm    thrust  survived  hull lost  rounds");
+    // Every ship on a core of its own, the results in order.
+    let results: Vec<_> = std::thread::scope(|scope| {
+        let threads: Vec<_> = [ShipId::Swift, ShipId::Kestrel, ShipId::Heron, ShipId::Albatross]
+            .into_iter()
+            .flat_map(|ship| [Helm::Still, Helm::Turned].map(|helm| (ship, helm)))
+            .map(|(ship, helm)| scope.spawn(move || [0.3, 0.0].map(|g| defend(ship, helm, g))))
+            .collect();
+        threads.into_iter().flat_map(|t| t.join().expect("balance")).collect()
+    });
+    let mut results = results.into_iter();
     for ship in [ShipId::Swift, ShipId::Kestrel, ShipId::Heron, ShipId::Albatross] {
         for helm in [Helm::Still, Helm::Turned] {
             for g in [0.3, 0.0] {
-                let (survived, lost, rounds) = defend(ship, helm, g);
+                let (survived, lost, rounds) = results.next().unwrap();
                 let how = if helm == Helm::Still { "still" } else { "turned" };
                 println!(
                     "{:<10} {how:<7} {g:>4} g  {:>7.1}%  {lost:>8.1}%  {rounds:>6.0}",
@@ -307,5 +317,78 @@ fn balance_of_every_ship() {
                 }
             }
         }
+    }
+}
+
+/// What a pilot without guns does against a swarm.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Evade {
+    /// Flies on.
+    No,
+    /// Cuts the engine once at the alarm.
+    Cut,
+    /// Switches the engine whenever fewer rocks would strike then.
+    Switch,
+    /// Turns the nose aside and burns on.
+    Aside,
+}
+
+/// One simple move helps but does not win alone; a pilot who keeps watching the display and
+/// switches again for every wave gets through.
+#[test]
+fn balance_of_evading() {
+    println!("evading  guns  survived  hull lost  rounds");
+    let fly = |how: Evade, guns: bool| {
+        let (mut survived, mut lost, mut rounds) = (0_u32, 0.0, 0.0);
+        for run in 0..RUNS {
+            let mut rng = Rng(run + 1000);
+            let mut attitude = Quat::look_along(rng.direction(), rng.direction());
+            let aside = attitude.rotate(Vec3::Z);
+            let (mut on, mut rate, mut waited) = (true, 0.0, 0);
+            let push = |on: bool, q: Quat| q.rotate(NOSE) * if on { 0.3 * G0 } else { 0.0 };
+            let mut d = Defence::default();
+            d.set_automatic(guns);
+            d.start_swarm(run, 0, push(true, attitude), attitude);
+            while d.running() && d.hull() > 0 {
+                let from = attitude;
+                waited += 1;
+                // A pilot needs three seconds to react.
+                if waited > 3 * 64 {
+                    match how {
+                        Evade::No => {}
+                        Evade::Cut => on = false,
+                        Evade::Switch => {
+                            let (now, other) = d.threats();
+                            if other < now {
+                                (on, waited) = (!on, 0);
+                            }
+                        }
+                        Evade::Aside => {
+                            attitude = steer(attitude, aside, &mut rate, ShipId::Kestrel);
+                        }
+                    }
+                }
+                d.tick(Env { thrust: push(on, attitude), from, to: attitude });
+            }
+            survived += u32::from(d.hull() > 0);
+            lost += f64::from(HULL - d.hull());
+            rounds += f64::from(AMMUNITION - d.ammunition());
+        }
+        let runs = RUNS as f64;
+        let (survived, lost) = (100.0 * f64::from(survived) / runs, lost / runs);
+        println!("{how:<7?}  {guns:<5} {survived:>7.1}%  {lost:>8.1}%  {:>6.0}", rounds / runs);
+        (survived, lost)
+    };
+    let (_, stay) = fly(Evade::No, false);
+    for how in [Evade::Cut, Evade::Switch, Evade::Aside] {
+        let (_, lost) = fly(how, false);
+        assert!(lost < 0.85 * stay, "{how:?} helps: {lost} of {stay}");
+        if how == Evade::Switch {
+            assert!(lost < 10.0, "watching pays: {lost}");
+        } else {
+            assert!(lost > 0.15 * stay, "{how:?} does not win alone: {lost} of {stay}");
+        }
+        let (survived, _) = fly(how, true);
+        assert!(survived >= 99.0, "{how:?}: {survived}");
     }
 }

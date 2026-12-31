@@ -79,8 +79,11 @@ place, speed and size it learns how close each rock will pass the ship's centre
 
 ## Swarms
 
-A swarm is 5 to 14 rocks, 6 to 10 km away, at 120 to 300 m/s. About 60 % are
-aimed at the ship as it accelerates at that moment, the others pass by.
+A swarm is a stream of 9 to 12 rocks from one side, at 150 to 300 m/s. It comes
+in three waves, at the alarm and 9 and 18 s later, each 6 to 10 km away. In each
+wave about 45 % meet the ship as it accelerates at that moment, about 25 % meet it
+if it switches its engine off (or, coasting, on with 3 m/s²), the others pass by.
+So evading helps against the rocks in sight, not against the whole stream.
 
 The setting is none, rare (one swarm per leg, the default) or often (three). A
 leg's swarms are due at whole ticks within boost and brake, drawn from a seed of
@@ -142,9 +145,18 @@ rock, wrong order, no lead, wrong lead, never fired, too many hits).
 
 | Defence | Thrust | Survived | Hull lost | Hits | Rounds, mean (most) | Seconds, 5 % / median / 95 % |
 |---|---|---|---|---|---|---|
-| automatic | 0.3 g | 100 % | 0.2 % | 0.01 | 1194 (2523) | 48 / 63 / 93 |
-| automatic | none | 100 % | 0.5 % | 0.02 | 1216 (2413) | 48 / 64 / 88 |
-| nothing | 0.3 g | 66.5 % | 74.2 % | 5.45 | 0 | 36 / 59 / 81 |
-| nothing | none | 66.5 % | 74.2 % | 5.44 | 0 | 36 / 59 / 81 |
+| automatic | 0.3 g | 100 % | 0.2 % | 0.01 | 1180 (1913) | 55 / 68 / 87 |
+| automatic | none | 100 % | 0.3 % | 0.02 | 1202 (2294) | 56 / 69 / 85 |
+| nothing | 0.3 g | 67.5 % | 80.0 % | 6.03 | 0 | 48 / 64 / 80 |
+| nothing | none | 67.5 % | 80.0 % | 6.03 | 0 | 48 / 64 / 81 |
 
 The durations of "nothing" include swarms cut short by the end of the ship.
+
+Evading in the Kestrel at 0.3 g, three seconds after the alarm:
+
+| Pilot | Hull lost without guns | Rounds with the automatic |
+|---|---|---|
+| flies on | 80 % | 1180 |
+| cuts the engine once | 57 % | 846 |
+| turns the nose aside, engine on | 27 % | 439 |
+| switches the engine whenever fewer rocks would strike | 0 % | 0 |

@@ -125,6 +125,10 @@ pub struct Defence {
     tick: u64,
     /// Tick at which the swarm came.
     since: u64,
+    /// The rest of the swarm, not in sight yet.
+    stream: Option<swarm::Stream>,
+    /// Rocks that would strike if the engine were switched off, or on; judged with the courses.
+    evaded: usize,
     selected: Option<u32>,
     /// The fire key is held; input, not saved.
     fire: bool,
@@ -168,6 +172,8 @@ impl Defence {
             courses: Vec::new(),
             tick: 0,
             since: 0,
+            stream: None,
+            evaded: 0,
             selected: None,
             fire: false,
             schedule: Schedule::default(),
@@ -225,7 +231,7 @@ impl Defence {
     }
     /// A swarm is around the ship.
     pub fn running(&self) -> bool {
-        !self.field.rocks.is_empty()
+        !self.field.rocks.is_empty() || self.stream.as_ref().is_some_and(|s| !s.waves.is_empty())
     }
     /// The practice of the learning mode is on.
     pub fn drilling(&self) -> bool {
@@ -244,6 +250,12 @@ impl Defence {
     pub fn time_to_hit(&self, rock: u32) -> Option<f64> {
         let hit = self.courses.iter().find(|c| c.rock == rock)?.hit?;
         Some(hit.saturating_sub(self.tick) as f64 * TICK)
+    }
+
+    /// Rocks on their way to the ship as it flies now, and as it would fly with the engine
+    /// switched off (or on, if it is off).
+    pub fn threats(&self) -> (usize, usize) {
+        (self.courses.iter().filter(|c| c.hit.is_some()).count(), self.evaded)
     }
 
     /// The rocks in the order of urgency: those on their way here by the time left, then the
@@ -314,9 +326,12 @@ impl Defence {
         (self.selected, self.order) = (None, None);
         (self.tick, self.since) = (tick, tick);
         if self.drill {
+            self.stream = None;
             swarm::spawn_drill(&mut self.field, thrust);
         } else {
-            swarm::spawn(&mut self.field, thrust, attitude);
+            let mut stream = swarm::Stream::new(seed, tick);
+            stream.advance(&mut self.field, tick, thrust, attitude);
+            self.stream = Some(stream);
         }
         self.judge(thrust, attitude, true);
     }
@@ -325,6 +340,7 @@ impl Defence {
     pub(crate) fn clear(&mut self) {
         self.field.rocks.clear();
         self.field.rounds.clear();
+        self.stream = None;
         self.courses.clear();
         (self.selected, self.order) = (None, None);
         for turret in &mut self.turrets {
@@ -345,12 +361,21 @@ impl Defence {
                 .map(|t| self.tick + (t / TICK).ceil() as u64);
             self.courses.push(Course { rock: rock.id, hit });
         }
+        if all {
+            let other = swarm::switched(thrust, attitude);
+            let hull = self.ship.spec().hull;
+            let strikes = |r: &&Rock| fire::time_to_hit(hull, r, other, attitude).is_some();
+            self.evaded = self.field.rocks.iter().filter(strikes).count();
+        }
     }
 
     /// One tick: the guns decide, turn and fire, then everything moves.
     pub fn tick(&mut self, env: Env) -> Outcome {
         let mut out = Outcome::default();
         let running = self.running();
+        if let Some(stream) = &mut self.stream {
+            stream.advance(&mut self.field, self.tick, env.thrust, env.from);
+        }
         self.judge(env.thrust, env.from, self.tick.is_multiple_of(COURSE_TICKS));
         self.shoot(env, &mut out);
         let strikes = self.field.step(env.thrust, env.from, env.to);

@@ -242,6 +242,8 @@ to date with every change), the next steps in `PLAN.md`.
   `sim::debris`, `mission::defence`, shown by `game/src/{guns,rocks,defence_hud}.rs`;
   keys held `F` fire, `Tab` rocks, `Shift`+`P` automatic, `Shift`+`B` practice
   alarm, setting off / rare / often. Looks only live in `mission::defence::effects`.
+  A swarm comes in three waves (`swarm::Stream`), each aimed at the thrust of its moment, part of it
+  at a switched engine, so evading helps but does not win alone (`defence_balance.rs`).
   Tests green, checked on screenshots and scripted runs; real keyboard, mouse,
   feel, motion of tracers and balance still to be judged. No rocks on the map yet.
 - Chapter 6 "Defence" of the learning mode (`bord` `frame/defence.rs`,
