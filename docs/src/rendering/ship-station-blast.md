@@ -7,6 +7,28 @@ The ship is `crates/game/assets/kestrel.glb` (see
 background and only then shows it. The exhaust plume and the 32 thruster puffs
 are meshes from `mission::model` and `mission::thrusters`.
 
+## Guns and swarms
+
+`guns.rs` puts four instances of `pdc.glb` on the ship and drives their nodes
+`Turret`, `Cradle` and `Barrels` from `Voyage::defence()`, one tick behind and
+interpolated between ticks. The barrels are drawn turning more slowly than they
+do, so that they do not seem to stand still or run backwards.
+
+`rocks.rs` draws the rest of a swarm:
+
+- rocks and splinters as a pool of entities with four meshes from
+  `mission::defence::shapes` (icosphere with seeded noise, vertex colours), lit
+  by the Sun, without casting shadows; far ones are drawn at least a couple of
+  pixels large, and a rock the simulation drops shrinks away
+- everything that glows (tracers, muzzle flashes, sparks, flashes) as one
+  additive mesh and the dust as one blended mesh, both rebuilt every frame from
+  `mission::defence::effects`
+- four small point lights at the muzzles, without shadows
+
+The effects are only looks: they never go back into the simulation. A hit shakes
+the ship camera and tints the screen for a moment. `defence_hud.rs` draws panel
+and marks; places come from `mission::layout`.
+
 ## Stations
 
 `station.rs` loads a model the first time the ship is within 5,000 km of its

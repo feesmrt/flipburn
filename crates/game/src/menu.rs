@@ -590,7 +590,7 @@ pub fn add(app: &mut App, store: Store, options: Options) {
         .add_systems(Last, keep.after(ExitSystems));
 }
 
-/// For the picture helper: `FLIPBURN_HELP=1..6` opens the tab with that number.
+/// For the picture helper: `FLIPBURN_HELP=1..7` opens the tab with that number.
 fn help_for_picture(mut menu: ResMut<Menu>, outage: Option<Res<Outage>>) {
     let number = std::env::var("FLIPBURN_HELP").ok().and_then(|v| v.parse::<usize>().ok());
     let tabs = mission::help::tabs(outage.is_some());

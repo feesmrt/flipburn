@@ -13,6 +13,7 @@ use crate::{
     blast::Blast,
     environment,
     menu::{self, Menu, Options},
+    rocks::Fx,
     ship_model,
     station::StationShadow,
 };
@@ -289,6 +290,7 @@ pub fn camera(
     mut view: ResMut<ShipView>,
     place: Option<Res<Place>>,
     explosion: Option<Res<Blast>>,
+    fx: Res<Fx>,
     mut frame: ResMut<Frame>,
     camera: Single<(&mut Transform, &mut Projection), With<ShipCamera>>,
     time: Res<Time<Real>>,
@@ -309,7 +311,8 @@ pub fn camera(
     }
     let since = explosion.as_ref().map(|b| b.since).filter(|s| s.is_finite());
     let mut orbit = view.orbit;
-    let (mut eased, mut shake) = (0.0, [0.0; 2]);
+    // A rock that strikes the hull shakes the view; the explosion has its own way.
+    let (mut eased, mut shake) = (0.0, fx.0.jolt());
     match since {
         Some(t) => {
             // Pull back by a factor, so that the mouse keeps zooming.

@@ -34,9 +34,11 @@
 mod arrows;
 mod blast;
 mod corridor;
+mod defence_hud;
 mod dock_panel;
 mod environment;
 mod glb;
+mod guns;
 mod input;
 mod instruments;
 mod keymap;
@@ -46,6 +48,7 @@ mod outage;
 mod perf;
 mod planets;
 mod play;
+mod rocks;
 mod scenario;
 mod screenshot;
 mod ship_model;
@@ -186,6 +189,9 @@ fn main() {
         environment::FilterPlugin,
         corridor::CorridorPlugin,
         arrows::ArrowsPlugin,
+        guns::GunsPlugin,
+        rocks::RocksPlugin,
+        defence_hud::DefenceHudPlugin,
     ));
     app.insert_resource(ClearColor(Color::BLACK))
         .insert_resource(Game(Mutex::new(voyage)))
@@ -222,7 +228,9 @@ fn main() {
                     input::steering.run_if(menu::closed),
                     input::mouse.run_if(menu::closed),
                     map::mouse.run_if(menu::closed),
+                    defence_hud::controls.run_if(menu::closed),
                     input::advance.run_if(menu::closed),
+                    rocks::feed.run_if(menu::closed),
                 )
                     .chain(),
                 ui::cameras,
@@ -244,9 +252,11 @@ fn main() {
                     instruments::update,
                     instruments::hold_note,
                     dock_panel::update,
+                    defence_hud::panel,
                 )
                     .chain(),
                 ui::markers,
+                (defence_hud::marks, rocks::draw).chain(),
             )
                 .chain(),
         )

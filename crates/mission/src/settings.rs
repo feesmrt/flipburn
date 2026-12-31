@@ -83,11 +83,13 @@ pub enum Entry {
     Mouse,
     /// [`Settings::performance`].
     Performance,
+    /// [`Settings::asteroids`].
+    Asteroids,
 }
 
 impl Entry {
     /// In the order of the menu.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Language,
         Self::Fullscreen,
         Self::Vsync,
@@ -97,6 +99,7 @@ impl Entry {
         Self::CodeScale,
         Self::Mouse,
         Self::Performance,
+        Self::Asteroids,
     ];
 
     /// The name of the line in the current language.
@@ -111,6 +114,7 @@ impl Entry {
             Self::CodeScale => text::CODE_SCALE.get(),
             Self::Mouse => text::MOUSE.get(),
             Self::Performance => text::PERFORMANCE.get(),
+            Self::Asteroids => text::ASTEROIDS.get(),
         }
     }
 }
@@ -140,6 +144,7 @@ impl Settings {
             Entry::CodeScale => percent(self.code_scale),
             Entry::Mouse => percent(self.mouse),
             Entry::Performance => switch(self.performance),
+            Entry::Asteroids => self.asteroids.label().into(),
         }
     }
 
@@ -163,6 +168,12 @@ impl Settings {
             Entry::CodeScale => self.code_scale = stepped(self.code_scale, forward, CODE_SCALE),
             Entry::Mouse => self.mouse = stepped(self.mouse, forward, MOUSE),
             Entry::Performance => self.performance = !self.performance,
+            Entry::Asteroids => {
+                let all = Frequency::ALL;
+                let at = all.iter().position(|&f| f == self.asteroids).unwrap_or(0);
+                let shift = if forward { 1 } else { all.len() - 1 };
+                self.asteroids = all[(at + shift) % all.len()];
+            }
         }
     }
 
@@ -301,6 +312,20 @@ mod tests {
     }
 
     #[test]
+    fn swarms_step_through_off_rare_and_often() {
+        let mut s = Settings::default();
+        let seen: Vec<String> = (0..3)
+            .map(|_| {
+                s.step(Entry::Asteroids, true);
+                s.value(Entry::Asteroids)
+            })
+            .collect();
+        assert_eq!(seen, ["oft", "aus", "selten"]);
+        s.step(Entry::Asteroids, false);
+        assert_eq!(s.asteroids, Frequency::Off);
+    }
+
+    #[test]
     fn stepping_stops_at_the_limits_and_switches_go_round() {
         let mut s = Settings::default();
         for (entry, low, high) in [
@@ -338,6 +363,9 @@ mod tests {
     #[test]
     fn the_defaults_look_as_before() {
         let shown: Vec<String> = Entry::ALL.iter().map(|&e| Settings::default().value(e)).collect();
-        assert_eq!(shown, ["Deutsch", "aus", "an", "an", "4x", "100 %", "100 %", "100 %", "aus"]);
+        assert_eq!(
+            shown,
+            ["Deutsch", "aus", "an", "an", "4x", "100 %", "100 %", "100 %", "aus", "selten"]
+        );
     }
 }

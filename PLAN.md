@@ -40,6 +40,11 @@ Done when: a disturbed flight still arrives in the target orbit.
 
 - [x] 3D map with grid, route, orbit and clicking (`mission::map`);
       mouse handling still to be judged. Asteroids are still missing from it.
+- [x] Asteroid defence in the game: guns, rocks, tracers, marks, keys, setting,
+      help and book (`docs/superpowers/specs/2026-12-31-defence-design.md`, stages
+      A to C); real keyboard, mouse, feel and balance still to be judged
+- [ ] Asteroid defence, later: a chapter of the learning mode (`Gunner`), sound,
+      swarms on the map
 
 ## 4. 3D view
 The exterior view of the ship is the main view; the map is secondary.

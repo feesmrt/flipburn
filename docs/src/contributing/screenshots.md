@@ -36,7 +36,7 @@ FLIPBURN_SCREENSHOT=$PWD/saturn.png FLIPBURN_PLACE=saturn FLIPBURN_RADII=6 \
 | `FLIPBURN_HARBOR=x,y,z` | ship at this place near Harbor 1, metres in the station frame (x ring axis, z towards the Sun) |
 | `FLIPBURN_DEPOT=x,y,z` | the same near Depot 2 (x along the truss, the docks face −y). It stands at Mars, so add `FLIPBURN_ADVANCE` up to the arrival (about 284100 s for the start flight) and leave `FLIPBURN_THROTTLE` away |
 | `FLIPBURN_SKY=center\|anticenter\|nebula1`…`nebula4` | look at the sky in that direction |
-| `FLIPBURN_WITHOUT=ship,text,rings` | hide ship, text and/or the docking rings |
+| `FLIPBURN_WITHOUT=ship,guns,text,rings` | hide ship, only its guns, text and/or the docking rings |
 | `FLIPBURN_WINDOW=WxH` | window size (also for scripted runs) |
 | `FLIPBURN_LOAD=0`…`5` | start from the save in that place (also for scripted runs); its view, such as the hatch camera, replaces the camera variables |
 
@@ -47,7 +47,12 @@ FLIPBURN_SCREENSHOT=$PWD/saturn.png FLIPBURN_PLACE=saturn FLIPBURN_RADII=6 \
 | `FLIPBURN_VIEW=map` | the map |
 | `FLIPBURN_MAP_FOCUS`, `FLIPBURN_MAP_SELECT` | focused / clicked object: a body name, `ship`, `harbor` or `depot` |
 | `FLIPBURN_MAP_DISTANCE` (m), `FLIPBURN_MAP_PITCH`, `FLIPBURN_MAP_YAW` (degrees) | map camera |
-| `FLIPBURN_HELP=1`…`6` | help open on that tab (4 is Docking outside the learning mode) |
+| `FLIPBURN_SWARM=<s>` | a practice alarm after `FLIPBURN_ADVANCE` (give that: not beside a station), flown this many seconds and then paused |
+| `FLIPBURN_SWARM_HAND=1` | automatic defence off, most urgent rock chosen, fire held |
+| `FLIPBURN_SWARM_RUN=1` | do not pause afterwards, so that a measurement runs with the swarm moving |
+| `FLIPBURN_SWARM_QUIET=1` / `_HIT=<s>` / `_WRECK=1` | nothing fires / stop that long after the first hit / new alarms until the ship is destroyed |
+| `FLIPBURN_SWARM_VIEW=<deg>` | camera looks past the ship at the chosen or most urgent rock, turned aside this much |
+| `FLIPBURN_HELP=1`…`7` | help open on that tab (4 is Docking, 5 Defence outside the learning mode) |
 | `FLIPBURN_MENU=main\|save\|load\|settings\|restart` | pause menu open |
 | `FLIPBURN_PERF=1` | performance display |
 | `FLIPBURN_THROTTLE=0`…`1` | manual thrust (otherwise the autopilot flies) |

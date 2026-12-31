@@ -180,6 +180,27 @@ const DOCK_TANK: f64 = 18.0;
 const DOCK_BAR: f64 = 8.0;
 const DOCK_ROW: f64 = 34.0;
 
+/// Longest caption of a button of the defence panel, in characters.
+const DEFENCE_CAPTION: usize = 18;
+/// Width of a character per point of font size; the font is monospaced.
+const CHAR_WIDTH: f64 = 0.6;
+
+/// Division of the defence panel below the destination: alarm, hull and rounds with their bars,
+/// and the buttons for fire and the automatic defence.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Defence {
+    /// The whole panel.
+    pub panel: Rect,
+    /// Count of rocks and time to the first hit.
+    pub alarm: Rect,
+    /// "Rumpf 82 %" and "Munition 4 812".
+    pub gauges: [Rect; 2],
+    /// Their bars.
+    pub bars: [Rect; 2],
+    /// Fire and automatic.
+    pub buttons: [Rect; 2],
+}
+
 /// Division of the pause menu.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MenuBox {
@@ -222,10 +243,12 @@ pub fn menu(window: [f64; 2], size: f64, rows: &[Vec<usize>], body: usize) -> Me
     let [w, h] = window;
     let body_height = if body > 0 { body as f64 * MENU_LINE + 8.0 } else { 0.0 };
     let message_height = MENU_MESSAGE_LINES as f64 * MENU_LINE;
+    // A long page (the settings) closes its rows up, so that the writing stays readable.
+    let between = if rows.len() > 10 { 0.5 * GAP } else { GAP };
     let height = 2.0 * MENU_PAD
         + MENU_TITLE
         + body_height
-        + rows.len() as f64 * (MENU_ROW + GAP)
+        + rows.len() as f64 * (MENU_ROW + between)
         + message_height;
     let fits = ((w - 2.0 * MARGIN) / MENU_WIDTH).min((h - 2.0 * MARGIN) / height);
     let m = (wanted(window) * size).min(fits).max(0.1);
@@ -253,7 +276,7 @@ pub fn menu(window: [f64; 2], size: f64, rows: &[Vec<usize>], body: usize) -> Me
                     r
                 })
                 .collect();
-            top += (MENU_ROW + GAP) * m;
+            top += (MENU_ROW + between) * m;
             row
         })
         .collect();
@@ -610,6 +633,45 @@ impl Layout {
         Rect { min: [x, MARGIN], size: [width, 92.0 * self.scale] }
     }
 
+    /// The defence panel right below the destination (`below` as for [`Layout::target`]). Without
+    /// a swarm it only holds hull and rounds.
+    pub fn defence(&self, below: f64, swarm: bool) -> Defence {
+        let s = self.scale;
+        let target = self.target(below);
+        let pad = 5.0 * s;
+        // Wide enough for the two captions of the buttons at the smallest font.
+        let caption = DEFENCE_CAPTION as f64 * CHAR_WIDTH * self.font(10.0);
+        let width = target.size[0].max(2.0 * (caption + 4.0) + 6.0 * s + 2.0 * pad);
+        let right = target.min[0] + target.size[0];
+        let [x, top] = [right - width, target.min[1] + target.size[1] + 3.0 * s];
+        let (left, inner) = (x + pad, width - 2.0 * pad);
+        let mut y = top + 3.0 * s;
+        let mut line = |height: f64, gap: f64| {
+            let r = Rect { min: [left, y], size: [inner, height] };
+            y += height + gap * s;
+            r
+        };
+        // No line lower than its text.
+        let text = |height: f64, points: f64| (height * s).max(1.25 * self.font(points));
+        let shown = |height: f64| if swarm { height } else { 0.0 };
+        let alarm = line(shown(text(15.0, 11.0)), shown(2.0));
+        let gauge = line(text(13.0, 10.5), 1.0);
+        let bar = line(3.0 * s, shown(5.0));
+        let button = line(shown(text(19.0, 10.0) + 2.0), 0.0);
+        let half = |r: Rect, gap: f64| {
+            let w = 0.5 * (r.size[0] - gap * s);
+            [0.0, w + gap * s].map(|x| Rect { min: [r.min[0] + x, r.min[1]], size: [w, r.size[1]] })
+        };
+        let height = button.min[1] + button.size[1] + 3.0 * s - top;
+        Defence {
+            panel: Rect { min: [x, top], size: [width, height] },
+            alarm,
+            gauges: half(gauge, 10.0),
+            bars: half(bar, 10.0),
+            buttons: half(button, 6.0),
+        }
+    }
+
     /// Lower edge of the messages.
     pub fn alerts_bottom(&self) -> f64 {
         self.at(0.0, -(LENS + 8.0))[1]
@@ -627,7 +689,9 @@ impl Layout {
             + n * DOCK_ROW
             + (n - 1.0).max(0.0) * GAP;
         let top_left = self.top_left();
-        let room = h - top_left.min[1] - top_left.size[1] - MARGIN - BOARD_GAP;
+        // Two messages fit between the date and the panel, even in the smallest window.
+        let messages = 2.0 * ALERT_LINE * self.scale;
+        let room = h - top_left.min[1] - top_left.size[1] - MARGIN - BOARD_GAP - messages;
         let scale =
             self.scale.max(SMALLEST).min((w - 2.0 * MARGIN) / DOCK_WIDTH).min(room / height);
         let size = [DOCK_WIDTH * scale, height * scale];
@@ -762,11 +826,48 @@ mod tests {
                     let blocked = l.blocked_docked(0.0, 2, &p);
                     assert!(!blocked[3].overlaps(&p.panel), "{window:?} {rows}");
                 }
-                // With one service there is also room for two messages below the date.
+                // There is room for two messages below the date, also with all services.
+                for rows in 2..=6 {
+                    let p = l.dock_panel(rows);
+                    let alerts = l.blocked_docked(0.0, 2, &p)[3];
+                    assert!(!alerts.overlaps(&l.top_left()), "{window:?} {rows}");
+                }
                 let p = l.dock_panel(2);
-                let alerts = l.blocked_docked(0.0, 2, &p)[3];
-                assert!(!alerts.overlaps(&l.top_left()), "{window:?}");
                 assert!(p.font(13.0) >= 9.5 && p.scale >= l.scale.min(SMALLEST), "{window:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_defence_panel_keeps_clear() {
+        for window in WINDOWS.into_iter().chain([[640.0, 360.0], [2560.0, 1440.0]]) {
+            for l in layouts(window) {
+                for swarm in [false, true] {
+                    let d = l.defence(0.0, swarm);
+                    let screen = Rect { min: [0.0; 2], size: window };
+                    assert!(inside(&d.panel, &screen), "{window:?} {d:?}");
+                    let mut parts = vec![d.alarm];
+                    parts.extend(d.gauges);
+                    parts.extend(d.bars);
+                    parts.extend(d.buttons);
+                    for (i, a) in parts.iter().enumerate() {
+                        assert!(inside(a, &d.panel), "{window:?} {a:?}");
+                        assert!(parts[i + 1..].iter().all(|b| !a.overlaps(b)), "{window:?} {a:?}");
+                    }
+                    for i in 0..2 {
+                        // "Munition 6.000" and "AUTO AUS · Shift+P" fit.
+                        let fits = |chars: usize, points: f64, r: Rect| {
+                            chars as f64 * CHAR_WIDTH * l.font(points) <= r.size[0] + 0.5
+                                && l.font(points) <= r.size[1]
+                        };
+                        assert!(fits(14, 10.5, d.gauges[i]), "{window:?} {d:?}");
+                        assert!(!swarm || fits(18, 10.0, d.buttons[i]), "{window:?} {d:?}");
+                    }
+                    let others = [l.target(0.0), l.top_left(), l.lens(), l.columns()[1]];
+                    for r in others.into_iter().chain((0..BUTTONS).map(|i| l.button(i))) {
+                        assert!(!d.panel.overlaps(&r), "{window:?} {swarm} {d:?} {r:?}");
+                    }
+                }
             }
         }
     }
@@ -776,7 +877,7 @@ mod tests {
         let pages: [(usize, Vec<Vec<usize>>); 4] = [
             (0, vec![vec![]; 6]),
             (3, vec![vec![7]; 7]),
-            (0, vec![vec![1, 1]; 10]),
+            (0, vec![vec![1, 1]; 11]),
             (6, vec![vec![]; 3]),
         ];
         let windows = many_windows().chain([[640.0, 360.0], [320.0, 200.0], [2560.0, 1440.0]]);

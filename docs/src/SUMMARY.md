@@ -12,6 +12,7 @@
 - [Flying](guide/flying.md)
 - [Pointing the ship](guide/aiming.md)
 - [Docking at a station](guide/docking.md)
+- [Asteroid defence](guide/defence.md)
 - [The map](guide/map.md)
 - [Planning a flight](guide/planning.md)
 - [Menu, saves and settings](guide/menu-and-saves.md)

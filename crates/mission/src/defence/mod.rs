@@ -7,9 +7,11 @@
 //! is part of a journey (schedule, alarm, time warp, crash) is in `voyage`.
 
 pub mod display;
+pub mod effects;
 pub mod fire;
 pub mod mounts;
 mod save;
+pub mod shapes;
 pub mod swarm;
 #[cfg(test)]
 mod tests;

@@ -4,15 +4,16 @@ Swarms of rock, four guns (PDCs) on the hull and the damage they are to
 prevent. Real asteroid fields are almost empty: **these swarms are invented**.
 The orbit data of the game has no such objects.
 
-The logic is complete and tested, but **nothing of it is drawn and no key does
-anything yet**, so the game has swarms switched off. The one exception is the
-two new [station actions](../guide/docking.md#docked).
+What the player sees and does is in [Asteroid defence](../guide/defence.md), how
+it is drawn in [Ship, station and blast](../rendering/ship-station-blast.md).
 
 | Where | What |
 |---|---|
 | `sim::debris` | rocks and rounds, hits, breaking |
 | `sim::hull` | the ship as convex shapes |
 | `mission::defence` | guns, fire control, swarms, hull, schedule, save, display data |
+| `mission::defence::{shapes, effects}` | rock meshes, tracers, sparks, dust (looks only) |
+| `game/src/{guns, rocks, defence_hud}.rs` | drawing, marks, keys |
 
 ## Rocks and rounds
 

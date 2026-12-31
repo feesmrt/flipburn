@@ -44,6 +44,8 @@ pub enum Tab {
     Aim,
     /// Docking at a station; not in learning mode.
     Dock,
+    /// Asteroids and the guns; not in learning mode.
+    Defence,
     /// The map.
     Map,
     /// Planning a flight.
@@ -54,7 +56,8 @@ pub enum Tab {
 
 /// The tabs in their order.
 pub fn tabs(outage: bool) -> &'static [Tab] {
-    const NORMAL: [Tab; 6] = [Tab::Start, Tab::Fly, Tab::Aim, Tab::Dock, Tab::Map, Tab::Plan];
+    const NORMAL: [Tab; 7] =
+        [Tab::Start, Tab::Fly, Tab::Aim, Tab::Dock, Tab::Defence, Tab::Map, Tab::Plan];
     const OUTAGE: [Tab; 6] = [Tab::Start, Tab::Fly, Tab::Aim, Tab::Map, Tab::Plan, Tab::Terminal];
     if outage { &OUTAGE } else { &NORMAL }
 }
@@ -67,6 +70,7 @@ impl Tab {
             Self::Fly => Text::new("Fliegen", "Flying"),
             Self::Aim => Text::new("Ausrichten", "Pointing"),
             Self::Dock => Text::new("Andocken", "Docking"),
+            Self::Defence => Text::new("Abwehr", "Defence"),
             Self::Map => Text::new("Karte", "Map"),
             Self::Plan => Text::new("Flug planen", "Plan a flight"),
             Self::Terminal => Text::new("Bordterminal", "Terminal"),
@@ -109,6 +113,8 @@ pub enum Input {
     Shift,
     /// Cmd or Ctrl.
     Command,
+    /// Ctrl, on the Mac too.
+    Control,
     /// Cursor up.
     Up,
     /// Cursor down.
@@ -157,7 +163,7 @@ impl Input {
             Self::F3 => "F3",
             Self::Digit(n) => return Some(format!("Digit{n}")),
             Self::Letter(c) => return Some(format!("Key{c}")),
-            Self::Command | Self::Wheel | Self::Drag | Self::Click => return None,
+            Self::Command | Self::Control | Self::Wheel | Self::Drag | Self::Click => return None,
         };
         Some(fixed.into())
     }
@@ -173,6 +179,8 @@ impl Input {
             Self::Shift => "Shift".into(),
             Self::Command if cfg!(target_os = "macos") => "Cmd".into(),
             Self::Command => t!("Strg", "Ctrl").into(),
+            Self::Control if cfg!(target_os = "macos") => "Ctrl".into(),
+            Self::Control => t!("Strg", "Ctrl").into(),
             Self::Up => "↑".into(),
             Self::Down => "↓".into(),
             Self::Left => "←".into(),
@@ -835,6 +843,68 @@ impl Sheet {
         );
     }
 
+    fn defence(&mut self) {
+        use Input as I;
+        use Need::Nothing as free;
+        let [mut l, mut r] = Self::columns(112.0);
+        r.keys = 0.0;
+        self.heading(&mut l, t!("Tasten", "Keys"));
+        for (keys, text) in [
+            (vec![I::Control], t!("halten: feuern", "hold: fire")),
+            (vec![I::Tab], t!("nächsten Brocken wählen", "choose the next rock")),
+            (vec![I::Shift, I::Tab], t!("vorigen wählen", "choose the previous one")),
+            (vec![I::Click], t!("auf eine Marke: wählen", "on a mark: choose it")),
+            (vec![I::Shift, I::Letter('P')], t!("Automatik an / aus", "automatic on / off")),
+            (vec![I::Shift, I::Letter('B')], t!("Übungsalarm", "practice alarm")),
+        ] {
+            self.row(&mut l, &keys, text, free);
+        }
+        self.paragraph(
+            &mut l,
+            t!(
+                "Die Automatik beginnt eingeschaltet. Solange du feuerst, schießt du selbst: auf den gewählten Brocken, sonst auf den dringendsten. Reichweite 3 km.",
+                "The automatic defence starts on. While you hold fire you shoot yourself: at the chosen rock, else at the most urgent one. Range 3 km."
+            ),
+            Tone::Text,
+        );
+        self.paragraph(
+            &mut l,
+            t!(
+                "Übungsalarm: nur im freien Flug, weiter als 10 km von einer Station.",
+                "Practice alarm: only in free flight, more than 10 km from a station."
+            ),
+            Tone::Dim,
+        );
+
+        self.heading(&mut r, t!("Die Marken", "The marks"));
+        self.paragraph(
+            &mut r,
+            t!(
+                "Rot mit Entfernung und Sekunden: trifft das Schiff. Klein und grau: fliegt vorbei. Doppelt: gewählt. Pfeil am Rand: außerhalb des Bildes.",
+                "Red with distance and seconds: will strike the ship. Small and grey: passes by. Double: chosen. Arrow at the edge: out of view."
+            ),
+            Tone::Text,
+        );
+        self.heading(&mut r, t!("Treffer", "Hits"));
+        self.paragraph(
+            &mut r,
+            t!(
+                "Jeder Treffer kostet Rumpf; bei 0 ist das Schiff verloren. Angedockt reparierst du und lädst Munition nach.",
+                "Every hit costs hull; at 0 the ship is lost. Docked, you repair and reload."
+            ),
+            Tone::Text,
+        );
+        self.heading(&mut r, t!("Schwärme", "Swarms"));
+        self.paragraph(
+            &mut r,
+            t!(
+                "Erfunden, damit unterwegs etwas passiert: echte Asteroiden sind so weit auseinander, dass man keinem begegnet. Esc, Einstellungen: aus, selten oder oft.",
+                "Invented, so that something happens on the way: real asteroids are so far apart that you would never meet one. Esc, Settings: off, rare or often."
+            ),
+            Tone::Text,
+        );
+    }
+
     fn columns(keys: f64) -> [Column; 2] {
         let w = (INNER - COLUMN_GAP) / 2.0;
         [Column::new(PAD, w, keys), Column::new(PAD + w + COLUMN_GAP, w, keys)]
@@ -1116,6 +1186,7 @@ pub fn page(tab: Tab, context: Context) -> Page {
         Tab::Fly => s.fly(),
         Tab::Aim => s.aim(),
         Tab::Dock => s.dock(),
+        Tab::Defence => s.defence(),
         Tab::Map => s.map(),
         Tab::Plan => s.plan(),
         Tab::Terminal => s.terminal(),

@@ -24,6 +24,8 @@
 //! - `FLIPBURN_LIGHTING=sun|shadow`: instead look from the sunlit or shadow side; `default`: the
 //!   camera as at game start.
 //! - `FLIPBURN_DISTANCE`: camera distance in m.
+//! - `FLIPBURN_SWARM=<s>` (see [`scenario`](crate::scenario)) and `FLIPBURN_SWARM_VIEW=<deg>`: look
+//!   past the ship at the chosen or most urgent rock, turned aside by that many degrees.
 //! - `FLIPBURN_THROTTLE`: throttle 0 to 1 by hand; without it the autopilot flies.
 //! - `FLIPBURN_DATE=YYYY-MM-DD`, `FLIPBURN_HOUR=<h>`: instant of the picture.
 //! - `FLIPBURN_PLACE=<body>` (English name, e.g. `earth`): stand near a body and look at it, with
@@ -55,7 +57,8 @@
 //!   see `menu`.
 //! - `FLIPBURN_THRUSTERS=x,y,z,rx,ry,rz`: thruster command for push and turn in the body frame,
 //!   each -1 to 1.
-//! - `FLIPBURN_WITHOUT=ship,text,rings`: hide the ship, the writing or the docking rings.
+//! - `FLIPBURN_WITHOUT=ship,guns,text,rings`: hide the ship, only its guns, the writing or the
+//!   docking rings.
 //! - `FLIPBURN_EXPLOSION=<s>`: the explosion this many seconds after contact, frozen; while
 //!   measuring, time runs on from there. With `FLIPBURN_PLACE` that body's surface is used
 //!   (`FLIPBURN_RADII=1`), and then `FLIPBURN_ELEVATION` is the camera's elevation above the
@@ -69,6 +72,7 @@ use crate::{
     blast::Blast,
     corridor::Corridor,
     environment::Surroundings,
+    guns::{Gun, GunModel},
     map::{self, MapCamera, MapScene},
     menu::Options,
     outage::Outage,
@@ -269,6 +273,20 @@ pub fn explosion(
     }
 }
 
+/// With `FLIPBURN_SWARM_VIEW=<aside>`: the direction to the camera from which the ship is seen
+/// against the most urgent rock (or the chosen one), turned aside by that many degrees.
+fn threat(game: &mut Game) -> Option<DVec3> {
+    let degrees = number("FLIPBURN_SWARM_VIEW")?;
+    let defence = game.voyage().defence();
+    let id = defence.selected().or_else(|| defence.by_urgency().first().copied())?;
+    let rock = defence.rocks().iter().find(|r| r.id == id)?;
+    let behind = -to_scene(rock.pos).normalize();
+    let up = DVec3::new(0.0, 1.0, 0.0);
+    let turned = DQuat::from_axis_angle(up, degrees.to_radians()).rotate(behind);
+    let side = up.cross(turned).normalize();
+    Some(DQuat::from_axis_angle(side, -10.0_f64.to_radians()).rotate(turned))
+}
+
 /// Direction on the sky in scene axes for a `FLIPBURN_SKY` name.
 fn sky_direction(name: &str) -> Option<DVec3> {
     let sky = Sky::new(SEED);
@@ -383,6 +401,9 @@ pub fn setup(
         look = Some(-aside(direction));
     }
     let mut toward = look.unwrap_or(toward);
+    if let Some(direction) = threat(&mut game) {
+        toward = direction;
+    }
     // On a surface the angles are measured from the local horizon and the Sun.
     if let Some(since) = number("FLIPBURN_EXPLOSION") {
         let mut normal = DVec3::ZERO;
@@ -433,17 +454,23 @@ pub fn setup(
     commands.insert_resource(Shot { path, target, size, frame: 0, measure, times: Vec::new() });
 }
 
-/// Hides ship, UI and/or docking rings for the picture (`FLIPBURN_WITHOUT`).
+/// Hides ship, guns, UI and/or docking rings for the picture (`FLIPBURN_WITHOUT`).
 #[allow(clippy::type_complexity)]
 pub fn hide(
     shot: Option<Res<Shot>>,
-    mut ship: Query<&mut Visibility, Or<(With<Model>, With<Plume>, With<Puff>)>>,
+    mut bodies: ParamSet<(
+        Query<&mut Visibility, Or<(With<Model>, With<Plume>, With<Puff>, With<Gun>)>>,
+        Query<&mut Visibility, With<Gun>>,
+    )>,
     mut text: Query<&mut Node, With<UiRoot>>,
     mut gizmos: ResMut<GizmoConfigStore>,
 ) {
     let (Some(_), Ok(without)) = (shot, std::env::var("FLIPBURN_WITHOUT")) else { return };
     if without.contains("ship") {
-        ship.iter_mut().for_each(|mut v| *v = Visibility::Hidden);
+        bodies.p0().iter_mut().for_each(|mut v| *v = Visibility::Hidden);
+    }
+    if without.contains("guns") {
+        bodies.p1().iter_mut().for_each(|mut v| *v = Visibility::Hidden);
     }
     if without.contains("rings") {
         gizmos.config_mut::<Corridor>().0.enabled = false;
@@ -460,6 +487,7 @@ pub fn take(
     mut commands: Commands,
     shot: Option<ResMut<Shot>>,
     model: Res<ShipModel>,
+    guns: Option<Res<GunModel>>,
     station: Option<Res<StationModels>>,
     maps: Res<Maps>,
     surroundings: Res<Surroundings>,
@@ -469,7 +497,14 @@ pub fn take(
     let Some(mut shot) = shot else { return };
     let waiting = outage.is_some_and(|o| !o.settled());
     let station = station.is_some_and(|s| s.settled());
-    if waiting || !station || !model.settled() || !maps.settled() || !surroundings.settled() {
+    let guns = guns.is_some_and(|g| g.settled());
+    if waiting
+        || !station
+        || !guns
+        || !model.settled()
+        || !maps.settled()
+        || !surroundings.settled()
+    {
         return;
     }
     shot.frame += 1;

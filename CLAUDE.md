@@ -225,6 +225,13 @@ to date with every change), the next steps in `PLAN.md`.
   asteroid setting yet and nothing has been seen on screen. Chapter 6 (stage D)
   is missing too. `sim::hull` and `kestrel.glb` change together
   (`defence_hull.rs`), `mounts` and `tools/pdc/mounts.json` too.
+- Asteroid defence (spec `docs/superpowers/specs/2026-12-31-defence-design.md`):
+  `sim::debris`, `mission::defence`, shown by `game/src/{guns,rocks,defence_hud}.rs`;
+  keys held `Ctrl` fire, `Tab` rocks, `Shift`+`P` automatic, `Shift`+`B` practice
+  alarm, setting off / rare / often. Looks only live in `mission::defence::effects`.
+  Tests green, checked on screenshots and scripted runs; real keyboard, mouse,
+  feel, motion of tracers and balance still to be judged. No learning chapter and
+  no rocks on the map yet.
 - Documentation: book in `docs/src`, English throughout.
 - Later: first-person view in the cockpit that switches to the ship view
   (`CameraMode::Cockpit` is prepared).

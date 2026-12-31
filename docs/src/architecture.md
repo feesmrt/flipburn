@@ -7,7 +7,7 @@ about any game engine, so it can be tested quickly.
 |---|---|---|
 | `crates/lang` | chosen language and two-language texts (`t!`, `Text`) | nothing |
 | `crates/sim` | physics: ephemerides, gravity, integrators, engine, attitude, autopilot, impact, station orbit, loose rock and hull shapes | nothing |
-| `crates/mission` | flights, the running journey, asteroid defence, map mathematics, HUD and help texts, layout, saves of the flight, numbers for the rendering | `lang`, `sim`, `serde_json` |
+| `crates/mission` | flights, the running journey, asteroid defence and its effects, map mathematics, HUD and help texts, layout, saves of the flight, numbers for the rendering | `lang`, `sim`, `serde_json` |
 | `crates/bord` | the learning mode: compile and run player code, tasks and chapters, editor, board computer, saved games | `lang`, `mission`, `sim`, `wasmi`, `serde_json` |
 | `crates/cli` | console demo Earth to Mars | `lang`, `mission`, `sim` |
 | `crates/game` | the Bevy game: input and drawing | all of the above, `bevy` 0.19 |
@@ -38,6 +38,7 @@ that hangs on them. Systems in `game/src/main.rs` run in this order:
 input::keys      key presses       -> Voyage (autopilot, plan, mode ...)
 input::steering  held keys         -> Voyage::control
 input::mouse     camera
+defence_hud::controls  fire, automatic, alarm, choosing a rock
 input::advance   Voyage::advance(real frame time)
                    - collect finished planning
                    - update the predicted path
@@ -45,7 +46,9 @@ input::advance   Voyage::advance(real frame time)
                    - SimClock::advance -> whole ticks of 1/64 s
                    - Vessel::advance_to(ticks) in fixed control steps
                      (tick by tick while a swarm is around)
-drawing          camera, ship, planets, station, map, HUD, markers
+rocks::feed      defence events    -> mission::defence::effects
+drawing          camera, ship, planets, station, map, HUD, markers,
+                 rocks and their marks (guns.rs runs on its own in Update)
 ```
 
 While the pause menu or the help is open, the systems that fly or listen for

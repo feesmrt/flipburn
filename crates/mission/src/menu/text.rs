@@ -100,6 +100,8 @@ pub const UI_SCALE: Text = Text::new("Größe der Anzeigen", "HUD size");
 pub const CODE_SCALE: Text = Text::new("Schriftgröße im Terminal", "Terminal font size");
 /// Setting: mouse sensitivity.
 pub const MOUSE: Text = Text::new("Mausempfindlichkeit", "Mouse sensitivity");
+/// Setting: how often swarms of asteroids come.
+pub const ASTEROIDS: Text = Text::new("Asteroiden", "Asteroids");
 /// Setting: performance panel.
 pub const PERFORMANCE: Text = Text::new("Leistungsanzeige", "Performance display");
 /// Value of a switch that is on.

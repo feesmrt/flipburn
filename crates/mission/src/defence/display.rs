@@ -1,7 +1,7 @@
 //! What the display shows of the defence: texts in the chosen language and the marks on the
 //! rocks. The game only draws them; in the map they are hidden.
 
-use super::{AMMUNITION, Frequency, HULL, Size};
+use super::{AMMUNITION, Frequency, HULL, Size, fire::RANGE};
 use crate::{Voyage, hud, station};
 use lang::t;
 use sim::Vec3;
@@ -23,6 +23,10 @@ pub struct Mark {
     pub selected: bool,
     /// "1,2 km".
     pub distance: String,
+    /// "1,2 km · 14 s" for a rock on its way, otherwise the distance alone.
+    pub label: String,
+    /// The rock is moving at this speed relative to the ship, m/s: for drawing between ticks.
+    pub velocity: Vec3,
 }
 
 /// Everything about the defence that the ship view shows.
@@ -66,6 +70,17 @@ impl Voyage {
             .iter()
             .map(|r| {
                 let urgency = coming.iter().position(|&id| id == r.id);
+                let mut label = match d.time_to_hit(r.id) {
+                    Some(left) => {
+                        let s = left.ceil();
+                        format!("{} · {s:.0} s", station::distance_text(r.pos.length()))
+                    }
+                    None => station::distance_text(r.pos.length()),
+                };
+                // Why holding fire does nothing yet.
+                if d.selected == Some(r.id) && r.pos.length() > RANGE {
+                    label.push_str(t!(" · zu weit", " · out of range"));
+                }
                 Mark {
                     rock: r.id,
                     position: r.pos,
@@ -74,6 +89,8 @@ impl Voyage {
                     urgency,
                     selected: d.selected == Some(r.id),
                     distance: station::distance_text(r.pos.length()),
+                    label,
+                    velocity: r.vel,
                 }
             })
             .collect();

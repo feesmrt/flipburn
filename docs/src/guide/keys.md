@@ -20,7 +20,7 @@ where you type with your own layout. `Z` and `Y` both work for the next target.
 | drag | rotate the camera |
 | click on a dock's mark (ship view while docking) | choose that dock |
 | click (map) | select body, ship or station |
-| `Tab` / `Shift`+`Tab` | map focus forward / back (ship view while docking: next / previous dock) |
+| `Tab` / `Shift`+`Tab` | map focus forward / back (ship view: next / previous dock while docking, next / previous rock during a swarm) |
 
 ## Flight plan
 
@@ -52,6 +52,21 @@ learning mode `Enter` starts a fresh journey on the chosen date.
 | `,` | prograde and retrograde: [orbit or station](aiming.md#orbit-or-station) |
 | `V` `C` `B` `X` | throttle up, down, full, off |
 | `I` `K` `J` `L` `U` `O` | thrusters; while docking [like arrow keys](docking.md#which-way-is-which) |
+
+## Asteroid defence
+
+Not in the learning mode. See [Asteroid defence](defence.md).
+
+| Key | Effect |
+|---|---|
+| `Ctrl` (hold) | fire |
+| `Tab` / `Shift`+`Tab` | next / previous rock during a swarm |
+| click on a rock's mark | choose that rock |
+| `Shift`+`P` | automatic defence on / off |
+| `Shift`+`B` | practice alarm |
+
+`P` and `B` with `Shift` belong to the defence, without it to the autopilot and
+full throttle.
 
 ## Learning mode only
 

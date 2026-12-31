@@ -15,7 +15,9 @@ ship view and 3D map, one unbroken journey between Earth, Mars, Venus, Mercury,
 Jupiter and two stations with the propellant on board, saves, German and English, and a learning mode with five chapters in which you
 write the ship's systems in Rust. You can dock by hand and refuel at Harbor 1 around the
 Earth and at Depot 2, a fuel depot around Mars, with prograde marks, rings along
-the way in and a camera at the hatch.
+the way in and a camera at the hatch. On long flights swarms of (invented)
+asteroids cross your way: four guns defend the ship, on their own or by your
+hand ([Asteroid defence](docs/src/guide/defence.md)).
 Not there yet: collision with the rest of the station, an external interface, air
 drag and landing. See [Known limits](docs/src/known-limits.md).
 
@@ -61,6 +63,7 @@ cargo run --release -p cli -- --g 0.3 --csv track.csv
 | `,` | near a station: prograde and retrograde against the orbit or the station |
 | `Shift`+`4` | [docking mode](docs/src/guide/docking.md) near Harbor 1 or Depot 2 |
 | `1` (while docking) | view out of the hatch on / off |
+| `Ctrl` (hold), `Tab`, `Shift`+`P` | during a swarm: fire, next rock, automatic on / off |
 | `Z`, `G` `F`, `Enter` | choose destination and thrust, fly on from here |
 | `←` `→`, `Shift`+`Enter` | a fresh journey from Earth on another date |
 

@@ -15,7 +15,6 @@ use bevy::{
 use mission::{
     Controls,
     control::{cycle_focus, step_g},
-    defence::Frequency,
     docking::{
         keys::{self as thruster_keys, Held, ThrusterKey},
         view,
@@ -78,6 +77,12 @@ pub fn keys(
         && voyage.docking().is_some()
     {
         voyage.next_dock(shift);
+    } else if keys.just_pressed(KeyCode::Tab)
+        && screen.0.view == ViewKind::Ship
+        && voyage.defence().running()
+        && !voyage.learning()
+    {
+        voyage.select_next_rock(shift);
     } else if keys.just_pressed(KeyCode::Tab) {
         let focus = cycle_focus(view.cam.focus, shift);
         view.cam.set_focus(focus);
@@ -87,7 +92,9 @@ pub fn keys(
     if keys.just_pressed(KeyCode::KeyM) {
         voyage.toggle_manual();
     }
-    if keys.just_pressed(KeyCode::KeyP) {
+    // With Shift, P and B belong to the defence (`defence_hud::controls`).
+    let taken = shift && !voyage.learning();
+    if keys.just_pressed(KeyCode::KeyP) && !taken {
         voyage.autopilot();
     }
     if keys.just_pressed(KeyCode::KeyN) {
@@ -139,7 +146,7 @@ pub fn keys(
     if keys.just_pressed(KeyCode::KeyX) {
         voyage.set_throttle(0.0);
     }
-    if keys.just_pressed(KeyCode::KeyB) {
+    if keys.just_pressed(KeyCode::KeyB) && !taken {
         voyage.set_throttle(1.0);
     }
     if keys.just_pressed(KeyCode::KeyG) {
@@ -267,14 +274,11 @@ pub fn mouse(
     }
 }
 
-/// The swarms of the game: none as long as rocks and guns are not drawn and have no keys. Then
-/// this becomes the player's setting, `options.asteroids`.
-const SWARMS: Frequency = Frequency::Off;
-
 /// Advances the voyage by the real frame time; the voyage applies time warp and pause and steps in
-/// fixed ticks, so the result does not depend on the frame rate.
-pub fn advance(time: Res<Time>, mut game: ResMut<Game>) {
+/// fixed ticks, so the result does not depend on the frame rate. How often swarms come is the
+/// player's setting.
+pub fn advance(time: Res<Time>, mut game: ResMut<Game>, options: Res<Options>) {
     let voyage = game.voyage();
-    voyage.set_swarms(SWARMS);
+    voyage.set_swarms(options.settings.asteroids);
     voyage.advance(time.delta_secs_f64());
 }

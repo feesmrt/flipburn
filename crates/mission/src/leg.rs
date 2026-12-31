@@ -561,7 +561,7 @@ impl Problem {
 
 impl Voyage {
     /// The learning mode keeps its own way: `Enter` starts a fresh journey and nothing asks.
-    pub(crate) fn learning(&self) -> bool {
+    pub fn learning(&self) -> bool {
         self.outage || self.systems.is_some() || self.attitude_failed()
     }
 

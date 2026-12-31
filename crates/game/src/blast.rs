@@ -12,6 +12,7 @@
 
 use crate::{
     Game, ScreenState,
+    guns::GunModel,
     ship_model::ShipModel,
     ship_view::{EngineLamp, FOV_Y, Frame, Plume, Puff, ShipCamera, ShipRoot, mesh, quat, vec3},
 };
@@ -470,6 +471,7 @@ type Saved = Vec<(AssetId<StandardMaterial>, StandardMaterial)>;
 pub fn ship(
     blast: Option<Res<Blast>>,
     model: Res<ShipModel>,
+    guns: Option<Res<GunModel>>,
     parts: Res<Parts>,
     frame: Res<Frame>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -485,10 +487,11 @@ pub fn ship(
     let (transform, visibility) = &mut *root;
     let glowing = since.filter(|&s| s < blast::GONE_AT);
     if let Some(t) = glowing {
+        let guns = guns.as_ref().filter(|g| g.settled());
         if saved.is_empty() && model.settled() {
-            saved.extend(
-                model.materials().iter().filter_map(|&id| Some((id, materials.get(id)?.clone()))),
-            );
+            // The guns glow with the hull.
+            let all = model.materials().iter().chain(guns.map_or(&[][..], |g| g.materials()));
+            saved.extend(all.filter_map(|&id| Some((id, materials.get(id)?.clone()))));
         }
         let [r, g, b] = blast::hull_glow(t);
         let dim = blast::hull_char(t);

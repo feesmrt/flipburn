@@ -10,11 +10,20 @@
 //! - `FLIPBURN_THROTTLE=0..1`: manual control with this throttle already during the run (see
 //!   `screenshot`).
 //!
+//! - `FLIPBURN_SWARM=<s>`: a practice alarm after the flight above (away from stations, so give
+//!   `FLIPBURN_ADVANCE`), flown this many seconds and then paused. `FLIPBURN_SWARM_HAND=1`: the
+//!   automatic defence off, the most urgent rock chosen and the fire key held.
+//!   `FLIPBURN_SWARM_RUN=1`: do not pause afterwards (for measuring).
+//!   `FLIPBURN_SWARM_QUIET=1`: nothing fires at all, so that the rocks hit;
+//!   `FLIPBURN_SWARM_HIT=<s>`: stop that long after the first hit (nothing fires);
+//!   `FLIPBURN_SWARM_WRECK=1`: new alarms until the ship is destroyed (nothing fires).
+//!
 //! All of them only work together with `FLIPBURN_SCREENSHOT`; `FLIPBURN_WINDOW` also works with
 //! `FLIPBURN_PLAY`.
 
-use crate::Game;
+use crate::{Game, rocks::Fx};
 use bevy::prelude::*;
+use mission::{Voyage, defence::effects::Effects};
 use sim::{Aim, Mode};
 
 /// Numeric environment variable; `None` if unset or not a number.
@@ -23,7 +32,7 @@ fn number(name: &str) -> Option<f64> {
 }
 
 /// Applies the variables above to the voyage and the window.
-pub fn setup(mut game: ResMut<Game>, mut window: Single<&mut Window>) {
+pub fn setup(mut game: ResMut<Game>, mut window: Single<&mut Window>, mut fx: ResMut<Fx>) {
     let picture = std::env::var_os("FLIPBURN_SCREENSHOT").is_some();
     // The window size also holds for scripted runs (`play`).
     if !picture && std::env::var_os("FLIPBURN_PLAY").is_none() {
@@ -79,5 +88,71 @@ pub fn setup(mut game: ResMut<Game>, mut window: Single<&mut Window>) {
         for _ in 0..8 {
             voyage.slower();
         }
+    }
+    if let Some(seconds) = number("FLIPBURN_SWARM") {
+        swarm(voyage, &mut fx.0, seconds);
+    }
+}
+
+/// A practice alarm, flown for `seconds` in frames of 1/32 s with its effects, then paused. With
+/// `FLIPBURN_SWARM_HIT=<s>` it ends that long after the first hit; with `FLIPBURN_SWARM_WRECK=1`
+/// new alarms follow until the ship is destroyed.
+fn swarm(voyage: &mut Voyage, fx: &mut Effects, seconds: f64) {
+    if !voyage.practice_alarm() {
+        error!("No practice alarm here: add FLIPBURN_ADVANCE");
+        return;
+    }
+    let set = |name| number(name).is_some_and(|x| x > 0.0);
+    let (hand, wreck) = (set("FLIPBURN_SWARM_HAND"), set("FLIPBURN_SWARM_WRECK"));
+    let hit = number("FLIPBURN_SWARM_HIT");
+    if hand || wreck || hit.is_some() || set("FLIPBURN_SWARM_QUIET") {
+        voyage.toggle_automatic();
+    }
+    const FRAME: f64 = 1.0 / 32.0;
+    let start = voyage.clock().elapsed();
+    let mut until = start + seconds;
+    let mut struck = false;
+    while voyage.clock().elapsed() < until {
+        if hand {
+            if voyage.defence().selected().is_none() {
+                voyage.select_next_rock(false);
+            }
+            voyage.set_fire(true);
+        }
+        let flown = voyage.clock().elapsed();
+        voyage.advance(FRAME);
+        fx.advance(voyage.clock().elapsed() - flown);
+        let attitude = voyage.render_state().1;
+        for event in voyage.take_defence_events() {
+            fx.add(event, attitude);
+        }
+        fx.watch(voyage.defence().rocks());
+        fx.guns(voyage.defence().turrets());
+        if let Some(wait) = hit
+            && !struck
+            && voyage.defence().hull() < 100
+        {
+            struck = true;
+            until = voyage.clock().elapsed() + wait;
+        }
+        if wreck && !voyage.defence().running() && voyage.crash().is_none() {
+            voyage.practice_alarm();
+            until += 100.0;
+        }
+        // The clock stands after the end of the ship.
+        if voyage.clock().elapsed() == flown {
+            break;
+        }
+    }
+    let defence = voyage.defence();
+    info!(
+        "Swarm flown {:.1} s: hull {}, rounds {}, rocks {}",
+        voyage.clock().elapsed() - start,
+        defence.hull(),
+        defence.ammunition(),
+        defence.rocks().len()
+    );
+    if voyage.crash().is_none() && !set("FLIPBURN_SWARM_RUN") {
+        voyage.toggle_pause();
     }
 }

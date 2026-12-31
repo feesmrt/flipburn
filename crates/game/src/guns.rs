@@ -1,0 +1,234 @@
+//! The four guns on the hull: `assets/pdc.glb` once per place of `mission::defence::mounts`, its
+//! nodes `Turret`, `Cradle` and `Barrels` driven by `mission::defence::Turret`. They hang on the
+//! ship root, so they turn, shade and vanish with the ship, and their materials are treated like
+//! those of the hull.
+//!
+//! The defence moves in ticks of 1/64 s. The guns are drawn one tick behind and between the last
+//! two states, so that they turn evenly whatever the frame rate; the barrels turn slower than in
+//! the simulation, because six of them at full speed would seem to stand still or turn backwards.
+
+use crate::{
+    Game, glb::Loader, instruments::Power, ship_model, ship_view::ShipRoot, ship_view::quat,
+    ship_view::vec3,
+};
+use bevy::{prelude::*, world_serialization::WorldInstanceReady};
+use mission::{
+    defence::mounts::MOUNTS,
+    scene::{quat_to_scene, to_scene},
+};
+use sim::debris::TICK;
+use std::f64::consts::{PI, TAU};
+
+/// Model file in `assets`.
+const FILE: &str = "pdc.glb";
+/// Turns of the drawn barrels at full speed, rad/s.
+const BARRELS: f64 = 2.3 * TAU;
+
+/// Loading state of the gun model.
+#[derive(Resource)]
+pub struct GunModel {
+    loader: Loader,
+    /// Emission per material at full power, in the order of the materials.
+    glow: Vec<LinearRgba>,
+    lit: f32,
+}
+
+impl GunModel {
+    /// Loaded, or failed for good.
+    pub fn settled(&self) -> bool {
+        self.loader.settled()
+    }
+
+    /// Materials of the guns.
+    pub fn materials(&self) -> &[AssetId<StandardMaterial>] {
+        self.loader.materials()
+    }
+}
+
+/// Root of one gun, index into [`MOUNTS`].
+#[derive(Component)]
+pub struct Gun(usize);
+
+/// A moving node of one gun.
+#[derive(Component, Clone, Copy)]
+pub struct Joint {
+    gun: usize,
+    part: Moves,
+}
+
+#[derive(Clone, Copy)]
+enum Moves {
+    Yaw,
+    Elevation,
+    Barrels,
+}
+
+/// Registers loading and driving. The driving needs no order with the camera: the guns are
+/// children of the ship root.
+pub struct GunsPlugin;
+
+impl Plugin for GunsPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(PostStartup, setup).add_systems(Update, (progress, lights, drive));
+    }
+}
+
+/// Puts the four guns on the ship.
+fn setup(mut commands: Commands, assets: Res<AssetServer>, ship: Single<Entity, With<ShipRoot>>) {
+    let loader = Loader::new(&assets, FILE, "Gun model");
+    for (index, mount) in MOUNTS.iter().enumerate() {
+        let place = Transform::from_translation(vec3(to_scene(mount.position)))
+            .with_rotation(quat(quat_to_scene(mount.frame())));
+        commands
+            .spawn((
+                WorldAssetRoot(loader.scene()),
+                place,
+                Visibility::Hidden,
+                Gun(index),
+                ChildOf(*ship),
+            ))
+            .observe(ready);
+    }
+    commands.insert_resource(GunModel { loader, glow: Vec::new(), lit: 1.0 });
+}
+
+/// Observer, when one gun is instantiated: marks its moving nodes; the first also adjusts the
+/// materials, which all four share.
+#[allow(clippy::too_many_arguments)]
+fn ready(
+    scene: On<WorldInstanceReady>,
+    mut commands: Commands,
+    guns: Query<&Gun>,
+    children: Query<&Children>,
+    names: Query<&Name>,
+    handles: Query<&MeshMaterial3d<StandardMaterial>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut model: ResMut<GunModel>,
+) {
+    let Ok(&Gun(gun)) = guns.get(scene.entity) else { return };
+    for entity in children.iter_descendants(scene.entity) {
+        let part = match names.get(entity).map(Name::as_str) {
+            Ok("Turret") => Moves::Yaw,
+            Ok("Cradle") => Moves::Elevation,
+            Ok("Barrels") => Moves::Barrels,
+            _ => continue,
+        };
+        commands.entity(entity).insert(Joint { gun, part });
+    }
+    let model = &mut *model;
+    if !model.loader.materials().is_empty() {
+        return;
+    }
+    let glow = &mut model.glow;
+    model.loader.collect(
+        scene.entity,
+        &children,
+        &handles,
+        &mut materials,
+        &mut images,
+        true,
+        |material| {
+            material.emissive *= ship_model::GLOW;
+            material.reflectance = ship_model::REFLECTANCE;
+            glow.push(material.emissive);
+        },
+    );
+}
+
+/// Drives the loading and shows the guns when it is done.
+fn progress(
+    mut model: ResMut<GunModel>,
+    assets: Res<AssetServer>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut guns: Query<&mut Visibility, With<Gun>>,
+) {
+    let failed = |path: &str| {
+        format!("Gun model not loaded: {path}. The game runs on without guns on the ship.")
+    };
+    if model.loader.advance(&assets, &mut images, &mut materials, failed) {
+        guns.iter_mut().for_each(|mut v| *v = Visibility::Inherited);
+    }
+}
+
+/// The lamps of the guns follow the board power, as those of the ship (learning mode).
+fn lights(
+    power: Res<Power>,
+    mut model: ResMut<GunModel>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    if model.glow.is_empty() || model.lit == power.lights {
+        return;
+    }
+    model.lit = power.lights;
+    for (&id, &glow) in model.loader.materials().iter().zip(&model.glow) {
+        if let Some(mut material) = materials.get_mut(id) {
+            material.emissive = glow * power.lights;
+        }
+    }
+}
+
+/// Yaw and elevation of the four guns at one tick.
+#[derive(Clone, Copy, Default)]
+struct Pose {
+    tick: f64,
+    angles: [(f64, f64); 4],
+}
+
+/// The last two states seen and the drawn turn of the barrels.
+#[derive(Default)]
+struct History {
+    before: Pose,
+    now: Pose,
+    barrels: [f64; 4],
+    /// Clock of the last frame in ticks.
+    seen: f64,
+}
+
+/// Turns the moving nodes.
+fn drive(
+    mut game: ResMut<Game>,
+    mut history: Local<History>,
+    mut joints: Query<(&Joint, &mut Transform)>,
+) {
+    let voyage = game.voyage();
+    let clock = voyage.clock().snapshot();
+    let tick = clock.ticks as f64;
+    let at = tick + clock.remainder;
+    let turrets = voyage.defence().turrets();
+    let angles = turrets.map(|t| (t.yaw, t.elevation));
+    let h = &mut *history;
+    if tick != h.now.tick {
+        // After a load or a long jump there is nothing to move from.
+        let jump = !(0.0..=16.0).contains(&(tick - h.now.tick));
+        h.before = if jump { Pose { tick: tick - 1.0, angles } } else { h.now };
+        h.now = Pose { tick, angles };
+    } else {
+        h.now.angles = angles;
+    }
+    let span = (h.now.tick - h.before.tick).max(1.0);
+    let share = ((at - 1.0 - h.before.tick) / span).clamp(0.0, 1.0);
+    let flown = (at - h.seen).clamp(0.0, 8.0) * TICK;
+    h.seen = at;
+    for (angle, turret) in h.barrels.iter_mut().zip(turrets) {
+        *angle = (*angle + turret.spin * BARRELS * flown) % TAU;
+    }
+    for (&Joint { gun, part }, mut transform) in &mut joints {
+        let (before, now) = (h.before.angles[gun], h.now.angles[gun]);
+        let turn = match part {
+            Moves::Yaw => {
+                // The shorter way round.
+                let by = (now.0 - before.0 + PI).rem_euclid(TAU) - PI;
+                Quat::from_rotation_y((before.0 + by * share) as f32)
+            }
+            Moves::Elevation => {
+                Quat::from_rotation_z((before.1 + (now.1 - before.1) * share) as f32)
+            }
+            Moves::Barrels => Quat::from_rotation_x(h.barrels[gun] as f32),
+        };
+        if transform.rotation != turn {
+            transform.rotation = turn;
+        }
+    }
+}

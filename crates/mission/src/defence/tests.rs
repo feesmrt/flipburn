@@ -492,7 +492,7 @@ fn every_text_speaks_english() {
         assert_eq!(d.mode, "Defence: automatic");
         v.toggle_automatic();
         assert_eq!(v.defence_display().unwrap().mode, "Defence: by hand");
-        assert_eq!(Frequency::ALL.map(Frequency::label), ["none", "rare", "often"]);
+        assert_eq!(Frequency::ALL.map(Frequency::label), ["off", "rare", "often"]);
         for hint in [ALARM_HINT, HIT_HINT, OVER_HINT, EMPTY_HINT, NO_PRACTICE_HINT] {
             assert!(hint.get().is_ascii());
         }

@@ -10,7 +10,7 @@ use mission::screen::ViewKind;
 /// Model file in `assets`.
 const FILE: &str = "kestrel.glb";
 /// Factor on the emissive strength of the file, so that bloom takes hold.
-const GLOW: f32 = 1.5;
+pub(crate) const GLOW: f32 = 1.5;
 /// Reflectance of non-metallic surfaces (Bevy's default 0.5, i.e. 4 % specular). With the default
 /// the matt black ceramic of the radiators looks grey in sunlight.
 pub(crate) const REFLECTANCE: f32 = 0.15;

@@ -43,7 +43,7 @@ impl Frequency {
     /// The name in the current language.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Off => t!("keine", "none"),
+            Self::Off => t!("aus", "off"),
             Self::Rare => t!("selten", "rare"),
             Self::Often => t!("oft", "often"),
         }

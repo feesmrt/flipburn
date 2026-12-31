@@ -7,7 +7,7 @@
 //! semicolons, surrounding blanks are trimmed. After each step the run pauses 0.12 s. Commands:
 //!
 //! - A key name: `Escape`, `Enter`, `Space`, `Tab`, `Delete`, `Backspace`, `ArrowUp`, `ArrowDown`,
-//!   `ArrowLeft`, `ArrowRight`, `Super` (Cmd), `Shift`, `Period`, `Comma`, `F1`, `F3`, `Digit0` to
+//!   `ArrowLeft`, `ArrowRight`, `Super` (Cmd), `Shift`, `Control`, `Period`, `Comma`, `F1`, `F3`, `Digit0` to
 //!   `Digit9`, `KeyA`, `KeyB`, `KeyD`, `KeyE`, `KeyH`, `KeyI`, `KeyJ`, `KeyK`, `KeyL`, `KeyM`,
 //!   `KeyN`, `KeyO`, `KeyP`, `KeyQ`, `KeyR`, `KeyS`, `KeyT`, `KeyU`, `KeyV`, `KeyW`, `KeyX`,
 //!   `KeyZ`. The key is pressed for 0.06 s; `KeyA:1.5` holds it for that many
@@ -84,6 +84,7 @@ fn key(name: &str) -> Option<(KeyCode, Key)> {
         ("ArrowRight", K::ArrowRight, Key::ArrowRight),
         ("Super", K::SuperLeft, Key::Super),
         ("Shift", K::ShiftLeft, Key::Shift),
+        ("Control", K::ControlLeft, Key::Control),
         ("Period", K::Period, Key::Character(".".into())),
         ("Comma", K::Comma, Key::Character(",".into())),
         ("F3", K::F3, Key::F3),
