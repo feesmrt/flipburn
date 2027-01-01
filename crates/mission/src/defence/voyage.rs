@@ -249,7 +249,9 @@ impl Voyage {
         let plan = &self.flight.plan;
         let tick = |t: f64| ((t - epoch).max(0.0) * f64::from(TICKS_PER_SECOND)).ceil() as u64;
         let [(boost, _), (flip, _), (end, _)] = plan.phases();
-        let windows = [(tick(plan.start.t), tick(boost)), (tick(flip), tick(end))];
+        let planned = [(tick(plan.start.t), tick(boost)), (tick(flip), tick(end))];
+        // The own autopilot has no plan: its flight is guessed at the start.
+        let windows = self.own_windows().map_or(planned, |w| w.0);
         let mut due = swarm::due(self.leg_seed(), frequency, windows);
         // What lies behind is over.
         let now = self.defence.tick;
@@ -260,11 +262,16 @@ impl Voyage {
     /// Whether a scheduled swarm may come at `tick`, where the ship is.
     pub(super) fn swarm_allowed(&self, tick: u64) -> bool {
         let (ship, _) = self.vessel.render_state(tick);
-        let flying = self.mode() == Mode::Autopilot
-            && self.vessel.docking().is_none()
-            && self.vessel.ship().propellant > 0.0
-            && matches!(self.flight.phase(ship.t), Phase::Boost | Phase::Brake)
-            && ship.t >= self.flight.plan.start.t;
+        let burning = match self.mode() {
+            Mode::Autopilot => {
+                matches!(self.flight.phase(ship.t), Phase::Boost | Phase::Brake)
+                    && ship.t >= self.flight.plan.start.t
+            }
+            Mode::Program => self.vessel.main_engine() > 0.0,
+            _ => false,
+        };
+        let flying =
+            burning && self.vessel.docking().is_none() && self.vessel.ship().propellant > 0.0;
         flying
             && Body::ALL.into_iter().filter(|&b| b != Body::Sun).all(|body| {
                 (ship.pos - body.position(ship.t)).length() - body.radius() > SWARM_DISTANCE
@@ -370,7 +377,8 @@ impl Voyage {
             let epoch = self.clock.time() - self.clock.elapsed();
             let time = epoch + later as f64 / f64::from(TICKS_PER_SECOND);
             self.defence.schedule.due.remove(0);
-            if time < self.flight.plan.phases()[2].0 {
+            let arrival = self.own_windows().map_or(self.flight.plan.phases()[2].0, |w| w.1);
+            if time < arrival {
                 let due = &mut self.defence.schedule.due;
                 let at = due.partition_point(|&t| t < later);
                 due.insert(at, later);

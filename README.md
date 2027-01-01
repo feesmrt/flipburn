@@ -77,6 +77,7 @@ cargo run --release -p cli -- --g 0.3 --csv track.csv
 | `F` (hold), `Tab`, `Shift`+`P` | during a swarm or in a [field](docs/src/guide/mining.md): fire, next rock, automatic on / off |
 | `Shift`+`T` | tractor beam off / on |
 | `Z`, `Shift`+`V` `C`, `Enter` | choose destination and thrust of the autopilot, fly on from here |
+| (terminal, Projects) | [your own autopilot](docs/src/learning/own-autopilot.md) can fly these flights |
 | `←` `→`, `Shift`+`Enter` | a fresh journey from Earth on another date |
 
 The complete list is in [All keys](docs/src/guide/keys.md).

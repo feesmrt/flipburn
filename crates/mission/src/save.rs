@@ -106,7 +106,7 @@ const HINTS: [Text; 39] = [
     defence::NO_AUTOMATIC_HINT,
     crate::traffic::TAKEN_HINT,
 ];
-const MODES: [Mode; 4] = [Mode::Coast, Mode::Manual, Mode::Autopilot, Mode::Orbit];
+const MODES: [Mode; 5] = [Mode::Coast, Mode::Manual, Mode::Autopilot, Mode::Orbit, Mode::Program];
 const ENDS: [End; 3] = [End::Done, End::Abort, End::Overheat];
 const CAUSES: [Cause; 5] =
     [Cause::StartDate, Cause::ArrivalDate, Cause::Invalid, Cause::NoConvergence, Cause::Aborted];
@@ -181,6 +181,7 @@ impl Voyage {
             traffic: _,      // written below
             autodock,
             captain,
+            own_pilot,
         } = self;
         if crash.is_some() || vessel.impact().is_some() {
             return None;
@@ -220,6 +221,9 @@ impl Voyage {
         // Written only when set, so that other saves stay as they were.
         if let Some(leg) = leg {
             out["leg"] = json!({ "config": config(leg.config), "stage": name(leg.stage) });
+            if leg.own {
+                out["leg"]["own"] = json!(true);
+            }
         }
         if let Some(refused) = refused {
             out["refusal"] = refusal(*refused);
@@ -246,6 +250,9 @@ impl Voyage {
         }
         if let Some(captain) = crate::captain::write(captain) {
             out["captain"] = captain;
+        }
+        if let Some(own) = crate::autopilot::write(own_pilot) {
+            out["autopilot"] = own;
         }
         if let Some(trade) = trade::write(trade) {
             out["trade"] = trade;
@@ -377,9 +384,15 @@ impl Voyage {
             Some(_) => return Err(bad("captain")),
             None => Default::default(),
         };
+        let own_pilot = match v.get("autopilot") {
+            Some(a) if stage == Stage::Open => crate::autopilot::read(a, clock.ticks)?,
+            Some(_) => return Err(bad("autopilot")),
+            None => Default::default(),
+        };
         let mut voyage = Voyage {
             autodock,
             captain,
+            own_pilot,
             trade,
             story,
             own: Default::default(),
@@ -438,6 +451,16 @@ impl Voyage {
         };
         voyage.pending.g = voyage.capped(voyage.pending.g);
         voyage.apply_limits();
+        // The ship's command is that of the program's order; without a flight there is none.
+        match voyage.own_pilot.order() {
+            Some(order) if voyage.vessel.mode() == Mode::Program => {
+                let order = order.unwrap_or(crate::autopilot::Order::Coast { seconds: 1.0 });
+                crate::autopilot::apply(order, &mut voyage.vessel);
+            }
+            Some(_) => return Err(bad("autopilot")),
+            None if voyage.vessel.mode() == Mode::Program => voyage.vessel.set_mode(Mode::Coast),
+            None => {}
+        }
         voyage.sync_reference();
         voyage.read_traffic(v.get("traffic"))?;
         // Without a saved path both are computed with the next one.
@@ -462,7 +485,11 @@ impl Voyage {
                 if !fits {
                     return Err(bad("leg"));
                 }
-                voyage.ask(config, stage);
+                let own = match leg.get("own") {
+                    Some(x) => flag(x, "own")?,
+                    None => false,
+                };
+                voyage.ask(config, stage, own);
             }
             None if departing => return Err(bad("leg")),
             None => {}
@@ -473,6 +500,9 @@ impl Voyage {
             let mut v = v.clone();
             if let Some(object) = v.as_object_mut() {
                 object.remove("program");
+                if let Some(own) = object.get_mut("autopilot").and_then(Value::as_object_mut) {
+                    own.remove("run");
+                }
                 if let Some(captain) = object.get_mut("captain").and_then(Value::as_object_mut) {
                     captain.remove("run");
                 }

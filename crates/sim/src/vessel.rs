@@ -168,6 +168,9 @@ pub enum Mode {
     Autopilot,
     /// Swing into a circular orbit and hold it, see [`Vessel::enter_orbit`].
     Orbit,
+    /// A program of the player's own flies: the nose turns towards a fixed direction and the
+    /// main engine pushes along it, see [`Vessel::burn_along`].
+    Program,
 }
 
 /// Inputs of manual control.
@@ -338,6 +341,9 @@ struct Command {
 }
 
 enum Action {
+    /// Main engine at `accel` m/s² along the nose once the nose is within the thrust cone of
+    /// `along`; no thrusters.
+    Along { along: Vec3, accel: f64 },
     /// Main engine at a fixed strength (m/s²), thrusters in the body frame.
     Direct { main: f64, rcs_body: Vec3 },
     /// Acceleration (world) that main engine and thrusters shall produce as
@@ -361,6 +367,9 @@ pub struct Vessel {
     helm: Option<Arc<dyn Helm>>,
     /// The built-in attitude control has failed.
     failed: bool,
+    /// Direction and acceleration of [`Mode::Program`]. Not part of a snapshot: whoever runs the
+    /// program gives it again.
+    burn: Option<(Vec3, f64)>,
 }
 
 impl Vessel {
@@ -404,6 +413,7 @@ impl Vessel {
             pilot: None,
             helm: None,
             failed: false,
+            burn: None,
         }
     }
 
@@ -422,6 +432,7 @@ impl Vessel {
             pilot: _,
             helm: _,
             failed,
+            burn: _,
         } = self;
         let Core {
             ticks,
@@ -525,6 +536,7 @@ impl Vessel {
             pilot: None,
             helm: None,
             failed: s.failed,
+            burn: None,
         })
     }
 
@@ -830,6 +842,9 @@ impl Vessel {
             self.assist = None;
             self.end_docking();
         }
+        if mode != Mode::Program {
+            self.burn = None;
+        }
     }
     /// Switches the docking mode on or off, from the next control step on.
     /// Switching on (or changing the port) takes manual control and switches
@@ -878,6 +893,22 @@ impl Vessel {
         if let Some(docking) = &mut self.docking {
             docking.align = false;
         }
+    }
+
+    /// From the next control step on the ship turns its nose towards `along` (world axes) and
+    /// pushes with `accel` m/s² along it once it points there (at most
+    /// [`Vessel::max_accel`]). With a zero direction or `accel` 0 it only stops turning or turns.
+    /// Switches to [`Mode::Program`] and drops plan, aiming aid and docking. The direction holds
+    /// until the next call.
+    pub fn burn_along(&mut self, along: Vec3, accel: f64) {
+        self.mode = Mode::Program;
+        self.assist = None;
+        self.route = None;
+        self.core.hold = None;
+        self.end_docking();
+        let along = along.normalize();
+        let accel = if accel.is_finite() && along != Vec3::ZERO { accel.max(0.0) } else { 0.0 };
+        self.burn = Some((along, accel));
     }
 
     /// Follows the plan from now on and switches the autopilot on. The
@@ -1259,6 +1290,10 @@ impl Vessel {
             0.5 * dt,
         );
         let (main, rcs) = match *action {
+            Action::Along { along, accel } => {
+                let aligned = angle_between(middle.rotate(NOSE), along) < THRUST_CONE;
+                (if aligned { accel } else { 0.0 }, Vec3::ZERO)
+            }
             Action::Direct { main, rcs_body } => (main, middle.rotate(rcs_body)),
             Action::Track { accel, main } => {
                 let nose = middle.rotate(NOSE);
@@ -1307,6 +1342,11 @@ impl Vessel {
             },
             Mode::Autopilot => self.route.as_ref().map_or(coast, |r| self.guide(r, core, h)),
             Mode::Orbit => core.orbit.map_or(coast, |o| self.insert(o, core, h)),
+            Mode::Program => self.burn.map_or(coast, |(along, accel)| Command {
+                rates: attitude::steer(core.attitude, core.rates, along, self.limits, h),
+                action: Action::Along { along, accel: accel.min(self.max_accel) },
+                axis: None,
+            }),
         }
     }
 

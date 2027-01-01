@@ -19,6 +19,7 @@ pub mod air;
 mod around;
 pub mod array_control;
 pub mod arrays;
+pub mod autopilot;
 pub mod belt;
 pub mod blast;
 pub mod burn;

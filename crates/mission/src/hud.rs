@@ -239,6 +239,13 @@ fn left(seconds: f64) -> String {
 /// destination. `None` without the autopilot and after the arrival.
 fn countdown(voyage: &Voyage) -> Option<String> {
     let now = voyage.clock().time();
+    if let Some((_, distance, _, next)) = voyage.own_status().filter(|_| voyage.crash().is_none()) {
+        let (distance, next) = (self::distance(distance), left(next));
+        return Some(t!(
+            format!("Noch {distance} · nächster Aufruf in {next}"),
+            format!("{distance} to go · next call in {next}")
+        ));
+    }
     let [_, (brake, _), (end, _)] = voyage.flight().plan.phases();
     if voyage.mode() != Mode::Autopilot || voyage.crash().is_some() || now >= end {
         return None;
@@ -267,6 +274,11 @@ fn leg_line(voyage: &Voyage) -> (String, bool) {
             t!("du bist da\nZ: anderes Ziel", "you are there\nZ: other destination").into()
         }
         Outlook::Unknown => t!("keine Flugbahn", "no trajectory").into(),
+        // It takes the thrust it likes: no thrust in the line.
+        Outlook::Own => {
+            let own = t!("dein Autopilot", "your autopilot");
+            return (format!("Enter: {goal} · {own}"), false);
+        }
         Outlook::Ready | Outlook::Short => {
             let fuel = grouped(leg.propellant / 1e3, 0);
             let short = if leg.outlook == Outlook::Short {
@@ -385,6 +397,7 @@ fn mode_name(voyage: &Voyage) -> &'static str {
         }
         Mode::Manual => t!("Handsteuerung", "manual control"),
         Mode::Autopilot => "Autopilot",
+        Mode::Program => t!("Dein Autopilot", "Your autopilot"),
     }
 }
 
@@ -493,6 +506,9 @@ fn status(voyage: &Voyage, out: &mut String) {
     }
     if let Some(captain) = voyage.captain_line() {
         line(&captain);
+    }
+    if let Some(own) = voyage.own_line() {
+        line(&own);
     }
     if let Some(hint) = voyage.hint() {
         line(hint.get());
@@ -615,7 +631,7 @@ pub fn grouped(value: f64, digits: usize) -> String {
 }
 
 /// Always km/s, so that nothing jumps between units; three digits as long as they suffice.
-pub(crate) fn speed(metres_per_second: f64) -> String {
+pub fn speed(metres_per_second: f64) -> String {
     let km = metres_per_second / 1e3;
     let digits = match km {
         k if k < 9.995 => 2,
@@ -627,7 +643,7 @@ pub(crate) fn speed(metres_per_second: f64) -> String {
 
 /// From 1 million km on in millions. Neither orbit altitudes nor parking orbits lie at this
 /// threshold.
-pub(crate) fn distance(metres: f64) -> String {
+pub fn distance(metres: f64) -> String {
     if metres.abs() < 1e9 {
         format!("{} km", grouped(metres / 1e3, 0))
     } else {
@@ -1043,6 +1059,9 @@ fn hints(voyage: &Voyage) -> Vec<String> {
     let mut add = |text: &str| out.push(text.to_string());
     if let Some(captain) = voyage.captain_line() {
         add(&captain);
+    }
+    if let Some(own) = voyage.own_line() {
+        add(&own);
     }
     if let Some(hint) = voyage.hint() {
         add(hint.get());

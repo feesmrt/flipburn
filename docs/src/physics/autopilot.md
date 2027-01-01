@@ -83,6 +83,9 @@ during the fall, and if that is less than the depth of the impact, no search
 runs. The bound takes the gravity gradient where the coasting ship is, so it is
 close but not a proof.
 
+With the [own autopilot](../learning/own-autopilot.md) switched on, a leg to a station is flown
+by the player's program instead: no plan is searched for, and docked the ship departs first.
+
 ## Arriving beside an asteroid
 
 Newton's method tries each unknown with a change that moves the arrival by about

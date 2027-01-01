@@ -30,6 +30,7 @@
 - [The board computer](learning/board-computer.md)
 - [Your docking program](learning/docking-program.md)
 - [Your trade captain](learning/trade-captain.md)
+- [Your autopilot](learning/own-autopilot.md)
 
 # For developers
 

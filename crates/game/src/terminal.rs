@@ -36,7 +36,7 @@ use bevy::{
     text::FontSize,
     window::Ime,
 };
-use bord::{Readout, RunState, Shade, Sheet, System, Tone, Topic};
+use bord::{Readout, RunState, Shade, Sheet, System, Tone, Topic, project::Which};
 use lang::t;
 use mission::{
     layout::{self, Readouts},
@@ -541,6 +541,8 @@ pub enum Knob {
     OtherProject,
     /// Hands the ship to the captain or takes it back.
     Captain,
+    /// Switches between the own and the built-in autopilot.
+    OwnPilot,
     /// And back.
     Chapters,
     /// A file of the project.
@@ -563,10 +565,10 @@ fn bought_for(system: System) -> Option<Bought> {
 /// The program that can be bought for what the terminal shows: a chapter's or the docking
 /// program.
 fn source_of(state: &State) -> Option<Bought> {
-    match (state.viewing_project, state.viewing_captain) {
+    match (state.viewing_project, state.viewing) {
         (false, _) => bought_for(state.active),
-        (true, false) => Some(Bought::Docking),
-        (true, true) => None,
+        (true, Which::Docking) => Some(Bought::Docking),
+        (true, Which::Captain | Which::Autopilot) => None,
     }
 }
 
@@ -597,8 +599,13 @@ fn label(knob: Knob, state: &State, mac: bool, asking: bool, bought: bool) -> St
         Knob::Source => t!("Eigenes", "Own").into(),
         Knob::Log => t!("Funk", "Log").into(),
         Knob::Projects => t!("Projekte", "Projects").into(),
-        Knob::OtherProject if state.viewing_captain => t!("Andocken >", "Docking >").into(),
-        Knob::OtherProject => t!("Kapitän >", "Captain >").into(),
+        Knob::OtherProject => match state.viewing.next() {
+            Which::Docking => t!("Andocken >", "Docking >").into(),
+            Which::Captain => t!("Kapitän >", "Captain >").into(),
+            Which::Autopilot => t!("Autopilot >", "Autopilot >").into(),
+        },
+        Knob::OwnPilot if state.own_autopilot => t!("Fliegt: eigener", "Flies: own").into(),
+        Knob::OwnPilot => t!("Fliegt: eingebaut", "Flies: built-in").into(),
         Knob::Captain => match state.captain_run {
             CaptainRun::None => t!("Kapitän starten", "Start captain").into(),
             CaptainRun::Active => t!("Kapitän anhalten", "Stop captain").into(),
@@ -719,14 +726,14 @@ pub fn pointer(
                 None
             }
             Knob::Projects => {
-                let captain = state.viewing_captain;
-                state.show_project(game.voyage(), captain);
+                let which = state.viewing;
+                state.show_project(game.voyage(), which);
                 terminal.switched();
                 None
             }
             Knob::OtherProject => {
-                let captain = !state.viewing_captain;
-                state.show_project(game.voyage(), captain);
+                let which = state.viewing.next();
+                state.show_project(game.voyage(), which);
                 terminal.switched();
                 None
             }
@@ -734,6 +741,13 @@ pub fn pointer(
                 let voyage = game.voyage();
                 voyage.toggle_captain();
                 terminal.message = voyage.captain_notice().map(|n| n.text().get().into());
+                None
+            }
+            Knob::OwnPilot => {
+                let voyage = game.voyage();
+                voyage.toggle_own_autopilot();
+                state.own_autopilot = voyage.own_autopilot_on();
+                terminal.message = voyage.own_notice().map(|n| n.text().get().into());
                 None
             }
             Knob::Chapters => {
@@ -1009,7 +1023,8 @@ pub fn setup(mut commands: Commands) {
     let others = [Knob::Yes, Knob::No, Knob::Switch, Knob::Source, Knob::Log];
     let project = (0..bord::docking::MAX_FILES).map(Knob::ProjectFile);
     let more = [Knob::Projects, Knob::Chapters, Knob::NewFile];
-    let project = project.chain(more).chain([Knob::OtherProject, Knob::Captain]);
+    let others_of = [Knob::OtherProject, Knob::Captain, Knob::OwnPilot];
+    let project = project.chain(more).chain(others_of);
     for knob in FOOT.into_iter().chain(others).chain(tabs).chain(project) {
         spawn_knob(&mut commands, knob, panel);
     }
@@ -1285,8 +1300,11 @@ pub fn draw(
     if free && !in_project {
         foot.push(Knob::Log);
     }
-    if in_project && state.viewing_captain {
+    if in_project && state.viewing == Which::Captain {
         foot.push(Knob::Captain);
+    }
+    if in_project && state.viewing == Which::Autopilot {
+        foot.push(Knob::OwnPilot);
     }
     let tabs: Vec<Knob> = if let Some(project) = state.shown_project() {
         let files = (0..project.files().len()).map(Knob::ProjectFile);
@@ -1466,7 +1484,7 @@ pub fn draw(
     let mut sheet =
         info_lines(terminal, state, status.as_ref(), values, desk.info.size[0], info_font);
     // Below the captain's project: what it has dealt, the newest first.
-    if in_project && state.viewing_captain && !deals.is_empty() {
+    if in_project && state.viewing == Which::Captain && !deals.is_empty() {
         let line =
             |text: String, tone, space_above| bord::Line { text, tone, size: 1.0, space_above };
         let heading = t!("GESCHÄFTE", "DEALS").to_string();

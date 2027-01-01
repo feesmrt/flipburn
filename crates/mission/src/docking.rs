@@ -451,6 +451,7 @@ fn outlook(leg: NextLeg) -> (String, RowState) {
         }
         Outlook::Short => (t!("Tank zu klein", "tank too small").into(), RowState::Short),
         Outlook::Here => (t!("du bist da", "you are there").into(), RowState::Done),
+        Outlook::Own => (t!("dein Autopilot", "your autopilot").into(), RowState::Ready),
         Outlook::Unknown => (t!("keine Flugbahn", "no trajectory").into(), RowState::Short),
     }
 }

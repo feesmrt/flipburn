@@ -28,6 +28,7 @@
 
 use lang::Text;
 
+pub mod autopilot;
 mod board;
 pub mod captain;
 mod colors;

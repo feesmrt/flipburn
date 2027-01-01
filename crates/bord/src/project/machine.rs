@@ -12,6 +12,7 @@ use crate::project::{
 };
 use miniz_oxide::{deflate::compress_to_vec_zlib, inflate::decompress_to_vec_zlib_with_limit};
 use mission::{
+    autopilot::{self, AutopilotInstance, AutopilotProgram},
     captain::{self, CaptainInstance, CaptainProgram},
     docking::program::{DockingProgram, Instance, Order, View, fault_code},
 };
@@ -220,6 +221,17 @@ impl CaptainProgram for Machine {
     }
 }
 
+impl AutopilotProgram for Machine {
+    fn fingerprint(&self) -> u64 {
+        self.fingerprint
+    }
+
+    fn start(&self) -> Option<Box<dyn AutopilotInstance>> {
+        self.shared().failure = None;
+        self.instance().map(|r| Box::new(r) as Box<dyn AutopilotInstance>)
+    }
+}
+
 impl Machine {
     /// A trial has found that the calls together take too much computing.
     pub(crate) fn overworked(&self) {
@@ -315,6 +327,25 @@ impl Instance for Running {
         } else {
             Order::Nothing
         })
+    }
+
+    fn snapshot(&self) -> Vec<u8> {
+        self.pack()
+    }
+
+    fn restore(&mut self, state: &[u8]) -> bool {
+        self.unpack(state)
+    }
+
+    fn spent(&self) -> u64 {
+        self.spent
+    }
+}
+
+impl AutopilotInstance for Running {
+    fn step(&mut self, view: &autopilot::View) -> Option<autopilot::Order> {
+        let out = self.call(&crate::autopilot::encode(view))?;
+        Some(crate::autopilot::decode(&out))
     }
 
     fn snapshot(&self) -> Vec<u8> {

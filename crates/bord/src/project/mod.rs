@@ -1,8 +1,8 @@
 //! The projects of the terminal: programs with a state in several files, each in a folder of its
 //! own, watched like the files of the chapters, built together in the background and then put to
-//! a trial. The files on disk are the truth. There are two: the docking program
-//! ([`crate::docking`]) and the trade captain ([`crate::captain`]); a [`Kind`] says what is
-//! particular to each.
+//! a trial. The files on disk are the truth. There are three: the docking program
+//! ([`crate::docking`]), the trade captain ([`crate::captain`]) and the autopilot
+//! ([`crate::autopilot`]); a [`Kind`] says what is particular to each.
 
 use crate::{
     Abort, Document, Line, Missing, Problem, Tone,
@@ -13,6 +13,7 @@ use crate::{
 };
 use lang::{Lang, Text, t};
 use mission::{
+    autopilot::{self, AutopilotProgram},
     captain::{self, CaptainProgram},
     docking::{
         program::{DockingProgram, Offer},
@@ -86,6 +87,42 @@ pub struct Kind {
     pub(crate) try_out: fn(Arc<Machine>, ShipId) -> Report,
 }
 
+/// One of the three projects.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Which {
+    /// The docking program.
+    #[default]
+    Docking,
+    /// The trade captain.
+    Captain,
+    /// The autopilot.
+    Autopilot,
+}
+
+impl Which {
+    /// All, in the order of the terminal.
+    pub const ALL: [Self; 3] = [Self::Docking, Self::Captain, Self::Autopilot];
+
+    /// The place in [`Which::ALL`].
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    /// The one after this one, round.
+    pub fn next(self) -> Self {
+        Self::ALL[(self.index() + 1) % Self::ALL.len()]
+    }
+
+    /// What is particular to it.
+    pub fn kind(self) -> &'static Kind {
+        match self {
+            Self::Docking => &crate::docking::KIND,
+            Self::Captain => &crate::captain::KIND,
+            Self::Autopilot => &crate::autopilot::KIND,
+        }
+    }
+}
+
 /// How a program did in its trial.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Report {
@@ -93,6 +130,8 @@ pub enum Report {
     Docking(trial::Report),
     /// The round trip of the captain.
     Captain(captain::trial::Report),
+    /// The flights of the autopilot.
+    Autopilot(autopilot::trial::Report),
 }
 
 impl Report {
@@ -101,6 +140,7 @@ impl Report {
         match self {
             Self::Docking(r) => r.passed(),
             Self::Captain(r) => r.passed(),
+            Self::Autopilot(r) => r.passed(),
         }
     }
 
@@ -109,6 +149,7 @@ impl Report {
         match self {
             Self::Docking(r) => r.milestones(),
             Self::Captain(r) => r.milestones(),
+            Self::Autopilot(r) => r.milestones(),
         }
     }
 
@@ -130,6 +171,14 @@ impl Report {
                     format!("Trial failed (after {days} days of flight): {why}")
                 )
             }),
+            Self::Autopilot(r) => r.failure.zip(r.failed_flight()).map(|(failure, (from, to))| {
+                let (number, why) = (r.legs.len() + 1, autopilot_reason(failure));
+                let (from, to) = (from.name(), to.name());
+                t!(
+                    format!("Probe nicht bestanden. Flug {number} von 3, {from} nach {to}: {why}"),
+                    format!("Trial failed. Flight {number} of 3, {from} to {to}: {why}")
+                )
+            }),
         }
     }
 
@@ -137,6 +186,21 @@ impl Report {
     fn result_text(&self) -> Option<String> {
         match self {
             Self::Docking(_) => None,
+            Self::Autopilot(r) if r.passed() => {
+                let flights: Vec<String> = r
+                    .legs
+                    .iter()
+                    .map(|leg| {
+                        let days = mission::hud::grouped(leg.days, 1);
+                        let fuel = mission::hud::grouped(leg.fuel, 1);
+                        let to = leg.to.name();
+                        t!(format!("{to} {days} T, {fuel} t"), format!("{to} {days} d, {fuel} t"))
+                    })
+                    .collect();
+                let flights = flights.join(" · ");
+                Some(t!(format!("Flüge: {flights}."), format!("Flights: {flights}.")))
+            }
+            Self::Autopilot(_) => None,
             Self::Captain(r) => {
                 let (days, deals) = (r.days.ceil(), r.deals);
                 let profit = mission::hud::grouped(r.profit.unsigned_abs() as f64, 0);
@@ -174,6 +238,36 @@ pub fn captain_reason(failure: captain::trial::Failure) -> String {
             )
         }
         F::Propellant => t!("der Treibstoff geht aus", "it runs out of propellant").into(),
+        F::TooMuchWork => t!("es rechnet zu viel", "it computes too much").into(),
+    }
+}
+
+/// Why a flight of the autopilot's trial failed, in the current language.
+pub fn autopilot_reason(failure: autopilot::trial::Failure) -> String {
+    use autopilot::trial::Failure as F;
+    let away = |m: f64| mission::hud::distance(m);
+    match failure {
+        F::Program => t!("das Programm ist abgestürzt", "the program crashed").into(),
+        F::TooFast(v) => {
+            let v = mission::hud::speed(v);
+            t!(format!("zu schnell am Ziel ({v})"), format!("too fast at the destination ({v})"))
+        }
+        F::Missed(m) => {
+            let m = away(m);
+            t!(
+                format!("Ziel verfehlt (nie näher als {m})"),
+                format!("missed the destination (never closer than {m})")
+            )
+        }
+        F::Propellant => t!("der Treibstoff geht aus", "it runs out of propellant").into(),
+        F::Crash(_) => t!("es stürzt ab", "it hits a body").into(),
+        F::NoEnd(m) => {
+            let m = away(m);
+            t!(
+                format!("es kommt nie an (zuletzt {m} vom Ziel)"),
+                format!("it never arrives (last {m} from the destination)")
+            )
+        }
         F::TooMuchWork => t!("es rechnet zu viel", "it computes too much").into(),
     }
 }
@@ -549,6 +643,17 @@ impl Project {
         }
     }
 
+    /// The same for the autopilot.
+    pub fn autopilot_offer(&self) -> autopilot::Offer {
+        match &self.good {
+            Some((program, Report::Autopilot(report))) if report.passed() => {
+                autopilot::Offer::Ready(program.clone() as Arc<dyn AutopilotProgram>)
+            }
+            _ if self.translating() => autopilot::Offer::Pending,
+            _ => autopilot::Offer::Unavailable,
+        }
+    }
+
     /// The last output of `report!` of the running program.
     pub fn message(&self) -> Option<String> {
         self.good.as_ref().and_then(|g| g.0.message())
@@ -827,7 +932,8 @@ fn write_stub(kind: &Kind, folder: &Path) -> io::Result<()> {
 }
 
 /// The folders of all projects.
-const FOLDERS: [&str; 2] = [crate::docking::FOLDER, crate::captain::FOLDER];
+const FOLDERS: [&str; 3] =
+    [crate::docking::FOLDER, crate::captain::FOLDER, crate::autopilot::FOLDER];
 
 /// Whether the program folder holds a project.
 pub(crate) fn any(programs: &Path) -> bool {
@@ -867,7 +973,7 @@ mod tests {
     /// global apart from the stack pointer.
     #[test]
     fn the_only_mutable_global_is_the_stack_pointer() {
-        for kind in [&crate::docking::KIND, &crate::captain::KIND] {
+        for kind in [&crate::docking::KIND, &crate::captain::KIND, &crate::autopilot::KIND] {
             let template = kind.template.get();
             let Ok(wasm) = compile_files(kind.frame, &[(kind.main, template)]) else {
                 panic!("no build of {}", kind.main)

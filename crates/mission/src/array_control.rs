@@ -341,7 +341,7 @@ impl Voyage {
     /// the ship destroyed, docking, a burn or an autopilot at work, or rocks around.
     pub fn start_exercise(&mut self) -> bool {
         let free = self.vessel.docking().is_none()
-            && !matches!(self.mode(), sim::Mode::Autopilot | sim::Mode::Orbit)
+            && !matches!(self.mode(), sim::Mode::Autopilot | sim::Mode::Orbit | sim::Mode::Program)
             && !self.departing()
             && !self.is_replanning()
             && !self.defence.running()

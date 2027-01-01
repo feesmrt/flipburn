@@ -443,6 +443,7 @@ impl Voyage {
     fn flying_to(&self, site: Site) -> bool {
         let destination = Destination::Station(site);
         self.pending_leg() == Some(destination)
+            || self.own_flying_to(site)
             || self.mode() == Mode::Autopilot
                 && self.flight.config.destination == destination
                 && !self.vessel.arrived()

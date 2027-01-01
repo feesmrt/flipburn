@@ -40,6 +40,7 @@ use crate::{
 use bevy::{prelude::*, text::FontSize};
 use bord::{
     BoardComputer, LINE_HEIGHT, Progress, Readout, RunState, Session, Sheet, System, Tone, docking,
+    project::Which,
     saves::{self, Learning},
 };
 use lang::t;
@@ -174,14 +175,15 @@ pub struct State {
     stations: Vec<Station>,
     /// The tab in the terminal.
     pub active: System,
-    /// The docking project of the free game, once its folder is there or it is shown.
-    pub project: Option<docking::Project>,
-    /// The captain's project, likewise.
-    pub captain: Option<docking::Project>,
+    /// The projects of the free game, by [`Which::index`], once their folder is there or they
+    /// are shown.
+    pub projects: [Option<docking::Project>; 3],
     /// The terminal shows a project instead of the chapter of `active`.
     pub viewing_project: bool,
-    /// The project it shows is the captain's.
-    pub viewing_captain: bool,
+    /// The project it shows.
+    pub viewing: Which,
+    /// The player's own autopilot flies instead of the built-in one, for the button.
+    pub own_autopilot: bool,
     /// What the captain does aboard, for the button in the terminal.
     pub captain_run: CaptainRun,
     /// The chapter the tab was last switched to.
@@ -284,10 +286,10 @@ impl State {
         Self {
             stations,
             active: session.current(),
-            project: None,
-            captain: None,
+            projects: [None, None, None],
             viewing_project: false,
-            viewing_captain: false,
+            viewing: Which::default(),
+            own_autopilot: false,
             captain_run: CaptainRun::None,
             chapter: session.current(),
             session,
@@ -353,7 +355,7 @@ impl State {
     /// instead.
     pub fn erase(&mut self) -> std::io::Result<()> {
         self.stations.clear();
-        (self.project, self.captain, self.viewing_project) = (None, None, false);
+        (self.projects, self.viewing_project) = ([None, None, None], false);
         let result = saves::erase(&self.folder);
         self.reload();
         result
@@ -381,8 +383,7 @@ impl State {
                 computer.language_changed();
             }
         }
-        let projects = self.project.iter_mut().chain(&mut self.captain);
-        for file in projects.flat_map(docking::Project::files_mut) {
+        for file in self.projects.iter_mut().flatten().flat_map(docking::Project::files_mut) {
             if let Err(why) = file.document.follow_language() {
                 failed.push(format!("{}: {why}", file.name));
             }
@@ -393,7 +394,7 @@ impl State {
 
     /// An unlocked program is not yet compiled or not yet in the ship.
     pub fn translating(&self) -> bool {
-        if self.project.iter().chain(&self.captain).any(docking::Project::translating) {
+        if self.projects.iter().flatten().any(docking::Project::translating) {
             return true;
         }
         System::ALL.into_iter().filter(|&s| self.session.is_unlocked(s)).any(|s| {
@@ -470,8 +471,7 @@ impl State {
 
     /// The same, to edit it.
     pub fn document_mut(&mut self) -> &mut bord::Document {
-        let project = if self.viewing_captain { &mut self.captain } else { &mut self.project };
-        match project {
+        match &mut self.projects[self.viewing.index()] {
             Some(project) if self.viewing_project => project.document_mut(),
             _ => &mut self.stations[self.active.number()].document,
         }
@@ -479,39 +479,32 @@ impl State {
 
     /// The project, while the terminal shows it.
     pub fn shown_project(&self) -> Option<&docking::Project> {
-        let project = if self.viewing_captain { &self.captain } else { &self.project };
+        let project = &self.projects[self.viewing.index()];
         project.as_ref().filter(|_| self.viewing_project)
     }
 
     /// The same, to change it.
     pub fn shown_project_mut(&mut self) -> Option<&mut docking::Project> {
-        let project = if self.viewing_captain { &mut self.captain } else { &mut self.project };
+        let project = &mut self.projects[self.viewing.index()];
         project.as_mut().filter(|_| self.viewing_project)
     }
 
-    /// Opens a project, the captain's or the docking program, creating its folder and the
-    /// template the first time. Shows it; a failure becomes a notice.
-    pub fn show_project(&mut self, voyage: &Voyage, captain: bool) {
-        self.open_project(voyage, captain);
-        self.viewing_captain = captain && self.captain.is_some();
-        self.viewing_project =
-            if captain { self.captain.is_some() } else { self.project.is_some() };
+    /// Opens a project, creating its folder and the template the first time. Shows it; a
+    /// failure becomes a notice.
+    pub fn show_project(&mut self, voyage: &Voyage, which: Which) {
+        self.open_project(voyage, which);
+        self.viewing_project = self.projects[which.index()].is_some();
+        if self.viewing_project {
+            self.viewing = which;
+        }
     }
 
-    fn open_project(&mut self, voyage: &Voyage, captain: bool) {
-        let (folder, ship) = (&self.folder, voyage.ship_id());
-        let (slot, opened) = if captain {
-            if self.captain.is_some() {
-                return;
-            }
-            (&mut self.captain, bord::captain::open(folder, ship))
-        } else {
-            if self.project.is_some() {
-                return;
-            }
-            (&mut self.project, docking::Project::open(folder, ship))
-        };
-        match opened {
+    fn open_project(&mut self, voyage: &Voyage, which: Which) {
+        let slot = &mut self.projects[which.index()];
+        if slot.is_some() {
+            return;
+        }
+        match docking::Project::open_kind(which.kind(), &self.folder, voyage.ship_id()) {
             Ok(project) => *slot = Some(project),
             Err(e) => self.session.notice_localized(|| {
                 t!(
@@ -527,28 +520,27 @@ impl State {
         if voyage.stage() != Stage::Open {
             return;
         }
-        if self.project.is_none() && self.folder.join(docking::FOLDER).is_dir() {
-            self.open_project(voyage, false);
-        }
-        if self.captain.is_none() && self.folder.join(bord::captain::FOLDER).is_dir() {
-            self.open_project(voyage, true);
-        }
-        let offer = match &mut self.project {
-            Some(project) => {
-                project.poll(voyage.ship_id());
-                project.offer()
+        for which in Which::ALL {
+            if self.projects[which.index()].is_none()
+                && self.folder.join(which.kind().folder).is_dir()
+            {
+                self.open_project(voyage, which);
             }
-            None => Offer::Unavailable,
-        };
-        voyage.set_docking_program(offer);
-        let offer = match &mut self.captain {
-            Some(project) => {
-                project.poll(voyage.ship_id());
-                project.captain_offer()
-            }
-            None => mission::captain::Offer::Unavailable,
-        };
-        voyage.set_captain_program(offer);
+        }
+        for project in self.projects.iter_mut().flatten() {
+            project.poll(voyage.ship_id());
+        }
+        let [docking, captain, autopilot] = &self.projects;
+        voyage.set_docking_program(
+            docking.as_ref().map_or(Offer::Unavailable, docking::Project::offer),
+        );
+        let none = mission::captain::Offer::Unavailable;
+        voyage.set_captain_program(captain.as_ref().map_or(none, docking::Project::captain_offer));
+        let none = mission::autopilot::Offer::Unavailable;
+        voyage.set_autopilot_program(
+            autopilot.as_ref().map_or(none, docking::Project::autopilot_offer),
+        );
+        self.own_autopilot = voyage.own_autopilot_on();
         self.captain_run = if voyage.captain_active() {
             CaptainRun::Active
         } else if voyage.captain_paused() {
@@ -1615,8 +1607,7 @@ pub(crate) fn flush(mut outage: ResMut<Outage>, mut exit: MessageReader<AppExit>
         for station in &mut state.stations {
             station.document.back_up();
         }
-        let projects = state.project.iter_mut().chain(&mut state.captain);
-        for file in projects.flat_map(docking::Project::files_mut) {
+        for file in state.projects.iter_mut().flatten().flat_map(docking::Project::files_mut) {
             file.document.back_up();
         }
     }

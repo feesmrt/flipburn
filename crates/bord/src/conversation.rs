@@ -8,6 +8,7 @@
 //! For the drawing layer, [`Conversation`] keeps the histories and the input
 //! line, and [`Conversation::lines`] returns a history ready wrapped.
 
+use crate::project::Which;
 use crate::{
     Phrases, Problem, Session, System, Task, Topic,
     board::{wrap_code, wrap_words},
@@ -805,8 +806,46 @@ const CAPTAIN_SHIP: Phrases = Phrases {
     ],
 };
 
-/// The answer to a free question about a project; `captain` says which one.
-fn project_answer(question: &str, problem: Option<&Problem>, captain: bool) -> Answer {
+/// What the autopilot is told and may order.
+const AUTOPILOT_SHIP: Phrases = Phrases {
+    de: &[
+        "ship",
+        "schiff",
+        "order",
+        "autopilot",
+        "burn",
+        "coast",
+        "arrived",
+        "schub",
+        "wenden",
+        "bremsen",
+        "seconds",
+        "obstacle",
+        "abstand",
+        "tempo",
+        "schwerkraft",
+    ],
+    en: &[
+        "ship",
+        "order",
+        "autopilot",
+        "burn",
+        "coast",
+        "arrived",
+        "thrust",
+        "turn",
+        "brake",
+        "seconds",
+        "obstacle",
+        "distance",
+        "speed",
+        "gravity",
+    ],
+};
+
+/// The answer to a free question about the project `which`.
+fn project_answer(question: &str, problem: Option<&Problem>, which: Which) -> Answer {
+    let captain = which == Which::Captain;
     let words = words(question);
     let mentions =
         |phrases: Phrases| phrases.get().iter().any(|w| match_score(&words, w).is_some());
@@ -832,6 +871,19 @@ fn project_answer(question: &str, problem: Option<&Problem>, captain: bool) -> A
             Some((points, t))
         })
         .max_by_key(|f| (f.0, std::cmp::Reverse(f.1 as usize)));
+    if which == Which::Autopilot && mentions(AUTOPILOT_SHIP) {
+        return text(t!(
+            "ship sagt, wo das Ziel ist (pos, velocity, distance, speed; pos zeigt vom Ziel zum \
+             Schiff), was das Schiff kann (max_g, turn_seconds, delta_v) und was im Weg ist \
+             (obstacle). Du antwortest mit Order::Burn { along, g, seconds }, Order::Coast \
+             { seconds } oder Order::Arrived. Alles steht unter Dein Autopilot im Buch.",
+            "ship says where the destination is (pos, velocity, distance, speed; pos points from \
+             the destination to the ship), what the ship can do (max_g, turn_seconds, delta_v) \
+             and what is in the way (obstacle). You answer with Order::Burn { along, g, \
+             seconds }, Order::Coast { seconds } or Order::Arrived. It is all in the book under \
+             Your autopilot."
+        ));
+    }
     if captain && mentions(CAPTAIN_SHIP) {
         return text(t!(
             "ship sagt, wo du bist (docked, near), was du hast (money, hold, cargo(gut), fuel), \
@@ -844,7 +896,7 @@ fn project_answer(question: &str, problem: Option<&Problem>, captain: bool) -> A
              Buy(good, t), Sell(good, t) or Refuel. It is all in the book under Trade captain."
         ));
     }
-    if !captain && mentions(SHIP) {
+    if which == Which::Docking && mentions(SHIP) {
         return text(t!(
             "ship sagt dir, wo die Luke ist (pos, velocity, von 0 = am Port aus) und wie weit das \
              Schiff noch drehen muss (turn, rates, angle). Du antwortest mit Order::Nothing oder \
@@ -865,6 +917,14 @@ fn project_answer(question: &str, problem: Option<&Problem>, captain: bool) -> A
              struct, self, or about ship and Order."
         ));
     }
+    if which == Which::Autopilot {
+        return text(t!(
+            "Für deinen Autopiloten stehen die Aufgaben und Tipps unter dem Code. Frag mich \
+             nach enum, match, struct, self oder nach ship und Order.",
+            "The tasks and hints for your autopilot are below the code. Ask me about enum, \
+             match, struct, self, or about ship and Order."
+        ));
+    }
     text(t!(
         "Für dein Andockprogramm stehen die Aufgaben und Tipps unter dem Code. Frag mich nach \
          enum, match, struct, self oder nach ship und Order.",
@@ -877,10 +937,10 @@ fn project_answer(question: &str, problem: Option<&Problem>, captain: bool) -> A
 #[derive(Clone, Debug, Default)]
 pub struct Conversation {
     histories: [History; System::COUNT],
-    /// Those of the docking project and of the captain.
-    projects: [History; 2],
-    /// The project shown is the captain's.
-    captain: bool,
+    /// Those of the projects, by [`Which::index`].
+    projects: [History; 3],
+    /// The project shown.
+    project: Which,
     input: Vec<char>,
     cursor: usize,
 }
@@ -1065,8 +1125,8 @@ impl Conversation {
     }
 
     /// Which project is asked about from now on; each keeps its own history.
-    pub fn about_captain(&mut self, captain: bool) {
-        self.captain = captain;
+    pub fn about(&mut self, project: Which) {
+        self.project = project;
     }
 
     /// Asks about a project: the building blocks from the lexicon, what the ship says
@@ -1077,7 +1137,7 @@ impl Conversation {
             .take(INPUT)
             .map(|c| if c == '\n' { ' ' } else { c })
             .collect();
-        let reply = project_answer(&question, problem, self.captain);
+        let reply = project_answer(&question, problem, self.project);
         self.remember_project(question, reply);
     }
 
@@ -1109,7 +1169,7 @@ impl Conversation {
     }
 
     fn remember_project(&mut self, question: String, reply: Answer) {
-        let history = &mut self.projects[usize::from(self.captain)];
+        let history = &mut self.projects[self.project.index()];
         history.push(Entry { from_player: true, paragraphs: vec![text_paragraph(question)] });
         history.push(Entry { from_player: false, paragraphs: reply.paragraphs });
         history.suggestions = reply.topics;
@@ -1117,7 +1177,7 @@ impl Conversation {
 
     /// The history of the project, wrapped like [`Conversation::lines`].
     pub fn project_lines(&self, column_count: usize) -> Vec<ChatLine> {
-        wrapped(&self.projects[usize::from(self.captain)], column_count)
+        wrapped(&self.projects[self.project.index()], column_count)
     }
 
     /// The suggestions of the latest answer.

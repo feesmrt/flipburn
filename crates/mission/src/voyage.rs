@@ -376,6 +376,8 @@ pub struct Voyage {
     pub(crate) autodock: docking::program::Autodock,
     /// The player's trade captain.
     pub(crate) captain: crate::captain::Captaincy,
+    /// The player's own autopilot.
+    pub(crate) own_pilot: crate::autopilot::OwnPilot,
     /// Rocks, pieces and beam of a field.
     pub(crate) mining: crate::mining::Mining,
     /// The player's beam program, if solved.
@@ -453,6 +455,7 @@ impl Voyage {
             trade_wanted: false,
             autodock: Default::default(),
             captain: Default::default(),
+            own_pilot: Default::default(),
             mining: Default::default(),
             beam: None,
             traffic: Traffic::default(),
@@ -727,7 +730,7 @@ impl Voyage {
     }
 
     /// A running program has been aborted.
-    fn end_burn(&mut self) {
+    pub(crate) fn end_burn(&mut self) {
         self.engine.stop(End::Abort);
     }
 
@@ -1044,6 +1047,7 @@ impl Voyage {
         let own = (self.hint > 0.0).then_some(self.hint_text);
         own.or_else(|| self.captain_notice().map(crate::captain::Notice::text))
             .or_else(|| self.program_notice().map(docking::program::Notice::text))
+            .or_else(|| self.own_notice().map(crate::autopilot::Notice::text))
     }
     /// The impact that destroyed the ship, if it has happened.
     pub fn crash(&self) -> Option<Crash> {
@@ -1220,6 +1224,7 @@ impl Voyage {
         self.power.notice = (self.power.notice - dt).max(0.0);
         self.autodock.tick(dt);
         self.captain.tick(dt);
+        self.own_pilot.tick(dt);
         self.poll();
         self.tend_legs(dt);
         self.tend_program();
@@ -1232,9 +1237,14 @@ impl Voyage {
         self.update_prediction(dt);
         self.update_probe();
         self.restore_warp();
+        self.restore_own_warp();
         self.brake_warp();
         // While planning or while a saved program is still being built the clock stands.
-        if !self.is_replanning() && !self.autodock.waiting() && !self.captain.waiting() {
+        if !self.is_replanning()
+            && !self.autodock.waiting()
+            && !self.captain.waiting()
+            && !self.own_waiting()
+        {
             self.clock.advance(dt);
             let arrived = self.vessel.arrived();
             self.fly_defended();
@@ -1273,6 +1283,7 @@ impl Voyage {
     /// nothing about the flight.
     fn advance_vessel(&mut self, ticks: u64) {
         self.fly_program(ticks);
+        self.fly_own(ticks);
         while self.vessel.attitude_failed()
             && self.vessel.impact().is_none()
             && !self.vessel.departed()
@@ -1379,6 +1390,7 @@ impl Voyage {
         self.end_burn();
         self.leave_field();
         self.captain = self.captain.carried();
+        self.own_pilot = self.own_pilot.carried();
         self.crash = Some(crash);
     }
 
@@ -1402,6 +1414,12 @@ impl Voyage {
             // Coasting before the plan begins, the plan afterwards.
             Mode::Autopilot if now < self.flight.plan.start.t => {
                 self.coast_hit.filter(|h| h.t < self.flight.plan.start.t).or(planned)
+            }
+            // With engines the program may well steer clear: only a coast it has ordered is
+            // certain, and only until it is asked again.
+            Mode::Program => {
+                let next = self.own_status().filter(|_| self.activity.main == 0.0);
+                self.coast_hit.filter(|h| next.is_some_and(|(.., next)| h.t <= now + next))
             }
             _ => self.coast_hit,
         }
@@ -1533,6 +1551,7 @@ impl Voyage {
 
     /// Puts the ship on the plan of `flight`.
     pub(crate) fn engage(&mut self, flight: Flight) {
+        self.drop_own(None);
         engage(&mut self.vessel, &flight, &self.origin);
         self.plan_path = plan_path(&flight);
         self.plan_hit = hit_on(&flight);
@@ -1580,6 +1599,7 @@ impl Voyage {
         next.beam = self.beam.clone();
         next.autodock = self.autodock.carried();
         next.captain = self.captain.carried();
+        next.own_pilot = self.own_pilot.carried();
         next.mining = self.mining.carried();
         next.array_program = self.array_program.clone();
         next.input.hold = self.input.hold;
@@ -1657,6 +1677,7 @@ impl Voyage {
             // The preview now has to reach further.
             self.prediction_age = None;
             self.note_warp();
+            self.note_own_warp();
         }
     }
 
@@ -1668,6 +1689,7 @@ impl Voyage {
             _ if self.docked() || self.departing() => MANUAL_WARP,
             _ if self.vessel.docking().is_some() => docking::WARP,
             Mode::Manual => MANUAL_WARP,
+            Mode::Program => self.own_warp_cap().unwrap_or(u32::MAX),
             _ => u32::MAX,
         }
     }
@@ -1676,6 +1698,7 @@ impl Voyage {
         if self.crash.is_none() {
             self.clock.slower();
             self.note_warp();
+            self.note_own_warp();
         }
     }
 
@@ -1703,7 +1726,7 @@ impl Voyage {
     /// running replanning), or hands them back to it. During a system outage there is no
     /// autopilot, so it is [`Voyage::toggle_manual`] there.
     pub fn toggle_pilot(&mut self) {
-        let flown = matches!(self.mode(), Mode::Autopilot | Mode::Orbit);
+        let flown = matches!(self.mode(), Mode::Autopilot | Mode::Orbit | Mode::Program);
         if self.learning() || flown || self.departing() || self.is_replanning() {
             self.toggle_manual();
         } else {
@@ -1860,6 +1883,7 @@ impl Voyage {
             self.show_hint(SUN_HINT);
             return;
         }
+        self.drop_own(Some(crate::autopilot::Notice::TakenOver));
         self.fit_thrust(Mode::Orbit);
         self.cancel_planning();
         self.error = None;
@@ -1882,9 +1906,10 @@ impl Voyage {
     }
 
     fn set_mode(&mut self, mode: Mode) {
+        self.drop_own(Some(crate::autopilot::Notice::TakenOver));
         self.drop_leg();
         // An autopilot turns the ship itself.
-        if matches!(mode, Mode::Autopilot | Mode::Orbit) {
+        if matches!(mode, Mode::Autopilot | Mode::Orbit | Mode::Program) {
             self.stop_exercise();
         }
         if mode != Mode::Manual && self.engine.burning().is_some() {
@@ -1900,8 +1925,9 @@ impl Voyage {
     /// By hand the throttle reaches the full thrust of the ship; plans, the orbit autopilot and
     /// the learning mode keep the thrust chosen for the flight, within the limit of the
     /// autopilot.
-    fn fit_thrust(&mut self, mode: Mode) {
-        let g = if mode == Mode::Manual && !self.learning() {
+    pub(crate) fn fit_thrust(&mut self, mode: Mode) {
+        let full = matches!(mode, Mode::Manual | Mode::Program);
+        let g = if full && !self.learning() {
             self.ship_id().spec().thrust_g.1
         } else {
             self.capped(self.flight.config.g)
@@ -1921,7 +1947,8 @@ impl Voyage {
                 return self.show_hint(HAND_HINT);
             }
             // As in the free flight: the autopilot is not left for this.
-            if self.stage == Stage::Open && matches!(self.mode(), Mode::Autopilot | Mode::Orbit) {
+            let flown = matches!(self.mode(), Mode::Autopilot | Mode::Orbit | Mode::Program);
+            if self.stage == Stage::Open && flown {
                 self.input.hold = !self.input.hold;
                 return self.vessel.set_input(self.input);
             }
@@ -1946,6 +1973,9 @@ impl Voyage {
         self.interrupt_by_steering();
         if throttle > 0.0 && self.held() {
             return;
+        }
+        if throttle > 0.0 && self.own_flying() {
+            self.enter_manual();
         }
         if self.vessel.docking().is_some() && throttle > 0.0 {
             return self.show_hint(LOCKED_HINT);
@@ -2032,6 +2062,16 @@ impl Voyage {
                 return;
             }
             self.stop_program();
+        }
+        // Any steering key takes the ship from the own autopilot at once.
+        if self.own_flying()
+            && (controls.rotate != Vec3::ZERO
+                || controls.translate != Vec3::ZERO
+                || controls.throttle != 0.0
+                || controls.left
+                || controls.right)
+        {
+            self.enter_manual();
         }
         if let Some(systems) = self.systems {
             return self.control_by_program(systems, controls, dt);

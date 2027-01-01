@@ -1,21 +1,21 @@
 # Programs that remember
 
-Two larger programs of the design `docs/superpowers/specs/2026-12-31-large-programs-design.md`
-are built: the [docking program](../learning/docking-program.md) and the
-[trade captain](../learning/trade-captain.md). Unlike the [chapters](learning-mode.md), whose calls
+The three larger programs of the design `docs/superpowers/specs/2026-12-31-large-programs-design.md`
+are the [docking program](../learning/docking-program.md), the
+[trade captain](../learning/trade-captain.md) and the [autopilot](../learning/own-autopilot.md). Unlike the [chapters](learning-mode.md), whose calls
 all start from the same memory, their instances keep their memory: that memory is the state of the
 program.
 
 ## Where it lives
 
-| part | docking program | trade captain |
-|---|---|---|
-| view, order, run in the voyage, save | `mission::docking::program` | `mission::captain` |
-| trial | `mission::docking::trial` | `mission::captain::trial` |
-| built-in helper | `mission::docking::pilot` | none |
-| interface of the player | `bord/src/docking/api.rs` | `bord/src/captain/api.rs` |
-| boundary in the module | `bord/src/docking/glue.rs` | `bord/src/captain/glue.rs` |
-| what is particular to it | `bord::docking::KIND` | `bord::captain::KIND` |
+| part | docking program | trade captain | autopilot |
+|---|---|---|---|
+| view, order, run, save | `mission::docking::program` | `mission::captain` | `mission::autopilot` |
+| trial | `mission::docking::trial` | `mission::captain::trial` | `mission::autopilot::trial` |
+| built-in helper | `mission::docking::pilot` | none | `sim::autopilot` holds at the end |
+| interface of the player | `bord/src/docking/api.rs` | `bord/src/captain/api.rs` | `bord/src/autopilot/api.rs` |
+| boundary in the module | `bord/src/docking/glue.rs` | `bord/src/captain/glue.rs` | `bord/src/autopilot/glue.rs` |
+| what is particular to it | `bord::docking::KIND` | `bord::captain::KIND` | `bord::autopilot::KIND` |
 
 Shared: compiling, limits and state (`bord::project::machine::Machine`), files, watching, building
 and tasks (`bord::project::Project`, one per `Kind`), the terminal view (`game/src/terminal.rs`,
@@ -68,9 +68,31 @@ every ship to every port of all four stations and checks the hull against the st
   the profit (sold in a copy of the trade).
   The docking trial has a limit of 1,000 million instructions over all calls.
 
+## The autopilot
+
+- An order becomes `Vessel::burn_along` (`sim::Mode::Program`): the nose turns by the attitude
+  control and the main engine pushes along it once it is within the 5° cone of the autopilot. The
+  ship flies in control steps of 1 s, the same as the built-in autopilot, so high warp costs the
+  same and changes nothing.
+- The program is asked at the tick its order is over, inside `Voyage::advance_vessel`
+  (`fly_own`). The seconds are rounded to whole steps. Very short orders lower the warp so that
+  at most 2,000 calls per second of real time are made.
+- The view (`mission::autopilot::view`) is a function of the ship, the clock and the station, so
+  a save in the middle goes on identically (`bord/tests/autopilot_flight.rs`). Its vectors are in
+  the fixed axes of the ecliptic.
+- `Arrived` within 2 km and 5 m/s hands the ship to the built-in autopilot, which holds it beside
+  the station with a plan that is over at once.
+- A leg with the own program needs no planning (`Leg::own`); docked, the ship departs first.
+  Swarms come by a guess of the flight time made at the start, as it has no plan.
+- The save key `autopilot` holds whether it is switched on and, in flight, the run (state,
+  fingerprint, station, ticks, order, guess, warp). It is written only when on or flying. A
+  checkpoint never holds a run.
+- The trial flies the bare vessel, without the voyage, and stops at the first failed flight. A
+  model solution takes about 2.5 s.
+
 ## Growing the interface
 
-An own autopilot is to follow. Programs written today must go on compiling:
+Programs written today must go on compiling:
 
 - `Order`, `Why`, `Last` get new cases; players match on `Last` and `Why`, so a new case needs a
   `_` arm in programs that name them all, and should be the exception.

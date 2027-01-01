@@ -165,6 +165,8 @@ impl Refusal {
 /// How the next leg looks from here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outlook {
+    /// The own autopilot would fly it: nothing is known about time and propellant.
+    Own,
     /// The propellant suffices.
     Ready,
     /// It does not.
@@ -209,6 +211,8 @@ pub(crate) struct Leg {
     /// Destination and thrust; the date is that of the request.
     pub(crate) config: FlightConfig,
     pub(crate) stage: LegStage,
+    /// The own autopilot flies it: nothing is planned.
+    pub(crate) own: bool,
     /// The planning thread; none while departing.
     job: Option<Receiver<Result<Flight, Refusal>>>,
 }
@@ -784,6 +788,8 @@ impl Voyage {
         let propellant = ship.mass() * -(-(delta_v + extra) / ship.exhaust_velocity).exp_m1();
         let outlook = if self.there(destination) {
             Outlook::Here
+        } else if self.own_wanted(destination).is_some() {
+            Outlook::Own
         } else if !delta_v.is_finite() {
             Outlook::Unknown
         } else if holds(ship.delta_v(), delta_v + extra) {
@@ -828,16 +834,25 @@ impl Voyage {
             return;
         }
         self.new_flight.cancel();
+        if let Some(site) = self.own_wanted(config.destination) {
+            // The own autopilot needs no plan. Docked, the ship leaves the port first.
+            if docked {
+                self.leave_port(config, true);
+            } else {
+                let _ = self.start_own(site);
+            }
+            return;
+        }
         let stage = if docked { LegStage::Check } else { LegStage::Planning };
-        self.ask(config, stage);
+        self.ask(config, stage, false);
     }
 
     /// Takes up a leg in this stage, starting its planning thread if it has one.
-    pub(crate) fn ask(&mut self, config: FlightConfig, stage: LegStage) {
+    pub(crate) fn ask(&mut self, config: FlightConfig, stage: LegStage, own: bool) {
         let extra = if stage == LegStage::Check { DEPART_DELTA_V } else { 0.0 };
         let job = (stage != LegStage::Departing)
             .then(|| self.problem(config.destination, extra).spawn(config.g));
-        self.legs.pending = Some(Leg { config, stage, job });
+        self.legs.pending = Some(Leg { config, stage, own, job });
     }
 
     /// Whether a leg is being planned; the clock stands meanwhile.
@@ -867,7 +882,7 @@ impl Voyage {
         };
         let Some(leg) = self.legs.pending.take() else { return };
         match result {
-            Ok(_) if leg.stage == LegStage::Check => self.leave_port(leg.config),
+            Ok(_) if leg.stage == LegStage::Check => self.leave_port(leg.config, false),
             Ok(flight) => self.take_leg(flight),
             Err(refusal) => {
                 self.error = None;
@@ -876,7 +891,7 @@ impl Voyage {
         }
     }
 
-    fn leave_port(&mut self, config: FlightConfig) {
+    fn leave_port(&mut self, config: FlightConfig, own: bool) {
         while self.clock.warp() > MANUAL_WARP {
             self.clock.slower();
         }
@@ -890,7 +905,7 @@ impl Voyage {
         // The plan knows nothing of this place.
         self.left_plan = true;
         self.prediction_age = None;
-        self.ask(config, LegStage::Departing);
+        self.ask(config, LegStage::Departing, own);
     }
 
     /// The departure has ended: the clock goes back to that step, and the leg is planned from there.
@@ -904,7 +919,14 @@ impl Voyage {
         self.clock.set_limit(Some(from_date(2050, 1, 1) - epoch));
         self.vessel.end_departure();
         if let Some(leg) = self.legs.pending.take() {
-            self.ask(leg.config, LegStage::Planning);
+            if leg.own
+                && let Some(site) = self.own_wanted(leg.config.destination)
+                && self.start_own(site).is_ok()
+            {
+                return;
+            }
+            // Without the own program after all, the built-in autopilot flies.
+            self.ask(leg.config, LegStage::Planning, false);
         }
     }
 
@@ -1014,6 +1036,7 @@ impl Voyage {
         // The captain must not fly on by itself after a crash; its log stays.
         back.captain = self.captain.carried();
         back.autodock = self.autodock.carried();
+        back.own_pilot = self.own_pilot.carried();
         // A state of the learning mode is never returned to from the free game.
         if self.stage == crate::Stage::Open {
             back.systems = self.systems;

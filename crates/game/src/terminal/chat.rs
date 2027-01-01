@@ -3,7 +3,7 @@
 //! in `Update` after the terminal's `draw`, both added by the learning mode.
 
 use super::*;
-use bord::{Context, Conversation, Role, Session};
+use bord::{Context, Conversation, Role, Session, project::Which};
 use lang::{Text as Both, t};
 
 /// At most this many history lines are shown.
@@ -33,6 +33,13 @@ const CAPTAIN_GREETING: Both = Both::new(
      und self. Frag auch nach ship und Order.",
     "This is your trade captain. I am happy to explain the building blocks: enum, match, struct \
      and self. Ask me about ship and Order as well.",
+);
+/// The same in the autopilot's project.
+const AUTOPILOT_GREETING: Both = Both::new(
+    "Das hier ist dein Autopilot. Ich erkläre dir gern die Bausteine: enum, match, struct und \
+     self. Frag auch nach ship und Order.",
+    "This is your autopilot. I am happy to explain the building blocks: enum, match, struct and \
+     self. Ask me about ship and Order as well.",
 );
 /// Label before the building blocks of the open task.
 const YOU_NEED: Both = Both::new("Du brauchst:", "You need:");
@@ -281,7 +288,7 @@ pub fn draw(
     let state = outage.state();
     let system = state.active;
     let in_project = state.viewing_project;
-    terminal.talk.about_captain(state.viewing_captain);
+    terminal.talk.about(state.viewing);
     let problem = matches!(mark(state), Some(RunState::Problem(_) | RunState::Crashed(_)))
         || in_project && project_problem(state).is_some();
     let asking = terminal.asking;
@@ -331,9 +338,10 @@ pub fn draw(
     };
     let spaces = lines.is_empty();
     let lines = if spaces {
-        let greeting = match (in_project, state.viewing_captain) {
-            (true, true) => CAPTAIN_GREETING,
-            (true, false) => PROJECT_GREETING,
+        let greeting = match (in_project, state.viewing) {
+            (true, Which::Captain) => CAPTAIN_GREETING,
+            (true, Which::Autopilot) => AUTOPILOT_GREETING,
+            (true, Which::Docking) => PROJECT_GREETING,
             (false, _) => GREETING,
         };
         wrap(greeting.get(), columns)

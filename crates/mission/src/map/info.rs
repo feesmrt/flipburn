@@ -40,7 +40,21 @@ pub fn flight(voyage: &Voyage, lesson: bool) -> Option<Panel> {
     let now = voyage.clock().time();
     let flight = voyage.flight();
     let [(boost, _), _, (end, _)] = flight.plan.phases();
-    if lesson || !en_route(voyage) {
+    if lesson {
+        return None;
+    }
+    if let Some((site, distance, speed, next)) = voyage.own_status() {
+        let goal = site.name().to_uppercase();
+        let title = t!(format!("FLUG NACH {goal}"), format!("FLIGHT TO {goal}"));
+        let rows = vec![
+            row("Autopilot", String::from(t!("eigener", "own"))),
+            row(t!("Abstand", "Distance"), hud::distance(distance)),
+            row(t!("Tempo", "Speed"), hud::speed(speed)),
+            row(t!("Nächster Aufruf", "Next call"), hud::span(next)),
+        ];
+        return Some(Panel { title, rows, red: None });
+    }
+    if !en_route(voyage) {
         return None;
     }
     let goal = flight.config.destination.towards().to_uppercase();
@@ -278,6 +292,12 @@ fn cost(voyage: &Voyage, focus: Focus) -> Option<(String, String)> {
             format!("{} · {fuel} t", hud::travel(next.seconds))
         }
         Outlook::Short => t!("Tank zu klein", "tank too small").into(),
+        Outlook::Own => {
+            return Some((
+                t!("Flug", "Flight").into(),
+                t!("dein Autopilot", "your autopilot").into(),
+            ));
+        }
         _ => return None,
     };
     let g = hud::grouped(next.g, 2);

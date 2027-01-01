@@ -173,7 +173,11 @@ impl Voyage {
         if self.crash.is_some() {
             return;
         }
-        if self.is_replanning() || self.autodock.waiting() || self.captain.waiting() {
+        if self.is_replanning()
+            || self.autodock.waiting()
+            || self.captain.waiting()
+            || self.own_waiting()
+        {
             // The planning threads need real time.
             thread::sleep(Duration::from_millis(1));
             return;

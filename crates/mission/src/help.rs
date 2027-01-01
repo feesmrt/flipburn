@@ -1233,8 +1233,8 @@ impl Sheet {
         let mut c = Column::new(PAD, INNER, 120.0);
         let intro = if self.context.open {
             t!(
-                "Scanner, Abwehr, Solarzellen und Strahl schreibst du in Rust, in beliebiger Reihenfolge. Was gelöst ist, tut im Flug seinen Dienst.",
-                "You write scanner, defence, arrays and beam in Rust, in any order. What is solved does its job in flight."
+                "Scanner, Abwehr, Solarzellen, Strahl und die Projekte (Andocken, Kapitän, Autopilot) schreibst du in Rust. Was gelöst ist, tut im Flug seinen Dienst; Autopilot: eigener oder eingebauter.",
+                "You write scanner, defence, arrays, beam and the projects (docking, captain, autopilot) in Rust. What is solved does its job in flight; autopilot: own or built-in."
             )
         } else {
             t!(
