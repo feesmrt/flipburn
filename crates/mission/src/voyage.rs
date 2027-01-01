@@ -1905,7 +1905,7 @@ impl Voyage {
         self.hint_text = text;
     }
 
-    fn set_mode(&mut self, mode: Mode) {
+    pub(crate) fn set_mode(&mut self, mode: Mode) {
         self.drop_own(Some(crate::autopilot::Notice::TakenOver));
         self.drop_leg();
         // An autopilot turns the ship itself.

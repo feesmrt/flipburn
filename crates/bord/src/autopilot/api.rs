@@ -79,11 +79,14 @@ impl std::ops::Mul<Vector> for f64 {
     }
 }
 
-/// A body the straight line to the destination passes too close to.
+/// A body in the way: the straight line to the destination passes it too closely, or the ship is
+/// moving towards it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Obstacle {
     /// Its centre seen from the destination, m, like `Ship::pos`.
     pub pos: Vector,
+    /// Its velocity relative to the destination, m/s, like `Ship::velocity`.
+    pub velocity: Vector,
     /// Its radius, m.
     pub radius: f64,
 }

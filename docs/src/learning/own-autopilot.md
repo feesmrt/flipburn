@@ -63,7 +63,7 @@ relative to it, although the station itself circles its planet at several km/s.
 | `ship.fuel`, `ship.delta_v` | propellant in t and the speed it is still good for, m/s |
 | `ship.turn_seconds` | time for a half turn; nothing pushes while the nose turns |
 | `ship.gravity`, `ship.gravity_there` | gravity at the ship and at the destination, m/s² |
-| `ship.obstacle` | the nearest body the straight line passes closer than 2 radii: `pos`, `radius` |
+| `ship.obstacle` | the nearest body in the way: `pos`, `velocity` (both seen from the destination), `radius` |
 | `ship.last` | the order that just ended |
 | `ship.time` | seconds since the program started |
 
@@ -79,7 +79,22 @@ ship turns round by itself when it reaches that curve. Use only half of your thr
 there is room to turn. A small tank (the Swift) allows less: the whole flight costs about
 `2·sqrt(a·d)` of `ship.delta_v`. More thrust is faster and costs much more propellant.
 
-When a planet is in the way, and near the Earth sooner or later one is, aim a few radii beside it.
+## Planets in the way
+
+`ship.obstacle` is a body that the straight line to the destination passes closer than 2 radii, or
+that the ship itself is moving towards (it would pass that close within 3 hours). Near the Earth
+sooner or later there is one: the station circles it and goes behind it while you are still on
+your way, so a way that was free an hour ago is not any more.
+
+Two things are needed:
+
+1. **Flying at it?** Look at the ship from the body: `ship.pos - obstacle.pos`, moving with
+   `ship.velocity - obstacle.velocity`. If on this course it comes closer than a few radii, first
+   push sideways, away from the middle of the body, and as hard as it takes. This is the one
+   place where more than your usual thrust is worth its propellant.
+2. **Only the line blocked?** Aim a few radii beside the body instead of at the destination.
+
+The earlier you look, the gentler the push. Long orders near a planet are a bad idea.
 
 ## The trial
 
@@ -91,9 +106,9 @@ Depot 2, back, and Harbor 1 to Ceres Port. It costs nothing. The three milestone
 3. **At rest beside the station**: a first flight ends with `Arrived`.
 
 It passes when all three flights arrive. It fails with the reason: too fast at the destination,
-missed it, out of propellant, hit a body, no end (40 days or 20,000 calls), a crash, or too much
-computing. The trial dates are chosen so that a plain flip and burn does not have to look for
-obstacles.
+missed it, out of propellant, hit a planet or moon, no end (40 days or 20,000 calls), the program
+crashed, or too much computing. The trial dates are chosen so that a plain flip and burn does not
+have to look for obstacles: on other days it will have to.
 
 ## Running it
 

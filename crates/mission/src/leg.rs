@@ -9,7 +9,9 @@
 //! rate or time warp.
 
 use crate::{
-    DESTINATIONS, Destination, Flight, FlightConfig, Voyage, around, closest,
+    DESTINATIONS, Destination, Flight, FlightConfig, Voyage, around,
+    autopilot::StartError,
+    closest,
     control::thrust_steps,
     docking,
     fleet::design,
@@ -919,9 +921,10 @@ impl Voyage {
         self.clock.set_limit(Some(from_date(2050, 1, 1) - epoch));
         self.vessel.end_departure();
         if let Some(leg) = self.legs.pending.take() {
+            // A program that fails at the start leaves the ship coasting, as its notice says.
             if leg.own
                 && let Some(site) = self.own_wanted(leg.config.destination)
-                && self.start_own(site).is_ok()
+                && self.start_own(site) != Err(StartError::NotWanted)
             {
                 return;
             }

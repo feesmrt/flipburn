@@ -1,6 +1,6 @@
 // Your own autopilot. It flies the ship from beside one station to beside another.
 //
-// The ship asks step, and your answer says how long it holds: from one second to one hour. Then
+// The ship calls step, and your answer says how long it holds: from one second to one hour. Then
 // you are asked again. What you can know is in `ship`:
 //
 //   ship.pos          where the ship is, seen from the destination (m)
@@ -9,6 +9,7 @@
 //   ship.speed        speed relative to the destination (m/s)
 //   ship.max_g        the strongest thrust of the ship (g)
 //   ship.turn_seconds how long a turn takes (s)
+//   ship.obstacle     a planet or moon in the way, if there is one
 //
 // You can order:
 //

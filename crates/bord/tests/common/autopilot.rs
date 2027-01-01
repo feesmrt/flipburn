@@ -33,6 +33,10 @@ impl Autopilot {
         // The speed to have where the ship will be when the order ends.
         let ahead = ship.pos + ship.velocity * seconds;
         let fast = (2.0 * a * ahead.length()).sqrt().min(ahead.length() / 400.0 + 1.0);
+        // Flying towards a body? Then first push sideways, away from it, as hard as needed.
+        if let Some(escape) = ship.obstacle.and_then(|body| escape(ship, body)) {
+            return escape;
+        }
         // Where to: straight to the destination, or past what is in the way.
         let mut to = -ahead;
         if let Some(body) = ship.obstacle {
@@ -45,4 +49,24 @@ impl Autopilot {
         let g = (error.length() / seconds / G).min(most);
         Order::Burn { along: error, g, seconds }
     }
+}
+
+/// A push away from a body the ship would hit if it went on like this.
+fn escape(ship: &Ship, body: Obstacle) -> Option<Order> {
+    // The ship seen from the body, and how it moves past it.
+    let from = ship.pos - body.pos;
+    let velocity = ship.velocity - body.velocity;
+    let time = -from.dot(velocity) / velocity.dot(velocity).max(1.0);
+    // Where it will be closest to the middle of the body.
+    let miss = from + velocity * time;
+    let wanted = 2.5 * body.radius;
+    if time <= 0.0 || miss.length() >= wanted {
+        return None;
+    }
+    // Straight at the middle there is no side yet: then away from it.
+    let along = if miss.length() > 1.0 { miss } else { from };
+    // Twice what would just do, since the nose has to turn first.
+    let g = (4.0 * (wanted - miss.length()) / (time * time) / G).clamp(0.05, ship.max_g);
+    let seconds = (time / 20.0).clamp(2.0 * ship.turn_seconds, 120.0);
+    Some(Order::Burn { along, g, seconds })
 }

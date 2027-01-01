@@ -1,6 +1,6 @@
 // Dein eigener Autopilot. Er fliegt das Schiff von neben einer Station bis neben eine andere.
 //
-// Das Schiff fragt step, und deine Antwort sagt, wie lange sie gilt: von einer Sekunde bis zu
+// Das Schiff ruft step auf, und deine Antwort sagt, wie lange sie gilt: von einer Sekunde bis zu
 // einer Stunde. Dann wirst du wieder gefragt. Was du wissen kannst, steht in `ship`:
 //
 //   ship.pos          wo das Schiff ist, vom Ziel aus gesehen (m)
@@ -9,6 +9,7 @@
 //   ship.speed        Tempo relativ zum Ziel (m/s)
 //   ship.max_g        der stärkste Schub des Schiffs (g)
 //   ship.turn_seconds so lange dauert eine Wende (s)
+//   ship.obstacle     ein Planet oder Mond im Weg, falls es einen gibt
 //
 // Bestellen kannst du:
 //

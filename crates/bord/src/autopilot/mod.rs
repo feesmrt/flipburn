@@ -23,7 +23,7 @@ const FRAME: &str =
     concat!(include_str!("../frame.rs"), include_str!("api.rs"), include_str!("glue.rs"),);
 
 /// Numbers the module is given.
-const INPUTS: usize = 28;
+const INPUTS: usize = 31;
 /// Numbers it answers with.
 const OUTPUTS: usize = 6;
 
@@ -66,6 +66,7 @@ pub(crate) fn encode(view: &View) -> [f64; INPUTS] {
     put(9, view.gravity_there);
     if let Some(obstacle) = view.obstacle {
         put(18, obstacle.pos);
+        put(28, obstacle.velocity);
     }
     if let Some(Order::Burn { along, .. }) = view.last {
         put(23, along);

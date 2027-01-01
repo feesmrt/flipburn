@@ -1,7 +1,7 @@
 // The boundary to the game: it writes what the ship knows into `INPUT`, calls `step`, and reads
 // the order from `OUTPUT`. The program lives in `PROGRAM` between the calls.
 
-const INPUTS: usize = 28;
+const INPUTS: usize = 31;
 const OUTPUTS: usize = 6;
 
 static mut INPUT: [f64; INPUTS] = [0.0; INPUTS];
@@ -41,7 +41,11 @@ pub extern "C" fn step() {
         turn_seconds: at(15),
         gravity: vector(6),
         gravity_there: vector(9),
-        obstacle: (at(17) == 1.0).then(|| Obstacle { pos: vector(18), radius: at(21) }),
+        obstacle: (at(17) == 1.0).then(|| Obstacle {
+            pos: vector(18),
+            velocity: vector(28),
+            radius: at(21),
+        }),
         last: match at(22) as u32 {
             1 => Some(Order::Burn { along: vector(23), g: at(26), seconds: at(27) }),
             2 => Some(Order::Coast { seconds: at(27) }),

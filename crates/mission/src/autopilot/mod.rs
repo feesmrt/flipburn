@@ -39,8 +39,10 @@ pub const SHORTEST: f64 = 1.0;
 pub const LONGEST: f64 = 3600.0;
 /// Ticks of one control step of the ship while a program flies.
 pub(crate) const STEP: u64 = sim::vessel::STEP_AUTO;
-/// A body counts as in the way if the straight line passes this many of its radii from it.
+/// A body counts as in the way if the ship would pass this many of its radii from its centre.
 const CLEARANCE: f64 = 2.0;
+/// How far ahead the ship's own motion is looked at for that, s.
+const HEADING: f64 = 3.0 * 3600.0;
 /// How long a message about the autopilot stays, in s of real time.
 const NOTICE: f64 = 8.0;
 
@@ -109,11 +111,13 @@ pub fn apply(order: Order, vessel: &mut Vessel) {
     }
 }
 
-/// A body near the straight line to the destination.
+/// A body in the way to the destination.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Obstacle {
     /// Its centre seen from the destination, m.
     pub pos: Vec3,
+    /// Its velocity relative to the destination, m/s.
+    pub velocity: Vec3,
     /// Its radius, m.
     pub radius: f64,
 }
@@ -138,7 +142,8 @@ pub struct View {
     pub gravity: Vec3,
     /// Gravity at the destination, m/s²: the destination falls with it.
     pub gravity_there: Vec3,
-    /// The nearest body the straight line to the destination passes too close to.
+    /// The nearest body the straight line to the destination passes too close to, or towards
+    /// which the ship is moving.
     pub obstacle: Option<Obstacle>,
     /// The order that has just ended.
     pub last: Option<Order>,
@@ -158,21 +163,35 @@ fn half_turn(vessel: &Vessel) -> f64 {
     if rate * rate / accel <= PI { PI / rate + rate / accel } else { 2.0 * (PI / accel).sqrt() }
 }
 
-/// The first body along the way from `from` to `to` that the line passes too closely.
-fn obstacle(from: Vec3, to: Vec3, t: f64) -> Option<Obstacle> {
-    let way = to - from;
+/// The nearest body in the way of a ship at `ship` flying to `to`: the straight line there passes
+/// it too closely, or the ship's own motion carries it that close to it within [`HEADING`].
+///
+/// The line alone warns too late: the destination circles its planet and may go behind it while
+/// the ship is still on its way.
+fn obstacle(ship: State, to: State) -> Option<Obstacle> {
+    let way = to.pos - ship.pos;
     let length = way.dot(way);
     Body::ALL
         .into_iter()
         .filter_map(|body| {
-            let centre = body.position(t);
-            let k = if length > 0.0 { (centre - from).dot(way) / length } else { 0.0 };
-            let k = k.clamp(0.0, 1.0);
-            let away = (from + way * k - centre).length();
-            (away < CLEARANCE * body.radius()).then_some((k, centre, body.radius()))
+            let there = body.state(ship.t);
+            let near = CLEARANCE * body.radius();
+            let k = if length > 0.0 { (there.pos - ship.pos).dot(way) / length } else { 0.0 };
+            let in_line = (ship.pos + way * k.clamp(0.0, 1.0) - there.pos).length() < near;
+            let (off, moving) = (ship.pos - there.pos, ship.vel - there.vel);
+            let speed = moving.dot(moving);
+            let seconds = if speed > 0.0 { -off.dot(moving) / speed } else { 0.0 };
+            let heading =
+                seconds > 0.0 && seconds < HEADING && (off + moving * seconds).length() < near;
+            let away = off.length();
+            (in_line || heading).then_some((away, there, body.radius()))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, centre, radius)| Obstacle { pos: centre - to, radius })
+        .map(|(_, body, radius)| Obstacle {
+            pos: body.pos - to.pos,
+            velocity: body.vel - to.vel,
+            radius,
+        })
 }
 
 /// What the program sees of `vessel` on the way to `station`: a function of the ship and the
@@ -189,7 +208,7 @@ pub fn view(station: &Station, vessel: &Vessel, last: Option<Order>, time: f64) 
         turn_seconds: half_turn(vessel),
         gravity: gravity_from(vessel.bodies(), ship.pos),
         gravity_there: gravity(ship.t, there.pos),
-        obstacle: obstacle(ship.pos, there.pos, ship.t),
+        obstacle: obstacle(ship, there),
         last,
         time,
     }
@@ -259,6 +278,8 @@ pub enum Notice {
     Lost,
     /// There is none that passes its trial.
     NotReady,
+    /// The one that was flying passes its trial no longer.
+    Gone,
 }
 
 impl Notice {
@@ -302,9 +323,13 @@ impl Notice {
                 "The saved state of the autopilot does not fit: it starts anew.",
             ),
             Self::NotReady => Text::new(
-                "Kein Autopilot, der seine Probe besteht (Terminal: Autopilot): Das Schiff \
+                "Dein Autopilot hat seine Probe noch nicht bestanden (Terminal: Autopilot).",
+                "Your autopilot has not passed its trial yet (terminal: Autopilot).",
+            ),
+            Self::Gone => Text::new(
+                "Dein Autopilot besteht seine Probe nicht mehr (Terminal: Autopilot): Das Schiff \
                  treibt.",
-                "No autopilot that passes its trial (terminal: Autopilot): the ship coasts.",
+                "Your autopilot no longer passes its trial (terminal: Autopilot): the ship coasts.",
             ),
         }
     }

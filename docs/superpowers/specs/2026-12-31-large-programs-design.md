@@ -107,3 +107,6 @@ the player, with the same result at every frame rate and after saving and loadin
 - **Time warp** up to the usual steps of the autopilot while it flies, falling before the next call
   only if needed; the result never depends on it.
 - **Steering by hand** takes over at once. If the program fails in flight, the ship coasts and says so.
+- **Bodies in the way** (found while testing): the straight line to the station warns too late, since
+  the station circles its planet and may go behind it. So `ship.obstacle` also reports a body the
+  ship's own motion carries it close to within 3 hours, and it has a `velocity`.

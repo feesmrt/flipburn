@@ -116,7 +116,7 @@ impl Voyage {
         self.own_pilot.offer.clone_from(&program);
         let Some(run) = &mut self.own_pilot.run else { return };
         let Some(program) = program else {
-            return self.fail_own(Notice::NotReady);
+            return self.fail_own(Notice::Gone);
         };
         let fingerprint = program.fingerprint();
         let (saved, mut notice) = match &run.flying {
@@ -224,6 +224,9 @@ impl Voyage {
             destination: Destination::Station(site),
         };
         let Some((instance, flight)) = program.start().zip(unpowered(config, now)) else {
+            // As the notice says: whatever flew the ship before does not go on.
+            self.replanning.cancel();
+            self.set_mode(Mode::Coast);
             self.own_pilot.say(Notice::Failed);
             return Err(StartError::Failed);
         };

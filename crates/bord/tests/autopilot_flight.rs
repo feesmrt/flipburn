@@ -32,10 +32,12 @@ fn the_model_passes_its_trial_with_every_ship() {
 
 #[test]
 fn the_simple_law_passes_without_looking_for_obstacles_and_with_less_thrust() {
-    let dodge = MODEL.find("        if let Some(body)").unwrap_or(0);
-    let end = MODEL.find("        let error = to").unwrap_or(0);
-    assert!(0 < dodge && dodge < end);
-    let plain = format!("{}{}", &MODEL[..dodge], &MODEL[end..]).replace("let mut to", "let to");
+    // Without the two places that look at obstacles.
+    let find = |text: &str| MODEL.find(text).unwrap_or_else(|| panic!("{text}"));
+    let (escape, aim) = (find("        // Flying towards"), find("        // Where to"));
+    let (dodge, end) = (find("        if let Some(body)"), find("        let error = to"));
+    let plain = format!("{}{}{}", &MODEL[..escape], &MODEL[aim..dodge], &MODEL[end..])
+        .replace("let mut to", "let to");
     for cruise in ["0.05", "0.1", "0.2"] {
         let new = format!("const CRUISE: f64 = {cruise};");
         let source = plain.replace("const CRUISE: f64 = 0.1;", &new);
@@ -283,4 +285,31 @@ fn the_captain_makes_a_round_with_the_own_autopilot() {
     let at = |name: &str| places.iter().filter(|l| l.contains(name)).count();
     assert!(at("Depot 2") >= 2 && at("Hafen 1") >= 3, "{places:?}");
     assert!(own_flights >= 3, "{own_flights}");
+}
+
+/// One real voyage from Harbor 1 to Depot 2 with another ship than the Kestrel.
+fn voyage_with(ship: ShipId) {
+    let mut v = captain::trial::world(ship).unwrap();
+    v.set_autopilot_program(Offer::Ready(model()));
+    v.toggle_own_autopilot();
+    let (days, fuel) = leg(&mut v, Site::Depot2);
+    let (distance, speed) = off(&v, Site::Depot2);
+    println!("{ship:?}: {days:.2} d, {fuel:.1} t, {distance:.0} m, {speed:.2} m/s");
+    assert!(distance < 5000.0 && speed < 5.0, "{distance} {speed}");
+    assert_eq!(v.mode(), Mode::Autopilot);
+}
+
+#[test]
+fn the_swift_flies_to_depot_2_with_the_own_autopilot() {
+    voyage_with(ShipId::Swift);
+}
+
+#[test]
+fn the_heron_flies_to_depot_2_with_the_own_autopilot() {
+    voyage_with(ShipId::Heron);
+}
+
+#[test]
+fn the_albatross_flies_to_depot_2_with_the_own_autopilot() {
+    voyage_with(ShipId::Albatross);
 }

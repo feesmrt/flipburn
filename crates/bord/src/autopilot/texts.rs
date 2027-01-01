@@ -105,10 +105,12 @@ pub static GOALS: [Goal; 3] = [
             ),
         ],
         trick: Text::new(
-            "Ist ein Planet im Weg (ship.obstacle), ziel daneben: ein paar Radien zur Seite, weg \
-             von seiner Mitte. Sonst fliegst du irgendwann hinein.",
-            "Is a planet in the way (ship.obstacle), aim beside it: a few radii to the side, away \
-             from its middle. Otherwise you will fly into it one day.",
+            "Ist ein Planet im Weg (ship.obstacle), schau, ob du auf ihn zufliegst (seine pos und \
+             velocity gegen deine). Dann schieb zuerst quer weg von seiner Mitte, kräftig. Sonst \
+             ziel ein paar Radien neben ihn.",
+            "If a planet is in the way (ship.obstacle), see whether you are flying at it (its pos \
+             and velocity against yours). Then first push sideways, away from its middle, hard. \
+             Otherwise aim a few radii beside it.",
         ),
     },
 ];

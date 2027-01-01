@@ -260,7 +260,11 @@ pub fn autopilot_reason(failure: autopilot::trial::Failure) -> String {
             )
         }
         F::Propellant => t!("der Treibstoff geht aus", "it runs out of propellant").into(),
-        F::Crash(_) => t!("es stürzt ab", "it hits a body").into(),
+        F::Crash(_) => t!(
+            "das Schiff prallt auf einen Himmelskörper",
+            "the ship crashes into a planet or moon"
+        )
+        .into(),
         F::NoEnd(m) => {
             let m = away(m);
             t!(

@@ -592,7 +592,13 @@ impl Voyage {
         if self.flying_to(site) {
             return Last::Running;
         }
-        if self.there(Destination::Station(site)) { Last::Done } else { Last::Refused(Why::NoWay) }
+        if self.there(Destination::Station(site)) {
+            Last::Done
+        } else if self.vessel.ship().propellant <= 0.0 {
+            Last::Refused(Why::NoPropellant)
+        } else {
+            Last::Refused(Why::NoWay)
+        }
     }
 
     fn deal(&mut self, good: Good, tonnes: u32, buying: bool) -> Last {
