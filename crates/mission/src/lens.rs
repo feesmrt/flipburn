@@ -7,7 +7,7 @@
 //! to `game`.
 
 use sim::{
-    Aim, Assist, Body, Quat, State, Station, Vec3,
+    Aim, Assist, Beside, Body, Quat, State, Vec3,
     attitude::{NOSE, angle_between},
 };
 use std::f64::consts::PI;
@@ -81,15 +81,16 @@ const ORDER: [Aim; 8] = [
 ];
 
 /// All marks in drawing order. `reference` is the reference body, `target` the destination;
-/// with a station `beside` prograde and retrograde refer to it instead of the orbit; `beacon` is what the target marks point at instead of it (a station).
+/// with something `beside` prograde and retrograde refer to it instead of the orbit; `beacon` is
+/// what the target marks point at instead of it (a station, or a place of a field).
 pub fn marks(
     ship: State,
     attitude: Quat,
     reference: Body,
-    beside: Option<Station>,
+    beside: Option<Beside>,
     target: Body,
     active: Option<Aim>,
-    beacon: Option<Assist>,
+    beacon: Option<Beside>,
 ) -> [Marker; 8] {
     let mut order = ORDER;
     order.sort_by_key(|&a| Some(a) == active);
@@ -97,7 +98,10 @@ pub fn marks(
         let body = if aim.is_target() { target } else { reference };
         let on = Some(aim) == active;
         let direction = match beacon.filter(|_| aim.is_target()) {
-            Some(beacon) => Assist { aim, ..beacon }.direction(ship),
+            Some(Beside::Spot(spot)) => aim.towards(ship, spot),
+            Some(Beside::Station(station)) => {
+                Assist { aim, body, station: Some(station) }.direction(ship)
+            }
             None => aim.direction_beside(ship, body, beside),
         };
         let direction = direction.filter(|_| on || aim != Aim::AntiTarget);

@@ -28,12 +28,46 @@ once your scanner program is solved or bought.
 ## Breaking rocks
 
 The [guns](defence.md) work as against a swarm: hold `F` to fire, `Tab` chooses
-the next rock, a click on a rock chooses it. Without a choice the nearest is
+the next rock, a click on a rock chooses it (which also makes it your
+[target](#coming-alongside)). Without a choice the nearest is
 shot. A large rock breaks into three fragments, a small one into 2 to 6 pieces of
 0.2 to 2 t. Your defence program, if on (`Shift`+`P`), aims by itself. In the
 story you fire by hand until the defence is solved or bought.
 
 A rock that the ship runs into costs hull, and enough of it the ship.
+
+## Coming alongside
+
+In a field the [speed on the left, prograde and retrograde](aiming.md#orbit-or-station)
+no longer mean the orbit around the asteroid but the **field**: its middle, which
+the rocks drift about. To get up to one rock:
+
+1. Press `Tab` (or click the rock). It is now your target: the readout top right
+   shows its name, distance and relative speed, and the left speed says *relative
+   to the rock*.
+2. Press `7`. The nose turns to it.
+3. Give a little thrust with `V`, take it back with `C` or `X`, and coast.
+4. Press `6`. The nose turns against your movement relative to the rock; give
+   thrust with `V` again to brake. The engine only fires while the nose points the
+   right way, and never more than it takes. Below 3 m/s it stays off: the
+   attitude thrusters take out the rest with the nose still, the lever goes back
+   to zero and the game says *At rest relative to the rock*. While `6` stays on
+   they hold you beside it.
+
+Under 3 m/s you need no thrust at all: `6` brakes with the thrusters alone. From
+5 m/s with a lever worth 0.5 m/s² it takes about 10 s and 25 m, plus the turn.
+
+A **piece** can be the target too: click its mark. The guns pay no attention to
+that, they stay on their rock. While the beam draws the chosen piece in, the
+speed refers to the field again (matching the piece would flee from it); `7` and
+the readout still mean the piece. `Tab` goes through the rocks only.
+
+Without a choice, `6` brings you to rest relative to the field and `7` points to
+its middle. When the chosen rock breaks, or the piece is loaded or lost, the
+reference is the field again and `6` goes on holding; `5` and `7` are switched off
+and the lever goes to zero, so that nothing burns on towards something else. A
+swarm does the same, and leaving the field switches all three off. `,` switches to
+the orbit and back.
 
 ## The tractor beam
 
@@ -58,8 +92,7 @@ and **platinum**. What does not make a tonne yet stays loose in the hold and
 counts towards its mass and room; the panel shows it. Sell at the stations as any
 [goods](trade.md).
 
-The panel in the field shows rocks, pieces, the middle of the field, the rock you
-aim at, the beam, the hold, hull and rounds. The pieces carry small marks with
+The panel in the field shows rocks, pieces, the middle of the field, your target, the beam, the hold, hull and rounds. The pieces carry small marks with
 mass and distance, and the [map](map.md) has the close-range display with rocks
 and pieces.
 

@@ -10,7 +10,7 @@ use crate::{
     instruments::{AMBER, DIM, GROUND, ICE, Occupied, Power, TEAL},
     menu::Options,
     ship_view::{FOV_Y, Frame, ShipCamera, mesh, quat, vec3},
-    ui::{BELOW_HUD, UiRoot},
+    ui::{self, BELOW_HUD, UiRoot},
 };
 use bevy::{
     camera::visibility::NoFrustumCulling,
@@ -240,6 +240,10 @@ pub fn panel(
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn draw(
     (window, camera): (Single<&Window>, Single<&Camera, With<ShipCamera>>),
+    marks: Query<
+        (&Node, &ComputedNode, &Visibility),
+        (With<ui::Mark>, Without<Label>, Without<Slot>, Without<Beam>),
+    >,
     (frame, screen, power, options): (Res<Frame>, Res<ScreenState>, Res<Power>, Res<Options>),
     parts: Res<Shapes>,
     mut game: ResMut<Game>,
@@ -263,6 +267,7 @@ pub fn draw(
     let ahead = voyage.clock().snapshot().remainder * TICK;
     let time = voyage.clock().elapsed() + ahead;
     let selected = voyage.defence().selected();
+    let pick = voyage.field_pick();
     let armed = voyage.armed();
     let pose = frame.pose;
     let pixel = pixel_angle(FOV_Y, f64::from(window.height()));
@@ -332,6 +337,15 @@ pub fn draw(
             (marker.on_screen && !covered).then_some(center)
         };
         let mut blocked = occupied.0.clone();
+        // The marks of the HUD, the target's among them, keep their place.
+        for (node, computed, visibility) in &marks {
+            let (Val::Px(x), Val::Px(y)) = (node.left, node.top) else { continue };
+            if *visibility != Visibility::Hidden {
+                let extent = computed.size * computed.inverse_scale_factor;
+                let min = [f64::from(x), f64::from(y)];
+                blocked.push(Rect { min, size: [f64::from(extent.x), f64::from(extent.y)] });
+            }
+        }
         let mut add = |text: String, center: [f64; 2], half: f64, color: Color| {
             let room = [0.6 * points * text.chars().count() as f64, 1.2 * points];
             if wanted.len() < LABELS
@@ -341,24 +355,38 @@ pub fn draw(
                 wanted.push((text, at, color));
             }
         };
-        if armed {
+        {
+            // Rocks can be chosen as a target also without guns; a trial has none.
             for rock in &view.rocks {
                 let at = to_scene(rock.pos);
                 let Some(center) = place(at) else { continue };
                 let seen = (rock.radius / (at - pose.0).length()).min(1.0).asin() / pixel;
                 let half = seen.clamp(6.0 * zoom, 0.3 * size[1]);
                 clickable.0.push((rock.id, center, half));
-                if selected == Some(rock.id) {
+                if pick == Some(rock.id) || armed && selected == Some(rock.id) {
                     add(format!("[ {} ]", rock_label(rock)), center, half, ICE);
                 }
             }
         }
         let mut pieces: Vec<_> = view.pieces.iter().collect();
-        pieces.sort_by(|a, b| b.locked.cmp(&a.locked).then(a.distance.total_cmp(&b.distance)));
+        pieces.sort_by(|a, b| {
+            let chosen = |p: u32| pick == Some(p);
+            let first = chosen(b.id).cmp(&chosen(a.id)).then(b.locked.cmp(&a.locked));
+            first.then(a.distance.total_cmp(&b.distance))
+        });
         for piece in pieces {
             let Some(center) = place(to_scene(piece.pos)) else { continue };
             let color = if piece.locked { ICE } else { TEAL };
-            add(format!("+ {}", piece_label(piece)), center, 5.0 * zoom, color);
+            if view.site.is_some() {
+                clickable.0.push((piece.id, center, 5.0 * zoom));
+            }
+            let text = if pick == Some(piece.id) {
+                format!("[ + {} ]", piece_label(piece))
+            } else {
+                format!("+ {}", piece_label(piece))
+            };
+            let color = if pick == Some(piece.id) { ICE } else { color };
+            add(text, center, 5.0 * zoom, color);
         }
     }
     for (&Label(i), mut node, mut words, mut font, mut color, mut visibility) in &mut labels {

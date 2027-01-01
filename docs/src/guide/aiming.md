@@ -40,6 +40,9 @@ Notes:
 
 ## Orbit or station
 
+In a [mining field](mining.md#coming-alongside) the field, or the rock or piece
+chosen in it, takes the place of the station in everything below.
+
 *Prograde* and *retrograde* mean the movement that the big speed on the left
 shows: your **orbit** around the body (*relative to the Earth*) or your movement
 against a **station** (*relative to Harbor 1*). This holds for the aids `5` and
@@ -54,6 +57,8 @@ against a **station** (*relative to Harbor 1*). This holds for the aids `5` and
 - Your choice holds until no station is in range; then the game chooses again.
   A new journey starts that way too.
 - [Docking mode](docking.md) always means the station.
+- In a mining field *Target* and *Antitarget* mean the chosen rock or piece, or
+  the middle of the field.
 - Near a station the marks say what they mean, for example *retrograde · Harbor 1*
   or *retrograde · Earth*.
 

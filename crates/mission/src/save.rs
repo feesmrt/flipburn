@@ -65,7 +65,7 @@ const MAX_VEL: f64 = 1e8;
 const MAX_ACCEL: f64 = 1e3;
 
 // Saved as index: new hints go to the end.
-const HINTS: [Text; 39] = [
+const HINTS: [Text; 44] = [
     HINT,
     SUN_HINT,
     OUTAGE_HINT,
@@ -103,6 +103,11 @@ const HINTS: [Text; 39] = [
     crate::mining::FULL_HINT,
     crate::mining::HULL_HINT,
     crate::mining::BEAM_HINT,
+    crate::mining::LOST_HINT,
+    crate::mining::LOST_AID_HINT,
+    crate::mining::REST_FIELD_HINT,
+    crate::mining::REST_ROCK_HINT,
+    crate::mining::REST_PIECE_HINT,
     defence::NO_AUTOMATIC_HINT,
     crate::traffic::TAKEN_HINT,
 ];

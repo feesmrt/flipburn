@@ -178,7 +178,8 @@ pub fn controls(
 ) {
     let voyage = game.voyage();
     // In the learning mode the guns are the player's only after the chapter about them.
-    if !voyage.armed() {
+    // In a field a click also chooses a target without the guns.
+    if !voyage.armed() && !voyage.in_field() {
         voyage.set_fire(false);
         return;
     }

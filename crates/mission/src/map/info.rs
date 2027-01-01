@@ -4,7 +4,7 @@
 use super::chart::{bound, en_route};
 use crate::{
     DESTINATIONS, Destination, Focus, Voyage, hud, leg::Outlook, orbit, preview::NOW, station,
-    station::Site, traffic::Phase,
+    station::Site, traffic::Phase, voyage::Reference,
 };
 use lang::t;
 use sim::{Body, C};
@@ -118,7 +118,10 @@ pub fn preview(voyage: &Voyage) -> Option<Panel> {
 pub fn ship(voyage: &Voyage) -> Panel {
     let i = hud::instruments(voyage);
     let near = voyage.speed_station();
-    let reference = near.map_or_else(|| hud::body_name(voyage.reference()), Site::name);
+    let reference: String = match voyage.speed_reference() {
+        Reference::Field(mark) => mark.name().into(),
+        _ => near.map_or_else(|| hud::body_name(voyage.reference()), Site::name).into(),
+    };
     let thrust = match i.thrust {
         Some(g) => format!("{g} · {}", i.engine.text),
         None => t!("aus", "off").into(),

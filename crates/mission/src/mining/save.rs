@@ -77,6 +77,10 @@ pub(crate) fn write(mining: &Mining, defence: &Defence) -> Option<Value> {
             "selected": defence.selected(),
             "turrets": turrets(defence),
         });
+        // Written only when set, so that other saves stay as they were.
+        if let Some(pick) = a.pick {
+            out["field"]["pick"] = json!(pick);
+        }
     }
     Some(out)
 }
@@ -187,8 +191,10 @@ pub(crate) fn read(
     let selected = optional(f, "selected")?
         .map(|x| whole(x, "selected", u32::MAX.into()).map(|n| n as u32))
         .transpose()?;
+    let pick =
+        f.get("pick").map(|x| whole(x, "pick", u32::MAX.into()).map(|n| n as u32)).transpose()?;
     defence.set_selected(selected);
     read_turrets(f, defence)?;
-    mining.active = Some(Active { site, period, cloud, grab: Grab { lock, memory, pull } });
+    mining.active = Some(Active { site, period, cloud, grab: Grab { lock, memory, pull }, pick });
     Ok(mining)
 }

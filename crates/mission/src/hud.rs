@@ -15,6 +15,7 @@ use crate::{
     power::{FOLD_TICKS, LOW},
     scene::reference_body,
     station,
+    voyage::Reference,
 };
 use lang::t;
 use sim::{
@@ -810,11 +811,20 @@ pub fn instruments(voyage: &Voyage) -> Instruments {
     let station_speed = near.map(|site| {
         station::speed_text((ship.vel - voyage.station(site).state(ship.t).vel).length())
     });
+    // In a field the reference is its middle, a rock or a piece.
+    let field = match voyage.speed_reference() {
+        Reference::Field(mark) => Some(mark),
+        _ => None,
+    };
+    let field_speed = field
+        .and_then(|_| voyage.speed_state())
+        .map(|there| station::speed_text((ship.vel - there.vel).length()));
     let speed_label = match near {
         Some(site) => {
             let name = site.name();
             t!(format!("relativ zu {name}"), format!("relative to {name}"))
         }
+        None if field.is_some() => field.map_or_else(String::new, |mark| mark.relative()),
         None => t!(
             {
                 let at = match reference {
@@ -855,6 +865,15 @@ pub fn instruments(voyage: &Voyage) -> Instruments {
                 distance: docking::metres(r.offset.length()),
                 speed: station::speed_text(r.velocity.length()),
             },
+            // In a field the target is the field's.
+            None if voyage.field_target().is_some() => {
+                let there = voyage.field_target().expect("just checked");
+                TargetInfo {
+                    name: there.mark.name(),
+                    distance: station::distance_text(there.distance),
+                    speed: station::speed_text(there.speed),
+                }
+            }
             // Near its station the destination means the station.
             None => match voyage.target_station() {
                 Some(site) => {
@@ -873,6 +892,7 @@ pub fn instruments(voyage: &Voyage) -> Instruments {
             },
         },
         speed: station_speed
+            .or(field_speed)
             .unwrap_or_else(|| speed((ship.vel - reference.state(ship.t).vel).length())),
         speed_label,
         speed_switch: voyage.switchable(),
@@ -988,7 +1008,15 @@ fn assist_info(voyage: &Voyage) -> Option<AssistInfo> {
     let assist = voyage.assist()?;
     let (_, attitude) = voyage.render_state();
     let name = aim_name(assist.aim);
-    let Some(dir) = voyage.assist_direction() else {
+    // In a field the thrusters take out the last metres per second with the nose kept still:
+    // there is no angle to turn through then.
+    let (ship, _) = voyage.render_state();
+    let vessel = voyage.vessel();
+    let slow = voyage
+        .speed_state()
+        .is_some_and(|there| (ship.vel - there.vel).length() < sim::aim::SPOT_STOP_SPEED);
+    let still = vessel.local().is_some() && vessel.stopping() && !vessel.attitude_failed() && slow;
+    let Some(dir) = voyage.assist_direction().filter(|_| !still) else {
         let vessel = voyage.vessel();
         let angle = if vessel.at_rest().is_some() {
             t!(format!("{name}: steht"), format!("{name}: at rest"))

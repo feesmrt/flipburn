@@ -320,6 +320,7 @@ pub fn draw(
     let around = match voyage.speed_reference() {
         Reference::Station(site) => voyage.station(site).state(ship.t).vel,
         Reference::Orbit => voyage.reference().state(ship.t).vel,
+        Reference::Field(_) => voyage.speed_state().map_or(ship.vel, |s| s.vel),
     };
     // A picture that stands somewhere else has no flight to drift with.
     let drift =

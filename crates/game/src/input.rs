@@ -96,8 +96,8 @@ pub fn keys(
     {
         voyage.next_dock(shift);
     } else if keys.just_pressed(KeyCode::Tab)
-        && (voyage.defence().running() || voyage.in_field() && screen.0.view == ViewKind::Ship)
-        && voyage.armed()
+        && (voyage.defence().running() && voyage.armed()
+            || voyage.in_field() && screen.0.view == ViewKind::Ship)
     {
         voyage.select_next_rock(shift);
     } else if keys.just_pressed(KeyCode::Tab) {

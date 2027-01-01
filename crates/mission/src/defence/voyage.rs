@@ -76,17 +76,17 @@ impl Voyage {
 
     /// Chooses the next rock in the order of urgency, or the one before.
     pub fn select_next_rock(&mut self, back: bool) {
-        if self.armed() && self.in_field() && !self.defence.running() {
+        if self.crash.is_none() && self.in_field() && !self.defence.running() {
             self.select_next_boulder(back);
         } else if self.armed() {
             self.defence.select_next(back);
         }
     }
 
-    /// Chooses the rock with this id, as a click on its mark does.
+    /// Chooses the rock with this id, as a click on its mark does; in a field also a piece.
     pub fn select_rock(&mut self, rock: u32) {
-        if self.armed() && self.in_field() && !self.defence.running() {
-            self.defence.set_selected(Some(rock));
+        if self.crash.is_none() && self.in_field() && !self.defence.running() {
+            self.pick_in_field(rock);
         } else if self.armed() {
             self.defence.select(rock);
         }
@@ -388,6 +388,14 @@ impl Voyage {
 
     /// One tick of ship and swarm.
     fn defended_tick(&mut self) {
+        // The rocks of a swarm are never the reference.
+        if self.field_pick().is_some() {
+            if let Some(active) = &mut self.mining.active {
+                active.pick = None;
+            }
+            self.lose_pick();
+        }
+        self.sync_reference();
         let tick = self.defence.tick + 1;
         let env = Env {
             thrust: self.defence_thrust(),

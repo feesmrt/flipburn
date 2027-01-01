@@ -431,11 +431,16 @@ pub fn markers(
         }
     } else {
         // Near its station the destination means the station.
-        let (target, target_direction) = match voyage.target_station() {
+        let field = voyage.field_target();
+        let (target, target_direction) = match voyage.target_station().filter(|_| field.is_none()) {
             Some(site) => {
                 let there = voyage.station(site).state(ship.t).pos;
                 let to = (to_scene(there - ship.pos) - pose.0).normalize();
                 (site.name().to_string(), to)
+            }
+            None if field.is_some() => {
+                let there = field.expect("just checked");
+                (there.mark.name().to_string(), (to_scene(there.pos) - pose.0).normalize())
             }
             None => (
                 hud::body_name(destination).to_string(),
@@ -588,7 +593,7 @@ pub fn markers(
     visible.sort_by_key(|v| v.0 == Body::Moon);
     // The destination already has its own mark.
     // The destination's planet keeps its name when the target mark means something else.
-    let planet_marked = target_station.is_none();
+    let planet_marked = target_station.is_none() && voyage.field_target().is_none();
     let named = |v: &(Body, [f64; 2], f64)| !planet_marked || v.0 != destination;
     // An asteroid is named only where one is, or on the way there.
     let near = |b: Body| {

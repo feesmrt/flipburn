@@ -9,6 +9,7 @@
 //! and programs of the player steer through [`Helm`], [`Pilot`] and [`burn::Program`].
 
 use crate::fleet::design;
+use crate::mining::FieldMark;
 use crate::{
     Destination, Flight, FlightConfig, Planner, around,
     array_control::{ArrayProgram, Exercise, Report, START_ENERGY},
@@ -32,8 +33,8 @@ use crate::{
 };
 use lang::Text;
 use sim::{
-    AU, Aim, Anchor, Assist, Body, Choice, G0, Helm, Impact, ManualInput, Mode, Near, Obstacle,
-    Pilot, Quat, ShipId, SimClock, State, Station, Vec3, Vessel,
+    AU, Aim, Anchor, Assist, Beside, Body, Choice, G0, Helm, Impact, ManualInput, Mode, Near,
+    Obstacle, Pilot, Quat, ShipId, SimClock, State, Station, Vec3, Vessel,
     attitude::NOSE,
     autopilot::{Target, replan, replan_moving},
     clock::TICKS_PER_SECOND,
@@ -202,6 +203,8 @@ pub enum Reference {
     Orbit,
     /// A station.
     Station(Site),
+    /// In a field: its middle, or the chosen rock or piece.
+    Field(FieldMark),
 }
 
 /// How far the story is. Saved with the flight.
@@ -492,13 +495,20 @@ impl Voyage {
         if anchor != self.vessel.anchor() {
             self.vessel.set_anchor(anchor);
         }
+        let local = self.field_spots().map(|s| s.local);
+        if local != self.vessel.local() {
+            self.vessel.set_local(local);
+        }
     }
 
-    /// The station that prograde and retrograde refer to outside of docking.
-    fn beside(&self, ship: State, attitude: Quat) -> Option<Station> {
+    /// What prograde and retrograde refer to instead of the orbit.
+    fn beside(&self, ship: State, attitude: Quat) -> Option<Beside> {
         match self.vessel.docking() {
-            Some(docking) => Some(docking.station),
-            None => self.anchor().station(self.ship_id(), ship, attitude),
+            Some(docking) => Some(Beside::Station(docking.station)),
+            None => {
+                let local = self.field_spots().map(|s| s.local);
+                self.anchor().beside(self.ship_id(), ship, attitude, local)
+            }
         }
     }
 
@@ -510,7 +520,11 @@ impl Voyage {
         }
         let (ship, attitude) = self.render_state();
         match self.beside(ship, attitude) {
-            Some(station) => Reference::Station(Site::of(&station)),
+            Some(Beside::Station(station)) => Reference::Station(Site::of(&station)),
+            // Only a field gives a spot.
+            Some(Beside::Spot(_)) => {
+                self.field_spots().map_or(Reference::Orbit, |s| Reference::Field(s.speed))
+            }
             None => Reference::Orbit,
         }
     }
@@ -520,7 +534,17 @@ impl Voyage {
         let (ship, attitude) = self.render_state();
         self.crash.is_none()
             && self.vessel.docking().is_none()
-            && self.anchor().switchable(self.ship_id(), ship, attitude)
+            && (self.field_spots().is_some()
+                || self.anchor().switchable(self.ship_id(), ship, attitude))
+    }
+
+    /// The state of what the speed on the left refers to, if it is not the orbit.
+    pub fn speed_state(&self) -> Option<State> {
+        if self.crash.is_some() {
+            return None;
+        }
+        let (ship, attitude) = self.render_state();
+        Some(self.beside(ship, attitude)?.state(ship.t))
     }
 
     /// Switches between orbit and station; the choice holds until no station is
@@ -537,7 +561,7 @@ impl Voyage {
         }
         let choice = match self.speed_reference() {
             Reference::Orbit => Choice::Station,
-            Reference::Station(_) => Choice::Orbit,
+            Reference::Station(_) | Reference::Field(_) => Choice::Orbit,
         };
         self.vessel.set_anchor(Anchor { choice, ..self.anchor() });
     }
@@ -547,6 +571,7 @@ impl Voyage {
     pub fn mark_reference(&self) -> Option<&'static str> {
         match self.speed_reference() {
             Reference::Station(site) => Some(site.name()),
+            Reference::Field(mark) => Some(mark.short()),
             Reference::Orbit => self.switchable().then(|| crate::hud::body_name(self.reference())),
         }
     }
@@ -554,7 +579,8 @@ impl Voyage {
     /// The direction of the aiming aid that is on, as the ship flies it.
     pub fn assist_direction(&self) -> Option<Vec3> {
         let (ship, attitude) = self.render_state();
-        self.assist()?.direction_in(ship, self.beside(ship, attitude))
+        let marked = self.field_spots().map(|s| s.local.target);
+        self.assist()?.direction_in(ship, self.beside(ship, attitude), marked)
     }
 
     /// Start of the mode "Systemausfall" (system outage): coasting on the initial orbit with
@@ -1076,7 +1102,7 @@ impl Voyage {
     pub fn speed_station(&self) -> Option<Site> {
         match self.speed_reference() {
             Reference::Station(site) => Some(site),
-            Reference::Orbit => None,
+            Reference::Orbit | Reference::Field(_) => None,
         }
     }
 
@@ -1100,7 +1126,11 @@ impl Voyage {
             Some(a) => a.station,
             None => self.target_station().map(|s| self.station(s)),
         };
-        let beacon = station.map(|s| Assist { aim: Aim::Target, body: target, station: Some(s) });
+        // In a field the target is the field's, whatever the aid was switched on for.
+        let beacon = self
+            .field_spots()
+            .map(|s| Beside::Spot(s.local.target))
+            .or_else(|| station.map(Beside::Station));
         let aim = self.assist().map(|a| a.aim);
         let beside = self.beside(ship, attitude);
         lens::marks(ship, attitude, self.reference(), beside, target, aim, beacon)
@@ -1350,18 +1380,26 @@ impl Voyage {
     /// Newly at rest beside a station: the throttle lever goes to 0 and a message says so.
     fn note_rest(&mut self) {
         let rest = self.vessel.at_rest();
-        if let Some(station) = rest.filter(|_| !self.rested) {
+        if let Some(beside) = rest.filter(|_| !self.rested) {
             (self.lever, self.lever_dir) = (None, 0.0);
             self.input.throttle = 0.0;
             self.vessel.set_input(self.input);
-            self.show_hint(match Site::of(&station) {
-                Site::Harbor1 => REST_HARBOR_HINT,
-                Site::Depot2 => REST_DEPOT_HINT,
-                Site::CeresPort => REST_CERES_HINT,
-                Site::VestaPost => REST_VESTA_HINT,
-            });
+            let hint = match beside {
+                Beside::Station(station) => Some(match Site::of(&station) {
+                    Site::Harbor1 => REST_HARBOR_HINT,
+                    Site::Depot2 => REST_DEPOT_HINT,
+                    Site::CeresPort => REST_CERES_HINT,
+                    Site::VestaPost => REST_VESTA_HINT,
+                }),
+                Beside::Spot(_) => self.field_spots().map(|s| s.speed.rest_hint()),
+            };
+            if let Some(hint) = hint {
+                self.show_hint(hint);
+            }
         }
-        self.rested = rest.is_some();
+        // In a field the beam tugs at the ship: that is no new arrival.
+        let tugged = self.vessel.local().is_some() && self.vessel.stopping();
+        self.rested = rest.is_some() || (self.rested && tugged);
     }
 
     /// Sets clock and ship to the tick of the contact.

@@ -50,6 +50,22 @@ this as `route.beside`; a save without it flies as before.
 Before the end of a plan the time warp steps down (`Voyage::brake_warp`). That
 changes only how long the player watches, never the path.
 
+## Retrograde beside a reference
+
+Aid 6 by hand relative to a station or to a place of a [mining field](../guide/mining.md#coming-alongside)
+takes, in every control step of length h, the acceleration that brings the
+velocity to that of the reference at the end of the step,
+`(v_ref(t + h) − v) / h − g`. The main engine gives at most the lever and at most
+the part of it along the nose, and only within 5° of the direction against the
+relative motion. Below 0.5 m/s beside a station, and below 3 m/s in a field, it
+stays off and the thrusters (`rcs_manual`) take out the rest. A field's rocks and
+pieces are a function of time: an unbroken rock sways, a fragment or piece flies
+straight from its state at the tick before. The voyage sets them again before
+every tick, so the result depends on the ticks alone.
+
+With a lever worth `a` and thrusters of `b` a stop from `v₀ > 3 m/s` takes
+`(v₀ − 3)/a + 3/b` and covers `(v₀² − 9)/(2a) + 9/(2b)`.
+
 ## Replanning
 
 `replan` plans from the current motion. The new plan starts only when the ship

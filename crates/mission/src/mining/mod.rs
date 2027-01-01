@@ -8,11 +8,16 @@
 //! is remembered until the next period begins.
 
 pub mod beam;
+mod mark;
 pub mod panel;
 mod save;
 mod voyage;
 
 pub use beam::{BeamProgram, Builtin, HoldView, Memory, PieceView};
+pub use mark::{
+    FieldMark, FieldTarget, LOST_AID_HINT, LOST_HINT, REST_FIELD_HINT, REST_PIECE_HINT,
+    REST_ROCK_HINT,
+};
 pub(crate) use save::{loose, read, write};
 pub use sim::mining::{Boulder, Cloud, Kind, Piece};
 pub(crate) use voyage::Mining;
@@ -32,6 +37,8 @@ use sim::{
 
 /// Radius of the orbit of a field around its asteroid, from its centre, m.
 pub const ORBIT: f64 = 2_000e3;
+/// The autopilot's place in a field is this far behind the field's virtual station, m.
+const BESIDE_MIDDLE: f64 = BESIDE;
 /// A field fills up again when the next period of this length begins, s.
 pub const PERIOD: f64 = 60.0 * DAY;
 /// Rocks of a field when it is full.

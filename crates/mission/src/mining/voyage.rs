@@ -68,6 +68,8 @@ pub(crate) struct Active {
     pub period: u64,
     pub cloud: Cloud,
     pub grab: Grab,
+    /// The rock or piece the player has chosen, see [`super::mark`].
+    pub pick: Option<u32>,
 }
 
 /// A trial of a beam program: pieces around the ship that cost nothing.
@@ -582,13 +584,17 @@ impl Voyage {
             view.rocks.iter().map(|r| (r.pos.length() - r.radius, r.id)).collect();
         rocks.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let count = rocks.len();
-        let at = rocks.iter().position(|r| Some(r.1) == self.defence.selected());
+        let gun = self.defence.selected().filter(|_| self.armed());
+        let at = gun.or_else(|| self.field_pick());
+        let at = rocks.iter().position(|r| Some(r.1) == at);
         let next = match at {
             Some(at) => (at + if back { count - 1 } else { 1 }) % count,
             None if back => count.saturating_sub(1),
             None => 0,
         };
-        self.defence.set_selected(rocks.get(next).map(|r| r.1));
+        if let Some(&(_, id)) = rocks.get(next) {
+            self.pick_in_field(id);
+        }
     }
 
     /// Finds the field the ship is in, or leaves it. Called before the ship is flown.
@@ -623,7 +629,8 @@ impl Voyage {
         let mut cloud = Cloud::new(rng, ROCKS as u32);
         cloud.boulders = layout(seed, site, period, ship.t);
         cloud.boulders.retain(|b| broken & (1 << (b.id - 1)) == 0);
-        self.mining.active = Some(Active { site, period, cloud, grab: Grab::default() });
+        let grab = Grab::default();
+        self.mining.active = Some(Active { site, period, cloud, grab, pick: None });
         self.mining.loaded = None;
         self.defence.set_selected(None);
         while self.clock.warp() > WARP {
@@ -640,9 +647,15 @@ impl Voyage {
             self.defence.set_tick(tick);
             return self.trial_tick(tick);
         }
-        let Some(mut active) = self.mining.active.take() else { return };
+        // The ship takes the reference from the field as it is at the start of the tick.
+        self.sync_reference();
+        if self.mining.active.is_none() {
+            return;
+        }
         let (before, from) = self.vessel.render_state(tick - 1);
+        // The field is still there while the ship flies: who asks about it then gets an answer.
         self.fly_to(tick);
+        let Some(mut active) = self.mining.active.take() else { return };
         let anchor = anchor(&self.origin, active.site);
         let field_rel = |s: State| {
             let middle = centre(&anchor, s.t);
@@ -747,10 +760,22 @@ impl Voyage {
         // What drifts too far is lost.
         active.cloud.pieces.retain(|p| (p.pos - place).length() <= LOST);
         active.cloud.boulders.retain(|b| b.sway.is_some() || (b.pos - place).length() <= LOST);
+        let gone = active.pick.is_some_and(|id| {
+            !active.cloud.boulders.iter().any(|r| r.id == id)
+                && !active.cloud.pieces.iter().any(|p| p.id == id)
+        });
+        if gone {
+            active.pick = None;
+        }
         if place.length() > LEAVE {
             self.defence.set_selected(None);
+            self.drop_field_aids(true);
+            self.sync_reference();
         } else {
             self.mining.active = Some(active);
+            if gone {
+                self.lose_pick();
+            }
         }
         if damage > 0 {
             self.defence.scrape(damage);
@@ -848,6 +873,7 @@ impl Voyage {
     pub(crate) fn leave_field(&mut self) {
         self.mining.active = None;
         self.mining.trial = None;
+        self.vessel.set_local(None);
     }
 
     /// While a field is around, time runs no faster than [`WARP`]; a trial runs at 1x.

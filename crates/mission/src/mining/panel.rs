@@ -84,8 +84,19 @@ pub fn lines(voyage: &Voyage) -> Vec<(String, Ink)> {
 }
 
 fn target(voyage: &Voyage, view: &FieldView) -> Option<(String, Ink)> {
-    let selected = voyage.defence().selected();
-    let chosen = view.rocks.iter().find(|r| Some(r.id) == selected);
+    let pick = voyage.field_pick();
+    if let Some(piece) = view.pieces.iter().find(|p| Some(p.id) == pick) {
+        let kind = voyage.scans_rocks().then_some(piece.kind);
+        let kind = kind.map_or(t!("unbekannt", "unknown"), kind_name);
+        let mass = decimal(piece.mass / 1e3);
+        let away = distance_text(piece.distance);
+        let text = t!(
+            format!("Ziel: Stück, {kind}, {mass} t, {away}"),
+            format!("Target: piece, {kind}, {mass} t, {away}")
+        );
+        return Some((text, Ink::Text));
+    }
+    let chosen = view.rocks.iter().find(|r| Some(r.id) == pick);
     let rock = chosen.or_else(|| {
         view.rocks
             .iter()
@@ -163,7 +174,7 @@ pub fn rock_label(rock: &FieldRock) -> String {
 /// The rocks and pieces for the close-range display of the map; `None` outside a field.
 pub fn radar_display(voyage: &Voyage) -> Option<Display> {
     let view = voyage.field_view()?;
-    let selected = voyage.defence().selected();
+    let selected = voyage.field_pick().or(voyage.defence().selected());
     let mark = |rock, position, radius, velocity, piece, label: String| Mark {
         rock,
         position,

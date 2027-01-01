@@ -69,8 +69,8 @@ In the story these keys belong to
 | Key | Effect |
 |---|---|
 | `F` (hold) | fire |
-| `Tab` / `Shift`+`Tab` | next / previous rock during a swarm |
-| click on a rock's mark | choose that rock |
+| `Tab` / `Shift`+`Tab` | next / previous rock during a swarm or in a [field](mining.md#coming-alongside) |
+| click on a rock's mark | choose that rock; in a field also a piece |
 | `Shift`+`P` | automatic defence on / off |
 | `Shift`+`B` | practice alarm |
 | `Shift`+`T` | [tractor beam](mining.md#the-tractor-beam) off / on (in a field) |

@@ -49,7 +49,7 @@ pub mod track;
 pub mod vec3;
 pub mod vessel;
 
-pub use aim::{Aim, Anchor, Assist, Choice, Near};
+pub use aim::{Aim, Anchor, Assist, Beside, Choice, Local, Near, Path, Spot};
 pub use attitude::Quat;
 pub use clock::{ClockSnapshot, SimClock};
 pub use docking::Docking;
