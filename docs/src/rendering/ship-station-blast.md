@@ -24,6 +24,33 @@ of another ship in proportion to its nozzle. It follows `Voyage::jet`, the root 
 the share of the ship's highest thrust. It is only looks, runs in real time and
 stands still in pictures. `game/src/plume.rs` draws it.
 
+## Tractor beam
+
+`beam.wgsl` draws the beam on the far side of a tube from the hatch to the held
+piece, narrow at the hatch and wide enough to enclose the piece. It does not
+march through the volume: each part is solved along the view ray in closed form.
+
+- a fine thread on the axis and a faint sheath, from the closest point of the ray
+  to the axis
+- three filaments that turn slowly round the axis and close in on the piece
+- soft wave fronts where the ray crosses the surface of the cone; they run towards
+  the hatch while the beam pulls and back while it brakes, and pulses of the same
+  pattern run along the thread
+- a few motes that drift with the fronts
+
+Nothing is thinner than a pixel (it gets fainter instead), the light fades close
+to the eye and sums up only to a limit, so that looking along the beam from the
+hatch camera does not blind. `halo.wgsl` adds the shimmer that hugs the piece and
+the small source at the hatch, on the near side of a ball, and two point lights
+without shadows light piece and hull a little.
+
+Fades (0.4 s to lock on, let go or change to another piece), flow speed and radii
+are in `mission::mining::look`. The flow follows the pull, runs in real time like
+the engine jets and stands while the clock is paused; pictures always show the
+same moment (`FLIPBURN_JET` chooses another). It is only looks: the physics do not
+know about it. The tube is depth tested, so the piece and the ship cover it.
+`game/src/beam.rs` places everything.
+
 ## Solar arrays
 
 `mission::arrays` gives the transform of every node of the arrays for a

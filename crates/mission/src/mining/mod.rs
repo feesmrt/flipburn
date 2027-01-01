@@ -8,6 +8,7 @@
 //! is remembered until the next period begins.
 
 pub mod beam;
+pub mod look;
 mod mark;
 pub mod panel;
 mod save;

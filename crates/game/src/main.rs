@@ -38,6 +38,7 @@
 
 mod arrays;
 mod arrows;
+mod beam;
 mod blast;
 mod corridor;
 mod defence_hud;
@@ -282,7 +283,7 @@ fn main() {
         rocks::RocksPlugin,
         defence_hud::DefenceHudPlugin,
     ));
-    app.add_plugins(mining::MiningPlugin);
+    app.add_plugins((mining::MiningPlugin, beam::BeamPlugin));
     app.add_plugins(traffic::TrafficPlugin);
     app.insert_resource(ClearColor(Color::BLACK))
         .insert_resource(Initial(voyage.pending))
@@ -364,7 +365,7 @@ fn main() {
                 )
                     .chain(),
                 ui::markers,
-                (defence_hud::marks, mining::draw, rocks::draw).chain(),
+                (defence_hud::marks, mining::draw, beam::draw, rocks::draw).chain(),
             )
                 .chain(),
         )

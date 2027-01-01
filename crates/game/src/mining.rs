@@ -1,6 +1,7 @@
-//! A field in the ship view: its rocks and pieces, the cone of the tractor beam, small marks on
+//! A field in the ship view: its rocks and pieces, small marks on
 //! the pieces and the panel with rocks, beam and hold. All values come from
-//! `mission::mining`; tracers, sparks and dust are drawn with those of a swarm (`rocks`).
+//! `mission::mining`; tracers, sparks and dust are drawn with those of a swarm (`rocks`), the
+//! tractor beam by `beam`.
 //!
 //! [`panel`] runs after the panel of the defence, whose place it takes, [`draw`] after its marks.
 
@@ -12,12 +13,7 @@ use crate::{
     ship_view::{FOV_Y, Frame, ShipCamera, mesh, quat, vec3},
     ui::{self, BELOW_HUD, UiRoot},
 };
-use bevy::{
-    camera::visibility::NoFrustumCulling,
-    light::{NotShadowCaster, NotShadowReceiver},
-    prelude::*,
-    text::FontSize,
-};
+use bevy::{light::NotShadowCaster, prelude::*, text::FontSize};
 
 use mission::{
     defence::{
@@ -46,10 +42,6 @@ pub enum Slot {
     Rock(usize),
     Piece(usize),
 }
-
-/// The cone of the beam.
-#[derive(Component)]
-pub struct Beam;
 
 #[derive(Component)]
 pub struct Panel;
@@ -107,23 +99,6 @@ fn setup(
         let body = (Mesh3d(shapes[0].clone()), MeshMaterial3d(stone.clone()));
         commands.spawn((body, hidden.clone(), slot));
     }
-    // A cone from the hatch (its apex) to the piece (its base), of unit height and radius.
-    let cone = meshes.add(Cone::new(1.0, 1.0).mesh().resolution(24));
-    let light = materials.add(StandardMaterial {
-        base_color: Color::linear_rgba(0.05, 0.45, 0.6, 0.16),
-        unlit: true,
-        alpha_mode: AlphaMode::Add,
-        cull_mode: None,
-        ..default()
-    });
-    commands.spawn((
-        Mesh3d(cone),
-        MeshMaterial3d(light),
-        hidden.clone(),
-        Beam,
-        NotShadowReceiver,
-        NoFrustumCulling,
-    ));
     commands.insert_resource(Shapes(shapes));
 
     let node = Node {
@@ -236,24 +211,23 @@ pub fn panel(
     }
 }
 
-/// Every frame: rocks, pieces, beam and marks.
+/// Every frame: rocks, pieces and marks.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn draw(
     (window, camera): (Single<&Window>, Single<&Camera, With<ShipCamera>>),
     marks: Query<
         (&Node, &ComputedNode, &Visibility),
-        (With<ui::Mark>, Without<Label>, Without<Slot>, Without<Beam>),
+        (With<ui::Mark>, Without<Label>, Without<Slot>),
     >,
     (frame, screen, power, options): (Res<Frame>, Res<ScreenState>, Res<Power>, Res<Options>),
     parts: Res<Shapes>,
     mut game: ResMut<Game>,
     occupied: Res<Occupied>,
     mut clickable: ResMut<RockMarks>,
-    mut bodies: Query<(&Slot, &mut Transform, &mut Visibility, &mut Mesh3d), Without<Beam>>,
-    mut beam: Single<(&mut Transform, &mut Visibility), With<Beam>>,
+    mut bodies: Query<(&Slot, &mut Transform, &mut Visibility, &mut Mesh3d)>,
     mut labels: Query<
         (&Label, &mut Node, &mut Text, &mut TextFont, &mut TextColor, &mut Visibility),
-        (Without<Beam>, Without<Slot>),
+        Without<Slot>,
     >,
     mut busy: Local<bool>,
 ) {
@@ -296,28 +270,6 @@ pub fn draw(
         let kind = shape_of(id);
         if shape.0 != parts.0[kind] {
             shape.0 = parts.0[kind].clone();
-        }
-    }
-
-    let (transform, visibility) = &mut *beam;
-    let cone = view.as_ref().and_then(|v| {
-        let (pos, pull) = v.beam?;
-        let piece = v.pieces.iter().find(|p| p.locked)?;
-        Some((to_scene(v.hatch), to_scene(pos), piece.radius, pull))
-    });
-    match cone {
-        Some((hatch, piece, radius, pull)) if (hatch - piece).length() > 0.5 => {
-            visibility.set_if_neq(Visibility::Inherited);
-            let axis = vec3(hatch - piece);
-            let wide = (1.6 * radius + 0.4) as f32 * (0.7 + 0.3 * pull.abs() as f32);
-            **transform = Transform {
-                translation: vec3((hatch + piece) * 0.5),
-                rotation: Quat::from_rotation_arc(Vec3::Y, axis.normalize()),
-                scale: Vec3::new(wide, axis.length(), wide),
-            };
-        }
-        _ => {
-            visibility.set_if_neq(Visibility::Hidden);
         }
     }
 

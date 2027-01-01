@@ -83,6 +83,11 @@ reaches the hatch slower than **3 m/s** is loaded; a faster one bounces off and
 scrapes the hull. Pieces that drift more than 5 km away are lost, and so are all
 of them when you leave the field.
 
+You see the beam as a thin bright thread from the hatch with faint strands round
+it, and a shimmer that grips the piece. Its waves run **towards the hatch while it
+pulls** and away from it while it brakes the piece; the harder it works, the
+brighter and faster they are.
+
 The beam is **on from the start** and works by itself: break a rock, come within
 400 m of the pieces and nearly stop beside them (under 3 m/s), and it hauls them in
 one after the other. `Shift`+`T` switches it off and on again. While it holds
