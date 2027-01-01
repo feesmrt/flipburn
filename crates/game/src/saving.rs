@@ -19,6 +19,7 @@ use crate::{
     ship_view::ShipRoot,
     space::{self, HazeImages, Sight},
     station::{self, StationModels},
+    traffic::{self, TrafficModels},
 };
 use bevy::{
     input::{
@@ -122,6 +123,9 @@ pub fn memory(
             With<Status>,
             With<station::Root>,
             With<station::Adapter>,
+            With<traffic::Root>,
+            With<traffic::Dot>,
+            With<traffic::Streak>,
         )>,
     >,
     skies: Query<Entity, With<Skybox>>,
@@ -143,6 +147,7 @@ pub fn memory(
     commands.remove_resource::<ShipModel>();
     commands.remove_resource::<GunModel>();
     commands.remove_resource::<StationModels>();
+    commands.remove_resource::<TrafficModels>();
     planets::free(&mut maps, &mut materials);
     space::free(&mut sight, &haze, &mut images);
     environment::free(&mut commands, &mut surroundings, skies.iter());

@@ -4,7 +4,7 @@
 use super::chart::{bound, en_route};
 use crate::{
     DESTINATIONS, Destination, Focus, Voyage, hud, leg::Outlook, orbit, preview::NOW, station,
-    station::Site,
+    station::Site, traffic::Phase,
 };
 use lang::t;
 use sim::{Body, C};
@@ -29,6 +29,7 @@ pub fn name(focus: Focus) -> &'static str {
     match focus {
         Focus::Ship => t!("Schiff", "Ship"),
         Focus::Station(site) => site.name(),
+        Focus::Traffic(k) => crate::traffic::name(k),
         Focus::Body(body) => hud::body_name(body),
     }
 }
@@ -192,10 +193,37 @@ pub fn station(voyage: &Voyage, site: Site, scan: bool) -> Panel {
     Panel { title: site.name().to_uppercase(), rows, red: None }
 }
 
+/// Another ship: name, type, cargo, where it goes and when it is there. `None` in the prologue.
+pub fn traffic(voyage: &Voyage, k: usize) -> Option<Panel> {
+    let sail = voyage.sails().into_iter().find(|s| s.ship == k)?;
+    let (ship, _) = voyage.render_state();
+    let (good, tonnes) = sail.cargo;
+    let tonnes = hud::grouped(f64::from(tonnes), 0);
+    let mut rows = vec![
+        row(t!("Typ", "Type"), crate::fleet::design(sail.kind()).name.get()),
+        row(t!("Fracht", "Cargo"), format!("{} {tonnes} t", good.name())),
+    ];
+    match sail.phase {
+        Phase::Docked if !sail.from.waits => {
+            rows.push(row(t!("Liegt an", "Docked at"), sail.from.site.name()));
+        }
+        Phase::Docked => rows.push(row(t!("Wartet bei", "Waiting at"), sail.from.site.name())),
+        _ => rows.push(row(t!("Von", "From"), sail.from.site.name())),
+    }
+    rows.push(row(t!("Ziel", "To"), sail.to.site.name()));
+    if sail.departs > ship.t {
+        rows.push(row(t!("Abflug", "Departs"), hud::date(sail.departs)));
+    }
+    rows.push(row(t!("Ankunft", "Arrival"), hud::date(sail.arrives)));
+    let distance = station::distance_text((sail.pos - ship.pos).length());
+    rows.push(row(t!("Entfernung", "Distance"), distance));
+    Some(Panel { title: sail.name().to_uppercase(), rows, red: None })
+}
+
 /// The destination a clicked object stands for: the station itself, or the planet itself.
 pub fn destination_of(focus: Focus) -> Option<Destination> {
     let destination = match focus {
-        Focus::Ship => return None,
+        Focus::Ship | Focus::Traffic(_) => return None,
         Focus::Station(site) => Destination::Station(site),
         Focus::Body(body) => Destination::Planet(body),
     };

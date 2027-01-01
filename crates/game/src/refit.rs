@@ -10,8 +10,10 @@ use crate::{
     saving::Saving,
     ship_model::Status,
     ship_view::{self, ShipRoot},
+    traffic::TrafficModels,
 };
 use bevy::prelude::*;
+use mission::fleet::design;
 
 /// Looks every frame whether the voyage has another ship than the one in the picture.
 #[allow(clippy::too_many_arguments)]
@@ -24,13 +26,16 @@ pub fn refit(
     old: Query<Entity, Or<(With<ShipRoot>, With<MuzzleLight>, With<Status>)>>,
     guns: Option<Res<GunModel>>,
     assets: Res<AssetServer>,
+    traffic: Option<Res<TrafficModels>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     // The first ship is built at `Startup`; a save may be loaded right after.
     let id = game.voyage().ship_id();
     let there = !built.is_empty() && built.iter().all(|root| root.0 == id);
-    if there || saving.0.freed() {
+    // Another ship may hold the same file: its materials must go first.
+    let held = traffic.is_some_and(|t| t.holds(design(id).model));
+    if there || saving.0.freed() || held {
         return;
     }
     // Plumes, puffs, lamps, model and guns are children of the root and go with it.

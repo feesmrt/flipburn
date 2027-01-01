@@ -13,7 +13,7 @@ use bevy::{
     prelude::*,
 };
 use mission::{
-    Controls,
+    Controls, Focus,
     control::cycle_focus,
     docking::{
         keys::{self as thruster_keys, Held, ThrusterKey},
@@ -32,6 +32,7 @@ use sim::{Aim, Vec3 as DVec3, time::DAY};
 ///   arrays open / folded; Tab cycle the map
 ///   focus (Shift: backwards), in the ship view while docking the next port instead.
 /// - Space pause, Up / Down faster / slower time.
+/// - Period: the other ships on the map on / off.
 /// - P autopilot or manual control, N coast, 4 orbit autopilot, G docking mode (docked: undock).
 /// - 5 to 9 pointing aids (Shift on 7 to 9: opposite direction); docked, the services of the
 ///   station.
@@ -65,6 +66,13 @@ pub fn keys(
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     if keys.just_pressed(KeyCode::KeyM) {
         screen.0.toggle_view();
+    }
+    // All letters are taken: the other ships on the map.
+    if keys.just_pressed(KeyCode::Period) {
+        view.hide_traffic = !view.hide_traffic;
+        if view.hide_traffic && matches!(view.selected, Some(Focus::Traffic(_))) {
+            view.selected = None;
+        }
     }
     let voyage = game.voyage();
     if keys.just_pressed(KeyCode::KeyT) {

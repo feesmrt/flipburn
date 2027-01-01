@@ -183,7 +183,9 @@ own design, is built and then tried by the user.
       still to be judged
 - [ ] 5. Mining: shoot small asteroids, collect the pieces with the tractor beam (part
       of the ship from the start, its program is missing)
-- [ ] 6. Other ships on real routes between the stations
+- [x] 6. Other ships on real routes between the stations
+      (`docs/superpowers/specs/2026-12-31-traffic-design.md`, `mission::traffic`, book
+      `guide/traffic.md`); real mouse, keyboard, looks in motion and balance still to be judged
 - [ ] 7. Larger programs that remember things: own autopilot, docking, trade routes
 
 ## Backlog (user's ideas, for later)

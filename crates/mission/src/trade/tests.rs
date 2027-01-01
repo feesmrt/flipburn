@@ -6,7 +6,7 @@ use sim::time::DAY;
 
 const SEED: u64 = 0x5eed_1234;
 fn dealer(market: &'static Market, t: f64) -> Dealer {
-    Dealer { market, seed: SEED, t, size: 1.0 }
+    Dealer { market, seed: SEED, t, size: 1.0, supply: [0.0; GOODS] }
 }
 
 const MARKETS_ALL: [&Market; 4] = [&HARBOR, &DEPOT, &CERES, &VESTA];

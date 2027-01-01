@@ -50,7 +50,7 @@ FLIPBURN_SCREENSHOT=$PWD/saturn.png FLIPBURN_PLACE=saturn FLIPBURN_RADII=6 \
 | Variable | Meaning |
 |---|---|
 | `FLIPBURN_VIEW=map` | the map |
-| `FLIPBURN_MAP_FOCUS`, `FLIPBURN_MAP_SELECT` | focused / clicked object: a body name, `ship`, `harbor` or `depot` |
+| `FLIPBURN_MAP_FOCUS`, `FLIPBURN_MAP_SELECT` | focused / clicked object: a body name, `ship`, `harbor`, `depot` or `traffic0`…`traffic11` (another ship) |
 | `FLIPBURN_MAP_DISTANCE` (m), `FLIPBURN_MAP_PITCH`, `FLIPBURN_MAP_YAW` (degrees) | map camera |
 | `FLIPBURN_SWARM=<s>` | a practice alarm after `FLIPBURN_ADVANCE` (give that: not beside a station), flown this many seconds and then paused |
 | `FLIPBURN_SWARM_HAND=1` | automatic defence off, most urgent rock chosen, fire held |

@@ -37,8 +37,7 @@ fn labels(v: &Voyage, window: [f64; 2], focus: Vec3, distance: f64) -> Vec<Strin
     let mut cam = MapCam::new(pose, None);
     cam.settle(None);
     let eye: Eye = cam.eye(window, v.clock().time());
-    let style =
-        chart::Style { scale: 1.0, lesson: false, selected: None, blocked: vec![], plain: false };
+    let style = chart::Style { scale: 1.0, ..chart::Style::default() };
     chart::draw(v, &eye, &style).labels.into_iter().map(|l| l.text).collect()
 }
 

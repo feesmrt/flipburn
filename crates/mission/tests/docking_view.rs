@@ -13,13 +13,21 @@ use mission::{
 };
 use serde_json::json;
 use sim::{
-    Aim, Body, Quat, ShipId, Vec3, attitude::NOSE, docking::Docking, docking::HATCH,
-    time::from_date,
+    Aim, Body, Quat, ShipId, Vec3,
+    attitude::NOSE,
+    docking::Docking,
+    docking::HATCH,
+    time::{DAY, from_date},
 };
 
 fn voyage() -> Voyage {
+    voyage_after(0)
+}
+
+/// A voyage that starts `days` days later.
+fn voyage_after(days: u32) -> Voyage {
     let config = FlightConfig {
-        date: from_date(2035, 9, 10),
+        date: from_date(2035, 9, 10) + f64::from(days) * DAY,
         g: 0.3,
         destination: Destination::usual(Body::Mars),
     };
@@ -57,7 +65,11 @@ impl At {
     /// A ship lined up with the port, at this place, with the velocity `velocity` of its centre
     /// against the station (station frame).
     fn moving(self, velocity: Vec3) -> Voyage {
-        let mut v = voyage();
+        self.moving_in(voyage(), velocity)
+    }
+
+    /// The same in the voyage `v`.
+    fn moving_in(self, mut v: Voyage, velocity: Vec3) -> Voyage {
         v.toggle_docking();
         let station = v.station(self.site);
         let port = self.site.ports()[self.port];
@@ -366,7 +378,10 @@ fn a_click_on_a_mark_chooses_its_port() {
 #[test]
 fn every_port_is_where_docking_has_it() {
     for site in Site::ALL {
-        let mut v = At { site, ..START }.moving(Vec3::ZERO);
+        // Other ships use the docks too, and a taken one cannot be chosen.
+        let free = (0..60).map(voyage_after).find(|v| v.ports_taken(site).is_empty());
+        let mut v =
+            At { site, ..START }.moving_in(free.expect("a day with every dock free"), Vec3::ZERO);
         for port in 0..site.ports().len() {
             v.choose_dock(port);
             let (_, r) = v.approach().unwrap();

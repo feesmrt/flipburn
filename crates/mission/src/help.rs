@@ -1037,6 +1037,10 @@ impl Sheet {
             t!("Karte: zum vorigen springen", "map: jump to the previous"),
             free,
         );
+        if !self.context.outage || self.context.open {
+            let others = t!("Karte: andere Schiffe an / aus", "map: other ships on / off");
+            self.row(&mut l, &[I::Period], others, free);
+        }
         self.paragraph(
             &mut l,
             t!(

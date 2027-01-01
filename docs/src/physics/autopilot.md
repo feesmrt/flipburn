@@ -115,3 +115,17 @@ With this, none of 1,440 flights to and from the asteroids and their stations
 `Mode::Orbit` removes the velocity error to a circular orbit (time constant
 10 s), then holds the radius with the thrusters. The lowest orbit it creates is
 2 % of the body radius, at least 30 km, above the surface (`orbit_floor`).
+
+## The other ships' timetable
+
+The ships of `mission::traffic` do not use the autopilot. Their place is a function
+of seed and time: slots of 30 days, three groups of four ships, berths handed out so
+that no port ever has two. A flight from port to port is a straight flip and burn
+between the moving places, with a coast in the middle so that its duration is fixed:
+with burns of length `tau` in a flight of length `T`, place and velocity at both ends
+give `a1 = (D - dv tau/2) / (tau (T - tau))` and `a2 = dv/tau - a1`, where `dv` is
+the difference of the velocities and `D` the way less `va T`. `tau` is searched so that
+both lie between 0.05 and 0.3 g. Gravity is ignored. A way that would pass the Sun
+closer than 0.15 AU or a planet closer than 1.5 radii is moved by some hours or
+bent sideways by a smooth bump; where bent, the ship also trims while it coasts, with
+less than 0.05 g.

@@ -50,7 +50,9 @@ impl Voyage {
     pub fn dealer(&self) -> Option<Dealer> {
         let (_, market) = self.market_here()?;
         let size = Dealer::size_for(self.hold_tonnes());
-        Some(Dealer { market, seed: self.market_seed(), t: self.clock.time(), size })
+        let (seed, t) = (self.market_seed(), self.clock.time());
+        let supply = crate::traffic::supply(seed, Site::of(&self.vessel.docking()?.station), t);
+        Some(Dealer { market, seed, t, size, supply })
     }
 
     /// Asks the game to open the trade page; nothing unless docked in the free game.
