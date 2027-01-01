@@ -1863,6 +1863,7 @@ name = "bord"
 version = "0.1.0"
 dependencies = [
  "lang",
+ "miniz_oxide 0.8.9",
  "mission",
  "serde_json",
  "sim",
@@ -3328,6 +3329,7 @@ dependencies = [
 name = "mission"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "lang",
  "mission",
  "serde_json",

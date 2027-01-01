@@ -20,6 +20,13 @@ const GREETING: Both = Both::new(
     "Hello, I am your board computer. I tell you which building blocks you need for a task \
      and explain them. Just ask in your own words.",
 );
+/// The same in the docking project.
+const PROJECT_GREETING: Both = Both::new(
+    "Das hier ist dein eigenes Programm. Ich erkläre dir gern die Bausteine: enum, match, \
+     struct und self. Frag auch nach ship und Order.",
+    "This is your own program. I am happy to explain the building blocks: enum, match, struct \
+     and self. Ask me about ship and Order as well.",
+);
 /// Label before the building blocks of the open task.
 const YOU_NEED: Both = Both::new("Du brauchst:", "You need:");
 
@@ -40,6 +47,14 @@ fn question(
     terminal.chat_jump = true;
 }
 
+/// What is wrong with the project, if anything.
+fn project_problem(state: &State) -> Option<bord::Problem> {
+    match state.project.as_ref()?.state() {
+        bord::docking::State::Problem(problem, _) => Some(*problem),
+        _ => None,
+    }
+}
+
 /// For what was just solved, the trick appears on its own, also while the terminal is closed.
 fn celebrate(terminal: &mut Terminal, state: &mut State) {
     for (system, number) in state.session.take_solved() {
@@ -50,6 +65,19 @@ fn celebrate(terminal: &mut Terminal, state: &mut State) {
 
 /// A button of the panel.
 pub(super) fn click(knob: Knob, terminal: &mut Terminal, state: &mut State) {
+    if state.viewing_project {
+        match knob {
+            Knob::Topic(topic) => terminal.talk.explain_in_project(topic),
+            Knob::Explain => {
+                if let Some(problem) = project_problem(state) {
+                    terminal.talk.explain_project_problem(&problem);
+                }
+            }
+            _ => {}
+        }
+        terminal.chat_jump = true;
+        return;
+    }
     question(terminal, state, |talk, context, session| match knob {
         Knob::Topic(topic) => talk.explain(topic, context),
         Knob::Need => talk.ask_what_is_needed(context),
@@ -73,7 +101,12 @@ pub(super) fn command(
     match command {
         E::Text(text) => talk.type_text(&text),
         E::NewLine if !talk.input().trim().is_empty() => {
-            question(terminal, state, |talk, context, _| talk.submit(context));
+            if state.viewing_project {
+                talk.submit_project(project_problem(state).as_ref());
+                terminal.chat_jump = true;
+            } else {
+                question(terminal, state, |talk, context, _| talk.submit(context));
+            }
         }
         E::Backspace(Extent::Char) => talk.delete_backward(),
         E::Backspace(extent) => {
@@ -240,15 +273,18 @@ pub fn draw(
     let mac = cfg!(target_os = "macos");
     let state = outage.state();
     let system = state.active;
-    let problem = matches!(mark(state), Some(RunState::Problem(_) | RunState::Crashed(_)));
+    let in_project = state.viewing_project;
+    let problem = matches!(mark(state), Some(RunState::Problem(_) | RunState::Crashed(_)))
+        || in_project && project_problem(state).is_some();
     let asking = terminal.asking;
 
     // Building blocks of the open task; below only what is not already listed there.
-    let needs: &[Topic] = state
-        .session
-        .open_task(system)
-        .and_then(|n| system.chapter().tasks.get(n))
-        .map_or(&[], |a| a.needs);
+    let needs: &[Topic] = if in_project {
+        &bord::PROJECT_TOPICS
+    } else {
+        let task = state.session.open_task(system).and_then(|n| system.chapter().tasks.get(n));
+        task.map_or(&[], |a| a.needs)
+    };
     let mut need_knobs: Vec<Option<Knob>> = needs.iter().map(|&t| Some(Knob::Topic(t))).collect();
     let mut need_lengths: Vec<usize> =
         needs.iter().map(|t| t.entry().title.get().chars().count()).collect();
@@ -256,17 +292,21 @@ pub fn draw(
         need_knobs.insert(0, None);
         need_lengths.insert(0, YOU_NEED.get().len());
     }
-    let suggested: Vec<Topic> =
-        terminal.talk.suggestions(system).iter().copied().filter(|t| !needs.contains(t)).collect();
+    let suggested: Vec<Topic> = if in_project {
+        Vec::new()
+    } else {
+        let all = terminal.talk.suggestions(system).iter().copied();
+        all.filter(|t| !needs.contains(t)).collect()
+    };
     let suggestion_knobs: Vec<Option<Knob>> =
         suggested.iter().map(|&t| Some(Knob::Topic(t))).collect();
     let suggestion_lengths: Vec<usize> =
         suggested.iter().map(|t| t.entry().title.get().chars().count()).collect();
-    let mut actions = vec![Knob::Need];
+    let mut actions = if in_project { Vec::new() } else { vec![Knob::Need] };
     actions.extend(problem.then_some(Knob::Explain));
-    actions.push(Knob::AskTip);
-    let something_solved =
-        (0..system.chapter().tasks.len()).any(|n| state.session.is_solved(system, n));
+    actions.extend((!in_project).then_some(Knob::AskTip));
+    let something_solved = !in_project
+        && (0..system.chapter().tasks.len()).any(|n| state.session.is_solved(system, n));
     actions.extend(something_solved.then_some(Knob::Trick));
     let action_lengths: Vec<usize> =
         actions.iter().map(|&k| label(k, state, mac, asking, false).chars().count()).collect();
@@ -276,10 +316,15 @@ pub fn draw(
     let lh = t.line;
     let lift = 0.5 * (lh - 1.2 * t.font);
     let columns = (t.view.size[0] / cw) as usize;
-    let lines = terminal.talk.lines(system, columns);
+    let lines = if in_project {
+        terminal.talk.project_lines(columns)
+    } else {
+        terminal.talk.lines(system, columns)
+    };
     let spaces = lines.is_empty();
     let lines = if spaces {
-        wrap(GREETING.get(), columns)
+        let greeting = if in_project { PROJECT_GREETING } else { GREETING };
+        wrap(greeting.get(), columns)
             .lines()
             .map(|l| (l.to_string(), Role::BoardComputer))
             .collect::<Vec<_>>()

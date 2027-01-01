@@ -33,6 +33,7 @@ mod colors;
 mod compile;
 mod computer;
 mod conversation;
+pub mod docking;
 mod editor;
 mod file;
 mod lexicon;
@@ -56,7 +57,8 @@ pub use colors::{Shade, colors};
 pub use compile::{Abort, Missing, compile, compile_for};
 pub use computer::{BoardComputer, RunState};
 pub use conversation::{
-    Answer, ChatLine, Context, Conversation, HISTORY, INPUT, Paragraph, Role, answer,
+    Answer, ChatLine, Context, Conversation, HISTORY, INPUT, PROJECT_TOPICS, Paragraph, Role,
+    answer,
 };
 pub use editor::{Editor, Extent, MAX_CHARS, Motion, Row, sanitize};
 pub use file::{Document, Jump};

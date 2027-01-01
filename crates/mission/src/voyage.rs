@@ -372,6 +372,8 @@ pub struct Voyage {
     pub(crate) own: [bool; 5],
     /// The trade page is asked for.
     pub(crate) trade_wanted: bool,
+    /// The player's docking program.
+    pub(crate) autodock: docking::program::Autodock,
     /// Rocks, pieces and beam of a field.
     pub(crate) mining: crate::mining::Mining,
     /// The player's beam program, if solved.
@@ -447,6 +449,7 @@ impl Voyage {
             story: Story::default(),
             own: Default::default(),
             trade_wanted: false,
+            autodock: Default::default(),
             mining: Default::default(),
             beam: None,
             traffic: Traffic::default(),
@@ -991,7 +994,7 @@ impl Voyage {
     }
 
     /// Takes the arrays and the battery over the control step the ship has just made.
-    fn tend_power(&mut self) {
+    pub(crate) fn tend_power(&mut self) {
         let ticks = self.vessel.ticks();
         if !self.arrays_running() {
             self.power.ticks = ticks;
@@ -1033,7 +1036,8 @@ impl Voyage {
     }
     /// The hint to show at the moment, if any.
     pub fn hint(&self) -> Option<Text> {
-        (self.hint > 0.0).then_some(self.hint_text)
+        let own = (self.hint > 0.0).then_some(self.hint_text);
+        own.or_else(|| self.program_notice().map(docking::program::Notice::text))
     }
     /// The impact that destroyed the ship, if it has happened.
     pub fn crash(&self) -> Option<Crash> {
@@ -1208,8 +1212,10 @@ impl Voyage {
         let dt = if real_dt.is_finite() { real_dt.clamp(0.0, MAX_FRAME) } else { 0.0 };
         self.hint = (self.hint - dt).max(0.0);
         self.power.notice = (self.power.notice - dt).max(0.0);
+        self.autodock.tick(dt);
         self.poll();
         self.tend_legs(dt);
+        self.tend_program();
         self.sync_reference();
         if let Some(crash) = &mut self.crash {
             crash.since += dt;
@@ -1219,7 +1225,8 @@ impl Voyage {
         self.update_prediction(dt);
         self.update_probe();
         self.brake_warp();
-        if !self.is_replanning() {
+        // While planning or while a saved program is still being built the clock stands.
+        if !self.is_replanning() && !self.autodock.waiting() {
             self.clock.advance(dt);
             let arrived = self.vessel.arrived();
             self.fly_defended();
@@ -1257,6 +1264,7 @@ impl Voyage {
     /// With attitude control down, step by step with one reading each; the splitting changes
     /// nothing about the flight.
     fn advance_vessel(&mut self, ticks: u64) {
+        self.fly_program(ticks);
         while self.vessel.attitude_failed()
             && self.vessel.impact().is_none()
             && !self.vessel.departed()
@@ -1875,6 +1883,7 @@ impl Voyage {
 
     /// Switches attitude hold on or off.
     pub fn toggle_hold(&mut self) {
+        self.stop_program();
         if self.crash.is_some() {
             return;
         }
@@ -1972,6 +1981,18 @@ impl Voyage {
                 self.show_hint(DOCKED_HINT);
             }
             return;
+        }
+        // Any steering key takes the ship from the docking program; without one it flies on.
+        if self.autodock.flying() {
+            let steering = controls.rotate != Vec3::ZERO
+                || controls.translate != Vec3::ZERO
+                || controls.throttle != 0.0
+                || controls.left
+                || controls.right;
+            if !steering {
+                return;
+            }
+            self.stop_program();
         }
         if let Some(systems) = self.systems {
             return self.control_by_program(systems, controls, dt);

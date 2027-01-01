@@ -81,22 +81,28 @@ pub fn start_over(folder: &Path, timestamp: u64) -> io::Result<Option<std::path:
         .chain([PROGRESS_FILE.to_string()])
         .filter(|n| folder.join(n).exists())
         .collect();
-    if names.is_empty() {
+    if names.is_empty() && !folder.join(crate::docking::FOLDER).is_dir() {
         return Ok(None);
     }
-    // An existing folder is never written into.
-    let mut number = 0;
-    let target = loop {
-        let suffix = if number == 0 { String::new() } else { format!("-{number}") };
-        let target = folder.join(format!("alt-{timestamp}{suffix}"));
-        match fs::create_dir(&target) {
-            Ok(()) => break target,
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => number += 1,
-            Err(e) => return Err(e),
-        }
-    };
+    let target = old_folder(folder, timestamp)?;
     for name in names {
         fs::rename(folder.join(&name), target.join(&name))?;
     }
+    crate::docking::project::set_aside(folder, &target)?;
     Ok(Some(target))
+}
+
+/// A new `alt-…` folder below `folder`.
+pub(crate) fn old_folder(folder: &Path, timestamp: u64) -> io::Result<std::path::PathBuf> {
+    // An existing folder is never written into.
+    let mut number = 0;
+    loop {
+        let suffix = if number == 0 { String::new() } else { format!("-{number}") };
+        let target = folder.join(format!("alt-{timestamp}{suffix}"));
+        match fs::create_dir(&target) {
+            Ok(()) => return Ok(target),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => number += 1,
+            Err(e) => return Err(e),
+        }
+    }
 }

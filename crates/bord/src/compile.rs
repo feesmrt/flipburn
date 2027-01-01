@@ -131,10 +131,48 @@ fn build(
     source: &str,
     folder: &Path,
 ) -> Result<Vec<u8>, Failure> {
+    let files = [(system.chapter().file, source)];
+    run_rustc(rustc, target, system.chapter().frame, &files, folder).map_err(|f| match f {
+        Rejected::Diagnostics(stderr) => {
+            Failure::Diagnostics { stderr, source: source.into(), system }
+        }
+        Rejected::Failure(failure) => *failure,
+    })
+}
+
+/// Why `rustc` gave no module.
+pub(crate) enum Rejected {
+    /// The JSON output with the errors.
+    Diagnostics(String),
+    /// Anything else.
+    Failure(Box<Failure>),
+}
+
+impl From<Failure> for Rejected {
+    fn from(failure: Failure) -> Self {
+        Self::Failure(Box::new(failure))
+    }
+}
+
+/// Compiles `frame` as the crate root with the player's `files` beside it.
+pub(crate) fn compile_files(frame: &str, files: &[(&str, &str)]) -> Result<Vec<u8>, Rejected> {
+    let folder = Folder::new().map_err(internal)?;
+    run_rustc(&find_rustc(), TARGET, frame, files, &folder.0)
+}
+
+fn run_rustc(
+    rustc: &Path,
+    target: &str,
+    frame: &str,
+    files: &[(&str, &str)],
+    folder: &Path,
+) -> Result<Vec<u8>, Rejected> {
     let diagnostics = folder.join("meldungen.json");
     let write_files = || -> io::Result<fs::File> {
-        fs::write(folder.join("frame.rs"), system.chapter().frame)?;
-        fs::write(folder.join(system.chapter().file), source)?;
+        fs::write(folder.join("frame.rs"), frame)?;
+        for (name, source) in files {
+            fs::write(folder.join(name), source)?;
+        }
         fs::File::create(&diagnostics)
     };
     let stderr = write_files().map_err(internal)?;
@@ -171,16 +209,15 @@ fn build(
         if started.elapsed() > TIMEOUT {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(Failure::TooSlow);
+            return Err(Failure::TooSlow.into());
         }
         thread::sleep(Duration::from_millis(10));
     };
     if status.success() {
-        return fs::read(folder.join("program.wasm")).map_err(internal);
+        return Ok(fs::read(folder.join("program.wasm")).map_err(internal)?);
     }
     let text = fs::read(&diagnostics).map_err(internal)?;
-    let stderr = String::from_utf8_lossy(&text).into_owned();
-    Err(Failure::Diagnostics { stderr, source: source.into(), system })
+    Err(Rejected::Diagnostics(String::from_utf8_lossy(&text).into_owned()))
 }
 
 fn install_command() -> &'static str {

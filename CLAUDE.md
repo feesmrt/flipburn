@@ -107,7 +107,9 @@ to date with every change), the next steps in `PLAN.md`.
   results in order; keep every trial a function of its inputs alone. The moment a
   departure ends is a control step of the ship, not a frame.
 - Player code is asked per control step, never per frame, and every call starts
-  with the same memory. Otherwise the flight depends on the frame rate.
+  with the same memory. Otherwise the flight depends on the frame rate. The one
+  exception is the docking program (`bord::docking`): its memory is its state,
+  goes into the save, and `Voyage::fly_program` asks it only at step boundaries.
 - The open terminal empties `ButtonInput` after reading. New keys must go through
   `ButtonInput`, otherwise they fire while typing.
 - `scene::apparent` brings distant bodies closer and holds only for the current
@@ -307,6 +309,11 @@ to date with every change), the next steps in `PLAN.md`.
   timetable that is a pure function of seed and time; ports held by the player are left to him
   (`Hold`, saved), `.` filters the map, radio greetings, arrivals shift prices a little. Tests green,
   checked on screenshots; real mouse, keyboard, looks in motion and balance still to be judged.
+- Programs that remember, first part (`mission::docking::{program,trial}`, `bord::docking`, book
+  `internals/player-programs.md`): the player's docking program (`8` while docking, Projects view
+  with several files in `programme/docking`), state in the save; tests green, checked on
+  screenshots and scripted runs; real keyboard, mouse, understandability still to be judged.
+  Trade captain and own autopilot still to come.
 - Documentation: book in `docs/src`, English throughout.
 - Later: first-person view in the cockpit that switches to the ship view
   (`CameraMode::Cockpit` is prepared).

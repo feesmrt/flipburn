@@ -25,6 +25,8 @@ const GAP: f64 = 6.0;
 pub const BUTTONS: usize = 5;
 /// Place in the aiming bar of button 7, which lines the ship up with the dock while docking.
 pub const DOCK_BUTTON: usize = 2;
+/// Place of the button of the player's docking program, shown while docking in the free game.
+pub const PROGRAM_BUTTON: usize = 1;
 /// Place of the hatch camera's button while docking: beside it.
 pub const HATCH_BUTTON: usize = 3;
 /// Place of the button of the arrows at the ship while docking: beside that.
@@ -745,11 +747,11 @@ impl Layout {
     }
 
     /// Like [`Layout::blocked`] on the way into a dock, where of the aiming bar only DOCK and the
-    /// buttons of the hatch camera and of the arrows are shown.
+    /// buttons of the hatch camera, of the arrows and of the docking program are shown.
     pub fn blocked_docking(&self, below: f64, alerts: usize) -> Vec<Rect> {
         let mut out = self.blocked(below, alerts);
         let hidden: Vec<Rect> = (0..BUTTONS)
-            .filter(|i| ![DOCK_BUTTON, HATCH_BUTTON, ARROWS_BUTTON].contains(i))
+            .filter(|i| ![PROGRAM_BUTTON, DOCK_BUTTON, HATCH_BUTTON, ARROWS_BUTTON].contains(i))
             .map(|i| self.button(i))
             .collect();
         out.retain(|r| !hidden.contains(r));

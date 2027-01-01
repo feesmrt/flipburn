@@ -829,7 +829,7 @@ impl Sheet {
             services.push(I::Digit(8));
             served = t!("angedockt: Dienste, Handel", "docked: services, trade");
         }
-        for (keys, text) in [
+        let mut rows = vec![
             (vec![I::Letter('G')], t!("Andocken an/aus, ablegen", "docking on/off, undock")),
             (services, served),
             (vec![I::Digit(7)], t!("Schiff zum Dock drehen", "turn the ship to the dock")),
@@ -851,7 +851,13 @@ impl Sheet {
             (vec![I::Tab], t!("nächstes Dock; Shift: voriges", "next dock; Shift: previous")),
             (vec![I::Letter('H')], t!("Bremsen an / aus", "braking on / off")),
             (vec![I::Enter], t!("angedockt: weiterfliegen", "docked: fly on")),
-        ] {
+        ];
+        if self.context.open {
+            // One row for both: the column has no room for another.
+            let both = t!("zum Dock drehen; Programm", "turn to dock; program");
+            rows[2] = (vec![I::Digit(7), I::Digit(8)], both);
+        }
+        for (keys, text) in rows {
             self.row(&mut l, &keys, text, free);
         }
         self.heading(&mut r, t!("So geht es", "How to do it"));

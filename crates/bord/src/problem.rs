@@ -65,29 +65,44 @@ fn list<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     value[key].as_array().map_or(&[], Vec::as_slice)
 }
 
-/// The location in the player file, for macros also via the call site. The
-/// player file is one of the files of all systems, as opposed to the frame and
-/// the standard library.
+/// The location in a player file, for macros also via the call site. The player's files lie
+/// beside the frame; the standard library has whole paths.
 fn player_span(span: &Value) -> Option<&Value> {
     let name = text(span, "file_name");
-    if PLAYER_FILES.iter().any(|d| name.ends_with(d)) {
+    if name.ends_with(".rs") && name != "frame.rs" && !name.contains(['/', '\\']) {
         return Some(span);
     }
     let outer = &span["expansion"]["span"];
     if outer.is_object() { player_span(outer) } else { None }
 }
 
-/// The files of all systems; each run has only one of them in the folder.
-const PLAYER_FILES: [&str; System::COUNT] = [
-    "emergency_power.rs",
-    "manual_control.rs",
-    "attitude.rs",
-    "engine.rs",
-    "scanner.rs",
-    "defence.rs",
-    "solar.rs",
-    "tractor.rs",
-];
+/// The errors of the JSON output of `rustc`.
+fn errors(stderr: &str) -> Vec<Value> {
+    stderr
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|d| text(d, "level") == "error" && !text(d, "message").starts_with("aborting"))
+        .collect()
+}
+
+/// The first error in a player file: its name, code, label and message.
+pub(crate) fn first_error(stderr: &str) -> Option<(String, String, String, String)> {
+    let errors = errors(stderr);
+    let (d, span) = errors.iter().find_map(|d| Some((d, primary(d)?)))?;
+    let own = |v: &Value, k| text(v, k).to_string();
+    Some((own(span, "file_name"), own(&d["code"], "code"), own(span, "label"), own(d, "message")))
+}
+
+/// The first error in a player file, explained with the text of that file.
+pub(crate) fn from_rustc_of(stderr: &str, source: &str, file: &str, system: System) -> Abort {
+    let errors = errors(stderr);
+    match errors.iter().find_map(|d| Some((d, primary(d)?))) {
+        Some((d, span)) if text(span, "file_name") == file => {
+            Abort::Problem(Box::new(explain(d, span, source, system)))
+        }
+        _ => from_rustc(stderr, source, system),
+    }
+}
 
 fn primary(diagnose: &Value) -> Option<&Value> {
     list(diagnose, "spans").iter().filter(|s| s["is_primary"] == true).find_map(player_span)
@@ -118,11 +133,7 @@ fn suggestion<'a>(diagnose: &'a Value, old: &str, replacement: &str) -> Option<&
 /// Evaluates the JSON output of `rustc`. The first error in the player file is
 /// shown. A missing standard library for wasm is reported as a missing tool.
 pub(crate) fn from_rustc(stderr: &str, source: &str, system: System) -> Abort {
-    let problem: Vec<Value> = stderr
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .filter(|d| text(d, "level") == "error" && !text(d, "message").starts_with("aborting"))
-        .collect();
+    let problem = errors(stderr);
     let std_missing = problem.iter().any(|d| {
         let message = text(d, "message");
         text(&d["code"], "code") == "E0463"

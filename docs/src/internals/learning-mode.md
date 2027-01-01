@@ -49,6 +49,8 @@ from `$CARGO_HOME/bin` or `~/.cargo/bin`.
 
 ## Determinism
 
+The [programs that remember](player-programs.md) are the exception to what follows.
+
 Player code is asked once per control step, never once per frame, and every call
 starts with the same memory (the memory is restored after each call). So a flight
 does not depend on the frame rate. A small cache answers repeated questions.

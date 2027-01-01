@@ -28,6 +28,7 @@
 - [Story and chapters](learning/chapters.md)
 - [The terminal](learning/terminal.md)
 - [The board computer](learning/board-computer.md)
+- [Your docking program](learning/docking-program.md)
 
 # For developers
 
@@ -49,6 +50,7 @@
   - [Ship, station and blast](rendering/ship-station-blast.md)
 - [Learning mode internals](internals/learning-mode.md)
   - [Add a task or a chapter](internals/add-a-chapter.md)
+  - [Programs that remember](internals/player-programs.md)
 - [Add a ship](internals/add-a-ship.md)
 - [Models and textures](models.md)
 - [Contributing](contributing/index.md)

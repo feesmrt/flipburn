@@ -87,6 +87,9 @@ Outside docking mode the thruster keys keep their
 | `5` (docked) | start or stop refuelling |
 | `G` (docked) | undock |
 
+After the prologue you can also let [a program of your own](../learning/docking-program.md) do the
+last metres (`8`).
+
 ## What you see
 
 - **The dock:** coral brackets on the chosen port, with its distance. Out of
