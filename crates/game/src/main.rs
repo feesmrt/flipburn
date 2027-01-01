@@ -56,6 +56,7 @@ mod play;
 mod plume;
 mod refit;
 mod rocks;
+mod sandbox;
 mod saving;
 mod scenario;
 mod screenshot;
@@ -69,9 +70,14 @@ mod traffic;
 mod ui;
 mod warp;
 
-use bevy::prelude::*;
+use bevy::{
+    app::ScheduleRunnerPlugin,
+    light::cluster::GlobalClusterSettings,
+    prelude::*,
+    winit::{WinitPlugin, WinitSettings},
+};
 use mission::{
-    Destination, FlightConfig, Focus, Voyage,
+    Destination, FlightConfig, Focus, Voyage, captain,
     fleet::design,
     look::Look,
     map::{MapCam, Pose},
@@ -80,7 +86,10 @@ use mission::{
     station::Site,
 };
 use sim::{Body, ShipId, time::from_date};
-use std::sync::{Mutex, PoisonError};
+use std::{
+    sync::{Mutex, PoisonError},
+    time::Duration,
+};
 
 /// Fira Mono, replaces Bevy's built-in font, which is cut down to ASCII and has no umlauts.
 const FONT: &[u8] = include_bytes!("../fonts/FiraMono-Regular.ttf");
@@ -156,8 +165,13 @@ pub struct Initial(pub FlightConfig);
 
 /// The voyage as it begins at program start, also used by restart, with `ship`: its thrust is the
 /// highest step up to 0.3 g that leaves propellant to spare. With `outage` the ship is the Kestrel
-/// and starts with all systems locked.
+/// and starts with all systems locked. In the test game it is docked and has everything
+/// ([`sandbox`]).
 fn fresh_voyage(outage: bool, ship: ShipId) -> Result<Voyage, String> {
+    if let Some(site) = sandbox::place()? {
+        return captain::trial::playground(ship, site)
+            .ok_or_else(|| "the test game cannot be set up".into());
+    }
     let ship = if outage { ShipId::Kestrel } else { ship };
     let mut voyage = Voyage::new_journey(ship, start_config()).map_err(|r| r.text())?;
     if outage {
@@ -193,6 +207,20 @@ fn chosen_ship() -> Result<ShipId, String> {
     }
 }
 
+/// Pictures, scripted runs and measurements open no window: it would take the focus from whoever
+/// works at the computer. They draw into images anyway. `FLIPBURN_SHOW=1` opens one all the same.
+fn without_window() -> bool {
+    let set = |name| std::env::var_os(name).is_some();
+    (menu::picture() || set("FLIPBURN_PLAY")) && !set("FLIPBURN_SHOW")
+}
+
+/// Lets the CPU sort the lamps into the picture instead of the graphics card. Bevy reads back from
+/// the card how much memory that takes and believes any number: after an attack it once asked for
+/// 12 GB and the game ended. For our few lamps the CPU is no slower.
+fn sort_lamps_on_cpu(mut settings: ResMut<GlobalClusterSettings>) {
+    settings.gpu_clustering = None;
+}
+
 /// Builds the app and runs it. Exits with status 1 if the first flight cannot be planned.
 fn main() {
     // The proof of concept of the warp gates is a free flight.
@@ -209,10 +237,22 @@ fn main() {
     cam.settle(map::focus_position(&voyage, look.focus));
 
     let mut app = App::new();
-    app.add_plugins(DefaultPlugins.set(WindowPlugin {
+    let plugins = DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window { title: "flipburn".into(), ..default() }),
         ..default()
-    }));
+    });
+    if without_window() {
+        app.add_plugins(plugins.disable::<WinitPlugin>());
+        // A measurement runs as fast as it can.
+        let measuring = std::env::var_os("FLIPBURN_MEASURE").is_some();
+        let frame = if measuring { Duration::ZERO } else { Duration::from_secs_f64(1.0 / 60.0) };
+        app.add_plugins(ScheduleRunnerPlugin::run_loop(frame));
+        // Systems set the pace through it; without a window nobody reads it.
+        app.init_resource::<WinitSettings>();
+    } else {
+        app.add_plugins(plugins);
+    }
+    app.add_systems(PreStartup, sort_lamps_on_cpu);
     // Replaces the default font asset, so it applies to every text.
     app.world_mut()
         .resource_mut::<Assets<Font>>()
@@ -343,4 +383,28 @@ fn main() {
         app.add_plugins(warp::WarpPlugin);
     }
     app.run();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::light::cluster::GlobalClusterGpuSettings;
+
+    #[test]
+    fn the_graphics_card_never_says_how_much_memory_the_lamps_take() {
+        let mut app = App::new();
+        app.insert_resource(GlobalClusterSettings {
+            supports_storage_buffers: true,
+            clustered_decals_are_usable: false,
+            gpu_clustering: Some(GlobalClusterGpuSettings {
+                initial_z_slice_list_capacity: 1024,
+                initial_index_list_capacity: 65536,
+            }),
+            max_uniform_buffer_clusterable_objects: 204,
+            view_cluster_bindings_max_indices: 16384,
+        });
+        app.add_systems(PreStartup, sort_lamps_on_cpu);
+        app.update();
+        assert!(app.world().resource::<GlobalClusterSettings>().gpu_clustering.is_none());
+    }
 }

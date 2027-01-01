@@ -5,5 +5,7 @@ programme/
 # Spielstände und Einstellungen
 spielstaende/
 einstellungen.json
+# The test game (argument `test`)
+testspiel/
 # Generated documentation
 docs/book/

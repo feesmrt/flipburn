@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use sim::{Body, ShipId, Vec3, docking::Touch, time::from_date};
 use std::sync::{Arc, OnceLock};
 
-const MODEL: &str = include_str!("common/docker.rs");
+const MODEL: &str = include_str!("../models/docking.rs");
 
 fn compile(source: &str) -> Arc<dyn DockingProgram> {
     build_program(&[(MAIN, source)], ShipId::Kestrel).map_err(|_| "no build").unwrap().0

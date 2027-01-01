@@ -464,3 +464,22 @@ fn dock_in_a_mining_field_is_refused_and_says_why() {
     assert_eq!(v.captain_notice(), Some(Notice::Stuck(Why::NoStation)));
     assert!(v.crash().is_none());
 }
+
+#[test]
+fn the_playground_has_everything_at_every_station_with_every_ship() {
+    use crate::{station::Site, trade::Program};
+    std::thread::scope(|scope| {
+        for site in Site::ALL {
+            scope.spawn(move || {
+                for ship in sim::ShipId::ALL {
+                    let v = super::trial::playground(*ship, site).expect("docked");
+                    let docking = v.vessel().docking().expect("at a port");
+                    assert_eq!(Site::of(&docking.station), site, "{ship:?}");
+                    assert!(v.vessel().secured() && v.crash().is_none() && !v.learning());
+                    assert!(Program::ALL.iter().all(|&p| v.bought(p)));
+                    assert!(v.trade().unwrap().money() >= 1_000_000);
+                }
+            });
+        }
+    });
+}

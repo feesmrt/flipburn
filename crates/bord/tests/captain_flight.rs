@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const MODEL: &str = include_str!("common/captain.rs");
+const MODEL: &str = include_str!("../models/captain.rs");
 
 fn build(source: &str, ship: ShipId) -> (Arc<dyn CaptainProgram>, trial::Report) {
     build_program(&[(MAIN, source)], ship).map_err(|e| format!("{:?} {:?}", e.1, e.0)).unwrap()

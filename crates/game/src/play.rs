@@ -1,5 +1,5 @@
-//! Scripted run: plays input into the running game and takes pictures of it, with window, clock and
-//! all systems as in real play. [`PlayPlugin`] adds one system, `play`, in `PreUpdate` before
+//! Scripted run: plays input into the running game and takes pictures of it, with the clock and
+//! all systems as in real play, but without a window unless `FLIPBURN_SHOW` is set. [`PlayPlugin`] adds one system, `play`, in `PreUpdate` before
 //! Bevy's input systems, so injected events look like real ones. It does nothing unless
 //! `FLIPBURN_PLAY` is set, and owns the `Script` resource.
 //!

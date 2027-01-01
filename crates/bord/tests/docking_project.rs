@@ -13,7 +13,7 @@ use mission::docking::{
 use sim::{ShipId, Vec3};
 use std::sync::Arc;
 
-const MODEL: &str = include_str!("common/docker.rs");
+const MODEL: &str = include_str!("../models/docking.rs");
 const SHIPS: [ShipId; 4] = [ShipId::Swift, ShipId::Kestrel, ShipId::Heron, ShipId::Albatross];
 
 fn build(source: &str) -> (Arc<dyn DockingProgram>, Report) {
