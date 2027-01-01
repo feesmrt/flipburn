@@ -57,3 +57,30 @@ fingerprint of the program; if the program has changed, it starts with `new()` a
 ## Done when
 A template captain trades between two stations for a month of flight time in the saving map without
 the player, with the same result at every frame rate and after saving and loading in between.
+
+## The trade captain in detail (calls of the main session, 2027-01-02)
+- **A project of its own** beside the docking program: `programme/captain/captain.rs`, same kind of
+  struct with `new()` and `step`, same files, editor, limits, saving and fingerprint.
+- **Orders are goals, not keys:** `FlyTo(Place)`, `Dock`, `Undock`, `Buy(Good, tonnes)`,
+  `Sell(Good, tonnes)`, `Refuel`, `Wait`. Giving the same order again while it runs changes nothing.
+  `ship.last` says how the last one ended (`Running`, `Done`, `Refused(Why)`), so a program never
+  has to guess.
+- **Helpers:** `FlyTo` uses the emergency or bought autopilot with its limit. `Dock` needs the own
+  docking program that passed its trial, or a bought one: `Program::Docking`, 35,000 Cr, a new
+  ready-made program. Without either, `Dock` is refused with that reason and the player docks by
+  hand; the captain goes on once the ship is docked. So a captain is useful from the first day.
+- **The approach** is the helper's matter: from wherever the autopilot leaves the ship it goes round
+  the station to a point in front of the port before a docking program takes over.
+- **Prices:** the program sees those of this dock and the ones last seen elsewhere with their date,
+  exactly what the trade page shows, no more.
+- **Money is real:** there is a trial in a copy of the world that costs nothing (one round trip, up
+  to 60 days, quick), but it need not earn: a loss is shown, not forbidden. It fails only if the
+  program crashes, gets stuck or runs out of propellant.
+- **The player is the captain's superior:** any steering key, `Enter` or the trade page's own deals
+  stop or pause it with a message; the same key starts it again. It never buys programs.
+- **Time warp stays the player's.** It falls as always near stations; while a captain is in charge it
+  goes back to the chosen step afterwards. The result must not depend on it.
+- **Trouble:** in a swarm the automatic defence does its work and the captain's clock simply goes on;
+  hull below 50 % or an order refused ten times in a row stops it with a message.
+- **Seen from outside:** one line in the display and on the map, "Captain: to Depot 2, 3 d 4 h",
+  and a short log of its deals in the terminal.
