@@ -15,6 +15,7 @@
 - [Docking at a station](guide/docking.md)
 - [Trade, programs and the story](guide/trade.md)
 - [Asteroid defence](guide/defence.md)
+- [Mining](guide/mining.md)
 - [Solar arrays and battery](guide/solar.md)
 - [The map](guide/map.md)
 - [Planning a flight](guide/planning.md)

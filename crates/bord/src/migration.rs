@@ -28,7 +28,7 @@ pub(crate) fn old_file(system: System) -> Option<&'static str> {
         System::ManualControl => Some("handsteuerung.rs"),
         System::Attitude => Some("lageregelung.rs"),
         System::Engine => Some("triebwerk.rs"),
-        System::Scanner | System::Defence | System::Solar => None,
+        System::Scanner | System::Defence | System::Solar | System::Tractor => None,
     }
 }
 

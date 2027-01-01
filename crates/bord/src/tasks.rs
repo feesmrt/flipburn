@@ -80,6 +80,9 @@ const fn flying(position: [f64; 3], velocity: [f64; 3]) -> TestRock {
 /// A fixed test list: name and distance in millions of km.
 pub(crate) type TestList = &'static [(Text, f64)];
 
+/// A piece of a fixed test: distance, speed, mass and price per tonne.
+pub(crate) type TestPiece = [f64; 4];
+
 /// One call: index of the function in the system and its values.
 pub(crate) struct Case {
     pub function: usize,
@@ -90,28 +93,39 @@ pub(crate) struct Case {
     pub rocks: &'static [TestRock],
     /// The arrays to turn: where each points and where the Sun is, otherwise empty.
     pub arrays: &'static [(f64, f64)],
+    /// The pieces for the tractor beam, otherwise empty. The arguments are then free and load of
+    /// the hold, or distance and note of the memory.
+    pub pieces: &'static [TestPiece],
     pub expected: Expect,
 }
 
 const fn case(function: usize, a: f64, b: f64, expected: Expect) -> Case {
-    Case { function, args: [a, b, 0.0], list: &[], rocks: &[], arrays: &[], expected }
+    Case { function, args: [a, b, 0.0], list: &[], rocks: &[], arrays: &[], pieces: &[], expected }
 }
 
 const fn case3(function: usize, a: f64, b: f64, c: f64, expected: Expect) -> Case {
-    Case { function, args: [a, b, c], list: &[], rocks: &[], arrays: &[], expected }
+    Case { function, args: [a, b, c], list: &[], rocks: &[], arrays: &[], pieces: &[], expected }
 }
 
 const fn list_case(function: usize, list: TestList, expected: Expect) -> Case {
-    Case { function, args: [0.0; 3], list, rocks: &[], arrays: &[], expected }
+    Case { function, args: [0.0; 3], list, rocks: &[], arrays: &[], pieces: &[], expected }
 }
 
 const fn rock_case(function: usize, rocks: &'static [TestRock], expected: Expect) -> Case {
-    Case { function, args: [0.0; 3], list: &[], rocks, arrays: &[], expected }
+    Case { function, args: [0.0; 3], list: &[], rocks, arrays: &[], pieces: &[], expected }
 }
 
 /// Arrays for the motors of chapter 7.
 const fn turn_case(arrays: &'static [(f64, f64)]) -> Case {
-    Case { function: 2, args: [0.0; 3], list: &[], rocks: &[], arrays, expected: Motors }
+    Case {
+        function: 2,
+        args: [0.0; 3],
+        list: &[],
+        rocks: &[],
+        arrays,
+        pieces: &[],
+        expected: Motors,
+    }
 }
 
 use Expect::{Aim, Equals, Motors, Negative, Object, Positive, Watts};
@@ -1030,6 +1044,166 @@ pub(crate) const SOLAR: [Task; 3] = [
                  wenn es fast da ist?",
             "Every array is at turn and wants to get to sun. Which way, and how fast when it is \
             nearly there?",
+        ),
+    },
+];
+
+/// A call of the tractor beam's functions: pieces and two numbers.
+const fn piece_case(
+    function: usize,
+    pieces: &'static [TestPiece],
+    a: f64,
+    b: f64,
+    expected: Expect,
+) -> Case {
+    Case { function, args: [a, b, 0.0], list: &[], rocks: &[], arrays: &[], pieces, expected }
+}
+
+const NEAR_AND_SLOW: &[TestPiece] = &[[200.0, 0.5, 1.0, 90.0], [80.0, 0.5, 1.0, 90.0]];
+const NEAREST_TOO_FAST: &[TestPiece] =
+    &[[50.0, 6.0, 1.0, 90.0], [300.0, 0.5, 1.0, 90.0], [120.0, 1.5, 1.0, 40.0]];
+const ALL_TOO_FAST: &[TestPiece] = &[[60.0, 4.0, 1.0, 90.0], [90.0, 12.0, 1.0, 90.0]];
+const NO_PIECES: &[TestPiece] = &[];
+const LAST_NEAREST: &[TestPiece] =
+    &[[390.0, 0.2, 1.0, 90.0], [250.0, 0.2, 1.0, 90.0], [20.0, 0.2, 1.0, 90.0]];
+const FAR_AT_REST: &[TestPiece] = &[[300.0, 0.0, 1.0, 90.0]];
+const CLOSE_AND_FAST: &[TestPiece] = &[[10.0, 8.0, 1.0, 90.0]];
+const ICE: &[TestPiece] = &[[100.0, 0.5, 1.0, 40.0]];
+const ORE: &[TestPiece] = &[[100.0, 0.5, 1.0, 90.0]];
+const HEAVY_ORE: &[TestPiece] = &[[100.0, 0.5, 2.0, 90.0]];
+
+/// Tasks of chapter 8.
+pub(crate) const TRACTOR: [Task; 3] = [
+    Task {
+        function: "choose",
+        title: Text::new("Das nächste Stück", "The nearest piece"),
+        instruction: Text::new(
+            "choose (wählen) nennt den Platz des nächsten Stücks, das langsam genug ist (speed \
+             unter SLOW), sonst None.",
+            "choose names the place of the nearest piece that is slow enough (speed below SLOW), \
+             otherwise None.",
+        ),
+        tips: [
+            Text::new(
+                "Merk dir den besten Platz: let mut best = None; und prüfe jedes Stück.",
+                "Keep the best place: let mut best = None; and check every piece.",
+            ),
+            Text::new(
+                "Merk dir auch die kleinste Entfernung, am Anfang RANGE.",
+                "Keep the smallest distance too, RANGE to begin with.",
+            ),
+            Text::new(
+                "Ersetze die Zeile None durch: let mut best = None;\nlet mut near = RANGE;\nfor (i, p) \
+                 in pieces.iter().enumerate() {\n    if p.speed < SLOW && p.distance \
+                 < near {\n        (best, near) = (Some(i), p.distance);\n    }\n}\nbest",
+                "Replace the line None with: let mut best = None;\nlet mut near = RANGE;\nfor (i, p) in \
+                 pieces.iter().enumerate() {\n    if p.speed < SLOW && p.distance < \
+                 near {\n        (best, near) = (Some(i), p.distance);\n    }\n}\nbest",
+            ),
+        ],
+        cases: &[
+            piece_case(0, NEAR_AND_SLOW, 0.0, 0.0, Object(Some(1))),
+            piece_case(0, NEAREST_TOO_FAST, 0.0, 0.0, Object(Some(2))),
+            piece_case(0, ALL_TOO_FAST, 0.0, 0.0, Object(None)),
+            piece_case(0, NO_PIECES, 0.0, 0.0, Object(None)),
+            piece_case(0, LAST_NEAREST, 0.0, 0.0, Object(Some(2))),
+        ],
+        needs_flight: false,
+        needs: &[List, Loops, Index, Optional, Struct, IfElse, Comparison, AndOr, Mut, Variable],
+        approach_hint: Text::new(
+            "Geh die Liste Stück für Stück durch. Was musst du dir merken, um am Ende das nächste \
+             nennen zu können?",
+            "Go through the list piece by piece. What do you have to keep in mind to name the \
+             nearest at the end?",
+        ),
+    },
+    Task {
+        function: "pull",
+        title: Text::new("Rechtzeitig bremsen", "Brake in time"),
+        instruction: Text::new(
+            "pull (ziehen) sagt, wie stark der Strahl zieht, -1.0 bis 1.0. Das Stück soll \
+             ankommen, ohne abzuprallen. Danach die Probe: Shift+B.",
+            "pull says how hard the beam pulls, -1.0 to 1.0. The piece should arrive without \
+             bouncing off. Then the trial: Shift+B.",
+        ),
+        tips: [
+            Text::new(
+                "Weit weg darf es schnell sein, nah muss es langsam sein. Rechne eine \
+                 Wunschgeschwindigkeit aus der Entfernung und vergleiche sie mit der echten.",
+                "Far away it may be fast, close by it has to be slow. Work out a wanted speed from \
+                 the distance and compare it with the real one.",
+            ),
+            Text::new(
+                "let closing = (memory.distance - p.distance) / STEP; dann memory.distance = \
+                 p.distance; Gewünscht zum Beispiel: (p.distance / 8.0).clamp(1.0, 12.0).",
+                "let closing = (memory.distance - p.distance) / STEP; then memory.distance = \
+                 p.distance; wanted, for example: (p.distance / 8.0).clamp(1.0, 12.0).",
+            ),
+            Text::new(
+                "Ersetze die Zeile 1.0 durch: let closing = (memory.distance - p.distance) / \
+                 STEP;\nmemory.distance = p.distance;\nlet wanted = (p.distance / 8.0).clamp(1.0, \
+                 12.0);\n(wanted - closing).clamp(-1.0, 1.0)",
+                "Replace the line 1.0 with: let closing = (memory.distance - p.distance) / \
+                 STEP;\nmemory.distance = p.distance;\nlet wanted = (p.distance / 8.0).clamp(1.0, \
+                 12.0);\n(wanted - closing).clamp(-1.0, 1.0)",
+            ),
+        ],
+        cases: &[
+            piece_case(1, FAR_AT_REST, 300.0, 0.0, Positive),
+            piece_case(1, CLOSE_AND_FAST, 11.0, 0.0, Negative),
+        ],
+        needs_flight: true,
+        needs: &[MutBorrow, Variable, Arithmetic, Fields, Sign, Float],
+        approach_hint: Text::new(
+            "Volle Kraft die ganze Zeit endet mit einem Knall. Wie schnell darf es bei 100 m \
+             sein, wie schnell bei 5 m?",
+            "Full force all the way ends with a bang. How fast may it be at 100 m, how fast at \
+             5 m?",
+        ),
+    },
+    Task {
+        function: "worth_it",
+        title: Text::new("Lohnt sich das?", "Is it worth it?"),
+        instruction: Text::new(
+            "worth_it (lohnt sich) wählt bei fast vollem Frachtraum die falschen Stücke. Zwei \
+             Stellen sind falsch: Finde sie.",
+            "worth_it picks the wrong pieces when the hold is nearly full. Two places are wrong: \
+             find them.",
+        ),
+        tips: [
+            Text::new(
+                "Rechne ein Beispiel von Hand: 5 t frei, 55 t an Bord, ein Stück Eis. Ist \
+                 nearly_full true? Was kommt heraus?",
+                "Work an example by hand: 5 t free, 55 t on board, a piece of ice. Is nearly_full \
+                 true? What comes out?",
+            ),
+            Text::new(
+                "Fast voll heißt: wenig frei, nicht wenig an Bord. Und lohnt sich ein Stück eher, \
+                 wenn es viel oder wenig wert ist?",
+                "Nearly full means little room, not little on board. And is a piece more worth it \
+                 when it is worth much or little?",
+            ),
+            Text::new(
+                "Ersetze die letzten zwei Zeilen durch: let nearly_full = hold.free < 10.0;\n\
+                 !nearly_full || p.value() >= 80.0 * p.mass",
+                "Replace the last two lines with: let nearly_full = hold.free < 10.0;\n\
+                 !nearly_full || p.value() >= 80.0 * p.mass",
+            ),
+        ],
+        cases: &[
+            piece_case(2, ICE, 40.0, 20.0, Equals(1.0)),
+            piece_case(2, ORE, 5.0, 55.0, Equals(1.0)),
+            piece_case(2, ICE, 5.0, 55.0, Equals(0.0)),
+            piece_case(2, ICE, 55.0, 5.0, Equals(1.0)),
+            piece_case(2, HEAVY_ORE, 1.5, 58.5, Equals(0.0)),
+        ],
+        needs_flight: false,
+        needs: &[
+            Debugging, IfElse, Bool, Comparison, AndOr, Method, Fields, Variable, Arithmetic, Float,
+        ],
+        approach_hint: Text::new(
+            "Lies jede Zeile als Satz und prüfe, ob er zur Beschreibung oben passt.",
+            "Read every line as a sentence and check whether it fits the description above.",
         ),
     },
 ];

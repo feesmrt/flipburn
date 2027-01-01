@@ -73,7 +73,7 @@ impl Voyage {
     /// Buys up to `tonnes` of a good at the dock; returns how many.
     pub fn buy(&mut self, good: Good, tonnes: u32) -> u32 {
         let Some(at) = self.dealer() else { return 0 };
-        let room = self.hold_tonnes().saturating_sub(self.trade.load());
+        let room = (self.hold_room() / 1e3) as u32;
         let (bought, _) = self.trade.buy(at, good, tonnes, room);
         if bought > 0 {
             self.cargo_changed();
@@ -96,8 +96,7 @@ impl Voyage {
 
     /// The mass of the hold follows the goods; what was computed with the old one goes.
     fn cargo_changed(&mut self) {
-        self.vessel.set_cargo(f64::from(self.trade.load()) * 1e3);
-        self.forget_estimates();
+        self.set_hold_mass();
         self.renew_checkpoint();
     }
 
@@ -112,13 +111,11 @@ impl Voyage {
         }
         self.trade.money -= program.price();
         self.trade.owned[program.index()] = true;
-        if let Some(own) = self.trade.prefer_own.get_mut(program.index()) {
-            *own = false;
-        }
+        self.trade.prefer_own[program.index()] = false;
         match program {
             Program::Defence => self.defence.set_automatic(true),
             Program::Arrays => self.power.open = true,
-            Program::Scanner => {}
+            Program::Scanner | Program::Tractor => {}
             Program::Autopilot => self.forget_estimates(),
         }
         self.renew_checkpoint();
@@ -140,18 +137,25 @@ impl Voyage {
 
     /// The terminal's switch between the own and the bought program; only for a bought one.
     pub fn switch_program(&mut self, program: Program) {
-        if self.stage != Stage::Open || !self.trade.owns(program) {
+        if self.stage != Stage::Open
+            || !self.trade.owns(program)
+            || !Program::SWITCHABLE.contains(&program)
+        {
             return;
         }
-        if let Some(own) = self.trade.prefer_own.get_mut(program.index()) {
-            *own = !*own;
-        }
+        let own = &mut self.trade.prefer_own[program.index()];
+        *own = !*own;
     }
 
-    /// Every frame of the story: which projects the player has solved, in the order of
-    /// [`Program::SWITCHABLE`]. Each one solved is remarked upon.
+    /// Every frame of the story: whether the player has solved the tractor beam.
+    pub fn set_tractor_solved(&mut self, solved: bool) {
+        self.own[Program::Tractor.index()] = solved;
+    }
+
+    /// Every frame of the story: which of the first three projects (scanner, arrays, defence) the
+    /// player has solved. Each one solved is remarked upon.
     pub fn set_own_solved(&mut self, solved: [bool; 3]) {
-        self.own = solved;
+        self.own[..3].copy_from_slice(&solved);
         if self.stage != Stage::Open {
             return;
         }

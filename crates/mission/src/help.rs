@@ -913,7 +913,8 @@ impl Sheet {
         r.keys = 0.0;
         self.heading(&mut l, t!("Tasten", "Keys"));
         let (lessons, open) = (self.context.outage, self.context.open);
-        let guns = if lessons { Need::Guns } else { free };
+        let guns = if lessons && !open { Need::Guns } else { free };
+        let automatic = if lessons { Need::Guns } else { free };
         let (practice, needed) = if lessons {
             (t!("Probe mit Brocken an / aus", "start / stop a trial"), Need::Drill)
         } else {
@@ -921,11 +922,23 @@ impl Sheet {
         };
         for (keys, text, need) in [
             (vec![I::Letter('F')], t!("halten: feuern", "hold: fire"), guns),
-            (vec![I::Tab], t!("nächsten Brocken wählen", "choose the next rock"), guns),
-            (vec![I::Shift, I::Tab], t!("vorigen wählen", "choose the previous one"), guns),
+            (
+                vec![I::Tab],
+                t!("Brocken wählen (Shift: zurück)", "choose a rock (Shift: back)"),
+                guns,
+            ),
             (vec![I::Click], t!("auf eine Marke: wählen", "on a mark: choose it"), guns),
-            (vec![I::Shift, I::Letter('P')], t!("Automatik an / aus", "automatic on / off"), guns),
+            (
+                vec![I::Shift, I::Letter('P')],
+                t!("Automatik an / aus", "automatic on / off"),
+                automatic,
+            ),
             (vec![I::Shift, I::Letter('B')], practice, needed),
+            (
+                vec![I::Shift, I::Letter('T')],
+                t!("Traktorstrahl an / aus", "tractor beam on / off"),
+                free,
+            ),
         ] {
             self.row(&mut l, &keys, text, need);
         }
@@ -939,8 +952,8 @@ impl Sheet {
         );
         let note = if open {
             t!(
-                "Die Geschütze gehören dir nach dem Vorhaben Abwehr. Danach wehrt dein Programm auch echte Schwärme ab; die Probe kostet nichts.",
-                "The guns are yours once the defence is solved. Your program then fends off real swarms too; a trial costs nothing."
+                "Von Hand schießt du jederzeit. Die Automatik braucht das Vorhaben Abwehr; dann kommen auch echte Schwärme. Die Probe kostet nichts.",
+                "You can always fire by hand. The automatic needs the defence project; from then on real swarms come too. A trial costs nothing."
             )
         } else if lessons {
             t!(
@@ -1204,8 +1217,8 @@ impl Sheet {
         let mut c = Column::new(PAD, INNER, 120.0);
         let intro = if self.context.open {
             t!(
-                "Scanner, Abwehr und Solarzellen schreibst du in Rust, in beliebiger Reihenfolge. Was gelöst ist, tut im Flug seinen Dienst.",
-                "You write scanner, defence and solar arrays in Rust, in any order. What is solved does its job in flight."
+                "Scanner, Abwehr, Solarzellen und Strahl schreibst du in Rust, in beliebiger Reihenfolge. Was gelöst ist, tut im Flug seinen Dienst.",
+                "You write scanner, defence, arrays and beam in Rust, in any order. What is solved does its job in flight."
             )
         } else {
             t!(

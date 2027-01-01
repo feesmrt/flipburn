@@ -37,6 +37,7 @@ pub mod fleet;
 pub mod hull;
 pub mod impact;
 pub mod integrator;
+pub mod mining;
 pub mod preview;
 pub mod rotation;
 pub mod ship;

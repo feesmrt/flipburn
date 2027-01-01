@@ -36,6 +36,12 @@ pub(crate) fn write(trade: &Trade) -> Option<Value> {
             None => Value::Null,
         })
         .collect();
+    // Trailing places that were never used are left out, so that older saves stay as they were.
+    let trim = |flags: &[bool; 5], least: usize| {
+        let used = flags.iter().rposition(|&f| f).map_or(0, |i| i + 1);
+        flags[..used.max(least)].to_vec()
+    };
+    let (owned, prefer_own) = (trim(owned, 4), trim(prefer_own, 3));
     Some(json!({
         "money": money,
         "debt": debt,
@@ -58,8 +64,11 @@ fn whole<const N: usize>(v: &Value, key: &str, max: u64) -> Result<[u64; N], Str
 
 fn flags<const N: usize>(v: &Value, key: &str) -> Result<[bool; N], String> {
     let items = list(v, key, N)?;
-    let flags: Option<Vec<bool>> = items.iter().map(Value::as_bool).collect();
-    flags.and_then(|f| f.try_into().ok()).ok_or_else(|| bad(key))
+    let mut flags = [false; N];
+    for (flag, x) in flags.iter_mut().zip(items) {
+        *flag = x.as_bool().ok_or_else(|| bad(key))?;
+    }
+    Ok(flags)
 }
 
 /// What [`write()`] wrote, for a ship that takes `hold` tonnes.

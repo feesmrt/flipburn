@@ -8,7 +8,7 @@ cargo run --release -p game
 The game is one story. The ship's systems have failed, and you are drifting near
 Earth. The board computer still runs on battery. You bring the systems back by
 writing small Rust functions: chapters 1 to 4 are the prologue, one after the
-other; chapters 5 to 7 are [projects of the free game](#after-the-prologue) that
+other; chapters 5 to 8 are [projects of the free game](#after-the-prologue) that
 follows. (`free` starts a [free flight](../quick-start.md#free-flight) without
 any of this.) You do not need to know Rust: every chapter
 starts with a template that explains what you need, and the
@@ -25,6 +25,7 @@ Each chapter has three tasks, and every task has three hints.
 | 5 | Scanner | `scanner.rs` | lists, `for` loops, `Option` | celestial bodies on the board |
 | 6 | Defence | `defence.rs` | `match`, places in a list, values bundled in a `struct` | the four guns, in practices and by hand |
 | 7 | Solar Arrays | `solar.rs` | your own `enum` with `match`, a method, changing values through `&mut` | the three arrays, the battery of the ship |
+| 8 | Tractor Beam | `tractor.rs` | going through candidates, a method on a `struct`, keeping a value through `&mut` | the beam that hauls in the pieces of [mining](../guide/mining.md) |
 
 The tasks, by name:
 
@@ -37,6 +38,7 @@ The tasks, by name:
 | Scanner | How many? | Close by | The nearest one |
 | Defence | On course? | Sabotaged targeting | Aim ahead |
 | Solar Arrays | Open or fold? | How much power? | Turn to the Sun |
+| Tractor Beam | The nearest piece | Brake in time | Is it worth it? |
 
 The functions you write:
 
@@ -49,6 +51,7 @@ The functions you write:
 | 5 | `count`, `nearby`, `nearest` |
 | 6 | `on_course`, `most_urgent`, `aim` (`fire` is given) |
 | 7 | `may_open`, `Array::power`, `steer` (`shortest` is given) |
+| 8 | `choose`, `pull`, `worth_it` (`Piece::value` is given) |
 
 In chapters 3 and 4 the second task is a bug hunt: the template already contains
 `shortest_way` or `mean` with two mistakes. The ship computes `s.angle` and
@@ -71,7 +74,7 @@ A project introduces itself when you first open its tab in the terminal.
   every leg (`Shift`+`V` stops there and says why).
 - Your programs still fly: `A` `D`, the thrust lever, the pointing aids, and the
   engine program, now on `Shift`+`,` (`,` switches the speed reference).
-- Scanner, defence and solar arrays are all open, in any order; each can also be
+- Scanner, defence, solar arrays and tractor beam are all open, in any order; each can also be
   [bought](../guide/trade.md#programs) and solved later. The board shrinks
   to one line that says how far they are; it is shown in full during a trial or
   exercise, while there is a notice and in the terminal (`.`).
@@ -150,10 +153,28 @@ not run while docking or burning, while the autopilot flies or during a swarm.
 The battery starts with the 36 kWh of chapter 1. In this mode it never drops
 below 4.5 kWh: a wrong program leaves the ship dim, not dead.
 
+## The beam in chapter 8
+
+Your program runs the [tractor beam](../guide/mining.md#the-tractor-beam).
+
+| Function | Asked | Answer |
+|---|---|---|
+| `choose(pieces: &[Piece]) -> Option<usize>` | when the beam is free | which piece to take |
+| `pull(p: &Piece, memory: &mut Memory) -> f64` | eight times a second | how hard: 1.0 pulls, -1.0 pushes |
+| `worth_it(p: &Piece, hold: &Hold) -> bool` | before `choose` | only pieces that pass are offered |
+
+A `Piece` has `distance` (m from the hatch), `speed` (m/s seen from the ship),
+`mass` (t) and `price` (Cr per t). Every call starts from the same memory, as in
+all chapters: what `pull` wants to remember it writes into `memory`, which the
+ship keeps for the piece and hands back (and saves). The second task is a
+**trial** with six practice pieces around the ship (`Shift`+`B` on the tab):
+nothing is used up and nothing gained; it is passed when all are aboard and none
+bounced. The third task is a bug hunt.
+
 ## How progress works
 
 - In the prologue the next chapter opens when all three tasks of the previous
-  one are done. After chapter 4 the other three open together.
+  one are done. After chapter 4 the other four open together.
 - Some tasks are checked with fixed test values as soon as your program is
   saved. Others also have to work in flight.
 - A solved task stays solved. If you later break the code, the board tells you.

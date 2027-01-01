@@ -48,7 +48,7 @@ pub struct Brackets;
 /// The brackets of this frame: rock, centre in logical pixels and half the edge. A click there
 /// chooses the rock.
 #[derive(Resource, Default)]
-pub struct RockMarks(Vec<(u32, [f64; 2], f64)>);
+pub struct RockMarks(pub(crate) Vec<(u32, [f64; 2], f64)>);
 
 /// The whole panel. It takes the mouse, so that a click on it does not drag the camera.
 #[derive(Component)]
@@ -232,7 +232,10 @@ pub fn controls(
 
 /// What the panel and the marks show in this frame, if anything.
 fn shown(game: &mut Game, power: &Power) -> Option<Shown> {
-    power.on.then(|| game.voyage().defence_display()).flatten()
+    // In a field the mining panel stands here instead.
+    let voyage = game.voyage();
+    let field = voyage.in_field() && !voyage.defence().running();
+    power.on.then(|| voyage.defence_display()).flatten().filter(|_| !field)
 }
 
 /// Every frame: fills and places the panel and the flash of a hit. Runs after the HUD, which has

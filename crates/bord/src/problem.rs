@@ -86,6 +86,7 @@ const PLAYER_FILES: [&str; System::COUNT] = [
     "scanner.rs",
     "defence.rs",
     "solar.rs",
+    "tractor.rs",
 ];
 
 fn primary(diagnose: &Value) -> Option<&Value> {

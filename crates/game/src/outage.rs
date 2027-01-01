@@ -18,7 +18,8 @@
 //! - `FLIPBURN_SEQUENCE=A:2,H:6,5:6,-9:40`: key and that many seconds of flight time, one after the
 //!   other. `5` to `9` (with a minus: Shift), `A D W S V C` held, `H M B X` pressed once, `Z`
 //!   ignites or aborts (comma key), `drill` starts a practice against rocks (`Shift`+`B`),
-//!   `exercise` the exercise of the arrays (`Shift`+`T`), `ok` dismisses a message.
+//!   `exercise` the exercise of the arrays (`T`), `trial` a trial of the tractor beam
+//!   (`Shift`+`B` on its tab), `ok` dismisses a message.
 //! - `FLIPBURN_HINTS=<n>`: then reveal this many hints.
 //!
 //! [`OutagePlugin`] registers its setups and the terminal's at `Startup`. In `Update`, chained
@@ -50,6 +51,7 @@ use mission::{
     hud,
     layout::Layout,
     light,
+    mining::BeamProgram,
     screen::{Rect, ViewKind},
     trade::Program as Bought,
 };
@@ -185,6 +187,8 @@ pub struct State {
     open_errors: (Sender<String>, Receiver<String>),
     /// Practices against rocks started, which picks the next swarm.
     drills: u64,
+    /// Trials of the tractor beam started, which picks their pieces.
+    trials: u64,
     /// Seconds until a failed practice starts again by itself.
     retry: Option<f64>,
     /// Seconds for which the free game still shows the whole board.
@@ -276,6 +280,7 @@ impl State {
             journey: 0,
             open_errors: mpsc::channel(),
             drills: 0,
+            trials: 0,
             retry: None,
             linger: 0.0,
             power: powered.then_some(LONG_AGO),
@@ -432,6 +437,8 @@ impl State {
         let mut renewed = false;
         // Likewise for a running exercise of the arrays.
         let mut new_arrays = false;
+        // And a running trial of the tractor beam.
+        let mut new_beam = false;
         // In order: a solved chapter unlocks the next one within the same frame.
         for system in System::ALL {
             if !self.session.is_unlocked(system) {
@@ -446,6 +453,7 @@ impl State {
                     self.session.load_program(program);
                     renewed |= system == System::Defence;
                     new_arrays |= system == System::Solar;
+                    new_beam |= system == System::Tractor;
                 }
             }
         }
@@ -465,6 +473,22 @@ impl State {
         }
         let done = |system| self.session.is_done(system);
         voyage.set_own_solved([done(System::Scanner), done(System::Solar), done(System::Defence)]);
+        let beam_done = done(System::Tractor);
+        voyage.set_tractor_solved(beam_done);
+        // The beam only takes a program that does all three things.
+        let beam = self.station(System::Tractor).program().filter(|_| beam_done);
+        voyage.set_beam_program(beam.map(|p| p as Arc<dyn BeamProgram>));
+        if voyage.trying_beam() {
+            let broken =
+                self.station(System::Tractor).program().is_none_or(|p| p.problem().is_some());
+            if broken {
+                voyage.stop_beam_trial();
+            } else if new_beam {
+                voyage.stop_beam_trial();
+                self.start_trial(voyage);
+            }
+        }
+        self.session.set_trial(voyage.trying_beam());
         if voyage.stage() == Stage::Open {
             self.command_guns(voyage);
             self.report_crashes();
@@ -555,7 +579,9 @@ impl State {
         if voyage.stage() != Stage::Open {
             return self.session.current();
         }
-        if voyage.defence().drilling() || self.retry.is_some() {
+        if voyage.trying_beam() {
+            System::Tractor
+        } else if voyage.defence().drilling() || self.retry.is_some() {
             System::Defence
         } else if voyage.exercise().is_some() {
             System::Solar
@@ -572,6 +598,7 @@ impl State {
         voyage.stage() != Stage::Open
             || voyage.defence().drilling()
             || voyage.exercise().is_some()
+            || voyage.trying_beam()
             || self.retry.is_some()
             || self.linger > 0.0
             || self.session.notice_up()
@@ -635,6 +662,40 @@ impl State {
         }
     }
 
+    /// Starts a trial of the tractor beam with the player's program, if there is one.
+    fn start_trial(&mut self, voyage: &mut Voyage) {
+        if !self.session.can_trial() {
+            return;
+        }
+        if let Ok(computer) = &mut self.stations[System::Tractor.number()].computer {
+            // Forgets an earlier crash.
+            computer.restart();
+        }
+        let Some(program) = self.station(System::Tractor).program() else { return };
+        self.retry = None;
+        voyage.stop_drill();
+        if voyage.start_beam_trial(self.trials + 1, program as Arc<dyn BeamProgram>) {
+            self.trials += 1;
+        } else {
+            self.session.notice_localized(|| {
+                t!(
+                    "Die Probe geht nicht angedockt und nicht zwischen Brocken.",
+                    "The trial needs open space: not docked and no rocks around."
+                )
+                .into()
+            });
+        }
+    }
+
+    /// `Shift`+`B` and the button: start a trial of the beam, or end the one that is running.
+    fn toggle_trial(&mut self, voyage: &mut Voyage) {
+        if voyage.trying_beam() {
+            voyage.stop_beam_trial();
+        } else {
+            self.start_trial(voyage);
+        }
+    }
+
     /// `Shift`+`B` and the button: start a practice, or end the one that is running.
     fn toggle_drill(&mut self, voyage: &mut Voyage) {
         if voyage.defence().drilling() {
@@ -675,6 +736,10 @@ impl State {
         if let Some(report) = voyage.take_exercise_report() {
             self.session.record_exercise(report);
             self.linger = LINGER;
+        }
+        if let Some(report) = voyage.take_trial_report() {
+            self.linger = LINGER;
+            self.session.record_trial(report);
         }
         if let Some(report) = voyage.take_drill_report() {
             self.linger = LINGER;
@@ -893,6 +958,7 @@ impl State {
             "X" => voyage.set_throttle(0.0),
             "Z" => voyage.ignite(),
             "drill" => self.toggle_drill(voyage),
+            "trial" => self.toggle_trial(voyage),
             "exercise" => self.toggle_exercise(voyage),
             "ok" => self.dismiss_message(voyage),
             _ => {
@@ -1278,9 +1344,14 @@ fn keys(
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     let arrays = system == System::Solar;
     if shift && keys.just_pressed(KeyCode::KeyB) || !arrays && clicked(Knob::Drill) {
-        state.toggle_drill(game.voyage());
+        if system == System::Tractor {
+            state.toggle_trial(game.voyage());
+        } else {
+            state.toggle_drill(game.voyage());
+        }
     }
-    if keys.just_pressed(KeyCode::KeyT) || arrays && clicked(Knob::Drill) {
+    // With Shift, T is the tractor beam's.
+    if !shift && keys.just_pressed(KeyCode::KeyT) || arrays && clicked(Knob::Drill) {
         state.toggle_exercise(game.voyage());
     }
 }
@@ -1609,7 +1680,8 @@ fn draw(
     // In a tiny window the long names do not fit side by side.
     let narrow = area.size[0] < 300.0 * s;
     let exercise = system == System::Solar && state.session.can_exercise();
-    let practice = system == System::Defence && state.session.can_drill() || exercise;
+    let haul = system == System::Tractor && state.session.can_trial();
+    let practice = system == System::Defence && state.session.can_drill() || exercise || haul;
     // Three buttons beside each other need the short names sooner.
     let narrow = narrow || practice && area.size[0] < 450.0 * s;
     let label = |knob| match knob {
@@ -1630,7 +1702,7 @@ fn draw(
                 t!("Abbrechen (T)", "Stop (T)").into()
             }
         }
-        Knob::Drill if !exercise && voyage.defence().drilling() => {
+        Knob::Drill if haul && voyage.trying_beam() || !exercise && voyage.defence().drilling() => {
             if narrow {
                 t!("Abbrechen", "Stop").into()
             } else {

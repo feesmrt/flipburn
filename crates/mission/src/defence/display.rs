@@ -25,6 +25,8 @@ pub struct Mark {
     pub distance: String,
     /// "1,2 km · 14 s" for a rock on its way, otherwise the distance alone.
     pub label: String,
+    /// A loose piece of a field instead of a rock.
+    pub piece: bool,
     /// The rock is moving at this speed relative to the ship, m/s: for drawing between ticks.
     pub velocity: Vec3,
 }
@@ -100,6 +102,7 @@ impl Voyage {
                     selected: d.selected == Some(r.id),
                     distance: station::distance_text(r.pos.length()),
                     label,
+                    piece: false,
                     velocity: r.vel,
                 }
             })
@@ -139,12 +142,12 @@ impl Voyage {
             hull_share: f64::from(hull) / f64::from(HULL),
             rounds: t!(format!("Munition {rounds}"), format!("Rounds {rounds}")),
             rounds_share: f64::from(d.ammunition) / f64::from(full),
-            mode: if d.automatic {
+            mode: if d.automatic && self.defended() {
                 t!("Abwehr: automatisch", "Defence: automatic").into()
             } else {
                 t!("Abwehr: von Hand", "Defence: by hand").into()
             },
-            automatic: d.automatic,
+            automatic: d.automatic && self.defended(),
             armed: self.armed(),
             marks,
         })

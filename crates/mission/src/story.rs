@@ -30,6 +30,8 @@ pub enum Message {
     Container,
     /// All three projects solved.
     Key,
+    /// The first piece is in the hold.
+    FirstPiece,
 }
 
 /// What the station tells at the first docking there.
@@ -44,7 +46,7 @@ pub fn first_docking(site: Site) -> Message {
 
 impl Message {
     /// All of them.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Harbor,
         Self::SecondShip,
         Self::FirstSale,
@@ -54,6 +56,7 @@ impl Message {
         Self::CheapOre,
         Self::Container,
         Self::Key,
+        Self::FirstPiece,
     ];
 
     /// The word in saves.
@@ -68,6 +71,7 @@ impl Message {
             Self::CheapOre => "cheap_ore",
             Self::Container => "container",
             Self::Key => "key",
+            Self::FirstPiece => "first_piece",
         }
     }
 
@@ -83,7 +87,11 @@ impl Message {
             Self::Wreck => t!("Depot 2", "Depot 2"),
             Self::CheapOre => t!("Ceres-Hafen", "Ceres Port"),
             Self::Container => t!("Vesta-Kontor", "Vesta Post"),
-            Self::FirstSale | Self::Recordings | Self::Handwriting | Self::Key => {
+            Self::FirstSale
+            | Self::Recordings
+            | Self::Handwriting
+            | Self::Key
+            | Self::FirstPiece => {
                 t!("Bordcomputer", "Board computer")
             }
         }
@@ -141,6 +149,10 @@ impl Message {
                  Schlüssel, aber noch keinen Namen.",
                 "Whoever wrote that knows our systems from inside. I have a key now, but no name \
                  yet."
+            ),
+            Self::FirstPiece => t!(
+                "Das erste Stück ist an Bord. Wer Felder abbaut, braucht von niemandem Geld.",
+                "The first piece is aboard. Whoever works the fields needs nobody's money."
             ),
         }
     }

@@ -8,6 +8,7 @@ use lang::t;
 use mission::{
     array_control::{ArrayProgram, Reading, Situation},
     defence::{Gunner, RockView},
+    mining::{BeamProgram, HoldView, Memory as BeamMemory, PieceView},
 };
 use sim::{Helm, Pilot, Vec3, debris::MAX_ROCKS};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -92,6 +93,30 @@ pub(crate) fn situation_numbers(situation: Situation) -> [f64; 2] {
         Situation::Alarm => [3.0, 0.0],
     }
 }
+
+/// Numbers of the functions of chapter 8.
+const CHOOSE: usize = 0;
+const PULL: usize = 1;
+const WORTH_IT: usize = 2;
+/// At most this many pieces go into a list; the frame `frame/tractor.rs` repeats the number.
+const MAX_PIECES: usize = 32;
+
+/// A piece as the frame of chapter 8 reads it: distance, speed, mass and price.
+pub(crate) type PieceRecord = [f64; 4];
+
+pub(crate) fn record(p: &PieceView) -> PieceRecord {
+    [p.distance, p.speed, p.mass, p.price]
+}
+
+/// The pieces as the frame reads them: count, free and load of the hold, then the records.
+fn pack_pieces(pieces: &[PieceRecord], hold: HoldView) -> Vec<u8> {
+    let pieces = &pieces[..pieces.len().min(MAX_PIECES)];
+    let mut numbers = vec![pieces.len() as f64, hold.free, hold.load];
+    numbers.extend(pieces.iter().flatten());
+    numbers.into_iter().flat_map(f64::to_le_bytes).collect()
+}
+
+const NO_HOLD: HoldView = HoldView { free: 0.0, load: 0.0 };
 
 /// A loaded player program of one [`System`], running in the sandbox.
 ///
@@ -183,7 +208,7 @@ impl Machine {
             .map(|f| instance.get_typed_func(&store, f.name))
             .collect::<Result<_, _>>()?;
         let list = match system {
-            System::Scanner | System::Defence | System::Solar => {
+            System::Scanner | System::Defence | System::Solar | System::Tractor => {
                 let buffer = instance.get_typed_func::<(), u32>(&store, "list")?;
                 Some(buffer.call(&mut store, ())? as usize)
             }
@@ -261,9 +286,12 @@ impl Run {
 /// The call as one would write it in Rust, such as `time_left(12.0, 3.0)`.
 pub(crate) fn call_text(system: System, function: usize, args: [f64; 3]) -> String {
     let f = &system.chapter().functions[function];
-    // The rock comes first and takes no number.
-    let numbers =
-        if f.params.first() == Some(&Kind::Rock) { [0.0, args[0], args[1]] } else { args };
+    // The rock or piece comes first and takes no number.
+    let numbers = if matches!(f.params.first(), Some(Kind::Rock | Kind::Piece)) {
+        [0.0, args[0], args[1]]
+    } else {
+        args
+    };
     let values: Vec<String> = f
         .params
         .iter()
@@ -275,6 +303,10 @@ pub(crate) fn call_text(system: System, function: usize, args: [f64; 3]) -> Stri
             Kind::Situation => "s".to_string(),
             Kind::Array => "sun".to_string(),
             Kind::Arrays => "arrays".to_string(),
+            Kind::Piece => "p".to_string(),
+            Kind::Pieces => "pieces".to_string(),
+            Kind::Memory => "memory".to_string(),
+            Kind::Hold => "hold".to_string(),
             Kind::Sensors => format!("angle {}, turn_rate {}", args[0], args[1]),
             Kind::Engine => {
                 format!("speed {}, goal {}, temperature {}", args[0], args[1], args[2])
@@ -399,6 +431,15 @@ fn trap_problem(
                  object in objects: Diese Schleife hört am Ende der Liste von selbst auf.",
                 "Your program never finishes, probably an endless loop. Use for object in \
                  objects: this loop stops by itself at the end of the list."
+            ),
+        ),
+        Some(TrapCode::OutOfFuel) if system == System::Tractor => (
+            too_long,
+            t!(
+                "Dein Programm wird nicht fertig, wahrscheinlich eine Endlosschleife. Nimm for \
+                 index in 0..pieces.len(): Diese Schleife hört am Ende der Liste von selbst auf.",
+                "Your program never finishes, probably an endless loop. Use for index in \
+                 0..pieces.len(): this loop stops by itself at the end of the list."
             ),
         ),
         Some(TrapCode::OutOfFuel) if system == System::Defence => (
@@ -554,6 +595,33 @@ impl Program {
         arrays.iter().map(|&(area, angle)| self.call_power(area, angle, distance, shadow)).sum()
     }
 
+    /// Chapter 8: the place the program picks in this list.
+    pub(crate) fn call_choose(&self, pieces: &[PieceRecord]) -> Option<f64> {
+        let list = pack_pieces(pieces, NO_HOLD);
+        let fits = self.system == System::Tractor;
+        fits.then(|| self.run().call_fn(CHOOSE, [0.0; 3], list))?
+    }
+
+    /// Chapter 8: the pull (`part` 0) or what the memory holds afterwards (1 and 2).
+    pub(crate) fn call_pull(
+        &self,
+        piece: PieceRecord,
+        memory: BeamMemory,
+        part: u8,
+    ) -> Option<f64> {
+        let list = pack_pieces(&[piece], NO_HOLD);
+        let args = [f64::from(part), memory.distance, memory.note];
+        let fits = self.system == System::Tractor;
+        fits.then(|| self.run().call_fn(PULL, args, list))?
+    }
+
+    /// Chapter 8: whether the program finds this piece worth the room.
+    pub(crate) fn call_worth_it(&self, piece: PieceRecord, hold: HoldView) -> Option<bool> {
+        let list = pack_pieces(&[piece], hold);
+        let fits = self.system == System::Tractor;
+        fits.then(|| self.run().call_fn(WORTH_IT, [0.0; 3], list))?.map(|x| x != 0.0)
+    }
+
     /// The source text of this program.
     pub(crate) fn source(&self) -> String {
         self.run().source.clone()
@@ -684,6 +752,27 @@ impl ArrayProgram for Program {
     fn motors(&self, arrays: &[Reading]) -> Option<Vec<f64>> {
         let records: Vec<ArrayRecord> = arrays.iter().map(|r| [0.0, 0.0, r.turn, r.sun]).collect();
         self.call_steer(&records)
+    }
+}
+
+impl BeamProgram for Program {
+    /// Only what the program finds worth it is offered to its `choose`.
+    fn choose(&self, pieces: &[PieceView], hold: HoldView) -> Option<usize> {
+        let mut places = Vec::new();
+        let mut records = Vec::new();
+        for (i, p) in pieces.iter().enumerate() {
+            if records.len() < MAX_PIECES && self.call_worth_it(record(p), hold)? {
+                places.push(i);
+                records.push(record(p));
+            }
+        }
+        let place = self.call_choose(&records)?;
+        (place >= 0.0).then(|| places.get(place as usize).copied())?
+    }
+
+    fn pull(&self, piece: &PieceView, memory: BeamMemory) -> Option<(f64, BeamMemory)> {
+        let part = |i| self.call_pull(record(piece), memory, i);
+        Some((part(0)?, BeamMemory { distance: part(1)?, note: part(2)? }))
     }
 }
 

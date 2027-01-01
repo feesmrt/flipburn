@@ -31,6 +31,9 @@ pub const NO_PRACTICE_HINT: Text = Text::new(
     "Probealarm nur im freien Flug, fern von Stationen",
     "Practice alarm only in free flight away from stations",
 );
+/// Hint: the story has no automatic defence yet.
+pub const NO_AUTOMATIC_HINT: Text =
+    Text::new("Automatik erst mit dem Abwehrprogramm", "Automatic only with the defence program");
 
 impl Voyage {
     /// Guns, hull and swarm.
@@ -44,31 +47,47 @@ impl Voyage {
         self.defence.frequency = frequency;
     }
 
-    /// Whether the guns are at the player's command: not after a crash, and with programs only
-    /// once the chapter about them is done ([`crate::Systems::guns`]) or the defence is bought.
+    /// Whether the guns are at the player's command: not after a crash and not in the prologue.
+    /// In the free game after it they are so by hand from the start, except in a practice, which
+    /// is the program's until the defence is there ([`Voyage::defended`]).
     pub fn armed(&self) -> bool {
-        let solved = self.systems.is_some_and(|s| s.guns);
-        let bought = self.bought(crate::trade::Program::Defence);
-        self.crash.is_none() && (!self.story() || solved || bought)
+        let by_hand = self.stage != crate::Stage::Outage && !self.defence.drill;
+        self.crash.is_none() && (by_hand || self.defended())
     }
 
-    /// Switches the automatic defence on or off.
+    /// Whether the guns can work by themselves: always in the free flight, in the story once the
+    /// chapter about them is done ([`crate::Systems::guns`]) or the defence is bought.
+    pub fn defended(&self) -> bool {
+        let solved = self.systems.is_some_and(|s| s.guns);
+        !self.story() || solved || self.bought(crate::trade::Program::Defence)
+    }
+
+    /// Switches the automatic defence on or off; a hint if there is none yet.
     pub fn toggle_automatic(&mut self) {
-        if self.armed() {
+        if !self.armed() {
+            return;
+        }
+        if self.defended() {
             self.defence.set_automatic(!self.defence.automatic);
+        } else {
+            self.show_hint(NO_AUTOMATIC_HINT);
         }
     }
 
     /// Chooses the next rock in the order of urgency, or the one before.
     pub fn select_next_rock(&mut self, back: bool) {
-        if self.armed() {
+        if self.armed() && self.in_field() && !self.defence.running() {
+            self.select_next_boulder(back);
+        } else if self.armed() {
             self.defence.select_next(back);
         }
     }
 
     /// Chooses the rock with this id, as a click on its mark does.
     pub fn select_rock(&mut self, rock: u32) {
-        if self.armed() {
+        if self.armed() && self.in_field() && !self.defence.running() {
+            self.defence.set_selected(Some(rock));
+        } else if self.armed() {
             self.defence.select(rock);
         }
     }
@@ -90,10 +109,11 @@ impl Voyage {
             return false;
         }
         let (ship, attitude) = self.render_state();
-        let near = Site::ALL.iter().any(|&site| {
-            docking::distance(self.ship_id(), &self.station(site), ship, attitude)
-                < PRACTICE_DISTANCE
-        });
+        let near = self.mining.running()
+            || Site::ALL.iter().any(|&site| {
+                docking::distance(self.ship_id(), &self.station(site), ship, attitude)
+                    < PRACTICE_DISTANCE
+            });
         let busy = self.vessel.docking().is_some()
             || self.departing()
             || self.is_replanning()
@@ -123,6 +143,8 @@ impl Voyage {
             || self.vessel.docking().is_some()
             || self.departing()
             || real
+            || self.in_field()
+            || self.trying_beam()
         {
             return false;
         }
@@ -215,7 +237,7 @@ impl Voyage {
     fn plan_swarms(&mut self) {
         let frequency = self.defence.frequency;
         // Whoever cannot defend the ship yet gets no swarms.
-        let defenceless = self.stage == crate::Stage::Open && !self.armed();
+        let defenceless = self.stage == crate::Stage::Open && !self.defended();
         if frequency == Frequency::Off || defenceless {
             (self.defence.schedule.planned, self.defence.schedule.due) = (None, Vec::new());
             return;
@@ -263,8 +285,17 @@ impl Voyage {
         }
         self.plan_swarms();
         let stopped = |v: &Self| v.vessel.impact().is_some() || v.vessel.departed();
+        self.find_field();
+        self.hold_for_field();
         loop {
             let target = self.clock.ticks();
+            if self.mining.running() && !self.defence.active() {
+                if self.defence.tick_now() >= target || stopped(self) || self.crash.is_some() {
+                    break;
+                }
+                self.mining_tick();
+                continue;
+            }
             if self.defence.active() {
                 if self.defence.tick >= target || stopped(self) || self.crash.is_some() {
                     break;

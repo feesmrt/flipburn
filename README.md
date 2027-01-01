@@ -14,7 +14,7 @@ A prototype under development. It runs: flight with autopilot or by hand, 3D
 ship view and 3D map, one unbroken journey between Earth, Mars, Venus, Mercury,
 Jupiter and the large asteroids Ceres, Vesta, Pallas and Hygiea, with stations
 at the Earth, Mars, Ceres and Vesta, with the propellant on board, saves, German and English,
-and a learning mode with seven chapters in which you write the ship's systems in
+and a learning mode with eight chapters in which you write the ship's systems in
 Rust. You can dock by hand and refuel at Harbor 1 around the
 Earth and at Depot 2, a fuel depot around Mars, with prograde marks, rings along
 the way in and a camera at the hatch. On long flights swarms of (invented)
@@ -72,7 +72,8 @@ cargo run --release -p cli -- --g 0.3 --csv track.csv
 | `G` | [docking mode](docs/src/guide/docking.md) near Harbor 1 or Depot 2 |
 | `1` (while docking) | view out of the hatch on / off |
 | `8` (docked, after the prologue) | [trade goods and buy programs](docs/src/guide/trade.md) |
-| `F` (hold), `Tab`, `Shift`+`P` | during a swarm: fire, next rock, automatic on / off |
+| `F` (hold), `Tab`, `Shift`+`P` | during a swarm or in a [field](docs/src/guide/mining.md): fire, next rock, automatic on / off |
+| `Shift`+`T` | tractor beam off / on |
 | `Z`, `Shift`+`V` `C`, `Enter` | choose destination and thrust of the autopilot, fly on from here |
 | `←` `→`, `Shift`+`Enter` | a fresh journey from Earth on another date |
 
@@ -90,7 +91,7 @@ In the story the ship's systems have failed. You restore them with small Rust
 functions, written in a terminal inside the game, with a board computer that
 explains but does not solve. No Rust knowledge needed. After the four chapters of
 the prologue the same ship flies on freely, your programs keep running, and
-scanner, defence and solar arrays are projects in any order.
+scanner, defence, solar arrays and tractor beam are projects in any order.
 [More](docs/src/learning/chapters.md).
 
 ## The book
@@ -102,6 +103,7 @@ scanner, defence and solar arrays are projects in any order.
   [the ships](docs/src/guide/ships.md),
   [asteroid defence](docs/src/guide/defence.md),
   [solar arrays](docs/src/guide/solar.md),
+  [mining](docs/src/guide/mining.md),
   [menu and saves](docs/src/guide/menu-and-saves.md),
   [all keys](docs/src/guide/keys.md)
 - Learning mode: [chapters](docs/src/learning/chapters.md),

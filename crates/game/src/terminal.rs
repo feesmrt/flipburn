@@ -495,6 +495,7 @@ fn bought_for(system: System) -> Option<Bought> {
         System::Scanner => Some(Bought::Scanner),
         System::Defence => Some(Bought::Defence),
         System::Solar => Some(Bought::Arrays),
+        System::Tractor => Some(Bought::Tractor),
         _ => None,
     }
 }

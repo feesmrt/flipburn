@@ -901,6 +901,15 @@ impl Vessel {
         }
     }
 
+    /// Changes the velocity at once by `dv` (m/s, ecliptic axes): the push of something that is
+    /// not an engine, such as the tractor beam, which pushes the ship back as much as it pulls.
+    /// Nothing while the clamps of a port hold the ship or after an impact.
+    pub fn kick(&mut self, dv: Vec3) {
+        if self.core.impact.is_none() && self.core.docked.is_none() {
+            self.core.state.vel += dv;
+        }
+    }
+
     /// Puts the ship somewhere else at once, at the tick `ticks` (never an earlier one than now):
     /// heliocentric `pos` and `vel`, `attitude` without rotation. Every autopilot, plan, aiming
     /// aid and docking is dropped; the ship coasts. Fuel, hull and programs stay. For the jump of a

@@ -73,4 +73,6 @@ buffer in the program's memory before each call; `aim` is called three times,
 once for each number of its point. The arrays of chapter 7 use the same buffer;
 `steer` is called once per array. Its readings are rounded to a tenth of a
 degree, so a ship at rest asks the same question again and the answer comes from
-the cache. A result that is not finite stops the program.
+the cache. The tractor beam of chapter 8 also uses the buffer (count, free room
+and load of the hold, then the pieces); `pull` is called three times: for the
+force and for the two numbers of `Memory`, which the host keeps and saves. A result that is not finite stops the program.

@@ -181,8 +181,9 @@ own design, is built and then tried by the user.
       (`docs/superpowers/specs/2026-12-31-trade-and-story-design.md`, book `guide/trade.md`): built;
       markets of Ceres and Vesta wait for their stations; feel, balance and understandability
       still to be judged
-- [ ] 5. Mining: shoot small asteroids, collect the pieces with the tractor beam (part
-      of the ship from the start, its program is missing)
+- [x] 5. Mining (`docs/superpowers/specs/2026-12-31-mining-design.md`, book `guide/mining.md`):
+      four fields, guns break rocks, the tractor beam hauls the pieces in, chapter 8 or 25,000 Cr
+      for its program. Feel, motion, balance and understandability still to be judged
 - [ ] 6. Other ships on real routes between the stations
 - [ ] 7. Larger programs that remember things: own autopilot, docking, trade routes
 

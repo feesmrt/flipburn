@@ -48,6 +48,7 @@ mod instruments;
 mod keymap;
 mod map;
 mod menu;
+mod mining;
 mod outage;
 mod perf;
 mod planets;
@@ -231,6 +232,7 @@ fn main() {
         rocks::RocksPlugin,
         defence_hud::DefenceHudPlugin,
     ));
+    app.add_plugins(mining::MiningPlugin);
     app.insert_resource(ClearColor(Color::BLACK))
         .insert_resource(Initial(voyage.pending))
         .insert_resource(Game(Mutex::new(voyage)))
@@ -296,10 +298,11 @@ fn main() {
                     instruments::hold_note,
                     (dock_panel::update, dock_panel::map_button),
                     defence_hud::panel,
+                    mining::panel,
                 )
                     .chain(),
                 ui::markers,
-                (defence_hud::marks, rocks::draw).chain(),
+                (defence_hud::marks, mining::draw, rocks::draw).chain(),
             )
                 .chain(),
         )

@@ -448,7 +448,10 @@ fn close_range(
     frame: &MapFrame,
     options: &Options,
 ) -> Option<(Rect, Radar)> {
-    let display = voyage.defence_display().filter(|d| d.alarm.is_some())?;
+    let display = voyage
+        .defence_display()
+        .filter(|d| d.alarm.is_some())
+        .or_else(|| mission::mining::panel::radar_display(voyage))?;
     let panel = frame.defence.as_ref()?;
     let layout = options.layout(eye.window);
     let whole = layout.close_range(panel, f64::INFINITY);

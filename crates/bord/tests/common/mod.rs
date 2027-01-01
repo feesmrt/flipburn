@@ -3,6 +3,13 @@
 use bord::{Abort, Problem, Program, System, compile, compile_for};
 use std::sync::Arc;
 
+/// The body of the sabotaged function of chapter 8 with both places put right.
+pub const WORTH_FIX: &str = "if p.mass > hold.free {
+    return false;
+}
+let nearly_full = hold.free < 10.0;
+!nearly_full || p.value() >= 80.0 * p.mass";
+
 /// The corrected functions of the two debugging tasks.
 pub const COMPASS_FIX: &str = "if degrees > 180.0 { degrees - 360.0 } else { degrees }";
 pub const SENSOR_FIX: &str = "(a + b + c) / 3.0";
@@ -60,6 +67,7 @@ pub fn solution(system: System, number: usize) -> &'static str {
     match (system, number) {
         (System::Defence, 1) => return URGENT_FIX,
         (System::Defence, 2) => return AIM_BODY,
+        (System::Tractor, 2) => return WORTH_FIX,
         _ => {}
     }
     let tip = system.chapter().tasks[number].tips[2].get();

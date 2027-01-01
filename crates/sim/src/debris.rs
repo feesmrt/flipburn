@@ -311,7 +311,7 @@ impl Field {
 
 /// When within the tick a point at `offset` moving with `speed` first comes within `radius` of the
 /// origin, in s.
-fn touch(offset: Vec3, speed: Vec3, radius: f64) -> Option<f64> {
+pub(crate) fn touch(offset: Vec3, speed: Vec3, radius: f64) -> Option<f64> {
     let c = offset.dot(offset) - radius * radius;
     if c <= 0.0 {
         return Some(0.0);

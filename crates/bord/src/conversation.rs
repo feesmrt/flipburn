@@ -398,7 +398,10 @@ pub fn answer(question: &str, context: &Context) -> Answer {
     let stores_value = lang::current() == Lang::English
         && words.iter().any(|w| ["value", "number", "result"].contains(&w.as_str()));
     // Lead and miss only mean something where there are rocks.
-    let lists = matches!(context.system, System::Scanner | System::Defence | System::Solar);
+    let lists = matches!(
+        context.system,
+        System::Scanner | System::Defence | System::Solar | System::Tractor
+    );
     let applies = |first_item: &str| {
         (!lists || first_item != "&" && first_item != "schleife")
             && (context.system == System::Defence

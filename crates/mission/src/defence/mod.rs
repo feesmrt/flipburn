@@ -23,20 +23,20 @@ mod voyage;
 pub use display::{Display, Mark};
 pub use drill::{DrillReport, Flaw, PASS_HULL};
 pub use fire::{Gunner, RockView};
-pub(crate) use save::{read, write};
+pub(crate) use save::{read, read_turrets, real, row, turrets, whole, write};
 pub use sim::debris::{Event, Rock, Round, Size, Strike};
 pub use swarm::Frequency;
 pub use turret::{TRAVERSE, Turret};
 pub use voyage::{
-    ALARM_HINT, EMPTY_HINT, HIT_HINT, NO_PRACTICE_HINT, OVER_HINT, PRACTICE_DISTANCE,
-    SWARM_DISTANCE,
+    ALARM_HINT, EMPTY_HINT, HIT_HINT, NO_AUTOMATIC_HINT, NO_PRACTICE_HINT, OVER_HINT,
+    PRACTICE_DISTANCE, SWARM_DISTANCE,
 };
 
 use crate::fleet::design;
 use mounts::Mount;
 use sim::{
     Quat, ShipId, Vec3,
-    debris::{Field, TICK},
+    debris::{Field, Rng, TICK},
 };
 use std::sync::Arc;
 
@@ -77,6 +77,16 @@ pub struct Env {
     pub from: Quat,
     /// Attitude at its end.
     pub to: Quat,
+}
+
+/// Something to shoot at that is not a swarm: a rock of a field, relative to the ship in
+/// ecliptic axes.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Target {
+    pub id: u32,
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub radius: f64,
 }
 
 /// What happened in a tick that the player should hear of.
@@ -318,6 +328,19 @@ impl Defence {
         }
     }
 
+    pub(crate) fn set_selected(&mut self, rock: Option<u32>) {
+        self.selected = rock;
+    }
+
+    pub(crate) fn set_tick(&mut self, tick: u64) {
+        self.tick = tick;
+    }
+
+    /// The hull takes `percent` of damage from something other than a swarm.
+    pub(crate) fn scrape(&mut self, percent: u32) {
+        self.hull = self.hull.saturating_sub(percent);
+    }
+
     /// The fire key is held or let go.
     pub fn set_fire(&mut self, held: bool) {
         self.fire = held;
@@ -467,7 +490,10 @@ impl Defence {
                 self.order = self.ask(&*gunner, env);
             }
             return match &self.order {
-                Some(order) => fire::ordered(&self.field, order, self.tick, mounts, attitude),
+                Some(order) => {
+                    let rock = self.field.rocks.iter().find(|r| r.id == order.rock);
+                    fire::ordered(rock.map(|r| (r.pos, r.vel)), order, self.tick, mounts, attitude)
+                }
                 None => vec![None; mounts.len()],
             };
         }
@@ -483,7 +509,10 @@ impl Defence {
         let target =
             self.selected.or_else(|| self.by_urgency().first().copied().filter(|_| self.fire));
         match target {
-            Some(id) => fire::all_on(&self.field, id, mounts, attitude, self.fire),
+            Some(id) => match self.field.rocks.iter().find(|r| r.id == id) {
+                Some(r) => fire::all_on((id, r.pos, r.vel), mounts, attitude, self.fire),
+                None => vec![None; mounts.len()],
+            },
             None => vec![None; mounts.len()],
         }
     }
@@ -495,7 +524,6 @@ impl Defence {
 
     /// Asks the program of the player.
     fn ask(&mut self, gunner: &dyn Gunner, env: Env) -> Option<fire::Order> {
-        let attitude = env.from;
         let views: Vec<RockView> = self
             .field
             .rocks
@@ -513,8 +541,17 @@ impl Defence {
                 }
             })
             .collect();
-        let chosen = gunner.choose(&views);
-        self.record.choice(&views, chosen);
+        self.order_of(gunner, &views, env.from)
+    }
+
+    fn order_of(
+        &mut self,
+        gunner: &dyn Gunner,
+        views: &[RockView],
+        attitude: Quat,
+    ) -> Option<fire::Order> {
+        let chosen = gunner.choose(views);
+        self.record.choice(views, chosen);
         let view = views.get(chosen?)?;
         let point = gunner.aim(view)?;
         let finite = [point.x, point.y, point.z].iter().all(|x| x.is_finite());
@@ -538,7 +575,23 @@ impl Defence {
     /// Turns the guns and fires the rounds due in this tick.
     fn shoot(&mut self, env: Env, out: &mut Outcome) {
         let tasks = self.tasks(env);
-        let attitude = env.from;
+        let mut rng = self.field.rng;
+        for round in self.fire_guns(tasks, env.from, &mut rng, &mut out.empty) {
+            self.field.fire(round);
+        }
+        self.field.rng = rng;
+    }
+
+    /// Turns the guns towards their tasks and returns the rounds that leave them, relative to the
+    /// ship.
+    fn fire_guns(
+        &mut self,
+        tasks: Vec<Option<fire::Task>>,
+        attitude: Quat,
+        rng: &mut Rng,
+        empty: &mut bool,
+    ) -> Vec<Round> {
+        let mut rounds = Vec::new();
         for (gun, task) in tasks.into_iter().enumerate() {
             let mount = &self.mounts()[gun];
             let turret = &mut self.turrets[gun];
@@ -560,13 +613,12 @@ impl Defence {
             turret.flash = true;
             let aim = attitude.rotate(turret.direction(mount));
             // Two numbers from a normal distribution (Box and Muller).
-            let rng = &mut self.field.rng;
             let size = (-2.0 * (1.0 - rng.unit()).ln()).sqrt() * fire::SPREAD;
             let (s, c) = (std::f64::consts::TAU * rng.unit()).sin_cos();
             let side = aim.cross(if aim.z.abs() < 0.9 { Vec3::Z } else { sim::attitude::NOSE });
             let side = side.normalize();
             let scattered = (aim + side * (size * c) + aim.cross(side) * (size * s)).normalize();
-            self.field.fire(Round {
+            rounds.push(Round {
                 pos: attitude.rotate(mount.pivot()) + aim * mount.muzzle(),
                 vel: scattered * fire::MUZZLE_SPEED,
                 age: 0,
@@ -574,8 +626,77 @@ impl Defence {
                 gun: gun as u8,
             });
             self.ammunition -= 1;
-            out.empty |= self.ammunition == 0;
+            *empty |= self.ammunition == 0;
         }
+        rounds
+    }
+
+    /// One tick of the guns on the rocks of a field: the chosen one, or the nearest while the
+    /// fire key is held; a program of the player takes them instead while the automatic defence
+    /// is on. Returns the rounds fired, relative to the ship.
+    pub(crate) fn field_tick(
+        &mut self,
+        targets: &[Target],
+        attitude: Quat,
+        tick: u64,
+        rng: &mut Rng,
+    ) -> Vec<Round> {
+        self.tick = tick;
+        if self.selected.is_some_and(|id| !targets.iter().any(|t| t.id == id)) {
+            self.selected = None;
+        }
+        let mounts = self.mounts();
+        let tasks = if targets.is_empty() {
+            vec![None; mounts.len()]
+        } else if let Some(gunner) = self.gunner.clone().filter(|_| self.automatic && !self.fire) {
+            if self.tick.is_multiple_of(fire::GUNNER_TICKS) {
+                let views: Vec<RockView> = targets
+                    .iter()
+                    .map(|t| {
+                        let (miss, time) = fire::closest(t.pos, t.vel, Vec3::ZERO);
+                        RockView {
+                            id: t.id,
+                            position: t.pos,
+                            velocity: t.vel,
+                            radius: t.radius,
+                            time_to_hit: None,
+                            miss,
+                            time,
+                        }
+                    })
+                    .collect();
+                self.order = self.order_of(&*gunner, &views, attitude);
+            }
+            match &self.order {
+                Some(order) => {
+                    let rock = targets.iter().find(|t| t.id == order.rock);
+                    let rock = rock.map(|t| (t.pos, t.vel));
+                    fire::ordered(rock, order, self.tick, mounts, attitude)
+                }
+                None => vec![None; mounts.len()],
+            }
+        } else {
+            let nearest = || {
+                targets
+                    .iter()
+                    .min_by(|a, b| {
+                        (a.pos.length() - a.radius).total_cmp(&(b.pos.length() - b.radius))
+                    })
+                    .map(|t| t.id)
+            };
+            let chosen = self.selected.or_else(|| nearest().filter(|_| self.fire));
+            match targets.iter().find(|t| Some(t.id) == chosen) {
+                Some(t) => fire::all_on((t.id, t.pos, t.vel), mounts, attitude, self.fire),
+                None => vec![None; mounts.len()],
+            }
+        };
+        let mut empty = false;
+        self.fire_guns(tasks, attitude, rng, &mut empty)
+    }
+
+    /// The tick the state belongs to.
+    pub(crate) fn tick_now(&self) -> u64 {
+        self.tick
     }
 
     /// Time passes without anything in flight: the guns go to rest and the station works.

@@ -17,7 +17,7 @@ use crate::{
     hud, orbit,
     scene::reference_body,
     station::{BESIDE, Site},
-    voyage::{CONFIRM_TIME, EMERGENCY_G, FRESH_HINT, MANUAL_WARP, RESTART_HINT, station_of},
+    voyage::{CONFIRM_TIME, EMERGENCY_G, FRESH_HINT, MANUAL_WARP, RESTART_HINT, anchor_of},
 };
 use lang::t;
 use serde_json::Value;
@@ -695,6 +695,12 @@ impl Voyage {
                 docking::distance(self.ship_id(), &station, ship, attitude) <= docking::RANGE
                     && speed < THERE_SPEED
             }
+            Destination::Field(field) => {
+                let middle =
+                    crate::mining::centre(&crate::mining::anchor(&self.origin, field), ship.t);
+                (ship.pos - middle.pos).length() <= 1e3
+                    && (ship.vel - middle.vel).length() < THERE_SPEED
+            }
             Destination::Planet(body) => {
                 let Some(radius) = parking_radius(body) else { return false };
                 let o = orbit::around(body, ship);
@@ -707,7 +713,7 @@ impl Voyage {
 
     fn goal(&self, destination: Destination) -> Goal {
         Goal {
-            station: destination.site().map(|s| station_of(&self.origin, s)),
+            station: anchor_of(&self.origin, destination),
             body: destination.body(),
             radius: destination.orbit_radius().unwrap_or_default(),
         }
@@ -1367,10 +1373,12 @@ mod tests {
             let radius = match to {
                 Destination::Planet(body) => parking_radius(body).unwrap(),
                 Destination::Station(site) => site.orbit_radius(),
+                Destination::Field(_) => unreachable!("the scan has no fields"),
             };
             let back = match to {
                 Destination::Planet(body) => From::Orbit(body, radius),
                 Destination::Station(site) => From::Beside(site),
+                Destination::Field(_) => unreachable!("the scan has no fields"),
             };
             for g in [0.3, 0.1] {
                 let t = scan(60, |k| leg_from(near[k % 2], to, radius, g, k));

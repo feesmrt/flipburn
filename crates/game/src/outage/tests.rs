@@ -88,8 +88,41 @@ fn hint(system: System, task: usize) -> &'static str {
     tip.split_once("durch: ").map_or(tip, |(_, code)| code)
 }
 
-fn open_tasks(state: &State) -> [Option<usize>; 7] {
+fn open_tasks(state: &State) -> [Option<usize>; 8] {
     System::ALL.map(|s| state.session.open_task(s))
+}
+
+/// The beam with the last hints, and the trial that ends the chapter.
+fn chapter_eight(state: &mut State, v: &mut Voyage) {
+    let beam = System::Tractor;
+    let mut source = beam.chapter().template.get().to_string();
+    source = source.replacen("    None\n}", &format!("    {}\n}}", hint(beam, 0)), 1);
+    save(state, v, beam, &source);
+    assert_eq!(open_tasks(state)[7], Some(1));
+    source = source.replacen("    1.0\n}", &format!("    {}\n}}", hint(beam, 1)), 1);
+    save(state, v, beam, &source);
+    assert_eq!(open_tasks(state)[7], Some(1), "only after the trial");
+    state.toggle_trial(v);
+    assert!(v.trying_beam());
+    // A second time ends it.
+    state.toggle_trial(v);
+    assert!(!v.trying_beam());
+    state.toggle_trial(v);
+    for _ in 0..4000 {
+        state.connect(v);
+        v.advance(0.1);
+        state.check(v);
+        if !v.trying_beam() {
+            break;
+        }
+    }
+    assert_eq!(open_tasks(state)[7], Some(2));
+    let wrong =
+        "    let nearly_full = hold.load < 10.0;\n    !nearly_full || p.value() < 80.0 * p.mass";
+    assert!(source.contains(wrong), "{source}");
+    source = source.replacen(wrong, &format!("    {}", hint(beam, 2)), 1);
+    save(state, v, beam, &source);
+    assert_eq!(open_tasks(state)[7], None);
 }
 
 /// Chapter 4 with the last hints, ignited as with the comma key.
@@ -133,7 +166,10 @@ fn opened_up(state: &mut State, v: &mut Voyage) {
     assert!(!text.contains("Triebwerksflamme"), "{text}");
     assert_eq!(v.story_message(), Some(mission::story::Message::Harbor));
     let line = state.session.projects(200).join(" ");
-    assert_eq!(line, "Projekte: Scanner 0/3 · Abwehr 0/3 · Solarzellen 0/3 · Punkt: Terminal");
+    assert_eq!(
+        line,
+        "Projekte: Scanner 0/3 · Abwehr 0/3 · Solarzellen 0/3 · Traktorstrahl 0/3 · Punkt: Terminal"
+    );
     // Scanner, defence and arrays are all there to be solved.
     assert!(System::ALL.into_iter().all(|s| state.session.is_unlocked(s)));
 }
@@ -183,7 +219,7 @@ fn chapter_six(state: &mut State, v: &mut Voyage) {
                   if on_course(r) && r.time < soonest {\n            best = Some(index);\n            \
                   soonest = r.time;\n        }\n    }\n    best";
     let aim = "let t = r.distance / SHOT_SPEED;\n    r.position + r.velocity * t";
-    assert!(systems(&state.session).drill && !systems(&state.session).guns && !v.armed());
+    assert!(systems(&state.session).drill && !systems(&state.session).guns && !v.defended());
     let mut source = guns.chapter().template.to_string();
     for (task, (name, body)) in
         [("on_course", hint(guns, 0)), ("most_urgent", urgent), ("aim", aim)]
@@ -211,7 +247,7 @@ fn chapter_six(state: &mut State, v: &mut Voyage) {
     }
     assert_eq!(open_tasks(state)[5], None);
     state.connect(v);
-    assert!(state.retry.is_none() && systems(&state.session).guns && v.armed());
+    assert!(state.retry.is_none() && systems(&state.session).guns && v.defended());
 }
 
 fn chapter_seven(state: &mut State, v: &mut Voyage) {
@@ -287,7 +323,7 @@ fn releases_follow_the_tasks() {
 }
 
 #[test]
-fn a_beginner_gets_through_all_seven_chapters_from_fresh_templates() {
+fn a_beginner_gets_through_all_eight_chapters_from_fresh_templates() {
     let dir = Folder::new("weg");
     let mut outage = Outage::in_folder(dir.0.clone());
     let state = outage.state();
@@ -297,7 +333,7 @@ fn a_beginner_gets_through_all_seven_chapters_from_fresh_templates() {
         let chapter = system.chapter();
         assert_eq!(fs::read_to_string(dir.0.join(chapter.file)).unwrap(), chapter.template.get());
     }
-    assert_eq!(open_tasks(state), [Some(0); 7]);
+    assert_eq!(open_tasks(state), [Some(0); 8]);
     assert!(!state.electricity(1.0).on);
 
     let not = System::EmergencyPower;
@@ -368,12 +404,13 @@ fn a_beginner_gets_through_all_seven_chapters_from_fresh_templates() {
     chapter_six(state, &mut v);
     a_crashed_gunner_gives_back_the_guns(state, &mut v);
     chapter_seven(state, &mut v);
-    assert_eq!(open_tasks(state), [None; 7]);
+    chapter_eight(state, &mut v);
+    assert_eq!(open_tasks(state), [None; 8]);
 
     // At the next start everything is still there.
     state.save();
     let mut again = Outage::in_folder(dir.0.clone());
-    assert_eq!(open_tasks(again.state()), [None; 7]);
+    assert_eq!(open_tasks(again.state()), [None; 8]);
     assert_eq!(fs::read_to_string(dir.0.join("manual_control.rs")).unwrap(), source);
 }
 

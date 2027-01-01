@@ -76,7 +76,9 @@ pub fn to_json(look: &Look, label: Label) -> Value {
 /// where the planet itself is meant although it has a station.
 pub(crate) fn write_destination(out: &mut Value, destination: Destination) {
     out["destination"] = json!(format!("{:?}", destination.body()));
-    if destination != Destination::usual(destination.body()) {
+    if let Destination::Field(_) = destination {
+        out["field"] = json!(true);
+    } else if destination != Destination::usual(destination.body()) {
         out["planet"] = json!(true);
     }
 }
@@ -86,6 +88,10 @@ pub(crate) fn write_destination(out: &mut Value, destination: Destination) {
 pub(crate) fn read_destination(v: &Value) -> Option<Destination> {
     let name = v["destination"].as_str()?;
     let body = Body::ALL.into_iter().find(|b| format!("{b:?}") == name)?;
+    if let Some(mark) = v.get("field") {
+        let field = crate::mining::FieldSite::at(body)?;
+        return mark.as_bool().filter(|&f| f).map(|_| Destination::Field(field));
+    }
     match v.get("planet") {
         None => Some(Destination::usual(body)),
         Some(mark) => mark.as_bool().map(|planet| {

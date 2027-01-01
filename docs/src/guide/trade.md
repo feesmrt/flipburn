@@ -79,6 +79,7 @@ cannot be read, and it never touches your file.
 | Solar arrays | 20,000 Cr | folds and turns the arrays, as chapter 7 |
 | Defence | 30,000 Cr | the built-in fire control, as chapter 6 |
 | Autopilot | 45,000 Cr | up to 0.3 g instead of 0.1 g |
+| Tractor beam | 25,000 Cr | the built-in beam program, as chapter 8 |
 
 Once your own program for the same system is finished, the terminal (`.`) has a
 button that shows which one runs, *Bought* or *Own*, and switches between them.

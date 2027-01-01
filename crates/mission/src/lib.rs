@@ -39,6 +39,7 @@ pub mod light;
 pub mod look;
 pub mod map;
 pub mod menu;
+pub mod mining;
 pub mod model;
 pub mod noise;
 pub mod orbit;

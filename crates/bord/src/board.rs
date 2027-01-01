@@ -10,7 +10,7 @@
 
 use crate::{
     Check, Object, Problem, Program, Progress, RunState, System,
-    program::{call_text, value},
+    program::{call_text, record, value},
     solar,
     source_text::SourceText,
     systems::Kind,
@@ -21,6 +21,7 @@ use mission::{
     array_control::{Flaw as SunFlaw, Phase, Report as ExerciseReport},
     burn::{self, Burn, End},
     defence::{DrillReport, Flaw, PASS_HULL, RockView},
+    mining::{HoldView, Memory, PieceView, TrialFlaw, TrialReport},
 };
 use sim::Vec3;
 use std::{collections::VecDeque, path::Path, sync::Arc};
@@ -201,6 +202,10 @@ pub struct Session {
     exercise: Option<(Phase, u32)>,
     /// How the last exercise went.
     exercise_report: Option<ExerciseReport>,
+    /// A trial of the tractor beam is running.
+    trial: bool,
+    /// How the last trial went.
+    trial_report: Option<TrialReport>,
 }
 
 /// Speed of a round, as the player's program has it, m/s.
@@ -405,6 +410,24 @@ fn rock_mismatch(case: &Case, is: f64, point: Vec3) -> Option<String> {
     }
 }
 
+/// Why a trial of the beam was not passed.
+fn trial_flaw_text(flaw: TrialFlaw) -> &'static str {
+    match flaw {
+        TrialFlaw::NeverPulled => t!(
+            "Der Strahl hat nie gezogen. Prüfe, was choose nennt und was pull liefert.",
+            "The beam never pulled. Check what choose names and what pull returns."
+        ),
+        TrialFlaw::TooFast => t!(
+            "Ein Stück kam zu schnell an und ist abgeprallt. pull muss früher bremsen.",
+            "A piece arrived too fast and bounced off. pull has to brake earlier."
+        ),
+        TrialFlaw::Missed => t!(
+            "Die Zeit ist um, und Stücke sind noch draußen. Zieh stärker, solange sie weit weg sind.",
+            "Time is up and pieces are still out there. Pull harder while they are far away."
+        ),
+    }
+}
+
 /// Why a practice was not passed.
 fn flaw_text(flaw: Flaw) -> &'static str {
     match flaw {
@@ -568,7 +591,9 @@ impl std::fmt::Debug for Finding {
 impl Finding {
     fn text(&self) -> String {
         let Self { system, case, is, point, .. } = *self;
-        let mut text = if system == System::Solar {
+        let mut text = if system == System::Tractor {
+            beam_mismatch(case, is).unwrap_or_default()
+        } else if system == System::Solar {
             solar::mismatch(case, is, &self.motors[..case.arrays.len()]).unwrap_or_default()
         } else if system == System::Defence {
             rock_mismatch(case, is, point).unwrap_or_default()
@@ -613,6 +638,87 @@ fn objects_of(case: &Case) -> Vec<Object> {
 
 /// The first deviation from the fixed test values of a task; `Err(None)` if the
 /// program has died.
+/// A piece of a fixed test as the beam sees it.
+fn test_piece(p: [f64; 4]) -> PieceView {
+    let [distance, speed, mass, price] = p;
+    PieceView { id: 1, distance, speed, mass, price, kind: sim::mining::Kind::Iron }
+}
+
+/// The answer to a fixed case of chapter 8; `None` if the program has died.
+fn beam_answer(case: &Case, program: &Program) -> Option<f64> {
+    let records: Vec<_> = case.pieces.iter().map(|&p| record(&test_piece(p))).collect();
+    let [a, b, _] = case.args;
+    match case.function {
+        0 => program.call_choose(&records),
+        1 => program.call_pull(records[0], Memory { distance: a, note: b }, 0),
+        _ => {
+            let hold = HoldView { free: a, load: b };
+            program.call_worth_it(records[0], hold).map(|w| f64::from(u8::from(w)))
+        }
+    }
+}
+
+/// What is wrong with an answer of chapter 8, `None` if it fits.
+fn beam_mismatch(case: &Case, is: f64) -> Option<String> {
+    let [a, b, _] = case.args;
+    let piece = |p: &[f64; 4]| {
+        let [distance, speed, mass, price] = *p;
+        t!(
+            format!("{distance:.0} m, {speed:.1} m/s, {mass:.1} t zu {price:.0}"),
+            format!("{distance:.0} m, {speed:.1} m/s, {mass:.1} t at {price:.0}")
+        )
+    };
+    match case.expected {
+        Expect::Object(wanted) => {
+            let wanted = wanted.map_or(-1.0, |n| n as f64);
+            if is == wanted {
+                return None;
+            }
+            let list: Vec<String> = case.pieces.iter().map(piece).collect();
+            let list = if list.is_empty() {
+                t!("einer leeren Liste", "an empty list").to_string()
+            } else {
+                list.join("; ")
+            };
+            let (wanted, is) = (value(Kind::Index, wanted), value(Kind::Index, is));
+            Some(t!(
+                format!("Bei {list} sollte choose {wanted} liefern, dein Programm liefert {is}."),
+                format!("With {list}, choose should return {wanted}, but yours returns {is}.")
+            ))
+        }
+        Expect::Positive if is <= 0.0 => Some(t!(
+            format!(
+                "Ein Stück in {a:.0} m, das steht, muss der Strahl heranziehen. pull liefert {is:.2}."
+            ),
+            format!("A piece at rest {a:.0} m out has to be pulled in. pull returns {is:.2}.")
+        )),
+        Expect::Negative if is >= 0.0 => {
+            let speed = case.pieces[0][1];
+            Some(t!(
+                format!(
+                    "10 m vor der Luke mit {speed:.0} m/s muss gebremst werden (unter 0). pull liefert {is:.2}."
+                ),
+                format!(
+                    "10 m from the hatch at {speed:.0} m/s it has to brake (below 0). pull returns {is:.2}."
+                )
+            ))
+        }
+        Expect::Equals(wanted) if (is - wanted).abs() > 0.5 => {
+            let p = piece(&case.pieces[0]);
+            let (wanted, is) = (wanted != 0.0, is != 0.0);
+            Some(t!(
+                format!(
+                    "Frei {a:.1} t, an Bord {b:.1} t, Stück {p}: worth_it sollte {wanted} liefern, dein Programm liefert {is}."
+                ),
+                format!(
+                    "{a:.1} t free, {b:.1} t aboard, piece {p}: worth_it should return {wanted}, but yours returns {is}."
+                )
+            ))
+        }
+        _ => None,
+    }
+}
+
 fn check_cases(system: System, number: usize, program: &Program) -> Result<(), Option<Finding>> {
     let chapter = system.chapter();
     for case in chapter.tasks[number].cases {
@@ -620,6 +726,13 @@ fn check_cases(system: System, number: usize, program: &Program) -> Result<(), O
             let (point, motors) = (Vec3::ZERO, [0.0; 3]);
             Some(Finding { system, case, is, point, motors, returns_inside_loop, warning: false })
         };
+        if system == System::Tractor {
+            let is = beam_answer(case, program).ok_or(None)?;
+            if beam_mismatch(case, is).is_none() {
+                continue;
+            }
+            return Err(finding(is, false));
+        }
         if system == System::Solar {
             let (is, motors) = solar::answer(case, program).ok_or(None)?;
             if solar::mismatch(case, is, &motors[..case.arrays.len()]).is_none() {
@@ -869,6 +982,9 @@ impl Session {
         if system == System::Solar {
             self.exercise_report = None;
         }
+        if system == System::Tractor {
+            self.trial_report = None;
+        }
         if system == System::Engine {
             self.report = None;
         }
@@ -1032,6 +1148,32 @@ impl Session {
         }
     }
 
+    /// Whether the player's program can be tried on practice pieces now.
+    pub fn can_trial(&self) -> bool {
+        let system = System::Tractor;
+        self.is_unlocked(system) && self.programs[system.number()].is_some()
+    }
+
+    /// Once per frame: whether a trial of the beam is running.
+    pub fn set_trial(&mut self, running: bool) {
+        self.trial = running;
+    }
+
+    /// A trial of the beam has ended. Passed, it is the check in flight of the second task.
+    pub fn record_trial(&mut self, report: TrialReport) {
+        let system = System::Tractor;
+        self.trial = false;
+        self.trial_report = Some(report);
+        if report.passed
+            && self.awaiting_flight[system.number()]
+            && let Some(n) = self.open_task(system)
+        {
+            self.awaiting_flight[system.number()] = false;
+            self.solve(system, n);
+            self.evaluate(system);
+        }
+    }
+
     /// A reading for manual control: flight time in s, turn rate in °/s, whether
     /// H is on and whether a turn key is held.
     pub fn record_rotation(&mut self, time_at: f64, rotation: f64, hold: bool, key_down: bool) {
@@ -1050,6 +1192,7 @@ impl Session {
     pub fn new_attempt(&mut self) {
         (self.drill, self.drill_report) = (None, None);
         (self.exercise, self.exercise_report) = (None, None);
+        (self.trial, self.trial_report) = (false, None);
         self.attitude_check.new_attempt();
         self.brake_check = BrakeCheck::default();
         (self.burn, self.report) = (None, None);
@@ -1228,16 +1371,18 @@ impl Session {
         let open_task = self.open_task(system);
         // While rocks are coming the board stays small: they are what to watch.
         let drilling = self.drill.is_some() && system == System::Defence
-            || self.exercise.is_some() && system == System::Solar;
+            || self.exercise.is_some() && system == System::Solar
+            || self.trial && system == System::Tractor;
         let drilling = drilling && !a.terminal;
         // Once the trial is what it is about, it comes without the text before it, which on a
         // small board would push it out of sight.
         let tried = match system {
             System::Defence => self.drill.is_some() || self.drill_report.is_some(),
             System::Solar => self.exercise.is_some() || self.exercise_report.is_some(),
+            System::Tractor => self.trial || self.trial_report.is_some(),
             _ => false,
         };
-        let flies = matches!(system, System::Defence | System::Solar);
+        let flies = matches!(system, System::Defence | System::Solar | System::Tractor);
         let trial = flies && !a.terminal && (tried || self.awaiting_flight[system.number()]);
         match open_task {
             _ if trial => {}
@@ -1346,6 +1491,9 @@ impl Session {
         }
         if a.system == System::Solar {
             self.sun_practice(out);
+        }
+        if a.system == System::Tractor {
+            self.haul_practice(out);
         }
         if let Some(findings) = &self.findings[s] {
             out.paragraph(&findings.text(), Tone::Caution, 1.0);
@@ -1500,6 +1648,51 @@ impl Session {
             let text = t!(
                 "Die Rechnung stimmt. Jetzt die Übung: Terminal schließen (Esc), dann Taste T.",
                 "The math is right. Now the exercise: close the terminal (Esc), then the T key."
+            );
+            out.paragraph(text, Tone::Good, 1.0);
+        }
+    }
+
+    /// The trial of the beam: running, over, or still to come.
+    fn haul_practice(&self, out: &mut Page) {
+        let system = System::Tractor;
+        if self.trial {
+            let text = t!(
+                "PROBE LÄUFT: sechs Übungsstücke, der Strahl holt sie.",
+                "TRIAL RUNNING: six practice pieces, the beam fetches them."
+            );
+            out.paragraph(text, Tone::Caution, 1.0);
+        } else if let Some(report) = self.trial_report {
+            let TrialReport { loaded, wanted, bounced, passed, flaw } = report;
+            let text = if passed {
+                t!(
+                    format!("Probe bestanden: {loaded} von {wanted} Stücken an Bord."),
+                    format!("Trial passed: {loaded} of {wanted} pieces aboard.")
+                )
+            } else {
+                t!(
+                    format!(
+                        "Probe nicht bestanden: {loaded} von {wanted} Stücken, {bounced} \
+                         abgeprallt."
+                    ),
+                    format!(
+                        "Trial not passed: {loaded} of {wanted} pieces, {bounced} bounced off."
+                    )
+                )
+            };
+            out.paragraph(&text, if passed { Tone::Good } else { Tone::Problem }, 1.0);
+            if let Some(flaw) = flaw {
+                out.paragraph(trial_flaw_text(flaw), Tone::Caution, 1.0);
+                let text = t!(
+                    "Passiert ist nichts. Ändere den Code (.) und starte mit Shift+B neu.",
+                    "No harm done. Change the code (.) and start again with Shift+B."
+                );
+                out.paragraph(text, Tone::Quiet, 1.0);
+            }
+        } else if self.awaiting_flight[system.number()] {
+            let text = t!(
+                "Die Richtung stimmt. Jetzt die Probe: Terminal schließen (Esc), dann Shift+B.",
+                "The direction is right. Now the trial: close the terminal (Esc), then Shift+B."
             );
             out.paragraph(text, Tone::Good, 1.0);
         }

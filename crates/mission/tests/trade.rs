@@ -391,7 +391,7 @@ fn bought_programs_work_and_can_be_switched_back() {
     let mut v = at_harbor();
     assert!(!v.buy_program(Program::Defence), "no money for it");
     let mut v = with(&v, 200_000, 0, None);
-    assert!(!v.armed());
+    assert!(!v.defended());
     assert_eq!(v.autopilot_limit(), Some(EMERGENCY_G));
     for program in Program::ALL {
         assert!(v.buy_program(program));
@@ -399,7 +399,7 @@ fn bought_programs_work_and_can_be_switched_back() {
     }
     let price: u64 = Program::ALL.iter().map(|p| p.price()).sum();
     assert_eq!(money(&v).0, 200_000 - price);
-    assert!(v.armed() && v.defence().automatic());
+    assert!(v.defended() && v.defence().automatic());
     assert_eq!(v.autopilot_limit(), Some(0.3));
     v.step_thrust(50);
     assert_eq!(v.pending.g, 0.3);
@@ -413,7 +413,7 @@ fn bought_programs_work_and_can_be_switched_back() {
     assert!(v.bought(Program::Arrays) && v.bought(Program::Defence));
     let back = load(&save(&v));
     assert_eq!(back.autopilot_limit(), Some(0.3));
-    assert!(back.bought(Program::Defence) && back.armed());
+    assert!(back.bought(Program::Defence) && back.defended());
     // Away from the dock the bought arrays are out by themselves and fold at the key.
     let mut v = back;
     v.press_fresh();

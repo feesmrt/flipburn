@@ -18,7 +18,7 @@
 use lang::Text;
 
 use crate::tasks::{
-    ATTITUDE, DEFENCE, EMERGENCY_POWER, ENGINE, MANUAL_CONTROL, SCANNER, SOLAR, Task,
+    ATTITUDE, DEFENCE, EMERGENCY_POWER, ENGINE, MANUAL_CONTROL, SCANNER, SOLAR, TRACTOR, Task,
 };
 
 /// In the order of the chapters: one becomes available when the previous one is
@@ -40,6 +40,8 @@ pub enum System {
     Defence,
     /// Chapter 7: folding and turning the solar arrays.
     Solar,
+    /// Chapter 8: hauling in pieces with the tractor beam.
+    Tractor,
 }
 
 /// Kind of a value in one of the player's functions.
@@ -73,6 +75,14 @@ pub(crate) enum Kind {
     Array,
     /// The list of the arrays, likewise.
     Arrays,
+    /// One piece near the ship, filled through the frame's buffer.
+    Piece,
+    /// The list of pieces, likewise.
+    Pieces,
+    /// What the program keeps between calls, as two numbers.
+    Memory,
+    /// The hold, likewise through the buffer.
+    Hold,
 }
 
 /// A function the ship calls.
@@ -417,11 +427,54 @@ static CHAPTERS: [Chapter; System::COUNT] = [
             exercise.",
         ),
     },
+    Chapter {
+        name: Text::new("Traktorstrahl", "Tractor Beam"),
+        file: "tractor.rs",
+        template: template!("tractor.rs"),
+        frame: frame!("tractor.rs"),
+        functions: &[
+            Function {
+                name: "choose",
+                signature: "pub fn choose(pieces: &[Piece]) -> Option<usize>",
+                params: &[Kind::Pieces],
+                returns: Kind::Index,
+            },
+            Function {
+                name: "pull",
+                signature: "pub fn pull(p: &Piece, memory: &mut Memory) -> f64",
+                params: &[Kind::Piece, Kind::Memory],
+                returns: Kind::Number,
+            },
+            Function {
+                name: "worth_it",
+                signature: "pub fn worth_it(p: &Piece, hold: &Hold) -> bool",
+                params: &[Kind::Piece, Kind::Hold],
+                returns: Kind::Bool,
+            },
+        ],
+        tasks: &TRACTOR,
+        intro: Text::new(
+            "Draußen liegt Erz in handlichen Stücken, und der Traktorstrahl starrt Löcher in die \
+                 Luft. Sag ihm, was er holen und wie er ziehen soll.",
+            "There is ore lying around in handy pieces, and the tractor beam is staring into space. \
+            Tell it what to fetch and how to pull.",
+        ),
+        outro: Text::new(
+            "Der Strahl holt, was du willst, und nichts davon verbeult mich. Respekt.",
+            "The beam fetches what you want, and none of it dents me. Respect.",
+        ),
+        done_text: Text::new(
+            "Alle drei Aufgaben geschafft: In den Feldern holt dein Programm die Stücke. Shift+T \
+                    schaltet den Strahl ab und an, Shift+B übt.",
+            "All three tasks done: in the fields your program hauls in the pieces. Shift+T switches \
+            the beam off and on, Shift+B practises.",
+        ),
+    },
 ];
 
 impl System {
     /// Number of systems.
-    pub const COUNT: usize = 7;
+    pub const COUNT: usize = 8;
     /// The first chapters, which tell the system failure one after the other. The others are
     /// projects of the free game afterwards, all open at once.
     pub const PROLOGUE: usize = 4;
@@ -434,6 +487,7 @@ impl System {
         Self::Scanner,
         Self::Defence,
         Self::Solar,
+        Self::Tractor,
     ];
 
     /// Position in [`System::ALL`]; the chapter number is one more.

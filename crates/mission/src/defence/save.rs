@@ -61,14 +61,7 @@ pub(crate) fn write(d: &Defence) -> Option<Value> {
             .map(|r| json!([vec3(r.pos), vec3(r.vel), r.age, r.target, r.gun]))
             .collect();
         let courses: Vec<Value> = d.courses.iter().map(|c| json!([c.rock, c.hit])).collect();
-        let turrets: Vec<Value> = d
-            .turrets
-            .iter()
-            .map(|t| {
-                let wanted = t.wanted.map(|(a, b)| [a, b]);
-                json!([t.yaw, t.elevation, t.spin, t.barrels, wanted, t.target, t.load, t.flash])
-            })
-            .collect();
+        let turrets = turrets(d);
         out["field"] = json!({
             "tick": d.tick,
             "since": d.since,
@@ -90,16 +83,59 @@ pub(crate) fn write(d: &Defence) -> Option<Value> {
     Some(out)
 }
 
+/// The poses of the guns.
+pub(crate) fn turrets(d: &Defence) -> Vec<Value> {
+    d.turrets
+        .iter()
+        .map(|t| {
+            let wanted = t.wanted.map(|(a, b)| [a, b]);
+            json!([t.yaw, t.elevation, t.spin, t.barrels, wanted, t.target, t.load, t.flash])
+        })
+        .collect()
+}
+
+/// What [`turrets`] wrote, into `d`.
+pub(crate) fn read_turrets(v: &Value, d: &mut Defence) -> Result<(), String> {
+    let id = |x: &Value, key: &str| whole(x, key, u32::MAX.into()).map(|n| n as u32);
+    let turrets = list(v, "turrets", d.turrets.len())?;
+    if turrets.len() != d.turrets.len() {
+        return Err(bad("turrets"));
+    }
+    for (turret, saved) in d.turrets.iter_mut().zip(turrets) {
+        let [yaw, elevation, spin, barrels, wanted, target, load, flash] =
+            row::<8>(saved, "turrets")?;
+        let angle = |x: &Value| real(x, "turrets", 10.0);
+        let wanted = (!wanted.is_null())
+            .then(|| {
+                let [a, b] = row::<2>(wanted, "turrets")?;
+                Ok::<_, String>((angle(a)?, angle(b)?))
+            })
+            .transpose()?;
+        *turret = Turret {
+            yaw: angle(yaw)?,
+            elevation: angle(elevation)?,
+            spin: angle(spin)?,
+            barrels: angle(barrels)?,
+            wanted,
+            target: (!target.is_null()).then(|| id(target, "turrets")).transpose()?,
+            flash: flash.as_bool().ok_or_else(|| bad("turrets"))?,
+            stow: turret.stow,
+            load: angle(load)?,
+        };
+    }
+    Ok(())
+}
+
 /// The values of an array of exactly this length.
-fn row<'a, const N: usize>(v: &'a Value, key: &str) -> Result<&'a [Value; N], String> {
+pub(crate) fn row<'a, const N: usize>(v: &'a Value, key: &str) -> Result<&'a [Value; N], String> {
     v.as_array().and_then(|a| a.as_slice().try_into().ok()).ok_or_else(|| bad(key))
 }
 
-fn whole(v: &Value, key: &str, max: u64) -> Result<u64, String> {
+pub(crate) fn whole(v: &Value, key: &str, max: u64) -> Result<u64, String> {
     v.as_u64().filter(|&n| n <= max).ok_or_else(|| bad(key))
 }
 
-fn real(v: &Value, key: &str, max: f64) -> Result<f64, String> {
+pub(crate) fn real(v: &Value, key: &str, max: f64) -> Result<f64, String> {
     v.as_f64().filter(|x| x.abs() <= max).ok_or_else(|| bad(key))
 }
 
@@ -201,31 +237,6 @@ pub(crate) fn read(v: &Value, now: u64, ship: ShipId) -> Result<Defence, String>
         let hit = (!hit.is_null()).then(|| whole(hit, "courses", TICKS)).transpose()?;
         d.courses.push(Course { rock: id(rock, "courses")?, hit });
     }
-    let turrets = list(f, "turrets", d.turrets.len())?;
-    if turrets.len() != d.turrets.len() {
-        return Err(bad("turrets"));
-    }
-    for (turret, saved) in d.turrets.iter_mut().zip(turrets) {
-        let [yaw, elevation, spin, barrels, wanted, target, load, flash] =
-            row::<8>(saved, "turrets")?;
-        let angle = |x: &Value| real(x, "turrets", 10.0);
-        let wanted = (!wanted.is_null())
-            .then(|| {
-                let [a, b] = row::<2>(wanted, "turrets")?;
-                Ok::<_, String>((angle(a)?, angle(b)?))
-            })
-            .transpose()?;
-        *turret = Turret {
-            yaw: angle(yaw)?,
-            elevation: angle(elevation)?,
-            spin: angle(spin)?,
-            barrels: angle(barrels)?,
-            wanted,
-            target: (!target.is_null()).then(|| id(target, "turrets")).transpose()?,
-            flash: flash.as_bool().ok_or_else(|| bad("turrets"))?,
-            stow: turret.stow,
-            load: angle(load)?,
-        };
-    }
+    read_turrets(f, &mut d)?;
     Ok(d)
 }

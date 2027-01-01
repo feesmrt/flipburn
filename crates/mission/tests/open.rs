@@ -352,7 +352,11 @@ fn the_players_program_fires_at_a_real_swarm() {
 fn without_the_defence_no_swarms_come() {
     let mut v = open();
     v.set_swarms(Frequency::Often);
-    assert!(!v.armed() && !v.practice_alarm());
+    // The guns are there, but only by hand.
+    assert!(v.armed() && !v.defended() && !v.practice_alarm());
+    let before = v.defence().automatic();
+    v.toggle_automatic();
+    assert_eq!(v.defence().automatic(), before);
     v.autopilot();
     wait(&mut v);
     warp(&mut v, 1_000);

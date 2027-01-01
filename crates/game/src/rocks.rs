@@ -168,6 +168,10 @@ pub fn feed(
     for event in voyage.take_defence_events() {
         fx.0.add(event, attitude);
     }
+    // The rocks of a field break and spark the same way.
+    for event in voyage.take_field_events() {
+        fx.0.add(crate::mining::effect(event), attitude);
+    }
     let destroyed = voyage.crash().is_some();
     fx.0.watch(voyage.defence().rocks());
     if !destroyed {
@@ -203,9 +207,14 @@ pub fn draw(
         Some(since) => since,
         None => voyage.clock().snapshot().remainder * TICK,
     };
+    let field = voyage.field_view().map(|v| v.rounds).unwrap_or_default();
     let defence = voyage.defence();
     let rocks = defence.rocks();
-    let rounds = if crash.is_some() { &[][..] } else { defence.rounds() };
+    let rounds = match defence.rounds() {
+        _ if crash.is_some() => &[][..],
+        [] => &field[..],
+        swarm => swarm,
+    };
     let active = !rocks.is_empty() || !rounds.is_empty() || !fx.0.quiet();
     // Nothing to do, and already tidied up.
     if !active && !*busy {

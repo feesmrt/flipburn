@@ -7,7 +7,9 @@ use bord::{
     Abort, BoardComputer, Context, Conversation, Document, PROGRESS_FILE, Progress, Readout,
     RunState, Session, System, TEMPLATE, Topic, answer, compile_for, migrate, saves, trick,
 };
-use common::{COMPASS_FIX, SENSOR_FIX, german_leftover, load, solar_task, solution, with_body_of};
+use common::{
+    COMPASS_FIX, SENSOR_FIX, WORTH_FIX, german_leftover, load, solar_task, solution, with_body_of,
+};
 use lang::{Lang, Text};
 use std::{
     fs,
@@ -182,10 +184,12 @@ fn steps(system: System) -> Vec<(&'static str, &'static str)> {
         System::Scanner => ["count", "nearby", "nearest"],
         System::Defence => ["on_course", "most_urgent", "aim"],
         System::Solar => ["may_open", "power", "steer"],
+        System::Tractor => ["choose", "pull", "worth_it"],
     };
     let right = |n| match (system, n) {
         (System::Attitude, 1) => COMPASS_FIX,
         (System::Engine, 1) => SENSOR_FIX,
+        (System::Tractor, 2) => WORTH_FIX,
         _ => solution(system, n),
     };
     (0..3).map(|n| (names[n], right(n))).collect()
@@ -234,6 +238,9 @@ fn a_whole_playthrough_in_english_has_no_german() {
                 if system == System::Defence && n == 2 {
                     practices(&mut s, &mut lines);
                 }
+                if system == System::Tractor && n == 1 {
+                    trials(&mut s, &mut lines);
+                }
                 if system == System::Solar && n == 2 {
                     exercises(&mut s, &mut lines);
                 }
@@ -276,6 +283,25 @@ fn a_whole_playthrough_in_english_has_no_german() {
         }
         check_lines(&lines);
     });
+}
+
+/// A trial of the beam running, one failed for every reason and one passed.
+fn trials(s: &mut Session, lines: &mut Vec<String>) {
+    use mission::mining::{TrialFlaw, TrialReport};
+    let system = System::Tractor;
+    s.set_trial(true);
+    board(s, system, Some(&RunState::Running), lines);
+    for flaw in [TrialFlaw::NeverPulled, TrialFlaw::TooFast, TrialFlaw::Missed] {
+        s.record_trial(TrialReport {
+            loaded: 2,
+            wanted: 6,
+            bounced: 1,
+            passed: false,
+            flaw: Some(flaw),
+        });
+        board(s, system, Some(&RunState::Running), lines);
+    }
+    s.record_trial(TrialReport { loaded: 6, wanted: 6, bounced: 0, passed: true, flaw: None });
 }
 
 /// An exercise in every phase, one failed for every reason and one passed.

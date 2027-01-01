@@ -1,7 +1,7 @@
 //! Where a flight goes: a planet, which ends on a parking orbit, or a station, beside which the
 //! ship is held. A station and its planet are two destinations.
 
-use crate::{flight::parking_radius, hud, station::Site};
+use crate::{flight::parking_radius, hud, mining::FieldSite, station::Site};
 use lang::t;
 use sim::Body;
 
@@ -12,6 +12,8 @@ pub enum Destination {
     Planet(Body),
     /// Beside the station, on its orbit.
     Station(Site),
+    /// In the middle of a field of rocks.
+    Field(FieldSite),
 }
 
 /// Where one can fly, in the order of the choice. For the planets the autopilot always found a
@@ -19,7 +21,7 @@ pub enum Destination {
 /// Harbor 1 are only destinations of a further leg, never of a fresh journey, which starts there.
 /// The asteroids and their stations come last; how often a way to them is found is measured by
 /// `parking_orbit_scan` in [`crate::leg`].
-pub const DESTINATIONS: [Destination; 13] = [
+pub const DESTINATIONS: [Destination; 17] = [
     Destination::Station(Site::Harbor1),
     Destination::Planet(Body::Earth),
     Destination::Station(Site::Depot2),
@@ -33,6 +35,10 @@ pub const DESTINATIONS: [Destination; 13] = [
     Destination::Planet(Body::Vesta),
     Destination::Planet(Body::Pallas),
     Destination::Planet(Body::Hygiea),
+    Destination::Field(FieldSite::Ceres),
+    Destination::Field(FieldSite::Vesta),
+    Destination::Field(FieldSite::Pallas),
+    Destination::Field(FieldSite::Hygiea),
 ];
 
 impl Destination {
@@ -47,13 +53,14 @@ impl Destination {
         match self {
             Self::Planet(body) => body,
             Self::Station(site) => site.body(),
+            Self::Field(field) => field.body(),
         }
     }
 
     /// The station, if one is the destination.
     pub fn site(self) -> Option<Site> {
         match self {
-            Self::Planet(_) => None,
+            Self::Planet(_) | Self::Field(_) => None,
             Self::Station(site) => Some(site),
         }
     }
@@ -63,6 +70,7 @@ impl Destination {
         match self {
             Self::Planet(body) => parking_radius(body),
             Self::Station(site) => Some(site.orbit_radius()),
+            Self::Field(_) => Some(crate::mining::ORBIT),
         }
     }
 
@@ -71,6 +79,7 @@ impl Destination {
         match self {
             Self::Planet(body) => hud::body_name(body).into(),
             Self::Station(site) => format!("{} ({})", site.name(), hud::body_name(site.body())),
+            Self::Field(field) => field.name(),
         }
     }
 
@@ -78,7 +87,11 @@ impl Destination {
     /// Mars".
     pub fn towards(self) -> String {
         let name = self.name();
-        let to = if self == Self::Planet(Body::Earth) { "zur" } else { "nach" };
+        let to = match self {
+            Self::Planet(Body::Earth) => "zur",
+            Self::Field(_) => "zum",
+            _ => "nach",
+        };
         t!(format!("{to} {name}"), format!("to {name}"))
     }
 
@@ -119,7 +132,11 @@ mod tests {
                 "Vesta-Kontor (Vesta)",
                 "Vesta",
                 "Pallas",
-                "Hygiea"
+                "Hygiea",
+                "Feld bei Ceres",
+                "Feld bei Vesta",
+                "Feld bei Pallas",
+                "Feld bei Hygiea"
             ]
         );
         assert_eq!(Destination::Planet(Body::Earth).towards(), "zur Erde");

@@ -285,6 +285,11 @@ to date with every change), the next steps in `PLAN.md`.
   Vesta Post use `depot2.glb`; all six are destinations. The belt on the map (`mission::belt`) is
   only a picture. `mission::around` leads a plan round planets and asteroids (`Plan::tilt`); the Sun
   stays a refusal. Tests green; real mouse, keyboard, looks in motion still to be judged.
+- Mining (`sim::mining`, `mission::mining`, `game/src/mining.rs`, chapter 8 `bord`
+  `frame/tractor.rs`, which changes together with `pack_pieces` in `program.rs`): four fields as
+  destinations, guns of the defence, tractor beam, hold, `Shift`+`T`; tests green, checked on
+  screenshots. Real keyboard, mouse, motion, balance and understandability still to be judged.
+  No differential gravity within a field (at most about 5e-5 m/s² across it).
 - Warp gates: proof of concept only (`mission::warp`, `game/src/warp`), needs the
   feature `warp` and the argument `warp`; not part of the game.
 - One game (`mission::Stage` Free, Outage, Open; spec `2026-12-31-one-game-design.md`): the story

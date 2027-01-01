@@ -52,13 +52,16 @@ pub enum Program {
     Defence,
     /// The autopilot up to [`BOUGHT_G`].
     Autopilot,
+    /// The tractor beam's program: the built-in one.
+    Tractor,
 }
 
 impl Program {
     /// All of them, in the order of the list.
-    pub const ALL: [Self; 4] = [Self::Scanner, Self::Arrays, Self::Defence, Self::Autopilot];
+    pub const ALL: [Self; 5] =
+        [Self::Scanner, Self::Arrays, Self::Defence, Self::Autopilot, Self::Tractor];
     /// Those that the player can also write: they can be switched between own and bought.
-    pub const SWITCHABLE: [Self; 3] = [Self::Scanner, Self::Arrays, Self::Defence];
+    pub const SWITCHABLE: [Self; 4] = [Self::Scanner, Self::Arrays, Self::Defence, Self::Tractor];
 
     /// Its place in [`Program::ALL`].
     pub fn index(self) -> usize {
@@ -72,6 +75,7 @@ impl Program {
             Self::Arrays => 20_000,
             Self::Defence => 30_000,
             Self::Autopilot => 45_000,
+            Self::Tractor => 25_000,
         }
     }
 
@@ -82,6 +86,7 @@ impl Program {
             Self::Arrays => t!("Solarzellen", "Solar arrays"),
             Self::Defence => t!("Abwehr", "Defence"),
             Self::Autopilot => t!("Autopilot bis 0,3 g", "Autopilot up to 0.3 g"),
+            Self::Tractor => t!("Traktorstrahl", "Tractor beam"),
         }
     }
 
@@ -99,6 +104,9 @@ impl Program {
             }
             Self::Autopilot => {
                 t!("Hebt die Grenze des Notautopiloten", "Lifts the emergency autopilot's limit")
+            }
+            Self::Tractor => {
+                t!("Holt Brocken mit dem Strahl ein", "Hauls in pieces with the beam")
             }
         }
     }
@@ -166,9 +174,9 @@ pub struct Trade {
     /// Own influence on the prices, per market.
     pub(crate) influence: [[Own; GOODS]; MARKETS],
     pub(crate) seen: [Option<Seen>; MARKETS],
-    pub(crate) owned: [bool; 4],
+    pub(crate) owned: [bool; 5],
     /// The player has switched back to the own program ([`Program::SWITCHABLE`]).
-    pub(crate) prefer_own: [bool; 3],
+    pub(crate) prefer_own: [bool; 5],
     pub(crate) bills: [Option<Bill>; 3],
 }
 
@@ -182,8 +190,8 @@ impl Default for Trade {
             cargo: [0; GOODS],
             influence: Default::default(),
             seen: [None; MARKETS],
-            owned: [false; 4],
-            prefer_own: [false; 3],
+            owned: [false; 5],
+            prefer_own: [false; 5],
             bills: [None; 3],
         }
     }

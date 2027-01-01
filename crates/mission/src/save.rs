@@ -65,7 +65,7 @@ const MAX_VEL: f64 = 1e8;
 const MAX_ACCEL: f64 = 1e3;
 
 // Saved as index: new hints go to the end.
-const HINTS: [Text; 33] = [
+const HINTS: [Text; 38] = [
     HINT,
     SUN_HINT,
     OUTAGE_HINT,
@@ -99,6 +99,11 @@ const HINTS: [Text; 33] = [
     MONEY_HINT,
     REST_CERES_HINT,
     REST_VESTA_HINT,
+    crate::mining::FIELD_HINT,
+    crate::mining::FULL_HINT,
+    crate::mining::HULL_HINT,
+    crate::mining::BEAM_HINT,
+    defence::NO_AUTOMATIC_HINT,
 ];
 const MODES: [Mode; 4] = [Mode::Coast, Mode::Manual, Mode::Autopilot, Mode::Orbit];
 const ENDS: [End; 3] = [End::Done, End::Abort, End::Overheat];
@@ -166,6 +171,8 @@ impl Voyage {
             // Loading ends an exercise.
             exercise: _,
             exercise_report: _,
+            mining,
+            beam: _, // set by the game
             trade,
             story,
             own: _,          // said by the game every frame
@@ -227,6 +234,9 @@ impl Voyage {
         if let Some(power) = power_state(power) {
             out["power"] = power;
         }
+        if let Some(mining) = crate::mining::write(mining, defence) {
+            out["mining"] = mining;
+        }
         if let Some(trade) = trade::write(trade) {
             out["trade"] = trade;
         }
@@ -245,7 +255,8 @@ impl Voyage {
         // The goods are part of the ship's mass.
         let hold = (ship.ship.id.spec().hold / 1e3) as u32;
         let trade = v.get("trade").map(|x| trade::read(x, hold)).transpose()?.unwrap_or_default();
-        ship.ship.cargo = f64::from(trade.load()) * 1e3;
+        let loose = v.get("mining").map(crate::mining::loose).transpose()?.unwrap_or(0.0);
+        ship.ship.cargo = f64::from(trade.load()) * 1e3 + loose;
         let clock = read_clock(field(v, "clock")?)?;
 
         // Clock and ship belong together: otherwise the next step would catch up endlessly.
@@ -314,6 +325,17 @@ impl Voyage {
             None => defence::Defence::at(vessel.ship().id, clock.ticks),
         };
 
+        let mut defence = defence;
+        let mining = match v.get("mining") {
+            Some(m) => {
+                let seed = defence::swarm::seed(&[origin.plan.start.t.to_bits()]);
+                let t = epoch + clock.ticks as f64 / f64::from(TICKS_PER_SECOND);
+                let room = vessel.ship().id.spec().hold - f64::from(trade.load()) * 1e3;
+                crate::mining::read(m, seed, t, &mut defence, room)?
+            }
+            None => Default::default(),
+        };
+
         let mut power = match v.get("power") {
             Some(p) => read_power(p, vessel.ship().id)?,
             None => Power::new(vessel.ship().id),
@@ -332,8 +354,10 @@ impl Voyage {
         let mut voyage = Voyage {
             trade,
             story,
-            own: [false; 3],
+            own: Default::default(),
             trade_wanted: false,
+            mining,
+            beam: None,
             power,
             array_program: None,
             exercise: None,
@@ -619,8 +643,12 @@ fn ship_state(s: VesselSnapshot) -> Value {
         let mut route = json!({ "plan": plan(p), "target": target(goal) });
         // The station follows from the flight the journey began with. Written only when set, so
         // that other saves stay as they were.
-        if let Some(Keeping { station: _, ahead }) = keeping {
+        if let Some(Keeping { station, ahead }) = keeping {
             route["beside"] = json!(ahead);
+            // No station orbits that high around an asteroid: this is a field.
+            if station.radius() == crate::mining::ORBIT {
+                route["field"] = json!(true);
+            }
         }
         route
     });
@@ -777,6 +805,10 @@ fn refusal(r: Refusal) -> Value {
                 // As saves had it before planets and stations were told apart.
                 Destination::Station(site) => out["site"] = json!(name(site)),
                 Destination::Planet(body) => out["body"] = json!(name(body)),
+                Destination::Field(field) => {
+                    out["body"] = json!(name(field.body()));
+                    out["field"] = json!(true);
+                }
             }
             out
         }
@@ -803,6 +835,10 @@ fn read_refusal(v: &Value) -> Result<Refusal, String> {
         Some("through") => Refusal::Through(named(v, "body", &Body::ALL)?),
         Some("here") => Refusal::Here(match v.get("site") {
             Some(_) => Destination::Station(named(v, "site", &Site::ALL)?),
+            None if v.get("field").is_some() => Destination::Field(
+                crate::mining::FieldSite::at(named(v, "body", &Body::ALL)?)
+                    .ok_or_else(|| bad("refusal"))?,
+            ),
             None => Destination::Planet(named(v, "body", &Body::ALL)?),
         }),
         Some("arrival") => Refusal::ArrivalDate,
@@ -1061,9 +1097,16 @@ fn read_vessel(v: &Value, origin: &Flight) -> Result<VesselSnapshot, String> {
     if let (Some((_, goal)), Some(r)) = (snapshot.route, v.get("route"))
         && r.get("beside").is_some()
     {
-        let site = Site::at(goal.body).ok_or_else(|| bad("beside"))?;
+        // A field is marked, as it shares its body with a station.
+        let station = match r.get("field") {
+            Some(x) if flag(x, "field")? => {
+                let field = crate::mining::FieldSite::at(goal.body).ok_or_else(|| bad("field"))?;
+                crate::mining::anchor(origin, field)
+            }
+            _ => station_of(origin, Site::at(goal.body).ok_or_else(|| bad("beside"))?),
+        };
         let ahead = num(r, "beside", -1e6, 1e6)?;
-        snapshot.keeping = Some(Keeping { station: station_of(origin, site), ahead });
+        snapshot.keeping = Some(Keeping { station, ahead });
     }
     if let (Some(docking), Some(d)) = (snapshot.docking, v.get("docking")) {
         read_clamps(d, docking, &mut snapshot)?;

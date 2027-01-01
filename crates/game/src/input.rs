@@ -67,7 +67,10 @@ pub fn keys(
         screen.0.toggle_view();
     }
     let voyage = game.voyage();
-    if keys.just_pressed(KeyCode::KeyT) {
+    // T folds the arrays, Shift+T switches the tractor beam.
+    if keys.just_pressed(KeyCode::KeyT) && shift {
+        voyage.toggle_beam();
+    } else if keys.just_pressed(KeyCode::KeyT) {
         voyage.toggle_arrays();
     }
     if keys.just_pressed(KeyCode::Space) {
@@ -84,7 +87,10 @@ pub fn keys(
         && voyage.docking().is_some()
     {
         voyage.next_dock(shift);
-    } else if keys.just_pressed(KeyCode::Tab) && voyage.defence().running() && voyage.armed() {
+    } else if keys.just_pressed(KeyCode::Tab)
+        && (voyage.defence().running() || voyage.in_field() && screen.0.view == ViewKind::Ship)
+        && voyage.armed()
+    {
         voyage.select_next_rock(shift);
     } else if keys.just_pressed(KeyCode::Tab) {
         let focus = cycle_focus(view.cam.focus, shift);

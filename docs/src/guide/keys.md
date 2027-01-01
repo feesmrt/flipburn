@@ -13,7 +13,7 @@ where you type with your own layout. `Z` and `Y` both work for the next target.
 | `Shift`+`3` / `Shift`+`F3` | VSync off / on, while the display is open (story: `Shift`+`F3`) |
 | `M` | map open / closed |
 | `1` / `2` | ship view / map |
-| `T` | [solar arrays](solar.md) open / folded; in the story start / stop the exercise of chapter 7 |
+| `T` | [solar arrays](solar.md) open / folded; in the story start / stop the exercise of chapter 7; `Shift`+`T` is the tractor beam |
 | `1` (ship view while docking) | view out of the hatch on / off |
 | `Shift`+`G` (ship view while docking) | [arrows at the ship](docking.md#which-way-is-which) on / off |
 | `Space` | pause |
@@ -70,6 +70,7 @@ In the story these keys belong to
 | click on a rock's mark | choose that rock |
 | `Shift`+`P` | automatic defence on / off |
 | `Shift`+`B` | practice alarm |
+| `Shift`+`T` | [tractor beam](mining.md#the-tractor-beam) off / on (in a field) |
 
 `P` and `B` with `Shift` belong to the defence, without it to the autopilot and
 full throttle.

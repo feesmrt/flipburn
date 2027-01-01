@@ -3,6 +3,7 @@
 //! after a crash and the guard against starting over.
 
 use lang::Lang;
+use mission::mining::FieldSite;
 use mission::{
     Controls, DESTINATIONS, Destination, Flight, FlightConfig, Systems, Voyage, closest,
     docking::RowState,
@@ -101,6 +102,7 @@ fn at(date: f64, place: Destination) -> Voyage {
     let t = v.clock().time();
     let state = match place {
         Destination::Station(site) => v.station(site).alongside(t, -BESIDE).state(t),
+        Destination::Field(_) => unreachable!("legs start at a station or a planet"),
         Destination::Planet(body) => {
             let radius = parking_radius(body).unwrap();
             let x = Vec3::new(1.0, 0.0, 0.0);
@@ -1357,13 +1359,15 @@ fn z_goes_through_all_destinations() {
     let mut v = usual();
     assert_eq!(v.pending.destination, DEPOT);
     let mut seen = Vec::new();
-    for _ in 0..13 {
+    for _ in 0..17 {
         v.choose_next_destination();
         seen.push(v.pending.destination);
     }
     #[rustfmt::skip]
     let all = [
         MARS, VENUS, MERCURY, JUPITER, CERES_PORT, CERES, VESTA_POST, VESTA, PALLAS, HYGIEA,
+        Destination::Field(FieldSite::Ceres), Destination::Field(FieldSite::Vesta),
+        Destination::Field(FieldSite::Pallas), Destination::Field(FieldSite::Hygiea),
         HARBOR, EARTH, DEPOT,
     ];
     assert_eq!(seen, all);

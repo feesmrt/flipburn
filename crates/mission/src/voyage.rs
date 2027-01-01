@@ -368,9 +368,13 @@ pub struct Voyage {
     pub(crate) story: Story,
     /// Which of the player's scanner, defence and array programs are solved, as the game says
     /// every frame. Not saved.
-    pub(crate) own: [bool; 3],
+    pub(crate) own: [bool; 5],
     /// The trade page is asked for.
     pub(crate) trade_wanted: bool,
+    /// Rocks, pieces and beam of a field.
+    pub(crate) mining: crate::mining::Mining,
+    /// The player's beam program, if solved.
+    pub(crate) beam: Option<Arc<dyn crate::mining::BeamProgram>>,
 }
 
 impl Voyage {
@@ -438,8 +442,10 @@ impl Voyage {
             exercise_report: None,
             trade: Trade::default(),
             story: Story::default(),
-            own: [false; 3],
+            own: Default::default(),
             trade_wanted: false,
+            mining: Default::default(),
+            beam: None,
         };
         voyage.sync_reference();
         voyage
@@ -1329,6 +1335,7 @@ impl Voyage {
         self.cancel_planning();
         self.probe = None;
         self.end_burn();
+        self.leave_field();
         self.crash = Some(crash);
     }
 
@@ -1525,6 +1532,8 @@ impl Voyage {
         next.trade.bills = Default::default();
         next.story = self.story.clone();
         next.own = self.own;
+        next.beam = self.beam.clone();
+        next.mining = self.mining.carried();
         next.array_program = self.array_program.clone();
         next.input.hold = self.input.hold;
         next.set_pilot(self.vessel.pilot());
@@ -1598,6 +1607,7 @@ impl Voyage {
     pub fn faster(&mut self) {
         let limit = match self.mode() {
             _ if self.defence.running() => 1,
+            _ if self.field_warp().is_some() => self.field_warp().unwrap_or(1),
             _ if self.docked() || self.departing() => MANUAL_WARP,
             _ if self.vessel.docking().is_some() => docking::WARP,
             Mode::Manual => MANUAL_WARP,
@@ -1751,7 +1761,7 @@ impl Voyage {
         let (vessel, mut config) = (self.vessel.clone(), self.flight.config);
         config.g = self.capped(config.g);
         // At a station the autopilot aims beside it, where it will be at the arrival.
-        let station = config.destination.site().map(|site| self.station(site));
+        let station = anchor_of(&self.origin, config.destination);
         let Some(station) = station else {
             let target: Target = self.flight.target();
             return self.replanning.spawn(config, move || {
@@ -2120,8 +2130,18 @@ impl Voyage {
 /// ([`BESIDE`] behind), and there the autopilot stays.
 fn engage(vessel: &mut Vessel, flight: &Flight, origin: &Flight) {
     vessel.engage(flight.plan, flight.target());
-    if let Some(site) = flight.config.destination.site() {
-        vessel.keep_beside(station_of(origin, site), -BESIDE);
+    if let Some(station) = anchor_of(origin, flight.config.destination) {
+        vessel.keep_beside(station, -BESIDE);
+    }
+}
+
+/// What the autopilot holds the ship beside at this destination: a station, or the virtual one of
+/// a field; `None` for a planet's orbit.
+pub(crate) fn anchor_of(origin: &Flight, destination: Destination) -> Option<Station> {
+    match destination {
+        Destination::Planet(_) => None,
+        Destination::Station(site) => Some(station_of(origin, site)),
+        Destination::Field(field) => Some(crate::mining::anchor(origin, field)),
     }
 }
 

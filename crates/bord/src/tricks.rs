@@ -287,4 +287,46 @@ static TRICKS: [[Trick; 3]; System::COUNT] = [
                      array.turn).clamp(-MOTOR_MAX, MOTOR_MAX);\n}",
         },
     ],
+    [
+        Trick {
+            title: Text::new("if let statt zwei Variablen", "if let instead of two variables"),
+            text: Text::new(
+                "Wer den besten Platz hat, kennt auch dessen Entfernung: pieces[i].distance. Dann \
+                 braucht es die zweite Variable nicht.",
+                "Whoever has the best place also knows its distance: pieces[i].distance. Then the \
+                 second variable is not needed.",
+            ),
+            before_code: "let mut best = None;\nlet mut near = RANGE;\nfor (i, p) in \
+                     pieces.iter().enumerate() {\n    if p.speed < SLOW && p.distance < near {\n      \
+                     (best, near) = (Some(i), p.distance);\n    }\n}\nbest",
+            after_code: "let mut best: Option<usize> = None;\nfor index in 0..pieces.len() {\n    \
+                     let p = &pieces[index];\n    let nearer = best.is_none_or(|b| p.distance < \
+                     pieces[b].distance);\n    if p.speed < SLOW && nearer {\n        best = \
+                     Some(index);\n    }\n}\nbest",
+        },
+        Trick {
+            title: Text::new("replace in einem Schritt", "replace in one step"),
+            text: Text::new(
+                "std::mem::replace legt den neuen Wert hinein und gibt den alten zurück.",
+                "std::mem::replace puts the new value in and hands back the old one.",
+            ),
+            before_code: "let closing = (memory.distance - p.distance) / STEP;\nmemory.distance = \
+                     p.distance;\nlet wanted = (p.distance / 8.0).clamp(1.0, 12.0);\n(wanted - \
+                     closing).clamp(-1.0, 1.0)",
+            after_code: "let old = std::mem::replace(&mut memory.distance, p.distance);\nlet wanted \
+                     = (p.distance / 8.0).clamp(1.0, 12.0);\n(wanted - (old - p.distance) / \
+                     STEP).clamp(-1.0, 1.0)",
+        },
+        Trick {
+            title: Text::new("Alles in einer Bedingung", "All in one condition"),
+            text: Text::new(
+                "Ein bool kann gleich die Antwort sein: mit && und || braucht es kein return.",
+                "A bool can be the answer itself: with && and || there is no need for return.",
+            ),
+            before_code: "if p.mass > hold.free {\n    return false;\n}\nlet nearly_full = \
+                     hold.free < 10.0;\n!nearly_full || p.value() >= 80.0 * p.mass",
+            after_code: "p.mass <= hold.free\n    && (hold.free >= 10.0 || p.value() >= 80.0 * \
+                     p.mass)",
+        },
+    ],
 ];

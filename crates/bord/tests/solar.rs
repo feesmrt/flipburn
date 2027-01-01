@@ -72,7 +72,7 @@ fn broken(n: usize, body: &str, title: &str) {
 
 #[test]
 fn chapter_seven_and_the_template_solves_nothing() {
-    assert_eq!((System::COUNT, SOLAR.number()), (7, 6));
+    assert_eq!((System::COUNT, SOLAR.number()), (8, 6));
     for n in 0..3 {
         let mut s = session(n);
         s.load_program(load(SOLAR, &solved(n)));

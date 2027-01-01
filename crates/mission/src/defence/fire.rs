@@ -148,9 +148,9 @@ pub(crate) struct Solution {
 }
 
 /// The firing solution of one gun for a rock, if the gun can see that way.
-pub(crate) fn solve(mount: &Mount, rock: &Rock, attitude: Quat) -> Option<Solution> {
-    let from = rock.pos - attitude.rotate(mount.pivot());
-    let (point, t) = lead_from(mount.muzzle(), from, rock.vel)?;
+pub(crate) fn solve(mount: &Mount, pos: Vec3, vel: Vec3, attitude: Quat) -> Option<Solution> {
+    let from = pos - attitude.rotate(mount.pivot());
+    let (point, t) = lead_from(mount.muzzle(), from, vel)?;
     let direction = attitude.inverse().rotate(point).normalize();
     let range = MUZZLE_SPEED * t;
     (range <= WATCH && mount.reaches(direction)).then_some(Solution { direction, range })
@@ -192,7 +192,7 @@ pub(crate) fn assign(
         urgent.iter().filter_map(|&id| field.rocks.iter().find(|r| r.id == id)).collect();
     let solutions: Vec<Vec<Option<Solution>>> = rocks
         .iter()
-        .map(|rock| mounts.iter().map(|mount| solve(mount, rock, attitude)).collect())
+        .map(|rock| mounts.iter().map(|mount| solve(mount, rock.pos, rock.vel, attitude)).collect())
         .collect();
     let task = |rock: &Rock, s: Solution| Task {
         rock: rock.id,
@@ -224,36 +224,34 @@ pub(crate) fn assign(
     tasks
 }
 
-/// All guns on one rock, as when the player chooses it.
+/// All guns on one rock (id, place, velocity), as when the player chooses it.
 pub(crate) fn all_on(
-    field: &Field,
-    id: u32,
+    rock: (u32, Vec3, Vec3),
     mounts: &[Mount],
     attitude: Quat,
     fire: bool,
 ) -> Vec<Option<Task>> {
-    let rock = field.rocks.iter().find(|r| r.id == id);
+    let (id, pos, vel) = rock;
     let task = |mount| {
-        let rock = rock?;
-        let s = solve(mount, rock, attitude)?;
+        let s = solve(mount, pos, vel, attitude)?;
         Some(Task { rock: id, direction: s.direction, fire: fire && s.range <= RANGE })
     };
     mounts.iter().map(task).collect()
 }
 
 /// The guns turned to the point a program named, which moves on with the rock between its calls.
+/// `rock` holds place and velocity of the rock of the order, if it is still there.
 pub(crate) fn ordered(
-    field: &Field,
+    rock: Option<(Vec3, Vec3)>,
     order: &Order,
     tick: u64,
     mounts: &[Mount],
     attitude: Quat,
 ) -> Vec<Option<Task>> {
-    let rock = field.rocks.iter().find(|r| r.id == order.rock);
     let task = |(gun, mount): (usize, &Mount)| {
-        let rock = rock?;
+        let (_, vel) = rock?;
         let since = (tick - order.tick) as f64 * sim::debris::TICK;
-        let point = order.point + rock.vel * since - attitude.rotate(mount.pivot());
+        let point = order.point + vel * since - attitude.rotate(mount.pivot());
         let direction = attitude.inverse().rotate(point).normalize();
         // Beyond the range a round would only be wasted.
         let close = point.length() <= RANGE;

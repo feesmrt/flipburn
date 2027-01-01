@@ -267,3 +267,20 @@ fn the_belt_pays_for_its_longer_ways() {
     let swift = Way { days: 8.0, fuel: 4 };
     balance("Earth-Mars (Swift, assumed)", &[(&HARBOR, swift), (&DEPOT, swift)], 5);
 }
+
+#[test]
+fn a_save_from_before_the_beam_loads_and_is_written_as_it_was() {
+    let mut trade = Trade { money: 12_345, ..Trade::default() };
+    trade.owned[0] = true;
+    trade.prefer_own[0] = true;
+    let old = super::save::write(&trade).unwrap();
+    assert_eq!(old["owned"].as_array().unwrap().len(), 4);
+    assert_eq!(old["prefer_own"].as_array().unwrap().len(), 3);
+    let read = super::save::read(&old, 60).unwrap();
+    assert_eq!(read, trade);
+    assert!(!read.owns(Program::Tractor));
+    assert_eq!(super::save::write(&read).unwrap(), old);
+    trade.owned[Program::Tractor.index()] = true;
+    let new = super::save::write(&trade).unwrap();
+    assert!(super::save::read(&new, 60).unwrap().owns(Program::Tractor));
+}

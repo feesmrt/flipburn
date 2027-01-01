@@ -120,6 +120,7 @@ pub fn radar(display: &Display, eye: &Eye, nose: Vec3, area: Rect, scale: f64) -
         let color = match mark.urgency {
             Some(0) => RED,
             Some(_) => HARBOR,
+            None if mark.piece => TEAL,
             None => PALE,
         };
         let size = if mark.on_course { 3.6 } else { 2.2 } * scale;
@@ -163,6 +164,7 @@ mod tests {
             selected: rock == 2,
             distance: format!("{rock}"),
             label: String::new(),
+            piece: false,
             velocity: position * -0.05,
         }
     }
