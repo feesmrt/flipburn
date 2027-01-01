@@ -1,9 +1,14 @@
 # Programs that remember
 
 Step 7 of the living system. From the user: write complex programs that fly alone, dock, load, fly
-back; also an own docking program and an own autopilot; always optional. Details marked (call) were
-decided by the main session during the night and need the user's opinion before this is built, since
-this decides how the game is programmed from then on.
+back; also an own docking program and an own autopilot; always optional. Details marked (call) were decided by the main session.
+
+## Decided by the user (2027-01-01)
+1. One call per step with a state of the player's own (`enum`, `match`), not an endless `main`.
+2. Order: docking program first, then the trade captain, then the own autopilot.
+3. Programs may buy, sell and refuel by themselves.
+4. Written both inside the game (terminal with several files) and in the player's own editor: the
+   files on disk are the truth, and a change from outside is noticed and loaded.
 
 ## What changes
 Until now every call starts with the same memory. A larger program needs a state: what am I doing,
@@ -12,7 +17,7 @@ which station is next.
 ## Approaches
 - **One endless `main` with waiting calls:** reads naturally (`ship.fly_to(...)`), but WebAssembly
   must be paused in the middle, saving a paused program is hard, and an endless loop hangs.
-- **One call per step with a state of the player's own (chosen, call):** the program is a struct with
+- **One call per step with a state of the player's own (chosen by the user):** the program is a struct with
   `fn step(&mut self, ship: &Ship) -> Order`, called eight times per second of flight time. State
   machines (`enum Task`) are at the heart of Rust, everything stays reproducible, and the state is
   the memory of the program and can be saved as it is.
