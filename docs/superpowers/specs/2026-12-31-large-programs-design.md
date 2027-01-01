@@ -58,7 +58,7 @@ fingerprint of the program; if the program has changed, it starts with `new()` a
 A template captain trades between two stations for a month of flight time in the saving map without
 the player, with the same result at every frame rate and after saving and loading in between.
 
-## The trade captain in detail (calls of the main session, 2027-01-02)
+## The trade captain in detail (calls of the main session, 2027-01-01)
 - **A project of its own** beside the docking program: `programme/captain/captain.rs`, same kind of
   struct with `new()` and `step`, same files, editor, limits, saving and fingerprint.
 - **Orders are goals, not keys:** `FlyTo(Place)`, `Dock`, `Undock`, `Buy(Good, tonnes)`,
@@ -84,3 +84,26 @@ the player, with the same result at every frame rate and after saving and loadin
   hull below 50 % or an order refused ten times in a row stops it with a message.
 - **Seen from outside:** one line in the display and on the map, "Captain: to Depot 2, 3 d 4 h",
   and a short log of its deals in the terminal.
+
+## The own autopilot in detail (calls of the main session, 2027-01-01)
+- **A third project,** `programme/autopilot/autopilot.rs`, struct `Autopilot` with `new()` and
+  `step`, same machinery as the two others.
+- **What it is for:** the flight from beside one station to beside another. The docking program takes
+  over there. The captain's `FlyTo` and `Enter` use it once it has passed its trial and is switched
+  on (own or built-in, like the other programs); the limit of the emergency autopilot does not apply
+  to it, the full thrust of the ship does.
+- **The order says how long it holds:** `Order::Burn { along: Vector, g: f64, seconds: f64 }` turns
+  the nose to `along` and then thrusts with `g`; `Order::Coast { seconds }`; `Order::Arrived`. The
+  program is asked again when the time is over (1 s to 1 h, on whole control steps). Eight calls per
+  second over days would be too many, and choosing the step is a lesson in itself.
+- **What it sees:** place and velocity relative to the destination, in fixed axes; distance and speed
+  ready made; the most thrust in g now, propellant and the speed it is still good for, the time a
+  half turn takes, gravity at the ship and at the destination, the nearest body in the way with its
+  radius, the order that just ended.
+- **Milestones:** 1. set off towards the destination, 2. turn and brake in time, 3. come to rest beside
+  the station (within docking range, below 5 m/s). The simple flip and burn must be enough to pass.
+- **Trial:** three flights in a copy of the world (Earth to Mars, back, Earth to Ceres), reasons for
+  failing: too fast at the destination, missed it, out of propellant, hit a body, no end.
+- **Time warp** up to the usual steps of the autopilot while it flies, falling before the next call
+  only if needed; the result never depends on it.
+- **Steering by hand** takes over at once. If the program fails in flight, the ship coasts and says so.
