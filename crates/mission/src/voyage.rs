@@ -110,12 +110,26 @@ pub const HOT_HINT: Text = Text::new(
     "Triebwerk zu heiß: erst unter 600 °C wieder",
     "Engine too hot: wait until it is below 600 °C",
 );
-/// Hint: too far from the station for the docking mode.
+/// Hint: too far from the station for the docking mode. Not shown any more, since G then switches
+/// fine control; kept because saves name hints by their place.
 pub const DOCKING_RANGE_HINT: Text =
     Text::new("Andocken erst unter 5 km", "Docking only within 5 km");
 /// Hint: the main engine stays off while docking.
 pub const LOCKED_HINT: Text =
     Text::new("Haupttriebwerk im Andockmodus gesperrt", "Main engine locked in docking mode");
+/// Hint: fine control has been switched on.
+pub const FINE_HINT: Text = Text::new(
+    "Feinsteuerung: 1 Blick aus der Luke, N beendet",
+    "Fine control: 1 hatch view, N ends it",
+);
+/// Hint: the main engine stays off in fine control.
+pub const FINE_LOCKED_HINT: Text =
+    Text::new("Haupttriebwerk in der Feinsteuerung gesperrt", "Main engine locked in fine control");
+/// Hint: the field or station is too fast for fine control, which holds its free point instead.
+pub const FINE_FAST_HINT: Text = Text::new(
+    "Über 50 m/s zum Bezug: die Düsen halten den Haltepunkt",
+    "Over 50 m/s off the reference: holding the free point",
+);
 /// Hint: of the pointing aids only the one to the dock works while docking.
 pub const SEVEN_HINT: Text =
     Text::new("Im Andockmodus richtet nur 7 aus", "In docking mode only 7 lines up");
@@ -360,6 +374,8 @@ pub struct Voyage {
     /// Retrograde holds the ship at rest beside a station; only for the
     /// message at the time.
     pub(crate) rested: bool,
+    /// Fine control holds its free point because the field or station is too fast: said once.
+    pub(crate) fine_far: bool,
     /// Guns, hull and swarm.
     pub(crate) defence: Defence,
     /// Solar arrays and battery.
@@ -450,6 +466,7 @@ impl Voyage {
             long_burn: false,
             legs: Legs { date: flight_date, ..Legs::default() },
             rested: false,
+            fine_far: false,
             defence: Defence::new(ship),
             power: Power::new(ship),
             array_program: None,
@@ -730,6 +747,9 @@ impl Voyage {
         if self.vessel.docking().is_some() {
             return self.show_hint(LOCKED_HINT);
         }
+        if self.fine() {
+            return self.show_hint(FINE_LOCKED_HINT);
+        }
         if self.engine.locked() {
             return self.show_hint(HOT_HINT);
         }
@@ -830,8 +850,10 @@ impl Voyage {
         }
     }
 
-    /// Switches docking mode on, from every mode near enough to the station, or off again; then
-    /// the ship stays in manual control. Docked it undocks instead, and the mode stays on.
+    /// The key G: switches docking mode on, from every mode near enough to a station, or off
+    /// again; then the ship stays in manual control. Docked it undocks instead, and the mode stays
+    /// on. Away from every station it switches fine control on or off; near one it leads from fine
+    /// control straight to docking. Nothing but a hint in the prologue.
     pub fn toggle_docking(&mut self) {
         if self.crash.is_some() {
             return;
@@ -863,8 +885,10 @@ impl Voyage {
             .filter(|n| n.0 <= docking::RANGE)
             .min_by(|a, b| a.0.total_cmp(&b.0));
         let Some((_, site, station)) = near else {
-            return self.show_hint(DOCKING_RANGE_HINT);
+            return if self.fine() { self.end_fine() } else { self.start_fine() };
         };
+        // The engine program stops with the main engine.
+        self.end_burn();
         let id = self.ship_id();
         let nearest = docking::nearest(id, site, &station, ship, attitude);
         let free = self.free_port(site, nearest, 1);
@@ -881,6 +905,63 @@ impl Voyage {
         if free != nearest {
             self.show_hint(crate::traffic::TAKEN_HINT);
         }
+    }
+
+    /// Whether fine control is on: flying with the thrusters alone, away from a dock
+    /// ([`sim::Vessel::set_fine`]).
+    pub fn fine(&self) -> bool {
+        self.crash.is_none() && self.vessel.fine()
+    }
+
+    /// Docking mode or fine control: the thruster keys act as seen out of the hatch, the main
+    /// engine is locked, and arrows and the camera hang on the ship.
+    pub fn hatch_controls(&self) -> bool {
+        self.crash.is_none() && (self.vessel.docking().is_some() || self.vessel.fine())
+    }
+
+    /// Whether the view out of the hatch is to be had: on the way into a dock and in fine control.
+    pub fn hatch_view(&self) -> bool {
+        self.approach().is_some() || self.fine()
+    }
+
+    /// The free point of fine control in the displayed instant, while the ship holds to it and not
+    /// to a field or station.
+    pub fn hold_point(&self) -> Option<State> {
+        self.vessel.fine_reference().filter(|r| r.is_none() && self.crash.is_none())?;
+        self.vessel.render_point(self.clock.ticks())
+    }
+
+    fn start_fine(&mut self) {
+        self.stop_program();
+        self.end_burn();
+        self.enter_manual();
+        while self.clock.warp() > docking::WARP {
+            self.clock.slower();
+        }
+        self.sync_reference();
+        self.vessel.set_fine(true);
+        self.show_hint(FINE_HINT);
+        self.fine_far = false;
+        self.note_fine();
+    }
+
+    /// Ends fine control; the ship stays in manual control. Nothing if it is off.
+    pub(crate) fn end_fine(&mut self) {
+        if !self.vessel.fine() {
+            return;
+        }
+        self.vessel.set_fine(false);
+        self.input.full = false;
+        self.vessel.set_input(self.input);
+    }
+
+    /// Says once that fine control has turned from a field or station to its free point.
+    fn note_fine(&mut self) {
+        let far = self.vessel.fine_too_fast();
+        if far && !self.fine_far {
+            self.show_hint(FINE_FAST_HINT);
+        }
+        self.fine_far = far;
     }
 
     fn undock(&mut self) {
@@ -1199,7 +1280,7 @@ impl Voyage {
         if self.vessel.ship().propellant <= 0.0 {
             return vec![0.0; design(ship).thrusters.len()];
         }
-        let gain = if self.vessel.docking().is_some() { FINE_SHOWN } else { 1.0 };
+        let gain = if self.hatch_controls() { FINE_SHOWN } else { 1.0 };
         thrusters::levels(ship, self.activity.rcs * gain, self.activity.turn, self.vessel.limits())
     }
 
@@ -1378,6 +1459,7 @@ impl Voyage {
         self.vessel.advance_to(ticks);
         self.tend_power();
         self.note_rest();
+        self.note_fine();
     }
 
     /// Newly at rest beside a station: the throttle lever goes to 0 and a message says so.
@@ -1726,6 +1808,7 @@ impl Voyage {
     pub(crate) fn warp_limit(&self) -> u32 {
         match self.mode() {
             _ if self.defence.running() => 1,
+            _ if self.fine() => self.field_warp().map_or(docking::WARP, |w| w.min(docking::WARP)),
             _ if self.field_warp().is_some() => self.field_warp().unwrap_or(1),
             _ if self.docked() || self.departing() => MANUAL_WARP,
             _ if self.vessel.docking().is_some() => docking::WARP,
@@ -1748,6 +1831,10 @@ impl Voyage {
     /// replanning) gives way to manual control, and so does coasting. Flying by hand, N lets the
     /// ship coast ([`Voyage::choose_coast`]).
     pub fn toggle_manual(&mut self) {
+        // Out of fine control the ship stays in the pilot's hand.
+        if self.fine() {
+            return self.end_fine();
+        }
         if self.mode() == Mode::Manual && !self.flown_by_itself() {
             self.choose_coast();
         } else {
@@ -2065,6 +2152,9 @@ impl Voyage {
         if self.vessel.docking().is_some() && throttle > 0.0 {
             return self.show_hint(LOCKED_HINT);
         }
+        if self.fine() && throttle > 0.0 {
+            return self.show_hint(FINE_LOCKED_HINT);
+        }
         if let Some(systems) = self.systems {
             if throttle <= 0.0 {
                 self.end_burn();
@@ -2110,7 +2200,7 @@ impl Voyage {
             return;
         }
         let dt = if real_dt.is_finite() { real_dt.clamp(0.0, MAX_FRAME) } else { 0.0 };
-        let mapped = keys::translate(controls.thrusters, self.vessel.docking().is_some());
+        let mapped = keys::translate(controls.thrusters, self.hatch_controls());
         let controls = Controls {
             translate: controls.translate + mapped,
             thrusters: keys::Held::default(),
@@ -2177,14 +2267,19 @@ impl Voyage {
         }
         self.input.rotate = controls.rotate;
         self.input.translate = controls.translate;
-        let docking = self.vessel.docking().is_some();
-        self.input.full = controls.full && docking;
-        let lever = if docking { 0.0 } else { controls.throttle };
-        if docking && controls.throttle > 0.0 {
-            self.show_hint(LOCKED_HINT);
+        let fine_only = self.hatch_controls();
+        self.input.full = controls.full && fine_only;
+        let lever = if fine_only { 0.0 } else { controls.throttle };
+        if fine_only && controls.throttle > 0.0 {
+            self.show_locked();
         }
         self.input.throttle = (self.input.throttle + lever * dt / THROTTLE_TIME).clamp(0.0, 1.0);
         self.vessel.set_input(self.input);
+    }
+
+    /// Says why the lever does nothing in docking mode and fine control.
+    fn show_locked(&mut self) {
+        self.show_hint(if self.fine() { FINE_LOCKED_HINT } else { LOCKED_HINT });
     }
 
     /// Like [`Voyage::control`] during a system outage: locked keys do nothing but report it, A, D,
@@ -2213,9 +2308,9 @@ impl Voyage {
                 return self.show_hint(HINT);
             }
         }
-        let docking = self.vessel.docking().is_some();
-        if docking && controls.throttle > 0.0 {
-            self.show_hint(LOCKED_HINT);
+        let fine_only = self.hatch_controls();
+        if fine_only && controls.throttle > 0.0 {
+            self.show_locked();
         }
         let helm = self.vessel.helm();
         // Without a key pressed the program is not asked: the ship never turns on its own.
@@ -2231,8 +2326,8 @@ impl Voyage {
         };
         self.input.rotate = Vec3::new(rotate.x, rotate.y, stick);
         self.input.translate = translate;
-        self.input.full = controls.full && docking;
-        let dir = if systems.throttle && !docking { controls.throttle } else { 0.0 };
+        self.input.full = controls.full && fine_only;
+        let dir = if systems.throttle && !fine_only { controls.throttle } else { 0.0 };
         if dir != 0.0 {
             // V and C take over; the lever starts at the thrust of the program.
             if self.engine.burning().is_some() {

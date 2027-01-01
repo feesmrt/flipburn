@@ -65,7 +65,7 @@ const MAX_VEL: f64 = 1e8;
 const MAX_ACCEL: f64 = 1e3;
 
 // Saved as index: new hints go to the end.
-const HINTS: [Text; 48] = [
+const HINTS: [Text; 51] = [
     HINT,
     SUN_HINT,
     OUTAGE_HINT,
@@ -114,6 +114,9 @@ const HINTS: [Text; 48] = [
     crate::mining::REST_FIELD_HINT,
     crate::mining::REST_ROCK_HINT,
     crate::mining::REST_PIECE_HINT,
+    crate::voyage::FINE_HINT,
+    crate::voyage::FINE_LOCKED_HINT,
+    crate::voyage::FINE_FAST_HINT,
 ];
 const MODES: [Mode; 5] = [Mode::Coast, Mode::Manual, Mode::Autopilot, Mode::Orbit, Mode::Program];
 const ENDS: [End; 3] = [End::Done, End::Abort, End::Overheat];
@@ -174,7 +177,8 @@ impl Voyage {
             program: _,
             long_burn,
             legs,
-            rested: _, // follows from the ship
+            rested: _,   // follows from the ship
+            fine_far: _, // likewise
             defence,
             power,
             array_program: _,
@@ -457,6 +461,7 @@ impl Voyage {
                 ..Legs::default()
             },
             rested: false,
+            fine_far: false,
         };
         voyage.pending.g = voyage.capped(voyage.pending.g);
         voyage.apply_limits();
@@ -478,6 +483,7 @@ impl Voyage {
             voyage.preview = voyage.preview_key.and_then(|key| voyage.look_ahead(key));
         }
         voyage.rested = voyage.vessel.at_rest().is_some();
+        voyage.fine_far = voyage.vessel.fine_too_fast();
         if boolean(v, "replanning")? {
             voyage.start_replan();
         }
@@ -693,6 +699,7 @@ fn ship_state(s: VesselSnapshot) -> Value {
         route,
         keeping,
         docking,
+        fine,
         docked,
         leaving,
         refuelling,
@@ -753,6 +760,10 @@ fn ship_state(s: VesselSnapshot) -> Value {
     // is the Kestrel.
     if id != ShipId::Kestrel {
         out["ship"] = json!(id.code());
+    }
+    // Written only while on, so that other saves stay as they were. Its time is that of the ship.
+    if let Some(point) = fine {
+        out["fine"] = json!({ "pos": vec3(point.pos), "vel": vec3(point.vel) });
     }
     // The stations follow from the flight; the choice is written only if made, so that other saves
     // stay as they were.
@@ -1114,6 +1125,13 @@ fn read_vessel(v: &Value, origin: &Flight) -> Result<VesselSnapshot, String> {
         Ok((read_plan(field(r, "plan")?)?, target))
     };
     let mode = named(v, "mode", &MODES)?;
+    let fine = |f: &Value| -> Result<State, String> {
+        // Fine control is part of manual control outside docking mode.
+        if mode != Mode::Manual || v.get("docking").is_some_and(|d| !d.is_null()) {
+            return Err(bad("fine"));
+        }
+        Ok(State { t, pos: vector(f, "pos", MAX_POS)?, vel: vector(f, "vel", MAX_VEL)? })
+    };
     let docking = |d: &Value| -> Result<Docking, String> {
         // Docking is part of manual control.
         if mode != Mode::Manual {
@@ -1165,6 +1183,7 @@ fn read_vessel(v: &Value, origin: &Flight) -> Result<VesselSnapshot, String> {
         route: optional(v, "route")?.map(route).transpose()?,
         keeping: None,
         docking: v.get("docking").filter(|x| !x.is_null()).map(docking).transpose()?,
+        fine: v.get("fine").filter(|x| !x.is_null()).map(fine).transpose()?,
         docked: None,
         leaving: false,
         refuelling: false,

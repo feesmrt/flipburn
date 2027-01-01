@@ -28,16 +28,18 @@ use sim::{Aim, Vec3 as DVec3, time::DAY};
 
 /// One-shot keys, every frame:
 ///
-/// - M map and back, 1 ship view (there while docking: hatch camera on / off), 2 map; T solar
+/// - M map and back, 1 ship view (there while docking and in fine control: hatch camera on /
+///   off), 2 map; T solar
 ///   arrays open / folded; Tab cycle the map
 ///   focus (Shift: backwards), in the ship view while docking the next port instead.
 /// - Space pause, Up / Down faster / slower time.
 /// - Period: the other ships on the map on / off.
-/// - P autopilot, N manual control or coasting (`mission::modes`), 4 orbit autopilot, G docking mode (docked: undock).
+/// - P autopilot, N manual control or coasting (`mission::modes`), 4 orbit autopilot, G docking
+///   mode near a station, fine control elsewhere (docked: undock).
 /// - 5 to 9 pointing aids (Shift on 7 to 9: opposite direction); docked, the services of the
 ///   station. On the way into a dock 8 starts and stops the player's docking program.
-/// - Shift+G, in the ship view while docking: arrows at the ship on / off (remembered in the
-///   settings).
+/// - Shift+G, in the ship view while docking and in fine control: arrows at the ship on / off
+///   (remembered in the settings).
 /// - Comma switch the reference of speed, prograde and retrograde between orbit and station,
 ///   Shift+Comma start or abort the engine program (in the learning mode either does). H attitude
 ///   hold, Shift+H the ship to the trade captain and back, X throttle 0, B full throttle.
@@ -55,7 +57,7 @@ pub fn keys(
     mut options: ResMut<Options>,
 ) {
     if keys.just_pressed(KeyCode::Digit1) {
-        if screen.0.view == ViewKind::Ship && game.voyage().approach().is_some() {
+        if screen.0.view == ViewKind::Ship && game.voyage().hatch_view() {
             ship.mode = view::toggle_hatch(ship.mode);
         }
         screen.0.view = ViewKind::Ship;

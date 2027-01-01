@@ -389,6 +389,9 @@ fn mode_name(voyage: &Voyage) -> &'static str {
     if voyage.docking().is_some() {
         return t!("Andocken", "Docking");
     }
+    if voyage.fine() {
+        return t!("Feinsteuerung", "Fine control");
+    }
     match voyage.mode() {
         Mode::Orbit if voyage.vessel().orbit_radius().is_some() => t!("im Orbit", "in orbit"),
         Mode::Orbit => t!("Orbit einschwenken", "entering orbit"),
@@ -819,7 +822,14 @@ pub fn instruments(voyage: &Voyage) -> Instruments {
     let field_speed = field
         .and_then(|_| voyage.speed_state())
         .map(|there| station::speed_text((ship.vel - there.vel).length()));
+    // Fine control in open space: the left speed refers to the point it holds.
+    let point = voyage.hold_point();
     let speed_label = match near {
+        _ if point.is_some() => {
+            let away = point.map_or(0.0, |p| (ship.pos - p.pos).length());
+            let away = docking::metres(away);
+            t!(format!("zum Haltepunkt · {away}"), format!("to hold point · {away}"))
+        }
         Some(site) => {
             let name = site.name();
             t!(format!("relativ zu {name}"), format!("relative to {name}"))
@@ -891,7 +901,9 @@ pub fn instruments(voyage: &Voyage) -> Instruments {
                 },
             },
         },
-        speed: station_speed
+        speed: point
+            .map(|p| station::speed_text((ship.vel - p.vel).length()))
+            .or(station_speed)
             .or(field_speed)
             .unwrap_or_else(|| speed((ship.vel - reference.state(ship.t).vel).length())),
         speed_label,
@@ -930,10 +942,13 @@ pub fn instruments(voyage: &Voyage) -> Instruments {
             t!(format!("Drehung {rate} °/s"), format!("Rotation {rate}°/s"))
         },
         hold: voyage.hold(),
-        hold_note: voyage
-            .systems()
-            .is_none_or(|s| s.hold)
-            .then(|| if voyage.hold() { t!("H: an", "H: on") } else { t!("H: aus", "H: off") }),
+        hold_note: voyage.systems().is_none_or(|s| s.hold).then(|| {
+            match (voyage.fine(), voyage.hold()) {
+                (true, on) => docking::braking_note(on),
+                (false, true) => t!("H: an", "H: on"),
+                (false, false) => t!("H: aus", "H: off"),
+            }
+        }),
         alerts: alerts(voyage),
         destroyed: crash.map(|c| {
             let line = destroyed_line(c.obstacle, c.velocity.length(), speed);

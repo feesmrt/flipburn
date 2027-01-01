@@ -13,8 +13,8 @@ use mission::{
     modes::{self, Kind, State as Lit},
     station::Site,
     voyage::{
-        ASIDE_HINT, CAUGHT_HINT, COAST_DOCKING_HINT, DOCKED_HINT, DOCKING_RANGE_HINT, DRIFT_HINT,
-        FAST_HINT, HINT, LOCKED_HINT, OUTAGE_HINT, SEVEN_HINT, TILTED_HINT,
+        ASIDE_HINT, CAUGHT_HINT, COAST_DOCKING_HINT, DOCKED_HINT, DRIFT_HINT, FAST_HINT, HINT,
+        LOCKED_HINT, OUTAGE_HINT, SEVEN_HINT, TILTED_HINT,
     },
 };
 use serde_json::{Value, json};
@@ -116,10 +116,9 @@ fn not_beyond_five_kilometres() {
     assert!(away(&v) > RANGE, "{}", away(&v));
     v.coast();
     v.toggle_docking();
-    assert!(!on(&v));
-    assert_eq!((v.mode(), hint(&v)), (Mode::Coast, Some(DOCKING_RANGE_HINT)));
-    assert_eq!(DOCKING_RANGE_HINT.pick(Lang::German), "Andocken erst unter 5 km");
-    assert_eq!(DOCKING_RANGE_HINT.pick(Lang::English), "Docking only within 5 km");
+    // No docking mode out there: the key switches fine control instead.
+    assert!(!on(&v) && v.fine());
+    assert_eq!(v.mode(), Mode::Manual);
 }
 
 #[test]

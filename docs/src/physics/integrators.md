@@ -35,3 +35,19 @@ fuel; the exhaust velocity is 1.5 % of the speed of light for every ship (about
 1,820 km/s of delta-v for the Kestrel, the others are in
 [The ships](../guide/ships.md)). The exhaust
 velocity is the most important balancing value.
+
+## The hold point of fine control
+
+[Fine control](../guide/flying.md#fine-control) in open space holds the ship at
+rest relative to a point that falls freely (`sim::vessel`). The point is not an
+orbit computed some other way: it takes the ship's own leapfrog step, with the
+same length (1/8 s) and the same gravity, only without thrust. A ship on the
+point therefore falls bit for bit like it. With velocities `v` (ship) and `v_p`
+(point), gravity `g` and `g_p` and a step `h`, the thrusters give
+
+`a = (v_p - v)/h + (g_p - g)`
+
+limited to their force, on the axes without a thruster key. It is exactly zero on
+the point; away from it the difference of gravity is all that is left to make up.
+A field or a station as the reference uses its velocity at the end of the step,
+as docking mode does: `a = (v_ref(t+h) - v)/h - g`.

@@ -152,10 +152,11 @@ pub fn toggle_hatch(mode: CameraMode) -> CameraMode {
     if mode == CameraMode::Hatch { CameraMode::Orbit } else { CameraMode::Hatch }
 }
 
-/// The camera that may still be used: the hatch camera only on the way in, so docking, a crash,
-/// leaving the mode, a restart and loading lead outside by themselves.
+/// The camera that may still be used: the hatch camera only on the way in and in fine control
+/// ([`Voyage::hatch_view`]), so docking, a crash, leaving the mode, a restart and loading lead
+/// outside by themselves.
 pub fn allowed(mode: CameraMode, voyage: &Voyage) -> CameraMode {
-    if mode == CameraMode::Hatch && voyage.approach().is_none() { CameraMode::Orbit } else { mode }
+    if mode == CameraMode::Hatch && !voyage.hatch_view() { CameraMode::Orbit } else { mode }
 }
 
 /// The port whose mark is closest to the click at `at`, within [`PICK`]. `marks` holds port index

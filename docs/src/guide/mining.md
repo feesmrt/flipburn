@@ -53,6 +53,9 @@ the rocks drift about. To get up to one rock:
    attitude thrusters take out the rest with the nose still, the lever goes back
    to zero and the game says *At rest relative to the rock*. While `6` stays on
    they hold you beside it.
+5. Press `G` for [fine control](flying.md#fine-control). The thrusters now hold
+   you at rest relative to the rock by themselves. Turn the hatch to it, look out
+   of it with `1`, and close in with `O`: the beam brings the pieces to the hatch.
 
 Under 3 m/s you need no thrust at all: `6` brakes with the thrusters alone. From
 5 m/s with a lever worth 0.5 m/s² it takes about 10 s and 25 m, plus the turn.

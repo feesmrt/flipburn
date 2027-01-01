@@ -210,6 +210,7 @@ impl Voyage {
                 run.warp = warp;
                 run.waiting = false;
                 self.captain.say(Notice::Started);
+                self.end_fine();
             }
             None => {
                 let Some(program) = self.captain.offer.clone() else {
@@ -232,6 +233,7 @@ impl Voyage {
                     warp,
                 });
                 self.captain.say(Notice::Started);
+                self.end_fine();
             }
         }
     }

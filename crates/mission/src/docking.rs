@@ -101,6 +101,11 @@ fn in_disc(v: Vec3, radius: f64) -> [f64; 2] {
     if flat < 1e-9 { [0.0, 0.0] } else { [-v.x / flat * radius, v.z / flat * radius] }
 }
 
+/// "H: braking on", for the docking display and fine control.
+pub(crate) fn braking_note(on: bool) -> &'static str {
+    if on { t!("H: Bremsen an", "H: braking on") } else { t!("H: Bremsen aus", "H: braking off") }
+}
+
 /// The cross: where the approach axis is as seen from the hatch. Fly towards it.
 pub fn cross(aside: Vec3) -> [f64; 2] {
     let radius = (aside.x.hypot(aside.z) / CROSS_RIM).min(1.0).powf(0.3);
@@ -251,11 +256,7 @@ pub fn display(
         drift: station::speed_text(r.drift),
         drift_name: t!("SEITLICH", "SIDEWAYS").into(),
         propellant: t!(format!("Treibstoff {tons} t"), format!("Propellant {tons} t")),
-        braking: if braking {
-            t!("H: Bremsen an", "H: braking on")
-        } else {
-            t!("H: Bremsen aus", "H: braking off")
-        },
+        braking: braking_note(braking),
         braking_on: braking,
         approach,
         button: "DOCK",

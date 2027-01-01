@@ -14,8 +14,8 @@ where you type with your own layout. `Z` and `Y` both work for the next target.
 | `M` | map open / closed |
 | `1` / `2` | ship view / map |
 | `T` | [solar arrays](solar.md) open / folded; in the story start / stop the exercise of chapter 7; `Shift`+`T` is the tractor beam |
-| `1` (ship view while docking) | view out of the hatch on / off |
-| `Shift`+`G` (ship view while docking) | [arrows at the ship](docking.md#which-way-is-which) on / off |
+| `1` (ship view while docking or in [fine control](flying.md#fine-control)) | view out of the hatch on / off |
+| `Shift`+`G` (ship view while docking or in fine control) | [arrows at the ship](docking.md#which-way-is-which) on / off |
 | `Space` | pause |
 | `↑` / `↓` | time warp |
 | mouse wheel | zoom |
@@ -45,10 +45,10 @@ prologue `Enter` starts a fresh journey on the chosen date.
 | Key | Effect |
 |---|---|
 | `P` | autopilot (prologue: it says that the autopilot is down) |
-| `N` | fly by hand; pressed again, coasting, and so on in turn |
+| `N` | fly by hand; pressed again, coasting, and so on in turn; ends [fine control](flying.md#fine-control) |
 | click on a switch at the right edge | [autopilot, manual or coasting](flying.md#the-switches) |
 | `4` | orbit autopilot |
-| `G` | [docking mode](docking.md) near a station; docked: undock |
+| `G` | [docking mode](docking.md) near a station, [fine control](flying.md#fine-control) elsewhere; docked: undock |
 | `5` … `9`, `Shift`+`7` … `9` | [pointing aids](aiming.md); while docking only `7` |
 | `5` … `7` (docked) | [station actions](docking.md#docked): refuel, repair, reload |
 | `8` (docking mode, after the prologue) | [your docking program](../learning/docking-program.md), or the bought one, takes over / gives back |
@@ -59,7 +59,7 @@ prologue `Enter` starts a fresh journey on the chosen date.
 | `,` | prograde and retrograde: [orbit or station](aiming.md#orbit-or-station) |
 | `V` `C` `B` `X` | throttle up, down, full, off |
 | `Shift`+`X` | exactly the throttle that the [preview](map.md#the-preview-by-hand) asks for |
-| `I` `K` `J` `L` `U` `O` | thrusters; while docking [like arrow keys](docking.md#which-way-is-which) |
+| `I` `K` `J` `L` `U` `O` | thrusters; while docking and in fine control [like arrow keys](docking.md#which-way-is-which) |
 
 ## Asteroid defence
 

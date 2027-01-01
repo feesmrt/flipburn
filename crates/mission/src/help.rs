@@ -691,6 +691,13 @@ impl Sheet {
                 ],
             ],
         );
+        // Not in the prologue, which has no station keys.
+        if !self.lessons() {
+            c.y += 8.0;
+            c.keys = 34.0;
+            let text = t!("Feinsteuerung (nah: Andocken)", "Fine control (near: docking)");
+            self.row(&mut c, &[I::Letter('G')], text, N::Nothing);
+        }
         if self.missing(N::Thrusters) {
             let note = t!("Gedämpft = gesperrt: Handsteuerung", "Dimmed = locked: Manual control");
             self.text(rect(c.x, c.y + 8.0, c.w, 16.0), note, SMALL, Tone::Lock, false);
@@ -833,7 +840,7 @@ impl Sheet {
             served = t!("angedockt: Dienste, Handel", "docked: services, trade");
         }
         let mut rows = vec![
-            (vec![I::Letter('G')], t!("Andocken an/aus, ablegen", "docking on/off, undock")),
+            (vec![I::Letter('G')], t!("Andocken, ablegen; fern: fein", "dock, undock; far: fine")),
             (services, served),
             (vec![I::Digit(7)], t!("Schiff zum Dock drehen", "turn the ship to the dock")),
             (

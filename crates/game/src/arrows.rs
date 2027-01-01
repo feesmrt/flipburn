@@ -1,7 +1,7 @@
-//! The arrows at the ship while docking, one per thruster key, from `mission::docking::keys`: where
-//! the key pushes, bright if that leads towards the dock, teal while it is held. Gizmo lines drawn
-//! over the hull, only in the outside view; [`draw`] hands the places of the key letters on to
-//! `ui::markers`, which runs after it.
+//! The arrows at the ship while docking and in fine control, one per thruster key, from
+//! `mission::docking::keys`: where the key pushes, bright if that leads towards the dock (in fine
+//! control all are), teal while it is held. Gizmo lines drawn over the hull, only in the outside
+//! view; [`draw`] hands the places of the key letters on to `ui::markers`, which runs after it.
 
 use crate::{
     Game, ScreenState, ShipView, input,
@@ -64,7 +64,8 @@ impl Plugin for ArrowsPlugin {
     }
 }
 
-/// Draws the arrows of this frame; nothing unless on the way into a dock, seen from outside.
+/// Draws the arrows of this frame; nothing unless on the way into a dock or in fine control, seen
+/// from outside.
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     camera: Single<&Camera, With<ShipCamera>>,

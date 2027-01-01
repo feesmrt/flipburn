@@ -15,6 +15,9 @@ There are four stations:
 Press `G` within 5 km of a station; the mode takes the nearest one. You
 start about 1 km from Harbor 1, so this works right at the beginning of a flight. Press `G` again to leave;
 the ship stays in manual control. The prologue of the story has no docking mode.
+Farther from every station the same key switches
+[fine control](flying.md#fine-control); from there, once a station is within
+5 km, `G` goes straight on to docking.
 
 ## Speeds near a station
 
@@ -67,8 +70,8 @@ right-hand side of the ship): the nose is on the left, the top of the ship is up
 - **The keys** act like arrow keys: `I` `J` `K` `L` for up, left, down and right,
   `O` closer to the dock and `U` back.
 
-Outside docking mode the thruster keys keep their
-[usual directions](flying.md).
+[Fine control](flying.md#fine-control) uses the same directions, arrows and
+cameras. Otherwise the thruster keys keep their [usual directions](flying.md).
 
 ## Keys
 

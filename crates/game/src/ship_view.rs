@@ -352,11 +352,13 @@ pub fn camera(
     let jump = voyage.crash().is_some() || voyage.journey() != *journey;
     *journey = voyage.journey();
     view.dock.start = design(id).cameras.dock_distance;
-    view.dock.step(voyage.dock_site().is_some(), jump, time.delta_secs_f64());
+    view.dock.step(voyage.hatch_controls(), jump, time.delta_secs_f64());
     let mut pose = match (view.mode, voyage.approach()) {
         (CameraMode::Hatch, Some((_, r))) => {
             scene::hatch_pose(id, attitude, dock_view::hatch_eye(r.along))
         }
+        // Fine control: no port ahead to keep behind the eye.
+        (CameraMode::Hatch, None) => scene::hatch_pose(id, attitude, scene::HATCH_EYE),
         (CameraMode::Orbit, _) => view.dock.pose(view.mode.pose(id, &orbit, attitude), attitude),
         (mode, _) => mode.pose(id, &orbit, attitude),
     };
