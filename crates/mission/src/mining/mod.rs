@@ -17,8 +17,8 @@ pub(crate) use save::{loose, read, write};
 pub use sim::mining::{Boulder, Cloud, Kind, Piece};
 pub(crate) use voyage::Mining;
 pub use voyage::{
-    BEAM_HINT, FIELD_HINT, FULL_HINT, FieldRock, FieldView, HULL_HINT, Loaded, PiecePin, TrialFlaw,
-    TrialReport,
+    BEAM_HINT, BEAM_OFF_HINT, BEAM_ON_HINT, FIELD_HINT, FULL_HINT, FieldRock, FieldView, HULL_HINT,
+    Loaded, NO_FIELD_HINT, PiecePin, TrialFlaw, TrialReport,
 };
 
 use crate::{Destination, Flight, flight::orbit_target, station::BESIDE, trade::market::Good};

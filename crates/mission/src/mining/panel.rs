@@ -1,6 +1,10 @@
 //! The text of the mining panel, built from the voyage every frame. The game only places it.
 
-use super::{FieldRock, FieldView, PiecePin, kind_name};
+use super::{
+    FieldRock, FieldView, PiecePin,
+    beam::{RANGE, SLOW},
+    kind_name,
+};
 use crate::{
     Voyage,
     defence::{Display, Mark},
@@ -120,8 +124,39 @@ fn beam(voyage: &Voyage, view: &FieldView) -> (String, Ink) {
                 Ink::Good,
             )
         }
-        None => (t!("Strahl bereit", "Beam ready").into(), Ink::Quiet),
+        None => idle(voyage, view),
     }
+}
+
+/// Why the beam holds nothing: what the nearest piece lacks.
+fn idle(voyage: &Voyage, view: &FieldView) -> (String, Ink) {
+    let nearest = view.pieces.iter().min_by(|a, b| a.distance.total_cmp(&b.distance));
+    let Some(nearest) = nearest else {
+        let text = t!("Strahl an: erst Brocken zerschießen", "Beam on: break a rock first");
+        return (text.into(), Ink::Quiet);
+    };
+    let away = distance_text(nearest.distance);
+    if nearest.distance > RANGE {
+        let text = t!(
+            format!("Strahl an: Stück {away} weg, reicht {RANGE:.0} m"),
+            format!("Beam on: piece {away} away, reaches {RANGE:.0} m")
+        );
+        return (text, Ink::Warn);
+    }
+    let mut near = view.pieces.iter().filter(|p| p.distance <= RANGE);
+    if near.clone().all(|p| p.speed >= SLOW) {
+        let speed = decimal(nearest.speed);
+        let text = t!(
+            format!("Strahl an: Stück zu schnell, {speed} m/s (bis {SLOW:.0})"),
+            format!("Beam on: piece too fast, {speed} m/s (up to {SLOW:.0})")
+        );
+        return (text, Ink::Warn);
+    }
+    if voyage.field().is_some() && near.all(|p| p.mass > voyage.hold_room()) {
+        let text = t!("Strahl an: kein Platz im Frachtraum", "Beam on: no room in the hold");
+        return (text.into(), Ink::Warn);
+    }
+    (t!("Strahl bereit", "Beam ready").into(), Ink::Quiet)
 }
 
 /// The hold: room, goods and what does not make a tonne yet.

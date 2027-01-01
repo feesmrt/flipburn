@@ -3,12 +3,12 @@
 
 use mission::{
     Controls, Destination, Flight, FlightConfig, Voyage,
-    mining::{FieldSite, ORBIT},
+    mining::{FieldSite, ORBIT, panel::lines},
     trade::market::Good,
 };
 use serde_json::{Value, json};
-use sim::{State, Vec3, time::from_date};
-use std::{thread, time::Duration};
+use sim::{ShipId, State, Vec3, time::from_date};
+use std::{collections::BTreeSet, thread, time::Duration};
 
 /// The voyage with a value of its save changed.
 fn changed(v: &Voyage, change: impl FnOnce(&mut Value)) -> Voyage {
@@ -203,18 +203,24 @@ fn a_loaded_piece_gives_the_ship_its_momentum() {
 
 /// A stateless miner with what a player has: fire, thrusters and the built-in beam.
 fn mine(v: &mut Voyage, minutes: f64) -> f64 {
+    mine_watched(v, minutes, 2000.0, |_| {})
+}
+
+/// The same until less than `room` kg are free, with a look at the voyage after every step.
+fn mine_watched(v: &mut Voyage, minutes: f64, room: f64, mut look: impl FnMut(&Voyage)) -> f64 {
+    let whole = f64::from(v.hold_tonnes()) * 1e3;
     let mut seconds = 0.0;
     let dt = 0.25;
     v.toggle_manual();
     v.toggle_hold();
     // Until the next piece of any size may not fit any more.
-    while seconds < minutes * 60.0 && v.hold_room() > 2000.0 {
+    while seconds < minutes * 60.0 && v.hold_room() > room {
         if (seconds % 300.0) == 0.0 {
             println!("  {:.0} min: {:.1} t on board", seconds / 60.0, 60.0 - v.hold_room() / 1e3);
         }
         let Some(view) = v.field_view() else { break };
         // With little room the beam leaves the ice, so the pilot looks for ore.
-        let tight = v.hold_room() < 10_000.0;
+        let tight = v.hold_room() < 10_000.0_f64.min(whole / 6.0);
         let worth = |p: &&mission::mining::PiecePin| !tight || p.kind != mission::mining::Kind::Ice;
         let near = view.pieces.iter().filter(worth).filter(|p| p.distance < 380.0).count();
         let rock = view
@@ -251,6 +257,7 @@ fn mine(v: &mut Voyage, minutes: f64) -> f64 {
         v.control(Controls { translate, ..Controls::default() }, dt);
         v.advance(dt);
         seconds += dt;
+        look(v);
         assert!(v.crash().is_none(), "{:?}", v.crash());
     }
     seconds
@@ -421,4 +428,36 @@ fn every_field_is_reachable_on_several_dates() {
         }
         assert_eq!(v.field(), Some(site), "{date:?} {site:?}");
     }
+}
+
+/// Its hold of 5 t once counted as nearly full even when empty, so the beam left all the ice.
+#[test]
+fn the_swift_hauls_in_ice_and_the_panel_says_what_the_beam_lacks() {
+    let config = FlightConfig {
+        date: from_date(2036, 3, 1),
+        g: 0.05,
+        destination: Destination::Field(FieldSite::Ceres),
+    };
+    let v = Voyage::new_journey(ShipId::Swift, config).unwrap();
+    let middle = v.field_centre(FieldSite::Ceres);
+    let mut v = placed(&v, middle);
+    v.advance(1.0 / 64.0);
+    let says = |v: &Voyage, words: &str| lines(v).iter().any(|l| l.0.contains(words));
+    assert!(says(&v, "erst Brocken zerschießen"), "{:?}", lines(&v));
+    v.toggle_beam();
+    assert!(!v.beam_on() && says(&v, "Strahl aus"));
+    v.toggle_beam();
+    assert!(v.beam_on());
+    let mut reasons = BTreeSet::new();
+    mine_watched(&mut v, 30.0, 1000.0, |v| {
+        for words in ["reicht 400 m", "Zug"] {
+            if says(v, words) {
+                reasons.insert(words);
+            }
+        }
+    });
+    let ice = f64::from(v.cargo_of(Good::Ice)) + v.loose()[0] / 1e3;
+    println!("ice {ice:.1} t, room {:.1} t", v.hold_room() / 1e3);
+    assert!(ice > 1.0, "{ice}");
+    assert!(reasons.contains("Zug"), "{reasons:?}");
 }
