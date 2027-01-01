@@ -72,6 +72,7 @@ mod warp;
 
 use bevy::{
     app::ScheduleRunnerPlugin,
+    light::cluster::GlobalClusterSettings,
     prelude::*,
     winit::{WinitPlugin, WinitSettings},
 };
@@ -213,6 +214,13 @@ fn without_window() -> bool {
     (menu::picture() || set("FLIPBURN_PLAY")) && !set("FLIPBURN_SHOW")
 }
 
+/// Lets the CPU sort the lamps into the picture instead of the graphics card. Bevy reads back from
+/// the card how much memory that takes and believes any number: after an attack it once asked for
+/// 12 GB and the game ended. For our few lamps the CPU is no slower.
+fn sort_lamps_on_cpu(mut settings: ResMut<GlobalClusterSettings>) {
+    settings.gpu_clustering = None;
+}
+
 /// Builds the app and runs it. Exits with status 1 if the first flight cannot be planned.
 fn main() {
     // The proof of concept of the warp gates is a free flight.
@@ -244,6 +252,7 @@ fn main() {
     } else {
         app.add_plugins(plugins);
     }
+    app.add_systems(PreStartup, sort_lamps_on_cpu);
     // Replaces the default font asset, so it applies to every text.
     app.world_mut()
         .resource_mut::<Assets<Font>>()
@@ -374,4 +383,28 @@ fn main() {
         app.add_plugins(warp::WarpPlugin);
     }
     app.run();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::light::cluster::GlobalClusterGpuSettings;
+
+    #[test]
+    fn the_graphics_card_never_says_how_much_memory_the_lamps_take() {
+        let mut app = App::new();
+        app.insert_resource(GlobalClusterSettings {
+            supports_storage_buffers: true,
+            clustered_decals_are_usable: false,
+            gpu_clustering: Some(GlobalClusterGpuSettings {
+                initial_z_slice_list_capacity: 1024,
+                initial_index_list_capacity: 65536,
+            }),
+            max_uniform_buffer_clusterable_objects: 204,
+            view_cluster_bindings_max_indices: 16384,
+        });
+        app.add_systems(PreStartup, sort_lamps_on_cpu);
+        app.update();
+        assert!(app.world().resource::<GlobalClusterSettings>().gpu_clustering.is_none());
+    }
 }
