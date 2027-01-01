@@ -65,7 +65,7 @@ const MAX_VEL: f64 = 1e8;
 const MAX_ACCEL: f64 = 1e3;
 
 // Saved as index: new hints go to the end.
-const HINTS: [Text; 40] = [
+const HINTS: [Text; 43] = [
     HINT,
     SUN_HINT,
     OUTAGE_HINT,
@@ -105,6 +105,9 @@ const HINTS: [Text; 40] = [
     crate::mining::BEAM_HINT,
     defence::NO_AUTOMATIC_HINT,
     crate::traffic::TAKEN_HINT,
+    crate::mining::BEAM_ON_HINT,
+    crate::mining::BEAM_OFF_HINT,
+    crate::mining::NO_FIELD_HINT,
     COAST_DOCKING_HINT,
 ];
 const MODES: [Mode; 5] = [Mode::Coast, Mode::Manual, Mode::Autopilot, Mode::Orbit, Mode::Program];

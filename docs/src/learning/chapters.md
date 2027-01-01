@@ -66,6 +66,8 @@ on this way when loaded. Harbor 1 has seen your engine flare and sends an
 **emergency autopilot**. From here on there is [money, trade and
 programs to buy](../guide/trade.md), and a story that goes on in short messages.
 A project introduces itself when you first open its tab in the terminal.
+A line in the ship view says how far the projects are; it goes after twelve seconds
+and comes back when you solve a task. The terminal (`.`) always shows it.
 
 - Docking by hand, further legs, the map, the flight preview and the speed
   reference work as in the free flight. By hand you have the full thrust of the

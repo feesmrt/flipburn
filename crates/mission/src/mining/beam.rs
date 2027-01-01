@@ -79,10 +79,17 @@ pub trait BeamProgram: Send + Sync + Debug {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Builtin;
 
-/// With less room than this (t), only pieces of ore and platinum are worth taking.
+/// With less room than this (t), only pieces of ore and platinum are worth taking,
 const TIGHT: f64 = 10.0;
+/// but never with more than this share of the whole hold free: the Swift's takes only 5 t.
+const TIGHT_SHARE: f64 = 1.0 / 6.0;
 /// Cr per t: ore and dearer.
 const WORTH: f64 = 80.0;
+
+/// Whether the hold is so full that [`Builtin`] leaves the cheap pieces.
+fn tight(hold: HoldView) -> bool {
+    hold.free < TIGHT.min(TIGHT_SHARE * (hold.free + hold.load))
+}
 
 impl BeamProgram for Builtin {
     fn choose(&self, pieces: &[PieceView], hold: HoldView) -> Option<usize> {
@@ -90,7 +97,7 @@ impl BeamProgram for Builtin {
             .iter()
             .enumerate()
             .filter(|(_, p)| {
-                p.speed < SLOW && p.mass <= hold.free && (hold.free >= TIGHT || p.price >= WORTH)
+                p.speed < SLOW && p.mass <= hold.free && (!tight(hold) || p.price >= WORTH)
             })
             .min_by(|a, b| a.1.distance.total_cmp(&b.1.distance))
             .map(|(i, _)| i)
@@ -144,6 +151,14 @@ mod tests {
         // Nearly full: ice is not worth it, and what does not fit is not taken.
         assert_eq!(Builtin.choose(&pieces, HoldView { free: 2.0, load: 58.0 }), Some(0));
         assert_eq!(Builtin.choose(&pieces, HoldView { free: 0.5, load: 59.5 }), None);
+    }
+
+    #[test]
+    fn an_empty_small_hold_is_not_nearly_full() {
+        let ice = [view(100.0, 40.0, 1.0)];
+        assert_eq!(Builtin.choose(&ice, HoldView { free: 5.0, load: 0.0 }), Some(0));
+        let half_a_tonne = [view(100.0, 40.0, 0.5)];
+        assert_eq!(Builtin.choose(&half_a_tonne, HoldView { free: 0.7, load: 4.3 }), None);
     }
 
     #[test]
