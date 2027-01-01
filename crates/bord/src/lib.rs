@@ -40,6 +40,7 @@ mod editor;
 mod file;
 mod lexicon;
 mod migration;
+pub mod models;
 mod names;
 mod problem;
 mod program;

@@ -14,7 +14,7 @@ use std::{
     time::Duration,
 };
 
-const MODEL: &str = include_str!("common/autopilot.rs");
+const MODEL: &str = include_str!("../models/autopilot.rs");
 
 fn build(source: &str, ship: ShipId) -> (Arc<dyn AutopilotProgram>, trial::Report) {
     build_program(&[(MAIN, source)], ship).unwrap_or_else(|(e, _)| panic!("{e:?}"))
@@ -254,7 +254,7 @@ fn an_impact_is_found_at_every_warp() {
 
 #[test]
 fn the_captain_makes_a_round_with_the_own_autopilot() {
-    const CAPTAIN: &str = include_str!("common/captain.rs");
+    const CAPTAIN: &str = include_str!("../models/captain.rs");
     let (trader, _) =
         bord::captain::build_program(&[(bord::captain::MAIN, CAPTAIN)], ShipId::Kestrel)
             .unwrap_or_else(|e| panic!("{:?}", e.0));

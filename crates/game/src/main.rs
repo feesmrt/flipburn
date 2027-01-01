@@ -56,6 +56,7 @@ mod play;
 mod plume;
 mod refit;
 mod rocks;
+mod sandbox;
 mod saving;
 mod scenario;
 mod screenshot;
@@ -71,7 +72,7 @@ mod warp;
 
 use bevy::prelude::*;
 use mission::{
-    Destination, FlightConfig, Focus, Voyage,
+    Destination, FlightConfig, Focus, Voyage, captain,
     fleet::design,
     look::Look,
     map::{MapCam, Pose},
@@ -156,8 +157,13 @@ pub struct Initial(pub FlightConfig);
 
 /// The voyage as it begins at program start, also used by restart, with `ship`: its thrust is the
 /// highest step up to 0.3 g that leaves propellant to spare. With `outage` the ship is the Kestrel
-/// and starts with all systems locked.
+/// and starts with all systems locked. In the test game it is docked and has everything
+/// ([`sandbox`]).
 fn fresh_voyage(outage: bool, ship: ShipId) -> Result<Voyage, String> {
+    if let Some(site) = sandbox::place()? {
+        return captain::trial::playground(ship, site)
+            .ok_or_else(|| "the test game cannot be set up".into());
+    }
     let ship = if outage { ShipId::Kestrel } else { ship };
     let mut voyage = Voyage::new_journey(ship, start_config()).map_err(|r| r.text())?;
     if outage {

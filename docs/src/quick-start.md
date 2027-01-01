@@ -61,6 +61,24 @@ you bring it back by programming it, see [Story and chapters](learning/chapters.
 `free` (or `frei`) starts with everything working and without programs. The
 story and the free flight keep their own saves.
 
+### Test game
+
+To try things out without playing up to them:
+
+```sh
+cargo run --release -p game -- test          # docked at Harbor 1
+cargo run --release -p game -- test ceres    # or: harbor, depot, ceres, vesta
+```
+
+It starts in the open part of the story, docked, with every program bought,
+1,000,000 Cr and working model programs for all chapters, the docking program,
+the captain and the autopilot. `FLIPBURN_SHIP=swift` (or `kestrel`, `heron`,
+`albatross`) chooses the ship.
+
+Its programs and saves are in `testspiel/`, so your real ones stay untouched;
+only the settings are shared. Changes there are kept. Delete the folder to begin
+again.
+
 ## Your first minute in the free flight
 
 1. The autopilot is already flying to Mars. Drag with the mouse to look around;

@@ -9,10 +9,15 @@
 use super::{CaptainProgram, Last, Notice, Offer, Why};
 use crate::{
     Destination, Flight, FlightConfig, Systems, Voyage,
+    docking::pilot,
     station::Site,
     trade::{Program, START_MONEY, market::Good},
+    trail::Trail,
 };
-use sim::{ShipId, clock::TICKS_PER_SECOND, time::from_date};
+use sim::{
+    G0, ShipId, State, Vessel, clock::TICKS_PER_SECOND, docking::Docking, ship::Ship,
+    time::from_date,
+};
 use std::{sync::Arc, thread, time::Duration};
 
 /// Longest flight time of the trial, days.
@@ -30,6 +35,11 @@ const FLIGHTS: u32 = 6;
 const DRY: u32 = 3;
 /// Most flights for which there may be no way: such a plan takes the longest to search.
 const NO_WAY: u32 = 2;
+
+/// The money of [`playground`], Cr.
+const PLAYGROUND_MONEY: u64 = 1_000_000;
+/// This far in front of the port the ship of [`playground`] begins, m.
+const AHEAD: f64 = 150.0;
 
 /// Why the trial failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,6 +141,24 @@ impl super::CaptainInstance for MeteredInstance {
 
 /// The world of the trial: the free game after the prologue, the ship docked at Harbor 1.
 pub fn world(ship: ShipId) -> Option<Voyage> {
+    let mut voyage = open_game(ship, None)?;
+    voyage.trade.owned[Program::Docking.index()] = true;
+    dock(voyage)
+}
+
+/// The free game after the prologue for trying things out: the ship docked at `site`, every
+/// program bought and a lot of money. `None` if it cannot be set up.
+pub fn playground(ship: ShipId, site: Site) -> Option<Voyage> {
+    let mut voyage = open_game(ship, Some(site))?;
+    voyage.trade.owned = [true; Program::ALL.len()];
+    voyage.trade.money = PLAYGROUND_MONEY;
+    let mut voyage = dock(voyage)?;
+    voyage.keep_checkpoint();
+    Some(voyage)
+}
+
+/// The free game with all systems repaired, the ship at its start or in front of a port of `site`.
+fn open_game(ship: ShipId, site: Option<Site>) -> Option<Voyage> {
     let config = FlightConfig {
         date: from_date(2035, 9, 10),
         g: crate::voyage::EMERGENCY_G,
@@ -138,6 +166,17 @@ pub fn world(ship: ShipId) -> Option<Voyage> {
     };
     let flight = Flight::new(config).ok()?;
     let mut voyage = Voyage::with_ship(flight, ship);
+    if let Some(site) = site {
+        let t = voyage.vessel.state().t;
+        let station = voyage.station(site);
+        let docking = Docking { station, port: *site.ports().first()?, align: true, ship };
+        let out = pilot::docked_centre(&docking) + docking.port.axis * AHEAD;
+        let home = station.state(t);
+        let pos = home.pos + station.attitude(t).rotate(out);
+        let state = State { t, pos, vel: home.vel };
+        voyage.vessel = Vessel::new(state, Ship::new(ship), config.g * G0);
+        voyage.trail = Trail::new(pos);
+    }
     voyage.start_outage();
     voyage.set_systems(Some(Systems {
         yaw: true,
@@ -153,7 +192,11 @@ pub fn world(ship: ShipId) -> Option<Voyage> {
         repaired: true,
     }));
     voyage.open_up();
-    voyage.trade.owned[Program::Docking.index()] = true;
+    Some(voyage)
+}
+
+/// Lets the bought docking program bring the ship in.
+fn dock(mut voyage: Voyage) -> Option<Voyage> {
     voyage.toggle_docking();
     voyage.toggle_program();
     for _ in 0..4000 {

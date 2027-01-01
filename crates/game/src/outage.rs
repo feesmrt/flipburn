@@ -9,6 +9,7 @@
 //!   `programme/alt-<time>` and it starts from scratch.
 //! - After chapter 4 the same ship goes on freely ([`mission::Stage::Open`]): [`State::connect`]
 //!   opens it up, the board shrinks to one line, and the solved programs do their jobs for real.
+//! - The argument `test` starts the test game with everything done ([`sandbox`]).
 //! - `FLIPBURN_PROGRAMS=<folder>`: folder of the program files instead of `programme`.
 //! - `FLIPBURN_CHAPTER=<n>`: with chapter n unlocked, without touching the saved progress.
 //! - Code is written in the board terminal (`terminal`), the period key opens it.
@@ -32,7 +33,7 @@ use crate::{
     Game, ScreenState, input,
     instruments::{self, AMBER, Covered, DIM, GROUND, ICE, Occupied, Power, RED, TEAL},
     menu::{self, Menu, Options},
-    ship_model,
+    sandbox, ship_model,
     ship_view::ShipCamera,
     terminal::{self, Terminal},
     ui::{self, UiRoot},
@@ -104,7 +105,7 @@ fn story_asked(arguments: &[String], environment: Option<&str>, picture: bool) -
     if arguments.iter().any(|a| is_free_argument(a)) {
         return false;
     }
-    if arguments.iter().any(|a| is_outage_argument(a)) {
+    if arguments.iter().any(|a| is_outage_argument(a) || a == "test") {
         return true;
     }
     match environment {
@@ -232,7 +233,7 @@ impl Outage {
 
     /// Reads folder, the `new` argument and `FLIPBURN_CHAPTER`.
     fn new() -> Self {
-        let folder = std::env::var_os("FLIPBURN_PROGRAMS").map_or(FOLDER.into(), PathBuf::from);
+        let folder = sandbox::folder("FLIPBURN_PROGRAMS", FOLDER);
         if std::env::args().skip(1).any(|a| is_new_argument(&a)) {
             let now = UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs());
             match bord::start_over(&folder, now) {
@@ -244,6 +245,7 @@ impl Outage {
                 }
             }
         }
+        sandbox::set_up(&folder);
         let chapter = std::env::var("FLIPBURN_CHAPTER").ok().and_then(|k| k.parse().ok());
         Self::with_chapter(folder, chapter)
     }
@@ -357,6 +359,7 @@ impl State {
         self.stations.clear();
         (self.projects, self.viewing_project) = ([None, None, None], false);
         let result = saves::erase(&self.folder);
+        sandbox::set_up(&self.folder);
         self.reload();
         result
     }
