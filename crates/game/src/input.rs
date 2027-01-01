@@ -40,7 +40,7 @@ use sim::{Aim, Vec3 as DVec3, time::DAY};
 ///   settings).
 /// - Comma switch the reference of speed, prograde and retrograde between orbit and station,
 ///   Shift+Comma start or abort the engine program (in the learning mode either does). H attitude
-///   hold, X throttle 0, B full throttle.
+///   hold, Shift+H the ship to the trade captain and back, X throttle 0, B full throttle.
 /// - X thrust off, Shift+X the throttle that the flight preview asks for.
 /// - Shift+V / Shift+C raise / lower the acceleration of the autopilot, Right / Left move the departure date by 1 day
 ///   (Shift: 30), Z (or Y) next destination, Enter fly on from here to it, Shift+Enter a fresh
@@ -158,7 +158,12 @@ pub fn keys(
         voyage.comma(shift);
     }
     if keys.just_pressed(KeyCode::KeyH) {
-        voyage.toggle_hold();
+        // With Shift the ship goes to the trade captain, or comes back.
+        if shift && voyage.stage() == mission::Stage::Open {
+            voyage.toggle_captain();
+        } else {
+            voyage.toggle_hold();
+        }
     }
     if keys.just_pressed(KeyCode::KeyX) {
         if shift {

@@ -188,8 +188,9 @@ own design, is built and then tried by the user.
       `guide/traffic.md`); real mouse, keyboard, looks in motion and balance still to be judged
 - [ ] 7. Larger programs that remember things
       (`docs/superpowers/specs/2026-12-31-large-programs-design.md`): the foundation and the
-      docking program are built (book `learning/docking-program.md`, feel and understandability
-      still to be judged); trade captain and own autopilot are open
+      docking program are built (book `learning/docking-program.md`), and the trade captain
+      (`learning/trade-captain.md`); feel, balance and understandability still to be judged; the
+      own autopilot is open
 
 ## Backlog (user's ideas, for later)
 - **Own docking program (optional):** Write a program in Rust that docks the ship,

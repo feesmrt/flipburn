@@ -360,11 +360,11 @@ fn goods(p: &mut Page, voyage: &Voyage, state: PageState, site: Site) {
 fn programs(p: &mut Page, voyage: &Voyage, state: PageState) {
     let Some(trade) = voyage.trade() else { return };
     for (i, program) in Program::ALL.into_iter().enumerate() {
-        let y = 120.0 + i as f64 * 52.0;
+        let y = 114.0 + i as f64 * 40.0;
         let chosen = state.row == i;
         let tone = if chosen { Tone::Title } else { Tone::Text };
         p.text(PAD, y, 420.0, program.name(), 14.0, tone);
-        p.text(PAD, y + 21.0, 560.0, program.does(), SMALL, Tone::Dim);
+        p.text(PAD, y + 19.0, 560.0, program.does(), SMALL, Tone::Dim);
         p.text(600.0, y + 8.0, 110.0, credits(program.price()), BODY, Tone::Text);
         let owned = trade.owns(program);
         let label = if owned { t!("gekauft", "bought") } else { t!("Kaufen", "Buy") };
@@ -383,6 +383,6 @@ fn programs(p: &mut Page, voyage: &Voyage, state: PageState) {
         ),
     ];
     for (i, line) in lines.into_iter().enumerate() {
-        p.text(PAD, 346.0 + i as f64 * 20.0, INNER, line, BODY, Tone::Dim);
+        p.text(PAD, 362.0 + i as f64 * 20.0, INNER, line, BODY, Tone::Dim);
     }
 }

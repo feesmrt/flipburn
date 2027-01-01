@@ -804,6 +804,7 @@ impl Voyage {
     /// propellant on board; docked, the ship leaves the port first. In the learning mode this
     /// starts a fresh journey, after a crash it is [`Voyage::press_fresh`].
     pub fn depart(&mut self) {
+        self.interrupt_captain();
         if self.crash.is_some() {
             return if self.learning() { self.plan_new() } else { self.press_fresh() };
         }
@@ -986,6 +987,7 @@ impl Voyage {
     /// Shift+Enter: a fresh journey from the Earth on the chosen date with a full tank
     /// ([`Voyage::plan_new`]); with progress only on the second press.
     pub fn press_fresh(&mut self) {
+        self.interrupt_captain();
         let asks = !self.learning()
             && if self.crash.is_some() { self.legs.checkpoint.is_some() } else { self.asks() };
         if !asks || self.confirmed() {
@@ -1009,6 +1011,9 @@ impl Voyage {
         // What has been told stays told.
         back.story = self.story.clone();
         back.own = self.own;
+        // The captain must not fly on by itself after a crash; its log stays.
+        back.captain = self.captain.carried();
+        back.autodock = self.autodock.carried();
         // A state of the learning mode is never returned to from the free game.
         if self.stage == crate::Stage::Open {
             back.systems = self.systems;

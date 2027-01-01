@@ -81,14 +81,14 @@ pub fn start_over(folder: &Path, timestamp: u64) -> io::Result<Option<std::path:
         .chain([PROGRESS_FILE.to_string()])
         .filter(|n| folder.join(n).exists())
         .collect();
-    if names.is_empty() && !folder.join(crate::docking::FOLDER).is_dir() {
+    if names.is_empty() && !crate::project::any(folder) {
         return Ok(None);
     }
     let target = old_folder(folder, timestamp)?;
     for name in names {
         fs::rename(folder.join(&name), target.join(&name))?;
     }
-    crate::docking::project::set_aside(folder, &target)?;
+    crate::project::set_aside(folder, &target)?;
     Ok(Some(target))
 }
 

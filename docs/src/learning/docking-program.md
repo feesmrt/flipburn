@@ -89,12 +89,14 @@ flew into the station, out of time (15 minutes) or crashed. Only a program that 
 may fly the real ship. There are three hints per milestone; `report!("…", x)` works as in the
 chapters.
 
-The trial starts at most 200 m in front of a port. From further away, or from behind the port, your
-program has to find its own way; nothing steers round the station for it.
+The trial starts at most 200 m in front of a port, and so does your program in flight: from
+further away, or from beside or behind the port, the ship first goes round the station to a point
+in front of it and then hands it the controls.
 
 ## Flying with it
 
-In [docking mode](../guide/docking.md) press `8` (or the button **PROGRAM**). Any steering key, `H`,
+In [docking mode](../guide/docking.md) press `8` (or the button **PROGRAM**). If the
+[bought docking program](../guide/trade.md#programs) is chosen, it flies instead of yours. Any steering key, `H`,
 `7` or `8` again gives you the controls back at once. If another dock is chosen, the program heads
 for that one: `ship` always describes the dock chosen now, so `ship.pos` then jumps. The program uses the
 same thrusters as your keys. Time warp does not change what it does.

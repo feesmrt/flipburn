@@ -1,4 +1,4 @@
-//! The compiled docking program in `wasmi`. Unlike the programs of the chapters, one instance
+//! A compiled program of a project in `wasmi`. Unlike the programs of the chapters, one instance
 //! keeps its memory from call to call: the program's state. The memory is what a save holds
 //! ([`Instance::snapshot`]); the only mutable global of the module is its stack pointer, which is
 //! back at its start after every call.
@@ -6,10 +6,15 @@
 //! The limits are tighter than those of [`crate::Program`]: the trial makes many calls, and the
 //! memory goes into every save.
 
-use crate::docking::problem::{self, Placed};
-use lang::t;
+use crate::project::{
+    Kind,
+    problem::{self, Placed},
+};
 use miniz_oxide::{deflate::compress_to_vec_zlib, inflate::decompress_to_vec_zlib_with_limit};
-use mission::docking::program::{DockingProgram, Instance, Order, View, fault_code};
+use mission::{
+    captain::{self, CaptainInstance, CaptainProgram},
+    docking::program::{DockingProgram, Instance, Order, View, fault_code},
+};
 use std::sync::{Arc, Mutex, PoisonError};
 use wasmi::{
     Caller, Config, Engine, Error, Linker, Memory, Module, Store, StoreLimits, StoreLimitsBuilder,
@@ -18,15 +23,13 @@ use wasmi::{
 
 /// Fuel once for creating the instance.
 const START_FUEL: u64 = 2_000_000;
-/// Fuel per call. Less than in the chapters: the trial makes up to 36,000 calls.
+/// Fuel per call. Less than in the chapters: the trials make many calls.
 const FUEL: u64 = 200_000;
 /// Largest memory of the program in bytes.
 pub const MEMORY: usize = 2 << 20;
 /// Longest output of `report!` in bytes.
 const MESSAGE: usize = 400;
 const PAGE: usize = 1 << 16;
-const INPUTS: usize = 16;
-const OUTPUTS: usize = 8;
 
 /// What a run says to the outside, shared by all instances of a program.
 #[derive(Default)]
@@ -38,8 +41,14 @@ struct Shared {
 /// What a run died of, in raw form.
 #[derive(Clone, Debug)]
 enum Failure {
-    Trap { code: Option<TrapCode>, error: String, panic_text: Option<String> },
+    Trap {
+        code: Option<TrapCode>,
+        error: String,
+        panic_text: Option<String>,
+    },
     NotFinite,
+    /// All calls of a trial together took too much computing.
+    TooMuch,
 }
 
 struct Host {
@@ -67,8 +76,9 @@ fn hash(bytes: &[u8]) -> u64 {
         .fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3))
 }
 
-/// A compiled docking program, from which instances are started.
+/// A compiled program of a project, from which instances are started.
 pub struct Machine {
+    kind: &'static Kind,
     engine: Engine,
     module: Module,
     fingerprint: u64,
@@ -79,21 +89,25 @@ pub struct Machine {
 
 impl Machine {
     /// Loads a module built from `files` (name and text).
-    pub(crate) fn load(wasm: &[u8], files: Vec<(String, String)>) -> Result<Self, Box<Placed>> {
+    pub(crate) fn load(
+        kind: &'static Kind,
+        wasm: &[u8],
+        files: Vec<(String, String)>,
+    ) -> Result<Self, Box<Placed>> {
         let mut config = Config::default();
         config.consume_fuel(true);
         let engine = Engine::new(&config);
         let module = Module::new(&engine, wasm)
-            .map_err(|e| Box::new(problem::stopped(None, &files, &e.to_string(), "")))?;
+            .map_err(|e| Box::new(problem::stopped(kind, None, &files, &e.to_string(), "")))?;
         let machine =
-            Self { engine, module, fingerprint: hash(wasm), files, shared: Arc::default() };
+            Self { kind, engine, module, fingerprint: hash(wasm), files, shared: Arc::default() };
         // Fails already here if `new()` does.
         match machine.instance() {
             Some(_) => Ok(machine),
             None => Err(Box::new(
                 machine
                     .problem()
-                    .unwrap_or_else(|| problem::stopped(None, &machine.files, "load", "")),
+                    .unwrap_or_else(|| problem::stopped(kind, None, &machine.files, "load", "")),
             )),
         }
     }
@@ -106,10 +120,12 @@ impl Machine {
     pub(crate) fn problem(&self) -> Option<Placed> {
         let failure = self.shared().failure.clone()?;
         Some(match failure {
-            Failure::NotFinite => problem::not_finite(),
+            Failure::NotFinite => problem::not_finite(self.kind),
             Failure::Trap { code, error, panic_text } => {
-                problem::stopped(code, &self.files, &error, panic_text.as_deref().unwrap_or(""))
+                let text = panic_text.as_deref().unwrap_or("");
+                problem::stopped(self.kind, code, &self.files, &error, text)
             }
+            Failure::TooMuch => problem::too_much_work(self.kind),
         })
     }
 
@@ -157,7 +173,18 @@ impl Machine {
         match made {
             Ok((step, memory, input, output)) => {
                 let shared = self.shared.clone();
-                Ok(Running { store, memory, step, input, output, shared })
+                let (inputs, outputs) = (self.kind.inputs, self.kind.outputs);
+                Ok(Running {
+                    store,
+                    memory,
+                    step,
+                    input,
+                    output,
+                    inputs,
+                    outputs,
+                    spent: 0,
+                    shared,
+                })
             }
             Err(error) => {
                 let panic_text = store.data_mut().panic_text.take();
@@ -182,6 +209,24 @@ impl DockingProgram for Machine {
     }
 }
 
+impl CaptainProgram for Machine {
+    fn fingerprint(&self) -> u64 {
+        self.fingerprint
+    }
+
+    fn start(&self) -> Option<Box<dyn CaptainInstance>> {
+        self.shared().failure = None;
+        self.instance().map(|r| Box::new(r) as Box<dyn CaptainInstance>)
+    }
+}
+
+impl Machine {
+    /// A trial has found that the calls together take too much computing.
+    pub(crate) fn overworked(&self) {
+        self.shared().failure = Some(Failure::TooMuch);
+    }
+}
+
 /// One instance with its state.
 struct Running {
     store: Store<Host>,
@@ -189,6 +234,10 @@ struct Running {
     step: TypedFunc<(), ()>,
     input: usize,
     output: usize,
+    inputs: usize,
+    outputs: usize,
+    /// Instructions of all calls.
+    spent: u64,
     shared: Arc<Mutex<Shared>>,
 }
 
@@ -196,24 +245,16 @@ impl Running {
     fn fail(&self, failure: Failure) {
         self.shared.lock().unwrap_or_else(PoisonError::into_inner).failure = Some(failure);
     }
-}
 
-impl Instance for Running {
-    fn step(&mut self, view: &View) -> Option<Order> {
-        let mut numbers = [0.0f64; INPUTS];
-        let vectors = [view.pos, view.velocity, view.turn, view.rates];
-        for (i, v) in vectors.into_iter().enumerate() {
-            numbers[3 * i..3 * i + 3].copy_from_slice(&[v.x, v.y, v.z]);
-        }
-        numbers[12] = view.push_accel;
-        numbers[13] = view.bumped.map_or(0.0, |f| fault_code(f) as f64);
-        numbers[14] = view.time;
-        numbers[15] = view.turn_accel;
-        let bytes: Vec<u8> = numbers.into_iter().flat_map(f64::to_le_bytes).collect();
+    /// Writes the numbers, calls `step` and reads the answer.
+    fn call(&mut self, numbers: &[f64]) -> Option<Vec<f64>> {
+        debug_assert_eq!(numbers.len(), self.inputs);
+        let bytes: Vec<u8> = numbers.iter().flat_map(|n| n.to_le_bytes()).collect();
         let data = self.memory.data_mut(&mut self.store);
         data.get_mut(self.input..self.input + bytes.len())?.copy_from_slice(&bytes);
 
         let result = self.store.set_fuel(FUEL).and_then(|()| self.step.call(&mut self.store, ()));
+        self.spent += FUEL.saturating_sub(self.store.get_fuel().unwrap_or(0));
         if let Some(message) = self.store.data_mut().message.take() {
             self.shared.lock().unwrap_or_else(PoisonError::into_inner).message = Some(message);
         }
@@ -223,28 +264,21 @@ impl Instance for Running {
             return None;
         }
         let data = self.memory.data(&self.store);
-        let bytes = data.get(self.output..self.output + 8 * OUTPUTS)?;
-        let mut out = [0.0f64; OUTPUTS];
-        for (number, chunk) in out.iter_mut().zip(bytes.as_chunks::<8>().0) {
-            *number = f64::from_le_bytes(*chunk);
-        }
+        let bytes = data.get(self.output..self.output + 8 * self.outputs)?;
+        let out: Vec<f64> =
+            bytes.as_chunks::<8>().0.iter().map(|c| f64::from_le_bytes(*c)).collect();
         if out.iter().any(|x| !x.is_finite()) {
             self.fail(Failure::NotFinite);
             return None;
         }
-        let [kind, tx, ty, tz, px, py, pz, thrust] = out;
-        Some(if kind == 1.0 {
-            Order::Steer { turn: [tx, ty, tz], push: [px, py, pz], thrust }
-        } else {
-            Order::Nothing
-        })
+        Some(out)
     }
 
-    fn snapshot(&self) -> Vec<u8> {
+    fn pack(&self) -> Vec<u8> {
         compress_to_vec_zlib(self.memory.data(&self.store), 6)
     }
 
-    fn restore(&mut self, state: &[u8]) -> bool {
+    fn unpack(&mut self, state: &[u8]) -> bool {
         let Ok(bytes) = decompress_to_vec_zlib_with_limit(state, MEMORY) else { return false };
         let now = self.memory.data(&self.store).len();
         if bytes.len() < now || bytes.len() % PAGE != 0 {
@@ -263,15 +297,54 @@ impl Instance for Running {
     }
 }
 
-/// The word for a program that has taken too long, used by [`problem::stopped`].
-pub(crate) fn too_long() -> String {
-    t!(
-        "Dein Programm wird bei einem Aufruf nicht fertig, wahrscheinlich eine Endlosschleife. \
-         step wird achtmal in der Sekunde gefragt und muss jedes Mal sofort antworten: Merk dir \
-         in self, wie weit du bist, statt in einer Schleife zu warten.",
-        "Your program does not finish a call, probably an endless loop. step is asked eight \
-         times a second and has to answer right away: keep in self how far you are instead of \
-         waiting in a loop."
-    )
-    .into()
+impl Instance for Running {
+    fn step(&mut self, view: &View) -> Option<Order> {
+        let mut numbers = vec![0.0f64; self.inputs];
+        let vectors = [view.pos, view.velocity, view.turn, view.rates];
+        for (i, v) in vectors.into_iter().enumerate() {
+            numbers[3 * i..3 * i + 3].copy_from_slice(&[v.x, v.y, v.z]);
+        }
+        numbers[12] = view.push_accel;
+        numbers[13] = view.bumped.map_or(0.0, |f| fault_code(f) as f64);
+        numbers[14] = view.time;
+        numbers[15] = view.turn_accel;
+        let out = self.call(&numbers)?;
+        let &[kind, tx, ty, tz, px, py, pz, thrust] = out.as_slice() else { return None };
+        Some(if kind == 1.0 {
+            Order::Steer { turn: [tx, ty, tz], push: [px, py, pz], thrust }
+        } else {
+            Order::Nothing
+        })
+    }
+
+    fn snapshot(&self) -> Vec<u8> {
+        self.pack()
+    }
+
+    fn restore(&mut self, state: &[u8]) -> bool {
+        self.unpack(state)
+    }
+
+    fn spent(&self) -> u64 {
+        self.spent
+    }
+}
+
+impl CaptainInstance for Running {
+    fn step(&mut self, view: &captain::View) -> Option<captain::Order> {
+        let out = self.call(&crate::captain::encode(view))?;
+        Some(crate::captain::decode(&out))
+    }
+
+    fn snapshot(&self) -> Vec<u8> {
+        self.pack()
+    }
+
+    fn restore(&mut self, state: &[u8]) -> bool {
+        self.unpack(state)
+    }
+
+    fn spent(&self) -> u64 {
+        self.spent
+    }
 }

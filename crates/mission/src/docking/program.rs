@@ -10,7 +10,8 @@
 //! The compiled program comes from `bord` through [`DockingProgram`]; [`crate::docking::trial`]
 //! checks it in a simulation that costs nothing.
 
-use crate::{Stage, Voyage};
+use super::pilot::{self, Part};
+use crate::{Stage, Voyage, trade::Program};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use lang::{Text, t};
 use serde_json::{Value, json};
@@ -82,6 +83,10 @@ pub trait Instance: Send {
     fn step(&mut self, view: &View) -> Option<Order>;
     /// The state, compressed.
     fn snapshot(&self) -> Vec<u8>;
+    /// Instructions its calls have taken so far; only trials look at it.
+    fn spent(&self) -> u64 {
+        0
+    }
     /// Puts a saved state back; `false` if it does not fit, which leaves the instance unusable.
     fn restore(&mut self, state: &[u8]) -> bool;
 }
@@ -114,6 +119,8 @@ pub enum Notice {
     Lost,
     /// There is none that passes its trial.
     NotReady,
+    /// The bought program has taken over.
+    Bought,
 }
 
 impl Notice {
@@ -140,6 +147,10 @@ impl Notice {
                 "Der gespeicherte Stand des Programms passt nicht: Es beginnt von vorn.",
                 "The saved state of the program does not fit: it starts anew.",
             ),
+            Self::Bought => Text::new(
+                "Das gekaufte Andockprogramm steuert. Jede Steuertaste übernimmt.",
+                "The bought docking program flies. Any steering key takes over.",
+            ),
             Self::NotReady => Text::new(
                 "Kein Andockprogramm, das seine Probe besteht (Terminal: Projekte)",
                 "No docking program that passes its trial (terminal: Projects)",
@@ -161,11 +172,18 @@ struct Saved {
 
 enum Flying {
     Waiting(Saved),
-    Running { fingerprint: u64, instance: Box<dyn Instance> },
+    Running {
+        fingerprint: u64,
+        instance: Box<dyn Instance>,
+    },
+    /// The bought program: it has no state.
+    Bought,
 }
 
 struct Run {
     flying: Flying,
+    /// The way round the station comes first; `None`: the program steers.
+    approach: Option<Part>,
     /// Tick at which the program took over.
     since: u64,
     bumped: Option<Fault>,
@@ -192,6 +210,16 @@ impl Autodock {
         matches!(&self.run, Some(Run { flying: Flying::Waiting(_), .. }))
     }
 
+    /// Whether the player's own program passes its trial.
+    pub(crate) fn has_own(&self) -> bool {
+        self.offer.is_some()
+    }
+
+    /// Takes over what does not belong to the journey: the program that is there.
+    pub(crate) fn carried(&self) -> Self {
+        Self { offer: self.offer.clone(), ..Self::default() }
+    }
+
     pub(crate) fn tick(&mut self, dt: f64) {
         self.notice = self.notice.map(|(n, left)| (n, left - dt)).filter(|n| n.1 > 0.0);
     }
@@ -203,19 +231,28 @@ impl Autodock {
     /// For the save: only while a program flies.
     pub(crate) fn write(&self) -> Option<Value> {
         let run = self.run.as_ref()?;
-        let (fingerprint, state) = match &run.flying {
-            Flying::Waiting(saved) => (saved.fingerprint, saved.state.clone()),
-            Flying::Running { fingerprint, instance } => (*fingerprint, instance.snapshot()),
+        let own = match &run.flying {
+            Flying::Waiting(saved) => Some((saved.fingerprint, saved.state.clone())),
+            Flying::Running { fingerprint, instance } => Some((*fingerprint, instance.snapshot())),
+            Flying::Bought => None,
         };
         let mut out = json!({
-            "fingerprint": format!("{fingerprint:016x}"),
-            "state": STANDARD.encode(state),
             "since": run.since,
             "turn": crate::save::vec3(run.input.rotate),
             "push": crate::save::vec3(run.input.translate),
         });
+        match own {
+            Some((fingerprint, state)) => {
+                out["fingerprint"] = json!(format!("{fingerprint:016x}"));
+                out["state"] = json!(STANDARD.encode(state));
+            }
+            None => out["bought"] = json!(true),
+        }
         if let Some(fault) = run.bumped {
             out["bumped"] = json!(fault_code(fault));
+        }
+        if let Some(part) = run.approach {
+            out["approach"] = json!(if part == Part::Round { "round" } else { "in" });
         }
         Some(out)
     }
@@ -223,9 +260,20 @@ impl Autodock {
     /// Reads what [`Autodock::write`] wrote for a ship in docking mode with `vessel`.
     pub(crate) fn read(v: &Value, vessel: &Vessel, ticks: u64) -> Option<Autodock> {
         vessel.docking().filter(|_| vessel.docked().is_none())?;
-        let fingerprint = u64::from_str_radix(v.get("fingerprint")?.as_str()?, 16).ok()?;
-        let text = v.get("state")?.as_str().filter(|s| s.len() <= MAX_STATE)?;
-        let state = STANDARD.decode(text).ok()?;
+        let flying = if v.get("bought").is_some() {
+            Flying::Bought
+        } else {
+            let fingerprint = u64::from_str_radix(v.get("fingerprint")?.as_str()?, 16).ok()?;
+            let text = v.get("state")?.as_str().filter(|s| s.len() <= MAX_STATE)?;
+            let state = STANDARD.decode(text).ok()?;
+            Flying::Waiting(Saved { fingerprint, state })
+        };
+        let approach = match v.get("approach").map(Value::as_str) {
+            None => None,
+            Some(Some("round")) => Some(Part::Round),
+            Some(Some("in")) => Some(Part::In),
+            Some(_) => return None,
+        };
         let since = v.get("since")?.as_u64().filter(|&s| s <= ticks)?;
         let bumped = match v.get("bumped") {
             Some(code) => Some(fault_of(code.as_u64()?)?),
@@ -237,8 +285,7 @@ impl Autodock {
             translate: vector("push")?,
             ..ManualInput::default()
         };
-        let flying = Flying::Waiting(Saved { fingerprint, state });
-        let run = Run { flying, since, bumped, input };
+        let run = Run { flying, approach, since, bumped, input };
         Some(Autodock { run: Some(run), ..Autodock::default() })
     }
 }
@@ -311,12 +358,16 @@ impl Voyage {
         };
         self.autodock.offer.clone_from(&program);
         let Some(run) = &mut self.autodock.run else { return };
+        if matches!(run.flying, Flying::Bought) {
+            return;
+        }
         let Some(program) = program else {
             self.autodock.say(Notice::NotReady);
             return self.end_program();
         };
         let fingerprint = program.fingerprint();
         let (saved, notice) = match &run.flying {
+            Flying::Bought => return,
             Flying::Running { fingerprint: old, .. } if *old == fingerprint => return,
             Flying::Running { .. } => (None, Some(Notice::Changed)),
             Flying::Waiting(s) if s.fingerprint == fingerprint => (Some(s.state.clone()), None),
@@ -363,9 +414,11 @@ impl Voyage {
         self.stage == Stage::Open && self.approach().is_some() && !self.departing()
     }
 
-    /// The key 8 while docking: gives the controls to the program that passed its trial, or takes
-    /// them back.
+    /// The key 8 while docking: gives the controls to the bought program or the one of the player
+    /// that passed its trial, or takes them back. From beside or behind the port the ship goes
+    /// round the station to the front first ([`super::pilot`]).
     pub fn toggle_program(&mut self) {
+        self.interrupt_by_steering();
         if self.autodock.flying() {
             self.autodock.say(Notice::TakenOver);
             return self.end_program();
@@ -374,23 +427,38 @@ impl Voyage {
             return;
         }
         let Some(docking) = self.vessel.docking() else { return };
-        let Some(program) = self.autodock.offer.clone() else {
-            return self.autodock.say(Notice::NotReady);
+        let (flying, notice) = if self.bought(Program::Docking) {
+            (Flying::Bought, Notice::Bought)
+        } else {
+            let Some(program) = self.autodock.offer.clone() else {
+                return self.autodock.say(Notice::NotReady);
+            };
+            let Some(instance) = program.start() else {
+                return self.autodock.say(Notice::Failed);
+            };
+            let fingerprint = program.fingerprint();
+            (Flying::Running { fingerprint, instance }, Notice::Flying)
         };
-        let Some(instance) = program.start() else {
-            return self.autodock.say(Notice::Failed);
-        };
-        let docking = Docking { align: false, ..docking };
+        let seen = view(&docking, &self.vessel, None, 0.0);
+        let approach = (!pilot::in_front(seen.pos)).then_some(Part::Round);
+        let align = approach.is_some() || matches!(flying, Flying::Bought);
         self.vessel.set_assist(None);
-        self.vessel.set_docking(Some(docking));
+        self.vessel.set_docking(Some(Docking { align, ..docking }));
         self.autodock.run = Some(Run {
-            flying: Flying::Running { fingerprint: program.fingerprint(), instance },
+            flying,
+            approach,
             since: self.vessel.ticks(),
             bumped: None,
             input: ManualInput::default(),
         });
-        self.autodock.say(Notice::Flying);
+        self.autodock.say(notice);
         self.ask_program();
+    }
+
+    /// Whether there is a docking helper for the captain: the bought program, or the own one
+    /// after its trial.
+    pub fn docking_helper(&self) -> bool {
+        self.bought(Program::Docking) || self.autodock.offer.is_some()
     }
 
     /// Takes the controls back from the program.
@@ -403,8 +471,12 @@ impl Voyage {
 
     /// Ends the run; the ship has the inputs of the pilot again.
     fn end_program(&mut self) {
-        if self.autodock.run.take().is_none() {
-            return;
+        let Some(run) = self.autodock.run.take() else { return };
+        // The helper turned the ship itself; that ends with it.
+        if (run.approach.is_some() || matches!(run.flying, Flying::Bought))
+            && let Some(docking) = self.vessel.docking()
+        {
+            self.vessel.set_docking(Some(Docking { align: false, ..docking }));
         }
         self.input.rotate = Vec3::ZERO;
         self.input.translate = Vec3::ZERO;
@@ -419,7 +491,7 @@ impl Voyage {
         if self.autodock.run.is_none() {
             return;
         }
-        let docking = self.vessel.docking().is_some_and(|d| !d.align);
+        let docking = self.vessel.docking().is_some();
         if self.crash.is_some() || self.vessel.docked().is_some() {
             self.end_program();
         } else if !docking || self.vessel.mode() != Mode::Manual || self.vessel.assist().is_some() {
@@ -430,13 +502,33 @@ impl Voyage {
     /// Asks the program for the control step that begins now and gives its order to the ship.
     fn ask_program(&mut self) {
         let Some(run) = &mut self.autodock.run else { return };
-        let Flying::Running { instance, .. } = &mut run.flying else { return };
+        if matches!(run.flying, Flying::Waiting(_)) {
+            return;
+        }
         // Read anew at every step: the port may change under a running program.
         let Some(docking) = self.vessel.docking() else { return };
         let ticks = self.vessel.ticks();
+        if let Some(part) = run.approach {
+            if let Some((input, part)) = pilot::approach(&docking, &self.vessel, part) {
+                run.approach = Some(part);
+                run.input = input;
+                self.vessel.set_input(input);
+                return;
+            }
+            // At the holding point: the program takes over.
+            run.approach = None;
+            run.since = ticks;
+            let align = matches!(run.flying, Flying::Bought);
+            self.vessel.set_docking(Some(Docking { align, ..docking }));
+        }
         let time = ticks.saturating_sub(run.since) as f64 / f64::from(TICKS_PER_SECOND);
         let view = view(&docking, &self.vessel, run.bumped, time);
-        match instance.step(&view) {
+        let order = match &mut run.flying {
+            Flying::Running { instance, .. } => instance.step(&view),
+            Flying::Bought => Some(pilot::last_metres(&view)),
+            Flying::Waiting(_) => return,
+        };
+        match order {
             Some(order) => {
                 run.input = inputs(order, &docking, &self.vessel);
                 self.vessel.set_input(run.input);

@@ -773,12 +773,40 @@ fn wrapped(history: &History, column_count: usize) -> Vec<ChatLine> {
     out
 }
 
-/// The building blocks the docking project offers.
+/// The building blocks the projects offer.
 pub const PROJECT_TOPICS: [Topic; 5] =
     [Topic::Enum, Topic::Match, Topic::Struct, Topic::Method, Topic::Optional];
 
-/// The answer to a free question about the docking project.
-fn project_answer(question: &str, problem: Option<&Problem>) -> Answer {
+/// What the captain is told and may order.
+const CAPTAIN_SHIP: Phrases = Phrases {
+    de: &[
+        "ship",
+        "schiff",
+        "order",
+        "kapitän",
+        "flyto",
+        "dock",
+        "undock",
+        "buy",
+        "sell",
+        "refuel",
+        "wait",
+        "cargo",
+        "price",
+        "preis",
+        "last",
+        "kaufen",
+        "verkaufen",
+        "fliegen",
+    ],
+    en: &[
+        "ship", "order", "captain", "flyto", "dock", "undock", "buy", "sell", "refuel", "wait",
+        "cargo", "price", "last", "fly",
+    ],
+};
+
+/// The answer to a free question about a project; `captain` says which one.
+fn project_answer(question: &str, problem: Option<&Problem>, captain: bool) -> Answer {
     let words = words(question);
     let mentions =
         |phrases: Phrases| phrases.get().iter().any(|w| match_score(&words, w).is_some());
@@ -804,7 +832,19 @@ fn project_answer(question: &str, problem: Option<&Problem>) -> Answer {
             Some((points, t))
         })
         .max_by_key(|f| (f.0, std::cmp::Reverse(f.1 as usize)));
-    if mentions(SHIP) {
+    if captain && mentions(CAPTAIN_SHIP) {
+        return text(t!(
+            "ship sagt, wo du bist (docked, near), was du hast (money, hold, cargo(gut), fuel), \
+             die Preise (price(gut), seen(ort, gut)) und was aus der letzten Order wurde (last). \
+             Du antwortest mit einem Ziel: Order::Wait, FlyTo(ort), Dock, Undock, Buy(gut, t), \
+             Sell(gut, t) oder Refuel. Alles steht unter Handelskapitän im Buch.",
+            "ship says where you are (docked, near), what you have (money, hold, cargo(good), \
+             fuel), the prices (price(good), seen(place, good)) and what became of your last \
+             order (last). You answer with a goal: Order::Wait, FlyTo(place), Dock, Undock, \
+             Buy(good, t), Sell(good, t) or Refuel. It is all in the book under Trade captain."
+        ));
+    }
+    if !captain && mentions(SHIP) {
         return text(t!(
             "ship sagt dir, wo die Luke ist (pos, velocity, von 0 = am Port aus) und wie weit das \
              Schiff noch drehen muss (turn, rates, angle). Du antwortest mit Order::Nothing oder \
@@ -816,6 +856,14 @@ fn project_answer(question: &str, problem: Option<&Problem>) -> Answer {
     }
     if let Some((_, topic)) = hit {
         return Answer { topics, ..topic_answer(topic) };
+    }
+    if captain {
+        return text(t!(
+            "Für deinen Kapitän stehen die Aufgaben und Tipps unter dem Code. Frag mich nach \
+             enum, match, struct, self oder nach ship und Order.",
+            "The tasks and hints for your captain are below the code. Ask me about enum, match, \
+             struct, self, or about ship and Order."
+        ));
     }
     text(t!(
         "Für dein Andockprogramm stehen die Aufgaben und Tipps unter dem Code. Frag mich nach \
@@ -829,8 +877,10 @@ fn project_answer(question: &str, problem: Option<&Problem>) -> Answer {
 #[derive(Clone, Debug, Default)]
 pub struct Conversation {
     histories: [History; System::COUNT],
-    /// The one of the docking project.
-    project: History,
+    /// Those of the docking project and of the captain.
+    projects: [History; 2],
+    /// The project shown is the captain's.
+    captain: bool,
     input: Vec<char>,
     cursor: usize,
 }
@@ -1014,7 +1064,12 @@ impl Conversation {
         history.suggestions = reply.topics;
     }
 
-    /// Asks about the docking project: the building blocks from the lexicon, what the ship says
+    /// Which project is asked about from now on; each keeps its own history.
+    pub fn about_captain(&mut self, captain: bool) {
+        self.captain = captain;
+    }
+
+    /// Asks about a project: the building blocks from the lexicon, what the ship says
     /// to the program, or the current problem.
     pub fn ask_project(&mut self, question: &str, problem: Option<&Problem>) {
         let question: String = sanitize(question.trim())
@@ -1022,7 +1077,7 @@ impl Conversation {
             .take(INPUT)
             .map(|c| if c == '\n' { ' ' } else { c })
             .collect();
-        let reply = project_answer(&question, problem);
+        let reply = project_answer(&question, problem, self.captain);
         self.remember_project(question, reply);
     }
 
@@ -1054,7 +1109,7 @@ impl Conversation {
     }
 
     fn remember_project(&mut self, question: String, reply: Answer) {
-        let history = &mut self.project;
+        let history = &mut self.projects[usize::from(self.captain)];
         history.push(Entry { from_player: true, paragraphs: vec![text_paragraph(question)] });
         history.push(Entry { from_player: false, paragraphs: reply.paragraphs });
         history.suggestions = reply.topics;
@@ -1062,7 +1117,7 @@ impl Conversation {
 
     /// The history of the project, wrapped like [`Conversation::lines`].
     pub fn project_lines(&self, column_count: usize) -> Vec<ChatLine> {
-        wrapped(&self.project, column_count)
+        wrapped(&self.projects[usize::from(self.captain)], column_count)
     }
 
     /// The suggestions of the latest answer.

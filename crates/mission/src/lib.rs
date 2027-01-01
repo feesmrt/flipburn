@@ -22,6 +22,7 @@ pub mod arrays;
 pub mod belt;
 pub mod blast;
 pub mod burn;
+pub mod captain;
 pub mod control;
 pub mod defence;
 pub mod destination;

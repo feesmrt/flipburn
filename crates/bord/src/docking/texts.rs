@@ -1,18 +1,7 @@
 //! The words of the docking project: the three tasks with their hints and neat tricks.
 
+use crate::project::Goal;
 use lang::Text;
-
-/// One of the three milestones of the trial.
-pub struct Goal {
-    /// Short heading.
-    pub title: Text,
-    /// What to do.
-    pub instruction: Text,
-    /// Revealed one at a time, the last one shows almost the solution.
-    pub tips: [Text; 3],
-    /// A neat trick, once it is reached.
-    pub trick: Text,
-}
 
 /// The three milestones, in order.
 pub static GOALS: [Goal; 3] = [

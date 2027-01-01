@@ -228,6 +228,10 @@ impl Defence {
     pub fn hull(&self) -> u32 {
         self.hull
     }
+    #[cfg(test)]
+    pub(crate) fn set_hull(&mut self, hull: u32) {
+        self.hull = hull;
+    }
     /// Rounds left.
     pub fn ammunition(&self) -> u32 {
         self.ammunition

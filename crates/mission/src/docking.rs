@@ -3,7 +3,8 @@
 //! the services of the station ([`Service`], [`panel`]). The control law, contact and clamps are in
 //! `sim`, switching and the locks in [`crate::voyage`]. What the 3D view shows of the chosen dock
 //! (marks, hatch camera, rings) is in [`view`], what the thruster keys do in [`keys`]. The
-//! player's own docking program is in [`program`], its trial in [`trial`].
+//! player's own docking program is in [`program`], its trial in [`trial`], the built-in helper that
+//! flies round the station (and is the bought program) in [`pilot`].
 //!
 //! The disc of the display looks out of the hatch (-Y of the body frame) with +Z at the top, so
 //! the nose is on the left. Its coordinates are those of [`crate::lens`]: x to the right, y up,
@@ -24,6 +25,7 @@ use sim::{
 };
 
 pub mod keys;
+pub mod pilot;
 pub mod program;
 pub mod trial;
 pub mod view;

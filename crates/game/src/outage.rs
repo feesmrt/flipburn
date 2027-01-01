@@ -176,8 +176,14 @@ pub struct State {
     pub active: System,
     /// The docking project of the free game, once its folder is there or it is shown.
     pub project: Option<docking::Project>,
-    /// The terminal shows the project instead of the chapter of `active`.
+    /// The captain's project, likewise.
+    pub captain: Option<docking::Project>,
+    /// The terminal shows a project instead of the chapter of `active`.
     pub viewing_project: bool,
+    /// The project it shows is the captain's.
+    pub viewing_captain: bool,
+    /// What the captain does aboard, for the button in the terminal.
+    pub captain_run: CaptainRun,
     /// The chapter the tab was last switched to.
     chapter: System,
     /// Tasks, progress and messages.
@@ -279,7 +285,10 @@ impl State {
             stations,
             active: session.current(),
             project: None,
+            captain: None,
             viewing_project: false,
+            viewing_captain: false,
+            captain_run: CaptainRun::None,
             chapter: session.current(),
             session,
             folder,
@@ -340,11 +349,11 @@ impl State {
         result
     }
 
-    /// Deletes programs and progress and starts with the templates. The docking project moves
-    /// aside instead.
+    /// Deletes programs and progress and starts with the templates. The projects move aside
+    /// instead.
     pub fn erase(&mut self) -> std::io::Result<()> {
         self.stations.clear();
-        (self.project, self.viewing_project) = (None, false);
+        (self.project, self.captain, self.viewing_project) = (None, None, false);
         let result = saves::erase(&self.folder);
         self.reload();
         result
@@ -372,7 +381,8 @@ impl State {
                 computer.language_changed();
             }
         }
-        for file in self.project.iter_mut().flat_map(docking::Project::files_mut) {
+        let projects = self.project.iter_mut().chain(&mut self.captain);
+        for file in projects.flat_map(docking::Project::files_mut) {
             if let Err(why) = file.document.follow_language() {
                 failed.push(format!("{}: {why}", file.name));
             }
@@ -383,7 +393,7 @@ impl State {
 
     /// An unlocked program is not yet compiled or not yet in the ship.
     pub fn translating(&self) -> bool {
-        if self.project.as_ref().is_some_and(docking::Project::translating) {
+        if self.project.iter().chain(&self.captain).any(docking::Project::translating) {
             return true;
         }
         System::ALL.into_iter().filter(|&s| self.session.is_unlocked(s)).any(|s| {
@@ -394,6 +404,18 @@ impl State {
                 .is_ok_and(|c| c.translating() || station.generation != c.generation())
         })
     }
+}
+
+/// What the captain does aboard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CaptainRun {
+    /// There is none aboard.
+    #[default]
+    None,
+    /// It is at work.
+    Active,
+    /// It is stopped.
+    Paused,
 }
 
 impl Station {
@@ -440,15 +462,16 @@ impl State {
 
     /// The text the terminal shows: a file of the project or that of the chapter.
     pub fn document(&self) -> &bord::Document {
-        match &self.project {
-            Some(project) if self.viewing_project => project.document(),
-            _ => &self.tab().document,
+        match self.shown_project() {
+            Some(project) => project.document(),
+            None => &self.tab().document,
         }
     }
 
     /// The same, to edit it.
     pub fn document_mut(&mut self) -> &mut bord::Document {
-        match &mut self.project {
+        let project = if self.viewing_captain { &mut self.captain } else { &mut self.project };
+        match project {
             Some(project) if self.viewing_project => project.document_mut(),
             _ => &mut self.stations[self.active.number()].document,
         }
@@ -456,22 +479,40 @@ impl State {
 
     /// The project, while the terminal shows it.
     pub fn shown_project(&self) -> Option<&docking::Project> {
-        self.project.as_ref().filter(|_| self.viewing_project)
+        let project = if self.viewing_captain { &self.captain } else { &self.project };
+        project.as_ref().filter(|_| self.viewing_project)
     }
 
-    /// Opens the project, creating its folder and the template the first time. Shows it; a
-    /// failure becomes a notice.
-    pub fn show_project(&mut self, voyage: &Voyage) {
-        self.open_project(voyage);
-        self.viewing_project = self.project.is_some();
+    /// The same, to change it.
+    pub fn shown_project_mut(&mut self) -> Option<&mut docking::Project> {
+        let project = if self.viewing_captain { &mut self.captain } else { &mut self.project };
+        project.as_mut().filter(|_| self.viewing_project)
     }
 
-    fn open_project(&mut self, voyage: &Voyage) {
-        if self.project.is_some() {
-            return;
-        }
-        match docking::Project::open(&self.folder, voyage.ship_id()) {
-            Ok(project) => self.project = Some(project),
+    /// Opens a project, the captain's or the docking program, creating its folder and the
+    /// template the first time. Shows it; a failure becomes a notice.
+    pub fn show_project(&mut self, voyage: &Voyage, captain: bool) {
+        self.open_project(voyage, captain);
+        self.viewing_captain = captain && self.captain.is_some();
+        self.viewing_project =
+            if captain { self.captain.is_some() } else { self.project.is_some() };
+    }
+
+    fn open_project(&mut self, voyage: &Voyage, captain: bool) {
+        let (folder, ship) = (&self.folder, voyage.ship_id());
+        let (slot, opened) = if captain {
+            if self.captain.is_some() {
+                return;
+            }
+            (&mut self.captain, bord::captain::open(folder, ship))
+        } else {
+            if self.project.is_some() {
+                return;
+            }
+            (&mut self.project, docking::Project::open(folder, ship))
+        };
+        match opened {
+            Ok(project) => *slot = Some(project),
             Err(e) => self.session.notice_localized(|| {
                 t!(
                     format!("Projektordner nicht angelegt: {e}"),
@@ -481,13 +522,16 @@ impl State {
         }
     }
 
-    /// The docking program of the free game: watched, built, tried and offered to the ship.
+    /// The programs of the free game: watched, built, tried and offered to the ship.
     fn tend_project(&mut self, voyage: &mut Voyage) {
         if voyage.stage() != Stage::Open {
             return;
         }
         if self.project.is_none() && self.folder.join(docking::FOLDER).is_dir() {
-            self.open_project(voyage);
+            self.open_project(voyage, false);
+        }
+        if self.captain.is_none() && self.folder.join(bord::captain::FOLDER).is_dir() {
+            self.open_project(voyage, true);
         }
         let offer = match &mut self.project {
             Some(project) => {
@@ -497,6 +541,21 @@ impl State {
             None => Offer::Unavailable,
         };
         voyage.set_docking_program(offer);
+        let offer = match &mut self.captain {
+            Some(project) => {
+                project.poll(voyage.ship_id());
+                project.captain_offer()
+            }
+            None => mission::captain::Offer::Unavailable,
+        };
+        voyage.set_captain_program(offer);
+        self.captain_run = if voyage.captain_active() {
+            CaptainRun::Active
+        } else if voyage.captain_paused() {
+            CaptainRun::Paused
+        } else {
+            CaptainRun::None
+        };
     }
 
     /// Dismisses the message shown: the story's, else the board computer's.
@@ -1556,7 +1615,8 @@ pub(crate) fn flush(mut outage: ResMut<Outage>, mut exit: MessageReader<AppExit>
         for station in &mut state.stations {
             station.document.back_up();
         }
-        for file in state.project.iter_mut().flat_map(docking::Project::files_mut) {
+        let projects = state.project.iter_mut().chain(&mut state.captain);
+        for file in projects.flat_map(docking::Project::files_mut) {
             file.document.back_up();
         }
     }

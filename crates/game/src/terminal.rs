@@ -21,7 +21,7 @@ use crate::{
     instruments::{AMBER, Covered, DIM, GROUND, ICE, Occupied, RED, TEAL},
     keymap::{EditCommand, Mods, compile},
     menu::{Menu, Options},
-    outage::{self, Outage, State},
+    outage::{self, CaptainRun, Outage, State},
     ship_view::ShipCamera,
     ui::UiRoot,
 };
@@ -301,13 +301,12 @@ pub fn apply(
 
 /// Saves the text shown and starts building it.
 fn save(terminal: &mut Terminal, state: &mut State) {
-    let project = state.viewing_project;
     match state.document_mut().save() {
         Ok(text) => {
             terminal.message = None;
-            match &mut state.project {
-                Some(shown) if project => shown.saved(),
-                _ => {
+            match state.shown_project_mut() {
+                Some(shown) => shown.saved(),
+                None => {
                     if let Ok(computer) = &mut state.tab_mut().computer {
                         computer.source_saved(&text);
                     }
@@ -332,7 +331,7 @@ fn name_file(command: EditCommand, terminal: &mut Terminal, state: &mut State) {
             name.pop();
         }
         E::NewLine => {
-            let Some(project) = &mut state.project else { return };
+            let Some(project) = state.shown_project_mut() else { return };
             match project.create(name) {
                 Ok(()) => terminal.switched(),
                 Err(why) => terminal.message = Some(why),
@@ -536,8 +535,12 @@ pub enum Knob {
     Source,
     /// The story so far, in place of the tasks.
     Log,
-    /// From the chapters to the docking project.
+    /// From the chapters to the projects.
     Projects,
+    /// From one project to the other.
+    OtherProject,
+    /// Hands the ship to the captain or takes it back.
+    Captain,
     /// And back.
     Chapters,
     /// A file of the project.
@@ -554,6 +557,16 @@ fn bought_for(system: System) -> Option<Bought> {
         System::Solar => Some(Bought::Arrays),
         System::Tractor => Some(Bought::Tractor),
         _ => None,
+    }
+}
+
+/// The program that can be bought for what the terminal shows: a chapter's or the docking
+/// program.
+fn source_of(state: &State) -> Option<Bought> {
+    match (state.viewing_project, state.viewing_captain) {
+        (false, _) => bought_for(state.active),
+        (true, false) => Some(Bought::Docking),
+        (true, true) => None,
     }
 }
 
@@ -584,10 +597,17 @@ fn label(knob: Knob, state: &State, mac: bool, asking: bool, bought: bool) -> St
         Knob::Source => t!("Eigenes", "Own").into(),
         Knob::Log => t!("Funk", "Log").into(),
         Knob::Projects => t!("Projekte", "Projects").into(),
+        Knob::OtherProject if state.viewing_captain => t!("Andocken >", "Docking >").into(),
+        Knob::OtherProject => t!("Kapitän >", "Captain >").into(),
+        Knob::Captain => match state.captain_run {
+            CaptainRun::None => t!("Kapitän starten", "Start captain").into(),
+            CaptainRun::Active => t!("Kapitän anhalten", "Stop captain").into(),
+            CaptainRun::Paused => t!("Kapitän weiter", "Captain on").into(),
+        },
         Knob::Chapters => t!("< Kapitel", "< Chapters").into(),
         Knob::NewFile => t!("+ Neue Datei", "+ New file").into(),
         Knob::ProjectFile(index) => {
-            let file = state.project.as_ref().and_then(|p| p.files().get(index));
+            let file = state.shown_project().and_then(|p| p.files().get(index));
             file.map_or_else(String::new, |f| {
                 let dirty = if f.document.is_unsaved() { " *" } else { "" };
                 format!("{}{dirty}", f.name)
@@ -656,9 +676,9 @@ pub fn pointer(
                 Some(EditCommand::Close)
             }
             Knob::Tip => {
-                match &mut state.project {
-                    Some(project) if state.viewing_project => project.reveal_tip(),
-                    _ => state.session.reveal_tip(state.active),
+                match state.shown_project_mut() {
+                    Some(project) => project.reveal_tip(),
+                    None => state.session.reveal_tip(state.active),
                 }
                 // The hint is shown below the conversation.
                 if terminal.plan.as_ref().is_some_and(|p| p.overlay) {
@@ -668,7 +688,7 @@ pub fn pointer(
             }
             Knob::Switch => Some(EditCommand::Toggle),
             Knob::Source => {
-                if let Some(program) = bought_for(state.active) {
+                if let Some(program) = source_of(state) {
                     let voyage = game.voyage();
                     if voyage.own_solved(program) {
                         voyage.switch_program(program);
@@ -699,8 +719,21 @@ pub fn pointer(
                 None
             }
             Knob::Projects => {
-                state.show_project(game.voyage());
+                let captain = state.viewing_captain;
+                state.show_project(game.voyage(), captain);
                 terminal.switched();
+                None
+            }
+            Knob::OtherProject => {
+                let captain = !state.viewing_captain;
+                state.show_project(game.voyage(), captain);
+                terminal.switched();
+                None
+            }
+            Knob::Captain => {
+                let voyage = game.voyage();
+                voyage.toggle_captain();
+                terminal.message = voyage.captain_notice().map(|n| n.text().get().into());
                 None
             }
             Knob::Chapters => {
@@ -709,7 +742,7 @@ pub fn pointer(
                 None
             }
             Knob::ProjectFile(index) => {
-                if let Some(project) = &mut state.project
+                if let Some(project) = state.shown_project_mut()
                     && project.current() != index
                 {
                     project.select(index);
@@ -824,9 +857,7 @@ pub fn pointer(
 /// Updates the error line in the editor and returns the status with the line as it is now (the
 /// saved line number may have shifted).
 pub fn mark(state: &mut State) -> Option<RunState> {
-    if state.viewing_project
-        && let Some(project) = &mut state.project
-    {
+    if let Some(project) = state.shown_project_mut() {
         let place = project.error_line().map(|(source, line)| (source.to_string(), line));
         let editor = &mut project.document_mut().editor;
         editor.set_error_line(place.as_ref().map(|(source, line)| (source.as_str(), *line)));
@@ -977,7 +1008,8 @@ pub fn setup(mut commands: Commands) {
     let tabs = System::ALL.map(Knob::TabButton);
     let others = [Knob::Yes, Knob::No, Knob::Switch, Knob::Source, Knob::Log];
     let project = (0..bord::docking::MAX_FILES).map(Knob::ProjectFile);
-    let project = project.chain([Knob::Projects, Knob::Chapters, Knob::NewFile]);
+    let more = [Knob::Projects, Knob::Chapters, Knob::NewFile];
+    let project = project.chain(more).chain([Knob::OtherProject, Knob::Captain]);
     for knob in FOOT.into_iter().chain(others).chain(tabs).chain(project) {
         spawn_knob(&mut commands, knob, panel);
     }
@@ -1178,13 +1210,14 @@ pub fn draw(
     let crashed = game.voyage().crash().is_some();
     let voyage = game.voyage();
     let in_project = outage.state().viewing_project;
-    let source = bought_for(outage.state().active)
-        .filter(|&p| !in_project && voyage.trade().is_some_and(|t| t.owns(p)));
+    let source = source_of(outage.state()).filter(|&p| voyage.trade().is_some_and(|t| t.owns(p)));
     let bought = source.is_some_and(|p| voyage.bought(p));
     let free = voyage.trade().is_some();
     let open = voyage.stage() == mission::Stage::Open;
     let story: Vec<(&str, &str)> =
         voyage.story_log().log().iter().map(|m| (m.sender(), m.text())).collect();
+    let deals: Vec<String> =
+        voyage.captain_log().iter().rev().map(mission::captain::Deal::text).collect();
     let values = game.voyage().steering();
     let state = outage.state();
     let status = mark(state);
@@ -1252,9 +1285,16 @@ pub fn draw(
     if free && !in_project {
         foot.push(Knob::Log);
     }
+    if in_project && state.viewing_captain {
+        foot.push(Knob::Captain);
+    }
     let tabs: Vec<Knob> = if let Some(project) = state.shown_project() {
         let files = (0..project.files().len()).map(Knob::ProjectFile);
-        [Knob::Chapters].into_iter().chain(files).chain([Knob::NewFile]).collect()
+        [Knob::Chapters, Knob::OtherProject]
+            .into_iter()
+            .chain(files)
+            .chain([Knob::NewFile])
+            .collect()
     } else {
         System::ALL
             .into_iter()
@@ -1425,6 +1465,18 @@ pub fn draw(
     let values = values.filter(|_| state.active == System::Attitude && !in_project);
     let mut sheet =
         info_lines(terminal, state, status.as_ref(), values, desk.info.size[0], info_font);
+    // Below the captain's project: what it has dealt, the newest first.
+    if in_project && state.viewing_captain && !deals.is_empty() {
+        let line =
+            |text: String, tone, space_above| bord::Line { text, tone, size: 1.0, space_above };
+        let heading = t!("GESCHÄFTE", "DEALS").to_string();
+        sheet.lines.push(line(heading, Tone::Good, 0.6));
+        let columns = ((desk.info.size[0] / (0.6 * sheet.font_px)) as usize).max(10);
+        for deal in &deals {
+            let wrapped = wrap(deal, columns);
+            sheet.lines.extend(wrapped.lines().map(|l| line(l.into(), Tone::Text, 0.0)));
+        }
+    }
     if terminal.log && free && !in_project {
         sheet.lines = log_lines(&story, desk.info.size[0], sheet.font_px);
     }
@@ -1463,7 +1515,7 @@ pub fn draw(
 
     let name = state.document().is_unsaved();
     let file = match state.shown_project() {
-        Some(p) => format!("{}/{}", bord::docking::FOLDER, p.file().name),
+        Some(p) => format!("{}/{}", p.kind().folder, p.file().name),
         None => state.active.chapter().file.into(),
     };
     let file = file.as_str();
@@ -1572,6 +1624,7 @@ pub fn draw(
                 Knob::TabButton(_)
                     | Knob::Projects
                     | Knob::Chapters
+                    | Knob::OtherProject
                     | Knob::ProjectFile(_)
                     | Knob::NewFile
             ) =>

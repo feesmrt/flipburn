@@ -374,6 +374,8 @@ pub struct Voyage {
     pub(crate) trade_wanted: bool,
     /// The player's docking program.
     pub(crate) autodock: docking::program::Autodock,
+    /// The player's trade captain.
+    pub(crate) captain: crate::captain::Captaincy,
     /// Rocks, pieces and beam of a field.
     pub(crate) mining: crate::mining::Mining,
     /// The player's beam program, if solved.
@@ -450,6 +452,7 @@ impl Voyage {
             own: Default::default(),
             trade_wanted: false,
             autodock: Default::default(),
+            captain: Default::default(),
             mining: Default::default(),
             beam: None,
             traffic: Traffic::default(),
@@ -678,6 +681,7 @@ impl Voyage {
 
     /// Ignites the engine program or aborts it. Without a system outage nothing happens.
     pub fn ignite(&mut self) {
+        self.interrupt_by_steering();
         let Some(systems) = self.systems else { return };
         if self.crash.is_some() || self.held() {
             return;
@@ -800,6 +804,7 @@ impl Voyage {
         if self.crash.is_some() {
             return;
         }
+        self.interrupt_by_steering();
         // A departure ends where it is; docking mode stays on.
         let leaving = self.legs.pending.is_some() && self.vessel.docking().is_some();
         if leaving {
@@ -871,7 +876,7 @@ impl Voyage {
 
     /// Reports a new contact with a port. A catch also lets go of the keys, so that none of them
     /// still counts after undocking.
-    fn note_touch(&mut self) {
+    pub(crate) fn note_touch(&mut self) {
         let touch = self.vessel.touch();
         if touch == self.seen_touch {
             return;
@@ -1037,7 +1042,8 @@ impl Voyage {
     /// The hint to show at the moment, if any.
     pub fn hint(&self) -> Option<Text> {
         let own = (self.hint > 0.0).then_some(self.hint_text);
-        own.or_else(|| self.program_notice().map(docking::program::Notice::text))
+        own.or_else(|| self.captain_notice().map(crate::captain::Notice::text))
+            .or_else(|| self.program_notice().map(docking::program::Notice::text))
     }
     /// The impact that destroyed the ship, if it has happened.
     pub fn crash(&self) -> Option<Crash> {
@@ -1213,6 +1219,7 @@ impl Voyage {
         self.hint = (self.hint - dt).max(0.0);
         self.power.notice = (self.power.notice - dt).max(0.0);
         self.autodock.tick(dt);
+        self.captain.tick(dt);
         self.poll();
         self.tend_legs(dt);
         self.tend_program();
@@ -1224,9 +1231,10 @@ impl Voyage {
         // Before the clock: even a large jump brakes before the impact.
         self.update_prediction(dt);
         self.update_probe();
+        self.restore_warp();
         self.brake_warp();
         // While planning or while a saved program is still being built the clock stands.
-        if !self.is_replanning() && !self.autodock.waiting() {
+        if !self.is_replanning() && !self.autodock.waiting() && !self.captain.waiting() {
             self.clock.advance(dt);
             let arrived = self.vessel.arrived();
             self.fly_defended();
@@ -1346,7 +1354,7 @@ impl Voyage {
     }
 
     /// Sets clock and ship to the tick of the contact.
-    fn check_crash(&mut self, dt: f64) {
+    pub(crate) fn check_crash(&mut self, dt: f64) {
         let Some(hit) = self.vessel.impact() else { return };
         let epoch = self.clock.time() - self.clock.elapsed();
         let contact = ((hit.t - epoch) * f64::from(TICKS_PER_SECOND)).ceil() as u64;
@@ -1370,6 +1378,7 @@ impl Voyage {
         self.probe = None;
         self.end_burn();
         self.leave_field();
+        self.captain = self.captain.carried();
         self.crash = Some(crash);
     }
 
@@ -1449,7 +1458,7 @@ impl Voyage {
         }
     }
 
-    fn poll(&mut self) {
+    pub(crate) fn poll(&mut self) {
         match self.new_flight.poll() {
             Some(Ok(flight)) => match self.beyond_tank(&flight) {
                 Some(refusal) => self.legs.refusal = Some(refusal),
@@ -1532,6 +1541,8 @@ impl Voyage {
         self.left_plan = false;
         self.prediction_age = None;
         self.probe = None;
+        // The port is let go at this tick, not at that of the next frame.
+        self.hold_port();
     }
 
     /// Replaces the journey by a fresh one with `flight`; the choice of the next stays. In the
@@ -1567,6 +1578,8 @@ impl Voyage {
         next.story = self.story.clone();
         next.own = self.own;
         next.beam = self.beam.clone();
+        next.autodock = self.autodock.carried();
+        next.captain = self.captain.carried();
         next.mining = self.mining.carried();
         next.array_program = self.array_program.clone();
         next.input.hold = self.input.hold;
@@ -1639,24 +1652,30 @@ impl Voyage {
     /// One time warp step up, limited to [`MANUAL_WARP`] when flying by hand or docked and to
     /// [`docking::WARP`] while docking.
     pub fn faster(&mut self) {
-        let limit = match self.mode() {
+        if self.crash.is_none() && self.clock.warp() < self.warp_limit() {
+            self.clock.faster();
+            // The preview now has to reach further.
+            self.prediction_age = None;
+            self.note_warp();
+        }
+    }
+
+    /// The highest time warp that may be chosen now.
+    pub(crate) fn warp_limit(&self) -> u32 {
+        match self.mode() {
             _ if self.defence.running() => 1,
             _ if self.field_warp().is_some() => self.field_warp().unwrap_or(1),
             _ if self.docked() || self.departing() => MANUAL_WARP,
             _ if self.vessel.docking().is_some() => docking::WARP,
             Mode::Manual => MANUAL_WARP,
             _ => u32::MAX,
-        };
-        if self.crash.is_none() && self.clock.warp() < limit {
-            self.clock.faster();
-            // The preview now has to reach further.
-            self.prediction_age = None;
         }
     }
     /// One time warp step down.
     pub fn slower(&mut self) {
         if self.crash.is_none() {
             self.clock.slower();
+            self.note_warp();
         }
     }
 
@@ -1665,6 +1684,7 @@ impl Voyage {
         if self.crash.is_some() || self.held() {
             return;
         }
+        self.interrupt_by_steering();
         // A departure ends, and the ship is the player's.
         if self.departing() {
             self.drop_leg();
@@ -1723,6 +1743,11 @@ impl Voyage {
         if self.crash.is_some() || self.docked() || self.departing() {
             return;
         }
+        self.interrupt_by_steering();
+        if self.vessel.docking().is_some() && aim.is_target() {
+            // The pilot takes over from a docking program.
+            self.stop_program();
+        }
         if let Some(docking) = self.vessel.docking() {
             if !aim.is_target() {
                 return self.show_hint(SEVEN_HINT);
@@ -1756,6 +1781,7 @@ impl Voyage {
         if self.crash.is_some() || self.held() {
             return;
         }
+        self.interrupt_by_steering();
         self.cancel_planning();
         self.set_mode(Mode::Coast);
     }
@@ -1771,6 +1797,7 @@ impl Voyage {
         if self.held() {
             return;
         }
+        self.interrupt_by_steering();
         if self.crash.is_some() || self.mode() == Mode::Autopilot || self.is_replanning() {
             return;
         }
@@ -1820,6 +1847,7 @@ impl Voyage {
         if self.held() {
             return;
         }
+        self.interrupt_by_steering();
         if self.crash.is_some() || self.mode() == Mode::Orbit {
             return;
         }
@@ -1883,6 +1911,7 @@ impl Voyage {
 
     /// Switches attitude hold on or off.
     pub fn toggle_hold(&mut self) {
+        self.interrupt_by_steering();
         self.stop_program();
         if self.crash.is_some() {
             return;
@@ -1914,6 +1943,7 @@ impl Voyage {
         if self.crash.is_some() {
             return;
         }
+        self.interrupt_by_steering();
         if throttle > 0.0 && self.held() {
             return;
         }
@@ -1981,6 +2011,15 @@ impl Voyage {
                 self.show_hint(DOCKED_HINT);
             }
             return;
+        }
+        // Any steering key stops the captain, unless it waits for the pilot to dock.
+        if controls.rotate != Vec3::ZERO
+            || controls.translate != Vec3::ZERO
+            || controls.throttle != 0.0
+            || controls.left
+            || controls.right
+        {
+            self.interrupt_by_steering();
         }
         // Any steering key takes the ship from the docking program; without one it flies on.
         if self.autodock.flying() {

@@ -1,22 +1,23 @@
-//! The docking project as the terminal has it: several files in a folder of their own, watched
-//! like the files of the chapters, built together in the background and then put to the trial
-//! ([`mission::docking::trial`]). The files on disk are the truth.
+//! The projects of the terminal: programs with a state in several files, each in a folder of its
+//! own, watched like the files of the chapters, built together in the background and then put to
+//! a trial. The files on disk are the truth. There are two: the docking program
+//! ([`crate::docking`]) and the trade captain ([`crate::captain`]); a [`Kind`] says what is
+//! particular to each.
 
 use crate::{
     Abort, Document, Line, Missing, Problem, Tone,
     board::{wrap_code, wrap_words},
     compile::{Failure, Rejected, compile_files, normalize},
-    docking::{
-        machine::Machine,
-        problem::{self, Placed},
-        texts::GOALS,
-    },
     file::write_atomic,
+    project::{machine::Machine, problem::Placed},
 };
 use lang::{Lang, Text, t};
-use mission::docking::{
-    program::{DockingProgram, Offer},
-    trial::{self, Failure as Crashed, Report},
+use mission::{
+    captain::{self, CaptainProgram},
+    docking::{
+        program::{DockingProgram, Offer},
+        trial::{self, Failure as Crashed},
+    },
 };
 use sim::ShipId;
 use std::{
@@ -30,10 +31,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Folder of the project in the program folder.
-pub const FOLDER: &str = "docking";
-/// The file the ship looks for.
-pub const MAIN: &str = "docking.rs";
+pub mod machine;
+mod problem;
+
 /// At most this many files.
 pub const MAX_FILES: usize = 8;
 /// Longest file name without `.rs`.
@@ -43,12 +43,140 @@ const RESERVED: [&str; 5] = ["frame", "lib", "mod", "main", "program"];
 /// How often the folder is read.
 const TICK: Duration = Duration::from_millis(250);
 
-/// The content of a new `docking.rs`.
-pub const TEMPLATE: Text = Text::new(include_str!("template.rs"), include_str!("template_en.rs"));
+/// One of the three milestones of a trial.
+pub struct Goal {
+    /// Short heading.
+    pub title: Text,
+    /// What to do.
+    pub instruction: Text,
+    /// Revealed one at a time, the last one shows almost the solution.
+    pub tips: [Text; 3],
+    /// A neat trick, once it is reached.
+    pub trick: Text,
+}
 
-/// The files the game compiles in front of the program.
-const FRAME: &str =
-    concat!(include_str!("../frame.rs"), include_str!("api.rs"), include_str!("glue.rs"),);
+/// What tells one project from another.
+pub struct Kind {
+    /// Folder of the project in the program folder.
+    pub folder: &'static str,
+    /// The file the ship looks for.
+    pub main: &'static str,
+    /// The content of a new [`Kind::main`].
+    pub template: Text,
+    /// The files the game compiles in front of the program.
+    pub(crate) frame: &'static str,
+    /// Name of the Cargo package for the player's editor.
+    pub(crate) package: &'static str,
+    /// The player's struct.
+    pub(crate) struct_name: &'static str,
+    /// The order that does nothing.
+    pub(crate) idle: &'static str,
+    /// Heading above the code's explanations.
+    pub(crate) heading: Text,
+    /// What is said once the trial is passed.
+    pub(crate) passed: Text,
+    /// What is said about a call that does not end.
+    pub(crate) too_long: Text,
+    /// The milestones, in order.
+    pub goals: &'static [Goal; 3],
+    /// Numbers the module takes and gives.
+    pub(crate) inputs: usize,
+    pub(crate) outputs: usize,
+    /// Puts a built program to its trial.
+    pub(crate) try_out: fn(Arc<Machine>, ShipId) -> Report,
+}
+
+/// How a program did in its trial.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Report {
+    /// The approaches of the docking program.
+    Docking(trial::Report),
+    /// The round trip of the captain.
+    Captain(captain::trial::Report),
+}
+
+impl Report {
+    /// Whether the program may run the real ship.
+    pub fn passed(&self) -> bool {
+        match self {
+            Self::Docking(r) => r.passed(),
+            Self::Captain(r) => r.passed(),
+        }
+    }
+
+    /// The three milestones.
+    pub fn milestones(&self) -> [bool; 3] {
+        match self {
+            Self::Docking(r) => r.milestones(),
+            Self::Captain(r) => r.milestones(),
+        }
+    }
+
+    /// What to say about a trial that failed; `None` if it passed.
+    fn failure_text(&self) -> Option<String> {
+        match self {
+            Self::Docking(r) => r.first_failure().map(|(number, failure)| {
+                let count = trial::STARTS.len();
+                let why = reason(failure);
+                t!(
+                    format!("Probe nicht bestanden. Anflug {number} von {count}: {why}"),
+                    format!("Trial failed. Approach {number} of {count}: {why}")
+                )
+            }),
+            Self::Captain(r) => r.failure.map(|failure| {
+                let (why, days) = (captain_reason(failure), r.days.floor());
+                t!(
+                    format!("Probe nicht bestanden (nach {days} Flugtagen): {why}"),
+                    format!("Trial failed (after {days} days of flight): {why}")
+                )
+            }),
+        }
+    }
+
+    /// What a passed trial did, if there is something to say.
+    fn result_text(&self) -> Option<String> {
+        match self {
+            Self::Docking(_) => None,
+            Self::Captain(r) => {
+                let (days, deals) = (r.days.ceil(), r.deals);
+                let profit = mission::hud::grouped(r.profit.unsigned_abs() as f64, 0);
+                let sign = if r.profit < 0 { "-" } else { "+" };
+                let (de, en) = if r.cargo_counted {
+                    (" mit der Ladung an Bord", ", cargo aboard included")
+                } else {
+                    ("", "")
+                };
+                Some(t!(
+                    format!("Die Runde: {days} Tage, {deals} Geschäfte, {sign}{profit} Cr{de}."),
+                    format!("The round: {days} days, {deals} deals, {sign}{profit} Cr{en}.")
+                ))
+            }
+        }
+    }
+}
+
+/// Why the captain's trial failed, in the current language.
+pub fn captain_reason(failure: captain::trial::Failure) -> String {
+    use captain::trial::Failure as F;
+    match failure {
+        F::Program => t!("das Programm ist abgestürzt", "the program crashed").into(),
+        F::Stuck(None) => t!(
+            "es kommt nicht weiter (keine Rundreise: andocken, handeln, zu einer anderen Station \
+             und zurück)",
+            "it gets nowhere (no round trip: dock, trade, on to another station and back)"
+        )
+        .into(),
+        F::Stuck(Some(why)) => {
+            let why = why.text();
+            t!(
+                format!("es kommt nicht weiter, zuletzt abgelehnt: {why}"),
+                format!("it gets nowhere, last refused: {why}")
+            )
+        }
+        F::Propellant => t!("der Treibstoff geht aus", "it runs out of propellant").into(),
+        F::TooMuchWork => t!("es rechnet zu viel", "it computes too much").into(),
+    }
+}
 
 /// A valid name for a new file, with `.rs`: small letters, digits and `_`, beginning with a
 /// letter; no folders.
@@ -76,33 +204,33 @@ pub fn file_name(wanted: &str) -> Result<String, String> {
 }
 
 /// The content of a new helper file.
-fn new_file_text(name: &str) -> String {
+fn new_file_text(main: &str, name: &str) -> String {
     let module = name.trim_end_matches(".rs");
     t!(
         format!(
-            "// Ein eigenes Modul. Schreib in {MAIN}: mod {module};\n\
+            "// Ein eigenes Modul. Schreib in {main}: mod {module};\n\
              // und benutze Dinge mit {module}::name. Sie brauchen pub.\n\nuse crate::*;\n"
         ),
         format!(
-            "// A module of your own. Write in {MAIN}: mod {module};\n\
+            "// A module of your own. Write in {main}: mod {module};\n\
              // and use things with {module}::name. They need pub.\n\nuse crate::*;\n"
         )
     )
 }
 
-/// The files of the project in `folder`: [`MAIN`] first, then the others by name.
-fn listed(folder: &Path) -> Vec<String> {
+/// The files of the project in `folder`: `main` first, then the others by name.
+fn listed(folder: &Path, main: &str) -> Vec<String> {
     let mut others: Vec<String> = fs::read_dir(folder)
         .into_iter()
         .flatten()
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| !t.is_dir()))
         .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| n != MAIN && file_name(n).is_ok_and(|ok| ok == *n))
+        .filter(|n| n != main && file_name(n).is_ok_and(|ok| ok == *n))
         .collect();
     others.sort();
     others.truncate(MAX_FILES - 1);
-    [MAIN.to_string()].into_iter().chain(others).collect()
+    [main.to_string()].into_iter().chain(others).collect()
 }
 
 /// A file of the project as open in the terminal.
@@ -140,8 +268,9 @@ pub enum State {
     Tried(Report),
 }
 
-/// The docking project.
+/// One project.
 pub struct Project {
+    kind: &'static Kind,
     folder: PathBuf,
     files: Vec<File>,
     current: usize,
@@ -164,16 +293,17 @@ impl Project {
     /// # Errors
     ///
     /// If the folder or a file cannot be written.
-    pub fn open(programs: &Path, ship: ShipId) -> io::Result<Self> {
-        let folder = programs.join(FOLDER);
+    pub fn open_kind(kind: &'static Kind, programs: &Path, ship: ShipId) -> io::Result<Self> {
+        let folder = programs.join(kind.folder);
         let folder = std::path::absolute(&folder).unwrap_or(folder);
         fs::create_dir_all(&folder)?;
-        let main = folder.join(MAIN);
+        let main = folder.join(kind.main);
         if !main.exists() {
-            write_atomic(&main, TEMPLATE.get())?;
+            write_atomic(&main, kind.template.get())?;
         }
-        write_stub(&folder)?;
+        write_stub(kind, &folder)?;
         let mut project = Self {
+            kind,
             folder,
             files: Vec::new(),
             current: 0,
@@ -189,12 +319,17 @@ impl Project {
         Ok(project)
     }
 
+    /// What kind of project it is.
+    pub fn kind(&self) -> &'static Kind {
+        self.kind
+    }
+
     /// The folder of the project.
     pub fn folder(&self) -> &Path {
         &self.folder
     }
 
-    /// The open files, [`MAIN`] first.
+    /// The open files, the main one first.
     pub fn files(&self) -> &[File] {
         &self.files
     }
@@ -247,8 +382,9 @@ impl Project {
             return Err(t!("Mehr Dateien gehen nicht.", "No more files are possible.").into());
         }
         let path = self.folder.join(&name);
-        let made = fs::File::create_new(&path)
-            .and_then(|mut f| io::Write::write_all(&mut f, new_file_text(&name).as_bytes()));
+        let made = fs::File::create_new(&path).and_then(|mut f| {
+            io::Write::write_all(&mut f, new_file_text(self.kind.main, &name).as_bytes())
+        });
         match made {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
@@ -273,17 +409,18 @@ impl Project {
     /// is on disk is what gets built.
     fn look(&mut self) {
         self.read_at = Some(Instant::now());
-        let names = listed(&self.folder);
+        let main = self.kind.main;
+        let names = listed(&self.folder, main);
         let shown = self.files.get(self.current).map(|f| f.name.clone());
         self.files.retain(|f| names.contains(&f.name) || f.document.is_unsaved());
         for name in &names {
             if !self.files.iter().any(|f| f.name == *name) {
-                let template = if name == MAIN { TEMPLATE } else { Text::new("", "") };
+                let template = if name == main { self.kind.template } else { Text::new("", "") };
                 let document = Document::with_template(self.folder.join(name), template);
                 self.files.push(File { name: name.clone(), document });
             }
         }
-        self.files.sort_by(|a, b| (a.name != MAIN, &a.name).cmp(&(b.name != MAIN, &b.name)));
+        self.files.sort_by(|a, b| (a.name != main, &a.name).cmp(&(b.name != main, &b.name)));
         let found = shown.and_then(|n| self.files.iter().position(|f| f.name == n));
         self.current = found.unwrap_or(0);
 
@@ -295,8 +432,8 @@ impl Project {
             })
             .collect();
         // While a file is being written it may be missing or empty for a moment.
-        let whole = files.iter().any(|f| f.0 == MAIN)
-            && files.iter().all(|f| !f.1.trim().is_empty() || f.0 != MAIN);
+        let whole = files.iter().any(|f| f.0 == main)
+            && files.iter().all(|f| !f.1.trim().is_empty() || f.0 != main);
         if whole {
             self.sources = Some(Sources { files, ship: self.ship });
         }
@@ -353,9 +490,10 @@ impl Project {
         let (sender, receiver) = mpsc::channel();
         let sources = sources.clone();
         let copy = sources.clone();
+        let kind = self.kind;
         thread::spawn(move || {
             // Without a receiver the game has already closed.
-            let _ = sender.send(build(&copy));
+            let _ = sender.send(build(kind, &copy));
         });
         self.job = Some((sources, receiver));
     }
@@ -380,7 +518,7 @@ impl Project {
                 None => State::Tried(report.clone()),
             },
             Built::Rejected(stderr) => {
-                let (abort, file) = problem::from_rustc(stderr, &sources.files);
+                let (abort, file) = problem::from_rustc(self.kind, stderr, &sources.files);
                 explained(abort, file)
             }
             Built::Broken(placed) => State::Problem(Box::new(placed.0.clone()), placed.1.clone()),
@@ -389,12 +527,25 @@ impl Project {
     }
 
     /// For the voyage: the last version that compiled, if it passed its trial. A version that
-    /// does not compile leaves the one before in charge.
+    /// does not compile leaves the one before in charge. [`Offer::Unavailable`] for another kind.
     pub fn offer(&self) -> Offer {
         match &self.good {
-            Some((program, report)) if report.passed() => Offer::Ready(program.clone()),
+            Some((program, Report::Docking(report))) if report.passed() => {
+                Offer::Ready(program.clone() as Arc<dyn DockingProgram>)
+            }
             _ if self.translating() => Offer::Pending,
             _ => Offer::Unavailable,
+        }
+    }
+
+    /// The same for the captain.
+    pub fn captain_offer(&self) -> captain::Offer {
+        match &self.good {
+            Some((program, Report::Captain(report))) if report.passed() => {
+                captain::Offer::Ready(program.clone() as Arc<dyn CaptainProgram>)
+            }
+            _ if self.translating() => captain::Offer::Pending,
+            _ => captain::Offer::Unavailable,
         }
     }
 
@@ -421,7 +572,7 @@ impl Project {
     /// The number of the hint the next one would be, from 1.
     pub fn next_tip(&self) -> Option<usize> {
         let goal = self.open_goal()?;
-        (self.tips[goal] < GOALS[goal].tips.len()).then_some(self.tips[goal] + 1)
+        (self.tips[goal] < self.kind.goals[goal].tips.len()).then_some(self.tips[goal] + 1)
     }
 
     /// The open milestone and how many of its hints are shown.
@@ -469,12 +620,8 @@ impl Project {
                 out.push(Line { text, tone, size: 1.0, space_above });
             }
         };
-        add(
-            &mut out,
-            t!("ANDOCKPROGRAMM · freiwillig", "DOCKING PROGRAM · optional"),
-            Tone::Good,
-            0.0,
-        );
+        // Room above, or the dots of a capital umlaut are cut off.
+        add(&mut out, self.kind.heading.get(), Tone::Good, 0.25);
         match self.state() {
             State::Building => add(
                 &mut out,
@@ -505,34 +652,15 @@ impl Project {
                 add(&mut out, &problem.explanation, Tone::Text, 0.0);
                 add(&mut out, problem.original.lines().next().unwrap_or(""), Tone::Quiet, 0.0);
             }
-            State::Tried(report) => match report.first_failure() {
-                None => {
-                    add(
-                        &mut out,
-                        t!(
-                            "Probe bestanden. Im Andockmodus gibt die Taste 8 deinem Programm das \
-                             Steuer.",
-                            "Trial passed. In docking mode the key 8 gives your program the \
-                             controls."
-                        ),
-                        Tone::Good,
-                        0.3,
-                    );
+            State::Tried(report) => {
+                match report.failure_text() {
+                    None => add(&mut out, self.kind.passed.get(), Tone::Good, 0.3),
+                    Some(text) => add(&mut out, &text, Tone::Caution, 0.3),
                 }
-                Some((number, failure)) => {
-                    let count = trial::STARTS.len();
-                    let why = reason(failure);
-                    add(
-                        &mut out,
-                        &t!(
-                            format!("Probe nicht bestanden. Anflug {number} von {count}: {why}"),
-                            format!("Trial failed. Approach {number} of {count}: {why}")
-                        ),
-                        Tone::Caution,
-                        0.3,
-                    );
+                if let Some(text) = report.result_text() {
+                    add(&mut out, &text, Tone::Text, 0.0);
                 }
-            },
+            }
         }
         if let Some(problem) = self.crash().filter(|_| !matches!(self.state(), State::Problem(..)))
         {
@@ -543,7 +671,8 @@ impl Project {
             add(&mut out, &format!("report!: {message}"), Tone::Text, 0.3);
         }
         let reached = self.reached();
-        for (i, goal) in GOALS.iter().enumerate() {
+        let goals = self.kind.goals;
+        for (i, goal) in goals.iter().enumerate() {
             let mark = if reached[i] { "[x]" } else { "[ ]" };
             let tone = if reached[i] { Tone::Good } else { Tone::Text };
             add(
@@ -554,8 +683,8 @@ impl Project {
             );
         }
         if let Some(goal) = self.open_goal() {
-            add(&mut out, &GOALS[goal].instruction.to_string(), Tone::Text, 0.4);
-            for (n, tip) in GOALS[goal].tips.iter().take(self.tips[goal]).enumerate() {
+            add(&mut out, &goals[goal].instruction.to_string(), Tone::Text, 0.4);
+            for (n, tip) in goals[goal].tips.iter().take(self.tips[goal]).enumerate() {
                 let label = t!(format!("Tipp {}: ", n + 1), format!("Hint {}: ", n + 1));
                 if n < 2 {
                     add(&mut out, &format!("{label}{}", tip.get()), Tone::Text, 0.4);
@@ -570,7 +699,7 @@ impl Project {
                 }
             }
         } else {
-            for goal in &GOALS {
+            for goal in goals {
                 let label = t!("Kniff: ", "Neat trick: ");
                 add(&mut out, &format!("{label}{}", goal.trick.get()), Tone::Quiet, 0.4);
             }
@@ -618,28 +747,28 @@ pub fn reason(failure: Crashed) -> String {
             )
         }
         Crashed::Program => t!("das Programm ist abgestürzt", "the program crashed").into(),
+        Crashed::TooMuchWork => t!("es rechnet zu viel", "it computes too much").into(),
     }
 }
 
-fn build(sources: &Sources) -> Built {
+fn build(kind: &'static Kind, sources: &Sources) -> Built {
     let files: Vec<(&str, &str)> =
         sources.files.iter().map(|f| (f.0.as_str(), f.1.as_str())).collect();
-    let wasm = match compile_files(FRAME, &files) {
+    let wasm = match compile_files(kind.frame, &files) {
         Ok(wasm) => wasm,
         Err(Rejected::Diagnostics(stderr)) => return Built::Rejected(stderr),
         Err(Rejected::Failure(failure)) => return Built::Failed(failure),
     };
-    match Machine::load(&wasm, sources.files.clone()) {
+    match Machine::load(kind, &wasm, sources.files.clone()) {
         Ok(machine) => {
-            let report = trial::run(&machine, sources.ship);
-            Built::Program(Arc::new(machine), report)
+            let machine = Arc::new(machine);
+            let report = (kind.try_out)(machine.clone(), sources.ship);
+            Built::Program(machine, report)
         }
         Err(placed) => Built::Broken(placed),
     }
 }
 
-/// A built program and how it did in the trial.
-pub type Tried = (Arc<dyn DockingProgram>, Report);
 /// Why files gave no program, and the file of the line.
 pub type Refused = (Abort, Option<String>);
 
@@ -648,12 +777,16 @@ pub type Refused = (Abort, Option<String>);
 /// # Errors
 ///
 /// The problem of compiling or loading, and the file of its line.
-pub fn build_program(files: &[(&str, &str)], ship: ShipId) -> Result<Tried, Refused> {
+pub fn build_kind(
+    kind: &'static Kind,
+    files: &[(&str, &str)],
+    ship: ShipId,
+) -> Result<(Arc<Machine>, Report), Refused> {
     let files = files.iter().map(|f| (f.0.to_string(), normalize(f.1))).collect();
     let sources = Sources { files, ship };
-    match build(&sources) {
+    match build(kind, &sources) {
         Built::Program(program, report) => Ok((program, report)),
-        Built::Rejected(stderr) => Err(problem::from_rustc(&stderr, &sources.files)),
+        Built::Rejected(stderr) => Err(problem::from_rustc(kind, &stderr, &sources.files)),
         Built::Broken(placed) => {
             let (problem, file) = *placed;
             Err((Abort::Problem(Box::new(problem)), file))
@@ -664,21 +797,27 @@ pub fn build_program(files: &[(&str, &str)], ship: ShipId) -> Result<Tried, Refu
 
 /// A small Cargo project beside the files, so that the player's own editor (rust-analyzer) knows
 /// the types. The game does not use it.
-fn write_stub(folder: &Path) -> io::Result<()> {
+fn write_stub(kind: &Kind, folder: &Path) -> io::Result<()> {
     let stub = folder.join(".stub");
     fs::create_dir_all(&stub)?;
     let cargo = folder.join("Cargo.toml");
     if !cargo.exists() {
+        let package = kind.package;
         write_atomic(
             &cargo,
-            "# Only for your editor; the game builds without Cargo.\n[package]\nname = \
-             \"docking-program\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = \
-             false\n\n[lib]\npath = \".stub/lib.rs\"\ncrate-type = [\"cdylib\"]\n\n[workspace]\n",
+            &format!(
+                "# Only for your editor; the game builds without Cargo.\n[package]\nname = \
+                 \"{package}\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+                 [lib]\npath = \".stub/lib.rs\"\ncrate-type = [\"cdylib\"]\n\n[workspace]\n"
+            ),
         )?;
     }
     let source = format!(
         "#![allow(dead_code, unused)]\n{}",
-        FRAME.replace("#[path = \"docking.rs\"]", "#[path = \"../docking.rs\"]")
+        kind.frame.replace(
+            &format!("#[path = \"{}\"]", kind.main),
+            &format!("#[path = \"../{}\"]", kind.main)
+        )
     );
     let lib = stub.join("lib.rs");
     if fs::read_to_string(&lib).is_ok_and(|old| old == source) {
@@ -687,14 +826,24 @@ fn write_stub(folder: &Path) -> io::Result<()> {
     write_atomic(&lib, &source)
 }
 
-/// Moves the project of the program folder into `target`, if there is one.
+/// The folders of all projects.
+const FOLDERS: [&str; 2] = [crate::docking::FOLDER, crate::captain::FOLDER];
+
+/// Whether the program folder holds a project.
+pub(crate) fn any(programs: &Path) -> bool {
+    FOLDERS.iter().any(|f| programs.join(f).is_dir())
+}
+
+/// Moves the projects of the program folder into `target`, if there are any.
 pub(crate) fn set_aside(programs: &Path, target: &Path) -> io::Result<()> {
-    let folder = programs.join(FOLDER);
-    if !folder.is_dir() {
-        return Ok(());
+    for name in FOLDERS {
+        let folder = programs.join(name);
+        if folder.is_dir() {
+            fs::create_dir_all(target)?;
+            fs::rename(folder, target.join(name))?;
+        }
     }
-    fs::create_dir_all(target)?;
-    fs::rename(folder, target.join(FOLDER))
+    Ok(())
 }
 
 #[cfg(test)]
@@ -718,28 +867,32 @@ mod tests {
     /// global apart from the stack pointer.
     #[test]
     fn the_only_mutable_global_is_the_stack_pointer() {
-        let template = TEMPLATE.get();
-        let Ok(wasm) = compile_files(FRAME, &[(MAIN, template)]) else { panic!("no build") };
-        let mut at = 8;
-        let mut mutable = 0;
-        while at < wasm.len() {
-            let id = wasm[at];
-            at += 1;
-            let length = number(&wasm, &mut at) as usize;
-            if id == 6 {
-                let mut i = at;
-                for _ in 0..number(&wasm, &mut i) {
-                    // Type, mutability, then `i32.const value end`.
-                    mutable += usize::from(wasm[i + 1]);
-                    assert_eq!(wasm[i + 2], 0x41);
-                    i += 3;
-                    number(&wasm, &mut i);
-                    assert_eq!(wasm[i], 0x0b);
-                    i += 1;
+        for kind in [&crate::docking::KIND, &crate::captain::KIND] {
+            let template = kind.template.get();
+            let Ok(wasm) = compile_files(kind.frame, &[(kind.main, template)]) else {
+                panic!("no build of {}", kind.main)
+            };
+            let mut at = 8;
+            let mut mutable = 0;
+            while at < wasm.len() {
+                let id = wasm[at];
+                at += 1;
+                let length = number(&wasm, &mut at) as usize;
+                if id == 6 {
+                    let mut i = at;
+                    for _ in 0..number(&wasm, &mut i) {
+                        // Type, mutability, then `i32.const value end`.
+                        mutable += usize::from(wasm[i + 1]);
+                        assert_eq!(wasm[i + 2], 0x41);
+                        i += 3;
+                        number(&wasm, &mut i);
+                        assert_eq!(wasm[i], 0x0b);
+                        i += 1;
+                    }
                 }
+                at += length;
             }
-            at += length;
+            assert_eq!(mutable, 1, "{}", kind.main);
         }
-        assert_eq!(mutable, 1);
     }
 }

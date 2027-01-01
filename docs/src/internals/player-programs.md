@@ -1,21 +1,25 @@
 # Programs that remember
 
-The [docking program](../learning/docking-program.md) is the first of the larger programs of the
-design `docs/superpowers/specs/2026-12-31-large-programs-design.md`. Unlike the
-[chapters](learning-mode.md), whose calls all start from the same memory, its instance keeps its
-memory: that memory is the state of the program.
+Two larger programs of the design `docs/superpowers/specs/2026-12-31-large-programs-design.md`
+are built: the [docking program](../learning/docking-program.md) and the
+[trade captain](../learning/trade-captain.md). Unlike the [chapters](learning-mode.md), whose calls
+all start from the same memory, their instances keep their memory: that memory is the state of the
+program.
 
 ## Where it lives
 
-| part | place |
-|---|---|
-| view, order, run in the voyage, save | `mission::docking::program` |
-| practice approaches | `mission::docking::trial` |
-| interface of the player (`Ship`, `Order`) | `bord/src/docking/api.rs` |
-| boundary in the module (`input`, `output`, `create`, `step`) | `bord/src/docking/glue.rs` |
-| compiling, limits, state | `bord::docking::Machine` |
-| files, watching, building, tasks | `bord::docking::Project` |
-| terminal view | `game/src/terminal.rs`, `game/src/outage.rs` |
+| part | docking program | trade captain |
+|---|---|---|
+| view, order, run in the voyage, save | `mission::docking::program` | `mission::captain` |
+| trial | `mission::docking::trial` | `mission::captain::trial` |
+| built-in helper | `mission::docking::pilot` | none |
+| interface of the player | `bord/src/docking/api.rs` | `bord/src/captain/api.rs` |
+| boundary in the module | `bord/src/docking/glue.rs` | `bord/src/captain/glue.rs` |
+| what is particular to it | `bord::docking::KIND` | `bord::captain::KIND` |
+
+Shared: compiling, limits and state (`bord::project::machine::Machine`), files, watching, building
+and tasks (`bord::project::Project`, one per `Kind`), the terminal view (`game/src/terminal.rs`,
+`game/src/outage.rs`).
 
 ## Rules
 
@@ -37,14 +41,39 @@ memory: that memory is the state of the program.
   module (wrong size, broken zlib) starts the program anew and says so.
 - A checkpoint to return to after a crash never contains a running program.
 
+## The docking helper
+
+`mission::docking::pilot` flies round the station: it keeps the centre of the ship outside a sphere
+that holds the station and the reach of the ship, except on the straight corridor of a port. The
+bought program then flies the last metres. The player's program is given the ship in front of the
+port; from elsewhere the helper brings it there first. `mission/tests/approach_clearance.rs` flies
+every ship to every port of all four stations and checks the hull against the station models.
+
+## The captain
+
+- It looks at its order on a grid of clock ticks saved with the run: every 64 s while flying,
+  every second while docking or refuelling, 1/8 s after an order that ended at once, otherwise
+  every 60 s. The program is asked when an order ends, and else every 10 minutes of a flight or
+  every minute. `fly_defended` flies the ship to exactly that tick and the clock stands there while
+  the order is carried out, so neither frame rate nor time warp changes anything
+  (`bord/tests/captain_flight.rs`).
+- Orders go through the methods of the keys: `depart`, `toggle_docking`, `toggle_program`, `buy`,
+  `sell`, `serve`. A flight is planned with the clock standing, as for the player.
+- The pilot's own use of those methods stops it (`interrupt_captain`, `interrupt_by_steering`).
+- The save key `captain` holds the run (state as for the docking program, order, ticks, refusals,
+  time warp) and the log of deals; it is written only once there is one of them.
+- The trial is a world of its own. It ends at the latest after 60 days, 3 days not under way,
+  6 flights, 2 flights without a way, 3 refusals for want of propellant, 20,000 calls or 300
+  million instructions; the worst measured case takes about 4 s. Goods aboard at the end count in
+  the profit (sold in a copy of the trade).
+  The docking trial has a limit of 1,000 million instructions over all calls.
+
 ## Growing the interface
 
-The captain of the trade runs and an own autopilot are to follow. Programs written today must go on
-compiling:
+An own autopilot is to follow. Programs written today must go on compiling:
 
-- `Order` gets new cases (`FlyTo`, `Dock`, `Undock`, `Buy`, `Sell`, `Refuel`). Players only
-  construct orders, they never match on them.
+- `Order`, `Why`, `Last` get new cases; players match on `Last` and `Why`, so a new case needs a
+  `_` arm in programs that name them all, and should be the exception.
 - `Ship` gets new values. Players never construct a `Ship`.
-- Nothing is renamed or removed, and `DockingPilot` stays as it is. Another kind of program gets
-  its own struct name, folder and glue.
-- `INPUTS` and `OUTPUTS` in `glue.rs` and `machine.rs` change together.
+- Nothing is renamed or removed. Another kind of program gets its own struct name, folder and glue.
+- The counts of numbers in `glue.rs` and in the `Kind` change together.

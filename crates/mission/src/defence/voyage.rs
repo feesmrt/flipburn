@@ -288,16 +288,47 @@ impl Voyage {
         self.find_field();
         self.hold_for_field();
         loop {
-            let target = self.clock.ticks();
+            let mut target = self.clock.ticks();
+            // The captain looks at its order at its own ticks, wherever the frame ends. A ship
+            // that has left its port holds the clock first.
+            let captain = self.captain.due().filter(|&n| n <= target);
+            if let Some(next) = captain {
+                let reached = if self.defence.active() || self.mining.running() {
+                    self.defence.tick_now() >= next
+                } else {
+                    self.vessel.ticks() + self.vessel.step_ticks() > next
+                };
+                if reached && !stopped(self) && self.crash.is_none() {
+                    self.captain_look(next);
+                    if self.is_replanning() {
+                        break;
+                    }
+                    continue;
+                }
+                target = next;
+            }
             if self.mining.running() && !self.defence.active() {
-                if self.defence.tick_now() >= target || stopped(self) || self.crash.is_some() {
+                if stopped(self) || self.crash.is_some() {
+                    break;
+                }
+                if self.defence.tick_now() >= target {
+                    // The captain's tick is reached before the end of the frame.
+                    if captain.is_some() {
+                        continue;
+                    }
                     break;
                 }
                 self.mining_tick();
                 continue;
             }
             if self.defence.active() {
-                if self.defence.tick >= target || stopped(self) || self.crash.is_some() {
+                if stopped(self) || self.crash.is_some() {
+                    break;
+                }
+                if self.defence.tick >= target {
+                    if captain.is_some() {
+                        continue;
+                    }
                     break;
                 }
                 self.defended_tick();
@@ -309,6 +340,13 @@ impl Voyage {
                 // An impact holds the clock at its tick later on.
                 let served = self.vessel.secured();
                 self.defence.idle(target, served);
+                if captain.is_some() && !stopped(self) {
+                    self.captain_look(target);
+                    if self.is_replanning() {
+                        break;
+                    }
+                    continue;
+                }
                 break;
             };
             self.fly_to(due);

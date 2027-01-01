@@ -1,7 +1,7 @@
-//! Errors of the docking program, explained: the compiler's (several files) and those at run
-//! time.
+//! Errors of the programs of the projects, explained: the compiler's (several files) and those
+//! at run time.
 
-use crate::{Abort, Problem, System, Topic, problem};
+use crate::{Abort, Problem, System, Topic, problem, project::Kind};
 use lang::t;
 use wasmi::TrapCode;
 
@@ -28,6 +28,7 @@ fn plain(title: &str, explanation: impl Into<String>, original: impl Into<String
 
 /// A program that has stopped: a panic with its line, or a limit of the board computer.
 pub(crate) fn stopped(
+    kind: &'static Kind,
     code: Option<TrapCode>,
     files: &[(String, String)],
     error: &str,
@@ -52,7 +53,7 @@ pub(crate) fn stopped(
     let problem = match code {
         Some(TrapCode::OutOfFuel) => plain(
             t!("Programm läuft zu lange", "Program runs too long"),
-            super::machine::too_long(),
+            kind.too_long.to_string(),
             error,
         ),
         Some(TrapCode::StackOverflow | TrapCode::MemoryOutOfBounds) => plain(
@@ -85,7 +86,8 @@ pub(crate) fn stopped(
 }
 
 /// A turn, push or thrust that is not a number.
-pub(crate) fn not_finite() -> Placed {
+pub(crate) fn not_finite(kind: &'static Kind) -> Placed {
+    let _ = kind;
     let problem = plain(
         t!("Keine gültige Zahl", "Not a valid number"),
         t!(
@@ -99,25 +101,52 @@ pub(crate) fn not_finite() -> Placed {
     (problem, None)
 }
 
+/// All calls of a trial together took too much computing.
+pub(crate) fn too_much_work(kind: &'static Kind) -> Placed {
+    let idle = kind.idle;
+    let problem = plain(
+        t!("Zu viel zu rechnen", "Too much computing"),
+        t!(
+            format!(
+                "Jeder einzelne Aufruf wird fertig, aber alle zusammen rechnen in der Probe \
+                 zu viel. Rechne nur, was sich ändert, und sonst {idle}."
+            ),
+            format!(
+                "Every single call finishes, but all of them together compute too much in the \
+                 trial. Compute only what changes, otherwise {idle}."
+            )
+        ),
+        "fuel",
+    );
+    (problem, None)
+}
+
 /// The compiler's first error in one of the player's files.
-pub(crate) fn from_rustc(stderr: &str, files: &[(String, String)]) -> (Abort, Option<String>) {
+pub(crate) fn from_rustc(
+    kind: &'static Kind,
+    stderr: &str,
+    files: &[(String, String)],
+) -> (Abort, Option<String>) {
     let Some((name, code, label, message)) = problem::first_error(stderr) else {
         // A frame error: a signature that does not fit.
         let abort = match problem::from_rustc(stderr, "", System::Tractor) {
             Abort::Problem(mut p) => {
                 if stderr.contains("frame.rs") && !stderr.contains("E0463") {
+                    let name = kind.struct_name;
                     p.title = t!(
-                        "DockingPilot sieht anders aus als erwartet",
-                        "DockingPilot looks different than expected"
-                    )
-                    .into();
+                        format!("{name} sieht anders aus als erwartet"),
+                        format!("{name} looks different than expected")
+                    );
                     p.explanation = t!(
-                        "Das Schiff sucht pub struct DockingPilot mit pub fn new() -> Self und \
-                         pub fn step(&mut self, ship: &Ship) -> Order.",
-                        "The ship looks for pub struct DockingPilot with pub fn new() -> Self and \
-                         pub fn step(&mut self, ship: &Ship) -> Order."
-                    )
-                    .into();
+                        format!(
+                            "Das Schiff sucht pub struct {name} mit pub fn new() -> Self und \
+                             pub fn step(&mut self, ship: &Ship) -> Order."
+                        ),
+                        format!(
+                            "The ship looks for pub struct {name} with pub fn new() -> Self and \
+                             pub fn step(&mut self, ship: &Ship) -> Order."
+                        )
+                    );
                     p.topic = Some(Topic::Method);
                 }
                 Abort::Problem(p)
@@ -136,57 +165,69 @@ pub(crate) fn from_rustc(stderr: &str, files: &[(String, String)]) -> (Abort, Op
         "E0004" => Some((
             t!("Ein Fall fehlt", "A case is missing"),
             t!(
-                "match muss jeden Zustand nennen: für jeden Fall deines enum eine Zeile, oder \
-                 am Ende _ => Order::Nothing.",
-                "match has to name every state: one line for each case of your enum, or \
-                 _ => Order::Nothing at the end."
+                format!(
+                    "match muss jeden Zustand nennen: für jeden Fall deines enum eine Zeile, \
+                     oder am Ende _ => {}.",
+                    kind.idle
+                ),
+                format!(
+                    "match has to name every state: one line for each case of your enum, or \
+                     _ => {} at the end.",
+                    kind.idle
+                )
             ),
             Topic::Match,
         )),
         "E0308" if message.contains("mismatched") && label.contains("found `()`") => Some((
             t!("Jeder Weg braucht eine Order", "Every path needs an Order"),
             t!(
-                "step muss immer eine Order liefern. Jeder Zweig von match und if endet mit einer \
-                 Order, ohne Semikolon; Order::Nothing geht immer.",
-                "step must always give an Order. Every branch of match and if ends with one, \
-                 without a semicolon; Order::Nothing always works."
+                format!(
+                    "step muss immer eine Order liefern. Jeder Zweig von match und if endet mit \
+                     einer Order, ohne Semikolon; {} geht immer.",
+                    kind.idle
+                ),
+                format!(
+                    "step must always give an Order. Every branch of match and if ends with \
+                     one, without a semicolon; {} always works.",
+                    kind.idle
+                )
             ),
             Topic::ReturnValue,
         )),
         "E0369" => Some((
             t!("Vergleichen geht nicht", "Comparing does not work"),
-            t!(
+            String::from(t!(
                 "Ein eigenes enum kann man erst mit == vergleichen, wenn #[derive(PartialEq)] \
                  darüber steht. Meist ist match schöner.",
                 "An enum of your own can only be compared with == once #[derive(PartialEq)] is \
                  above it. Usually match is nicer."
-            ),
+            )),
             Topic::Enum,
         )),
         "E0507" => Some((
             t!("Nicht wegnehmen", "Cannot move out"),
-            t!(
+            String::from(t!(
                 "self.task gehört dem Programm. Schreibe match self.task { ... } direkt oder \
                  setze #[derive(Clone, Copy)] über dein enum.",
                 "self.task belongs to the program. Write match self.task { ... } directly or put \
                  #[derive(Clone, Copy)] above your enum."
-            ),
+            )),
             Topic::Enum,
         )),
         "E0594" | "E0596" => Some((
             t!("Nur geliehen", "Only borrowed"),
-            t!(
+            String::from(t!(
                 "Ändern darfst du nur, was &mut ist: self im step ja, ship nicht. Merk dir Werte \
                  in self.",
                 "You can only change what is &mut: self in step yes, ship no. Keep values in self."
-            ),
+            )),
             Topic::MutBorrow,
         )),
         _ => None,
     };
     if let Some((title, explanation, topic)) = own {
         out.title = title.into();
-        out.explanation = explanation.into();
+        out.explanation = explanation;
         out.topic = Some(topic);
     }
     (Abort::Problem(out), Some(name))

@@ -625,6 +625,12 @@ impl Sheet {
                 N::Hold,
             ),
         ] {
+            // After the prologue Shift on the same key is the trade captain.
+            let text = if self.context.open && keys == I::Letter('H') {
+                t!("Drehbremse; Shift: Kapitän", "spin brake; Shift: captain")
+            } else {
+                text
+            };
             self.row(&mut c, &[keys], text, need);
         }
         if self.context.outage {

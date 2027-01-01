@@ -479,11 +479,11 @@ pub fn erase(folder: &Path) -> io::Result<()> {
         }
     }
     erase_programs(folder, &mut failed);
-    // The docking project is the player's own work in several files: it moves aside.
-    if folder.join(crate::docking::FOLDER).is_dir() {
+    // A project is the player's own work in several files: it moves aside.
+    if crate::project::any(folder) {
         let now = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs());
         let moved = crate::progress::old_folder(folder, now)
-            .and_then(|target| crate::docking::project::set_aside(folder, &target));
+            .and_then(|target| crate::project::set_aside(folder, &target));
         if failed.is_ok() {
             failed = moved;
         }

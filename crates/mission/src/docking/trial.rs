@@ -14,6 +14,9 @@ use sim::{
 
 /// Flight time a single approach may take, s.
 pub const TIME_LIMIT: f64 = 900.0;
+/// Most instructions of all calls of a trial together, so that it never takes long. A program
+/// that only steers needs far less than a hundredth of it.
+pub const FUEL: u64 = 1_000_000_000;
 /// The hatch counts as having run into the station this far behind the port, m.
 const BEHIND: f64 = 2.0;
 
@@ -74,6 +77,8 @@ pub enum Failure {
     TimedOut(f64),
     /// The program itself failed.
     Program,
+    /// All calls together take too much computing.
+    TooMuchWork,
 }
 
 /// What an approach achieved.
@@ -145,12 +150,19 @@ pub fn prepare(start: &Start, ship: ShipId) -> (Vessel, Docking) {
 
 /// Flies one approach.
 pub fn approach(program: &dyn DockingProgram, ship: ShipId, start: &Start) -> Approach {
+    flown(program, ship, start, &mut 0)
+}
+
+/// One approach; `spent` counts the instructions of the whole trial.
+fn flown(program: &dyn DockingProgram, ship: ShipId, start: &Start, spent: &mut u64) -> Approach {
     let (mut vessel, docking) = prepare(start, ship);
     let mut out = Approach { aligned: false, held: false, failure: None, seconds: 0.0 };
     let Some(mut instance) = program.start() else {
         return Approach { failure: Some(Failure::Program), ..out };
     };
+    let before_trial = *spent;
     loop {
+        *spent = before_trial + instance.spent();
         let seconds = vessel.ticks() as f64 / f64::from(TICKS_PER_SECOND);
         out.seconds = seconds;
         let seen = view(&docking, &vessel, None, seconds);
@@ -171,6 +183,11 @@ pub fn approach(program: &dyn DockingProgram, ship: ShipId, start: &Start) -> Ap
             out.failure = Some(Failure::Program);
             return out;
         };
+        *spent = before_trial + instance.spent();
+        if *spent > FUEL {
+            out.failure = Some(Failure::TooMuchWork);
+            return out;
+        }
         vessel.set_input(inputs(order, &docking, &vessel));
         let before = (vessel.state(), vessel.attitude(), vessel.rates());
         vessel.advance_to(vessel.ticks() + vessel.step_ticks());
@@ -202,9 +219,10 @@ pub fn approach(program: &dyn DockingProgram, ship: ShipId, start: &Start) -> Ap
 /// The whole trial of `program` with `ship`.
 pub fn run(program: &dyn DockingProgram, ship: ShipId) -> Report {
     let mut approaches = Vec::new();
+    let mut spent = 0;
     for start in &STARTS {
-        let result = approach(program, ship, start);
-        let crashed = result.failure == Some(Failure::Program);
+        let result = flown(program, ship, start, &mut spent);
+        let crashed = matches!(result.failure, Some(Failure::Program | Failure::TooMuchWork));
         approaches.push(result);
         // A program that crashes is not tried further; what it died of stays to be told.
         if crashed {

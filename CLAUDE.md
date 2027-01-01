@@ -314,6 +314,12 @@ to date with every change), the next steps in `PLAN.md`.
   with several files in `programme/docking`), state in the save; tests green, checked on
   screenshots and scripted runs; real keyboard, mouse, understandability still to be judged.
   Trade captain and own autopilot still to come.
+- Trade captain (`mission::captain`, `bord::captain`, `bord::project` shared with the docking
+  program, `mission::docking::pilot`, book `learning/trade-captain.md`): the player's program runs a
+  route with goals (`Shift`+`H`), built-in approach round the station, bought docking program; tests
+  green, checked on screenshots and scripted runs; real keyboard, mouse, balance and
+  understandability still to be judged. It is asked on a tick grid; `captain/api.rs`, `glue.rs` and
+  `encode` change together.
 - Documentation: book in `docs/src`, English throughout.
 - Later: first-person view in the cockpit that switches to the ship view
   (`CameraMode::Cockpit` is prepared).

@@ -29,6 +29,7 @@
 use lang::Text;
 
 mod board;
+pub mod captain;
 mod colors;
 mod compile;
 mod computer;
@@ -42,6 +43,7 @@ mod names;
 mod problem;
 mod program;
 mod progress;
+pub mod project;
 mod rules;
 pub mod saves;
 mod solar;

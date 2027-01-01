@@ -4,7 +4,7 @@
 
 use bord::{
     Abort,
-    docking::{MAIN, Project, State, TEMPLATE, project::build_program},
+    docking::{MAIN, Project, State, TEMPLATE, build_program},
 };
 use mission::docking::{
     program::DockingProgram,

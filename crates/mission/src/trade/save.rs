@@ -37,7 +37,7 @@ pub(crate) fn write(trade: &Trade) -> Option<Value> {
         })
         .collect();
     // Trailing places that were never used are left out, so that older saves stay as they were.
-    let trim = |flags: &[bool; 5], least: usize| {
+    let trim = |flags: &[bool; 6], least: usize| {
         let used = flags.iter().rposition(|&f| f).map_or(0, |i| i + 1);
         flags[..used.max(least)].to_vec()
     };

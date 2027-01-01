@@ -29,6 +29,7 @@
 - [The terminal](learning/terminal.md)
 - [The board computer](learning/board-computer.md)
 - [Your docking program](learning/docking-program.md)
+- [Your trade captain](learning/trade-captain.md)
 
 # For developers
 

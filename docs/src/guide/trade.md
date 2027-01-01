@@ -80,9 +80,15 @@ cannot be read, and it never touches your file.
 | Defence | 30,000 Cr | the built-in fire control, as chapter 6 |
 | Autopilot | 45,000 Cr | up to 0.3 g instead of 0.1 g |
 | Tractor beam | 25,000 Cr | the built-in beam program, as chapter 8 |
+| Docking | 35,000 Cr | flies round the station to a port and docks, as your [docking program](../learning/docking-program.md) |
 
 Once your own program for the same system is finished, the terminal (`.`) has a
 button that shows which one runs, *Bought* or *Own*, and switches between them.
+
+## A captain
+
+Your own [trade captain](../learning/trade-captain.md) can run a route for you. It buys, sells,
+flies and docks with the same means you have.
 
 ## After a crash
 

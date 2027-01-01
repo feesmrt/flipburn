@@ -27,6 +27,13 @@ const PROJECT_GREETING: Both = Both::new(
     "This is your own program. I am happy to explain the building blocks: enum, match, struct \
      and self. Ask me about ship and Order as well.",
 );
+/// The same in the captain's project.
+const CAPTAIN_GREETING: Both = Both::new(
+    "Das hier ist dein Handelskapitän. Ich erkläre dir gern die Bausteine: enum, match, struct \
+     und self. Frag auch nach ship und Order.",
+    "This is your trade captain. I am happy to explain the building blocks: enum, match, struct \
+     and self. Ask me about ship and Order as well.",
+);
 /// Label before the building blocks of the open task.
 const YOU_NEED: Both = Both::new("Du brauchst:", "You need:");
 
@@ -49,7 +56,7 @@ fn question(
 
 /// What is wrong with the project, if anything.
 fn project_problem(state: &State) -> Option<bord::Problem> {
-    match state.project.as_ref()?.state() {
+    match state.shown_project()?.state() {
         bord::docking::State::Problem(problem, _) => Some(*problem),
         _ => None,
     }
@@ -274,6 +281,7 @@ pub fn draw(
     let state = outage.state();
     let system = state.active;
     let in_project = state.viewing_project;
+    terminal.talk.about_captain(state.viewing_captain);
     let problem = matches!(mark(state), Some(RunState::Problem(_) | RunState::Crashed(_)))
         || in_project && project_problem(state).is_some();
     let asking = terminal.asking;
@@ -323,7 +331,11 @@ pub fn draw(
     };
     let spaces = lines.is_empty();
     let lines = if spaces {
-        let greeting = if in_project { PROJECT_GREETING } else { GREETING };
+        let greeting = match (in_project, state.viewing_captain) {
+            (true, true) => CAPTAIN_GREETING,
+            (true, false) => PROJECT_GREETING,
+            (false, _) => GREETING,
+        };
         wrap(greeting.get(), columns)
             .lines()
             .map(|l| (l.to_string(), Role::BoardComputer))

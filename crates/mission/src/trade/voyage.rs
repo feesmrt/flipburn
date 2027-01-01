@@ -74,6 +74,7 @@ impl Voyage {
 
     /// Buys up to `tonnes` of a good at the dock; returns how many.
     pub fn buy(&mut self, good: Good, tonnes: u32) -> u32 {
+        self.interrupt_captain();
         let Some(at) = self.dealer() else { return 0 };
         let room = (self.hold_room() / 1e3) as u32;
         let (bought, _) = self.trade.buy(at, good, tonnes, room);
@@ -86,6 +87,7 @@ impl Voyage {
 
     /// Sells up to `tonnes` of a good at the dock; returns how many.
     pub fn sell(&mut self, good: Good, tonnes: u32) -> u32 {
+        self.interrupt_captain();
         let Some(at) = self.dealer() else { return 0 };
         let (sold, _) = self.trade.sell(at, good, tonnes);
         if sold > 0 {
@@ -117,7 +119,7 @@ impl Voyage {
         match program {
             Program::Defence => self.defence.set_automatic(true),
             Program::Arrays => self.power.open = true,
-            Program::Scanner | Program::Tractor => {}
+            Program::Scanner | Program::Tractor | Program::Docking => {}
             Program::Autopilot => self.forget_estimates(),
         }
         self.renew_checkpoint();
@@ -134,7 +136,11 @@ impl Voyage {
 
     /// Whether the player's own program for it is solved, as the game last said.
     pub fn own_solved(&self, program: Program) -> bool {
-        self.own.get(program.index()).copied().unwrap_or(false)
+        match program {
+            // The docking program counts once it has passed its trial.
+            Program::Docking => self.autodock.has_own(),
+            _ => self.own.get(program.index()).copied().unwrap_or(false),
+        }
     }
 
     /// The terminal's switch between the own and the bought program; only for a bought one.

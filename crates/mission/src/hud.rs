@@ -491,6 +491,9 @@ fn status(voyage: &Voyage, out: &mut String) {
     if voyage.is_replanning() {
         line(replanning_text());
     }
+    if let Some(captain) = voyage.captain_line() {
+        line(&captain);
+    }
     if let Some(hint) = voyage.hint() {
         line(hint.get());
     }
@@ -1038,6 +1041,9 @@ fn alerts(voyage: &Voyage) -> Vec<Alert> {
 fn hints(voyage: &Voyage) -> Vec<String> {
     let mut out = Vec::new();
     let mut add = |text: &str| out.push(text.to_string());
+    if let Some(captain) = voyage.captain_line() {
+        add(&captain);
+    }
     if let Some(hint) = voyage.hint() {
         add(hint.get());
     }

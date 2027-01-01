@@ -180,6 +180,7 @@ impl Voyage {
             trade_wanted: _, // a request of this frame
             traffic: _,      // written below
             autodock,
+            captain,
         } = self;
         if crash.is_some() || vessel.impact().is_some() {
             return None;
@@ -242,6 +243,9 @@ impl Voyage {
         }
         if let Some(program) = autodock.write() {
             out["program"] = program;
+        }
+        if let Some(captain) = crate::captain::write(captain) {
+            out["captain"] = captain;
         }
         if let Some(trade) = trade::write(trade) {
             out["trade"] = trade;
@@ -368,8 +372,14 @@ impl Voyage {
             Some(_) => return Err(bad("program")),
             None => Default::default(),
         };
+        let captain = match v.get("captain") {
+            Some(c) if stage == Stage::Open => crate::captain::read(c, clock.ticks)?,
+            Some(_) => return Err(bad("captain")),
+            None => Default::default(),
+        };
         let mut voyage = Voyage {
             autodock,
+            captain,
             trade,
             story,
             own: Default::default(),
@@ -463,6 +473,9 @@ impl Voyage {
             let mut v = v.clone();
             if let Some(object) = v.as_object_mut() {
                 object.remove("program");
+                if let Some(captain) = object.get_mut("captain").and_then(Value::as_object_mut) {
+                    captain.remove("run");
+                }
             }
             let docked = voyage.vessel.docked();
             voyage.legs.checkpoint = Some(Checkpoint {

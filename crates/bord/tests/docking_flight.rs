@@ -2,7 +2,7 @@
 //! frame rate nor on the time warp, a save in the middle goes on bit for bit, and the pilot takes
 //! over at once. With a real `rustc`.
 
-use bord::docking::{MAIN, TEMPLATE, project::build_program};
+use bord::docking::{MAIN, TEMPLATE, build_program};
 use mission::{
     Controls, Destination, Flight, FlightConfig, Systems, Voyage,
     docking::program::{DockingProgram, Notice, Offer},
@@ -200,10 +200,15 @@ fn a_program_that_dies_in_flight_gives_the_controls_back() {
         "        if ship.time > 2.0 {\n            loop {}\n        }\n        match self.task {",
     );
     let mut v = flying(compile(&dies));
-    for _ in 0..600 {
-        v.advance(1.0 / 60.0);
+    // The ship first goes round the station to the front of the port; then the program is asked.
+    for _ in 0..4000 {
+        v.advance(0.25);
+        if !v.program_flying() {
+            break;
+        }
     }
     assert!(!v.program_flying());
+    assert_eq!(v.program_notice(), Some(Notice::Failed));
     assert_eq!(v.crash().map(|_| ()), None);
     let before = v.vessel().ticks();
     v.advance(0.25);
