@@ -71,8 +71,8 @@ cargo run --release -p cli -- --g 0.3 --csv track.csv
 | `Shift`+`X` | thrust that the flight preview asks for |
 | `5` to `9` | point the nose (prograde, retrograde, target ...) |
 | `,` | near a station: prograde and retrograde against the orbit or the station |
-| `G` | [docking mode](docs/src/guide/docking.md) near Harbor 1 or Depot 2 |
-| `1` (while docking) | view out of the hatch on / off |
+| `G` | [docking mode](docs/src/guide/docking.md) near Harbor 1 or Depot 2, [fine control](docs/src/guide/flying.md#fine-control) elsewhere |
+| `1` (while docking or in fine control) | view out of the hatch on / off |
 | `8` (docking, after the prologue) | [your own docking program](docs/src/learning/docking-program.md) flies |
 | `8` (docked, after the prologue) | [trade goods and buy programs](docs/src/guide/trade.md) |
 | `F` (hold), `Tab`, `Shift`+`P` | during a swarm or in a [field](docs/src/guide/mining.md): fire, next rock (in a field also your [target](docs/src/guide/mining.md#coming-alongside)), automatic on / off |

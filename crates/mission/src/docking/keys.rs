@@ -1,7 +1,7 @@
 //! The six thruster keys I J K L U O, the only source of what each of them does: input, the letters
 //! on the rim of the docking disc, the arrows at the ship and the texts all use it.
 //!
-//! In docking mode they act like arrow keys, seen out of the hatch (nose on the left, +Z of the
+//! In docking mode and in fine control ([`Voyage::hatch_controls`]) they act like arrow keys, seen out of the hatch (nose on the left, +Z of the
 //! ship up): I / K up / down, J / L left / right, O closer to the dock, U back. Otherwise, also in
 //! the learning mode, I / K push forward / back, J / L left / right and U / O up / down. All
 //! directions are in the body frame of the ship (nose +X, up +Z, hatch -Y).
@@ -139,27 +139,30 @@ pub struct Arrow {
     pub key: ThrusterKey,
     /// Where the key pushes, body frame.
     pub direction: Vec3,
-    /// The key leads towards the dock ([`lit`]).
+    /// Drawn bright: the key leads towards the dock ([`lit`]); in fine control, which has none,
+    /// every arrow.
     pub lit: bool,
     /// The key is down.
     pub held: bool,
 }
 
-/// Whether the arrows can be switched on and off now: in the outside view on the way into a dock,
-/// where they exist.
+/// Whether the arrows can be switched on and off now: in the outside view on the way into a dock
+/// or in fine control, where they exist.
 pub fn switchable(voyage: &Voyage, mode: CameraMode) -> bool {
-    mode == CameraMode::Orbit && voyage.approach().is_some()
+    mode == CameraMode::Orbit && voyage.hatch_view()
 }
 
-/// The six arrows; none unless on the way into a dock ([`Voyage::approach`]).
+/// The six arrows; none unless on the way into a dock ([`Voyage::approach`]) or in fine control.
 pub fn arrows(voyage: &Voyage, held: Held) -> Option<[Arrow; 6]> {
-    let (_, r) = voyage.approach()?;
-    Some(KEYS.map(|key| Arrow {
-        key,
-        direction: key.direction(true),
-        lit: lit(key, &r),
-        held: held.contains(key),
-    }))
+    let r = voyage.approach().map(|a| a.1);
+    voyage.hatch_view().then(|| {
+        KEYS.map(|key| Arrow {
+            key,
+            direction: key.direction(true),
+            lit: r.is_none_or(|r| lit(key, &r)),
+            held: held.contains(key),
+        })
+    })
 }
 
 /// An arrow as drawn from a camera.

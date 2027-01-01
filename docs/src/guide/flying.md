@@ -100,11 +100,13 @@ The keys refer to the position on a US keyboard.
 | `H` | stop spinning by itself, on / off (on by default) |
 | `V` / `C` | more / less main engine thrust (0 to the full thrust of the [ship](ships.md) in 2 s) |
 | `B` / `X` | full thrust / thrust off |
+| `G` | [fine control](#fine-control) (near a station: docking mode) |
 | `I` / `K` | thrusters forward / back |
 | `J` / `L` | thrusters left / right |
 | `U` / `O` | thrusters up / down |
 
-While [docking](docking.md#which-way-is-which) these six keys push differently:
+While [docking](docking.md#which-way-is-which) and in [fine control](#fine-control)
+these six keys push differently:
 `I` `J` `K` `L` up, left, down and right as seen out of the hatch, `O` closer and
 `U` back.
 
@@ -115,6 +117,50 @@ The Kestrel turns with at most 2°/s² and 10°/s, so a half turn takes about 23
 seconds, and its small thrusters push with 0.5 m/s² when you fly by hand; the
 [other ships](ships.md) are quicker or slower. Turning
 costs no fuel; the main engine and the thrusters do.
+
+## Fine control
+
+Away from every station `G` switches **fine control** on: flying with the
+attitude thrusters alone, as in [docking mode](docking.md), but with no dock.
+It is meant for small moves, such as getting a rock in a
+[field](mining.md#coming-alongside) in front of the hatch. The mode shows as
+*Fine control* at the top left. The prologue of the story does not have it.
+
+- The main engine is locked, whatever throttle you give.
+- `I` `J` `K` `L` move up, left, down and right as seen out of the hatch, `O`
+  forward out of the hatch and `U` back, with the
+  [six arrows](docking.md#which-way-is-which) at the ship (`Shift`+`G`) and the
+  outside camera that hangs on the ship. The thrusters are fine; `Shift` held
+  gives full force.
+- `1` shows the view out of the hatch, and back.
+- Turning (`W` `S` `A` `D` `Q` `E`) and the [pointing aids](aiming.md) work as
+  in manual control; `6` only turns the nose.
+- **Without a thruster key the ship brakes by itself and holds.** `H` switches
+  this off and on; the rotation line says *H: braking on* or *off*.
+- Time runs at most 10 times faster.
+
+What the ship comes to rest relative to:
+
+| Where | Reference |
+|---|---|
+| in a [field](mining.md#coming-alongside) | the chosen rock or piece, otherwise the middle of the field |
+| near a station (see [orbit or station](aiming.md#orbit-or-station)) | that station |
+| elsewhere, or with `,` on *orbit* | the **hold point** |
+
+The hold point starts where your ship is, with its motion, and then falls freely
+like a ship with its engines off. So the ship goes on along its orbit, and you
+can move about that point: the speed on the left is the speed relative to it, and
+the line below says how far away you are. Braking does not fly you back to the
+point, it only ends the motion relative to it. While a field or station is the
+reference, the hold point goes with the ship, so leaving the field never sends
+you back.
+
+Fine control never starts a long burn by itself: if the field or station differs
+by more than 50 m/s, it holds the hold point instead and says so.
+
+A second `G` or `N` leaves you flying by hand; near a station (within 5 km) `G`
+goes on to docking mode instead. `P`, `4`, `Enter`, your own programs, the trade
+captain and the *Coasting* switch end it too.
 
 ## Braking by hand
 

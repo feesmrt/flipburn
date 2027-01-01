@@ -836,6 +836,8 @@ impl Voyage {
             return;
         }
         self.new_flight.cancel();
+        // The ship is about to fly on by itself.
+        self.end_fine();
         if let Some(site) = self.own_wanted(config.destination) {
             // The own autopilot needs no plan. Docked, the ship leaves the port first.
             if docked {

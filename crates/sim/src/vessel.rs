@@ -44,6 +44,14 @@
 //! the clamps: until [`Vessel::undock`] its place and attitude follow from the
 //! time alone, and the tank can be filled.
 //!
+//! In fine control ([`Vessel::set_fine`], part of manual control as well) the main engine stays
+//! off and the thrusters are fine as while docking, but there is no port and the ship turns at its
+//! normal rate. With hold, the axes without a thruster key brake the velocity relative to the
+//! reference: what [`Anchor::beside`] gives, a place of a field or a station, as long as it is at
+//! most [`FINE_CATCH`] apart in speed; otherwise, and in open space, the free point. The free point
+//! starts with the ship's position and velocity and falls like the coasting ship, with the same
+//! integrator in the same steps; while another reference is in use it follows the ship.
+//!
 //! A departure ([`Vessel::depart`]) is part of docking mode: the ship undocks,
 //! holds the docked attitude and moves straight out along the port axis until it
 //! rests [`DEPART_DISTANCE`] in front of the port. There the ship stops
@@ -81,6 +89,9 @@ pub const RCS_MANUAL: f64 = 0.5;
 /// Below this speed (m/s) relative to the station a ship held by retrograde
 /// counts as at rest, see [`Vessel::at_rest`].
 pub const REST_SPEED: f64 = 0.02;
+/// Fine control brakes towards a field or a station only if the ship is at most this far from it in
+/// speed (m/s); beyond that it holds the free point, so that no burn of minutes starts by itself.
+pub const FINE_CATCH: f64 = 50.0;
 
 /// Share of the closing speed with which a bump throws the ship back.
 const BOUNCE: f64 = 0.4;
@@ -268,6 +279,8 @@ pub struct VesselSnapshot {
     pub keeping: Option<Keeping>,
     /// The docking mode, if on.
     pub docking: Option<Docking>,
+    /// Fine control, if on: its free point at the time of the ship.
+    pub fine: Option<State>,
     /// Held by the clamps of the port in `docking`.
     pub docked: Option<Docked>,
     /// Just undocked and still moving away from the port.
@@ -285,6 +298,31 @@ struct Around {
     up: Vec3,
     distance: f64,
     vel: Vec3,
+}
+
+/// Fine control: the free point and the gravity there, for its next step.
+#[derive(Clone, Copy, Debug)]
+struct Fine {
+    point: State,
+    gravity: Vec3,
+}
+
+impl Fine {
+    /// The point at `state`, whose bodies are looked up like those of a ship there.
+    fn at(state: State) -> Self {
+        let bodies = positions_near(state.t, state.pos);
+        Self { point: state, gravity: gravity_from(&bodies, state.pos) }
+    }
+
+    /// The point after falling for `dt` s to the time `t`: the step of [`Vessel::fly`] without
+    /// thrust.
+    fn fall(self, t: f64, dt: f64) -> Self {
+        let bodies = positions_near(t, self.point.pos);
+        let half = self.point.vel + self.gravity * (0.5 * dt);
+        let pos = self.point.pos + half * dt;
+        let gravity = gravity_from(&bodies, pos);
+        Self { point: State { t, pos, vel: half + gravity * (0.5 * dt) }, gravity }
+    }
 }
 
 /// Everything that changes from step to step; copied to compute ahead without
@@ -326,6 +364,8 @@ struct Core {
     anchor: Anchor,
     /// The places of a field around the ship.
     local: Option<Local>,
+    /// Fine control, if on.
+    fine: Option<Fine>,
 }
 
 /// What the engines do in the next control step.
@@ -408,6 +448,7 @@ impl Vessel {
             axis: None,
             anchor: Anchor::default(),
             local: None,
+            fine: None,
         };
         Self {
             core,
@@ -466,6 +507,7 @@ impl Vessel {
             axis,
             anchor,
             local: _, // set again by whoever set it
+            fine,
         } = *core;
         VesselSnapshot {
             epoch: *epoch,
@@ -489,6 +531,7 @@ impl Vessel {
             }),
             keeping: route.as_ref().and_then(|r| r.keep),
             docking: *docking,
+            fine: fine.map(|f| f.point),
             docked,
             leaving,
             refuelling,
@@ -533,6 +576,11 @@ impl Vessel {
             axis: s.axis,
             anchor: s.anchor,
             local: None,
+            // Only a part of manual control outside docking mode.
+            fine: s
+                .fine
+                .filter(|_| s.mode == Mode::Manual && s.docking.is_none())
+                .map(|p| Fine::at(State { t, ..p })),
         };
         Some(Self {
             core,
@@ -650,6 +698,7 @@ impl Vessel {
     fn stop_frame(&self, core: &Core) -> Option<Beside> {
         let active = self.mode == Mode::Manual
             && self.docking.is_none()
+            && core.fine.is_none()
             && core.impact.is_none()
             && self.input.rotate == Vec3::ZERO
             && self.assist.is_some_and(|a| a.aim == Aim::Retrograde);
@@ -664,6 +713,45 @@ impl Vessel {
     pub fn docking(&self) -> Option<Docking> {
         self.docking
     }
+    /// Switches fine control on or off, from the next control step on. Switching on takes manual
+    /// control, ends docking mode and puts the free point where the ship is; nothing after an
+    /// impact or while the clamps hold the ship. Every change of mode ends it.
+    pub fn set_fine(&mut self, on: bool) {
+        if !on {
+            self.core.fine = None;
+            return;
+        }
+        if self.core.impact.is_some() || self.core.docked.is_some() {
+            return;
+        }
+        self.set_mode(Mode::Manual);
+        self.end_docking();
+        self.core.fine = Some(Fine { point: self.core.state, gravity: self.core.gravity });
+    }
+    /// Whether fine control is on.
+    pub fn fine(&self) -> bool {
+        self.core.fine.is_some()
+    }
+    /// What fine control holds at rest relative to: `None` while it is off, `Some(None)` for the
+    /// free point.
+    pub fn fine_reference(&self) -> Option<Option<Beside>> {
+        self.core.fine.map(|_| self.fine_beside(&self.core))
+    }
+    /// Fine control holds the free point although there is a field or station, since the ship is
+    /// more than [`FINE_CATCH`] apart from it.
+    pub fn fine_too_fast(&self) -> bool {
+        self.fine_reference() == Some(None) && self.beside(&self.core).is_some()
+    }
+    /// The free point of fine control for the display at `ticks`, see [`Vessel::render_state`].
+    pub fn render_point(&self, ticks: u64) -> Option<State> {
+        self.render_core(ticks).fine.map(|f| f.point)
+    }
+    /// The field or station that fine control holds to.
+    fn fine_beside(&self, core: &Core) -> Option<Beside> {
+        let now = core.state;
+        self.beside(core).filter(|b| (now.vel - b.state(now.t).vel).length() <= FINE_CATCH)
+    }
+
     /// The plan last engaged, also after its end.
     pub fn plan(&self) -> Option<&Plan> {
         self.route.as_ref().map(|r| &r.plan)
@@ -844,6 +932,7 @@ impl Vessel {
         self.core.orbit = Some(Insertion { body, normal, radius: None });
         self.mode = Mode::Orbit;
         self.assist = None;
+        self.core.fine = None;
         self.end_docking();
         true
     }
@@ -864,6 +953,7 @@ impl Vessel {
     /// control switches the pointing assist and docking off.
     pub fn set_mode(&mut self, mode: Mode) {
         self.mode = mode;
+        self.core.fine = None;
         if mode != Mode::Manual {
             self.assist = None;
             self.end_docking();
@@ -887,6 +977,7 @@ impl Vessel {
         }
         self.mode = Mode::Manual;
         self.assist = None;
+        self.core.fine = None;
         self.docking = docking;
         self.end_departure();
     }
@@ -931,6 +1022,7 @@ impl Vessel {
         self.assist = None;
         self.route = None;
         self.core.hold = None;
+        self.core.fine = None;
         self.end_docking();
         let along = along.normalize();
         let accel = if accel.is_finite() && along != Vec3::ZERO { accel.max(0.0) } else { 0.0 };
@@ -946,6 +1038,7 @@ impl Vessel {
         self.core.hold = None;
         self.mode = Mode::Autopilot;
         self.assist = None;
+        self.core.fine = None;
         self.end_docking();
     }
 
@@ -990,6 +1083,7 @@ impl Vessel {
         self.core.touch = None;
         self.core.anchor = Anchor::default();
         self.core.local = None;
+        self.core.fine = None;
         self.mode = Mode::Coast;
         self.input = ManualInput::default();
         self.assist = None;
@@ -1009,6 +1103,7 @@ impl Vessel {
         self.run(&mut core, ticks);
         self.core = core;
         if core.impact.is_some() {
+            self.core.fine = None;
             self.end_docking();
         }
     }
@@ -1016,13 +1111,18 @@ impl Vessel {
     /// State and attitude for the display at `ticks`, including the step in
     /// progress and without changing the ship.
     pub fn render_state(&self, ticks: u64) -> (State, Quat) {
+        let core = self.render_core(ticks);
+        (core.state, core.attitude)
+    }
+
+    fn render_core(&self, ticks: u64) -> Core {
         let mut core = self.core;
         self.run(&mut core, ticks);
         if core.impact.is_none() && !core.departed && core.ticks < ticks {
             let part = ticks - core.ticks;
             self.step(&mut core, self.step_ticks(), part);
         }
-        (core.state, core.attitude)
+        core
     }
 
     /// Full steps up to `ticks`. If the first contact lies in the step in
@@ -1157,6 +1257,8 @@ impl Vessel {
         }
         let seconds = |n: u64| n as f64 / f64::from(TICKS_PER_SECOND);
         let (h, dt) = (seconds(control), seconds(part));
+        // Whether the free point follows the ship in this step, decided before it like the thrust.
+        let followed = core.fine.is_some() && self.fine_beside(core).is_some();
         let command = self.command(core, h);
 
         let rates = core.rates + (command.rates - core.rates) * (dt / h);
@@ -1183,6 +1285,9 @@ impl Vessel {
         // Nothing without propellant.
         core.main = if thrust == Vec3::ZERO { 0.0 } else { main };
         core.gravity = g;
+        core.fine = core.fine.map(|fine| {
+            if followed { Fine { point: state, gravity: g } } else { fine.fall(t, dt) }
+        });
         if part == control {
             core.impact = impact::contact((s, &core.bodies), (state, bodies));
             if core.impact.is_some() {
@@ -1371,7 +1476,10 @@ impl Vessel {
             Mode::Manual => match self.docking {
                 Some(docking) if core.departing => self.leave(docking, core, h),
                 Some(docking) => self.dock(docking, core, h),
-                None => self.manual(core, h),
+                None => match core.fine {
+                    Some(fine) => self.fine_control(fine, core, h),
+                    None => self.manual(core, h),
+                },
             },
             Mode::Autopilot => self.route.as_ref().map_or(coast, |r| self.guide(r, core, h)),
             Mode::Orbit => core.orbit.map_or(coast, |o| self.insert(o, core, h)),
@@ -1504,17 +1612,28 @@ impl Vessel {
         // A ship that already turns faster is braked, not stopped at once.
         let rates = attitude::slew(core.rates, clamp_length(wanted, rate), limits.accel * h);
 
-        let force = if input.full { spec.rcs_manual } else { spec.dock_accel };
-        let keys = input.translate;
-        let mut rcs_body = clamp_length(keys, 1.0) * force;
-        if input.hold {
-            // What brings the velocity at the end of the step to that of the
-            // station, in the attitude in which the thrust will act.
+        // What brings the velocity at the end of the step to that of the station.
+        let need = input.hold.then(|| {
             let mut goal = docking.velocity(t + h);
             if core.leaving {
                 goal += docking.station.attitude(t + h).rotate(docking.port.axis) * UNDOCK_SPEED;
             }
-            let need = (goal - core.state.vel) * (1.0 / h) - core.gravity;
+            (goal - core.state.vel) * (1.0 / h) - core.gravity
+        });
+        let rcs_body = self.fine_thrusters(core, rates, need, h);
+        Command { rates, action: Action::Direct { main: 0.0, rcs_body }, axis: None }
+    }
+
+    /// The thrusters while docking and in fine control, body frame in m/s²: the keys with the fine
+    /// force or, with [`ManualInput::full`], the full one, and on the axes without a key what
+    /// `need` (world) asks for, in the attitude in which the thrust will act.
+    fn fine_thrusters(&self, core: &Core, rates: Vec3, need: Option<Vec3>, h: f64) -> Vec3 {
+        let input = &self.input;
+        let spec = core.ship.id.spec();
+        let force = if input.full { spec.rcs_manual } else { spec.dock_accel };
+        let keys = input.translate;
+        let mut rcs_body = clamp_length(keys, 1.0) * force;
+        if let Some(need) = need {
             let middle = attitude::integrate(
                 core.attitude,
                 core.rates,
@@ -1526,7 +1645,31 @@ impl Vessel {
             let brake = Vec3::new(free(keys.x, need.x), free(keys.y, need.y), free(keys.z, need.z));
             rcs_body += clamp_length(brake, force);
         }
-        Command { rates, action: Action::Direct { main: 0.0, rcs_body }, axis: None }
+        rcs_body
+    }
+
+    /// Fine control: rotation as by hand or by a pointing assist, no main engine, and the
+    /// thrusters brake towards the reference, see the module docs.
+    fn fine_control(&self, fine: Fine, core: &Core, h: f64) -> Command {
+        let input = &self.input;
+        let t = core.state.t;
+        let idle = Action::Direct { main: 0.0, rcs_body: Vec3::ZERO };
+        let (rates, axis) = match self.assist.filter(|_| input.rotate == Vec3::ZERO) {
+            Some(assist) if self.failed => {
+                let turning = self.piloted(assist, core, Vec3::ZERO, idle, h);
+                (turning.rates, turning.axis)
+            }
+            Some(assist) => (self.follow(assist, core, Vec3::ZERO, h), None),
+            None => (self.sticks(core, h), None),
+        };
+        let need = input.hold.then(|| match self.fine_beside(core) {
+            Some(beside) => (beside.state(t + h).vel - core.state.vel) * (1.0 / h) - core.gravity,
+            // Only the difference of gravity between point and ship: on the point the thrusters
+            // stay exactly off.
+            None => (fine.point.vel - core.state.vel) * (1.0 / h) + (fine.gravity - core.gravity),
+        });
+        let rcs_body = self.fine_thrusters(core, rates, need, h);
+        Command { rates, action: Action::Direct { main: 0.0, rcs_body }, axis }
     }
 
     /// A rotation rate after one step of holding with the [`Helm`], differing
