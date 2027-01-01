@@ -165,6 +165,11 @@ impl Voyage {
         self.captain.run.as_ref().is_some_and(|r| !r.paused)
     }
 
+    /// Whether the captain has the ship: running and not waiting for the pilot to dock.
+    pub(crate) fn captain_flying(&self) -> bool {
+        self.captain.run.as_ref().is_some_and(|r| !r.paused && !r.by_hand)
+    }
+
     /// Whether a captain is stopped and can go on.
     pub fn captain_paused(&self) -> bool {
         self.captain.run.as_ref().is_some_and(|r| r.paused)

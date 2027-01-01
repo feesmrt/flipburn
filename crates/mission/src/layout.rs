@@ -731,7 +731,7 @@ impl Layout {
     }
 
     /// Where `alerts` messages stand that end at `bottom`.
-    fn alerts_area(&self, bottom: f64, alerts: usize) -> Rect {
+    pub(crate) fn alerts_area(&self, bottom: f64, alerts: usize) -> Rect {
         let height = alerts as f64 * ALERT_LINE * self.scale;
         let width = (520.0 * self.scale).min(self.window[0]);
         Rect { min: [0.5 * (self.window[0] - width), bottom - height], size: [width, height] }

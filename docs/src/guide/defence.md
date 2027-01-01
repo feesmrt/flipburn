@@ -81,7 +81,7 @@ flight.
 
 The rocks fly straight; what meets you depends on your thrust. The panel tells
 both: **on course 6 · engine off 3** means that six rocks strike if you fly on
-and three if you cut the engine (`P` takes over by hand, `X` cuts it). Coasting it
+and three if you cut the engine (`N` takes over by hand, which takes the thrust away). Coasting it
 says *engine on* instead. Turning the nose aside helps too, but takes time.
 
 The rocks come in three waves from one side, and each wave meets the course you are

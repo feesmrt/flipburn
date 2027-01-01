@@ -182,7 +182,7 @@ bounced. The third task is a bug hunt.
 - Your own code really flies the ship. In chapters 3 and 4 one function
   computes a value the ship reads, so a bug there has effects in flight.
 - `X` (thrust off) always works. In the prologue there is no autopilot and no
-  orbit autopilot (`4`), and `P` switches flying by hand on and off.
+  orbit autopilot (`4`), and `N` switches between flying by hand and coasting.
 
 ## The engine in chapter 4
 

@@ -180,6 +180,22 @@ fn the_pilot_takes_over_at_once() {
 }
 
 #[test]
+fn n_takes_over_from_the_program_and_keeps_the_approach() {
+    let mut v = flying(model());
+    let lit = |v: &Voyage| {
+        let all = mission::modes::switches(v).unwrap();
+        all.into_iter().find(|s| s.state == mission::modes::State::Active).map(|s| s.kind)
+    };
+    assert_eq!(lit(&v), None);
+    v.toggle_manual();
+    assert!(!v.program_flying() && v.docking().is_some() && v.mode() == sim::Mode::Manual);
+    v.toggle_manual();
+    assert!(v.docking().is_some() && v.mode() == sim::Mode::Manual);
+    assert_eq!(v.hint(), Some(mission::voyage::COAST_DOCKING_HINT));
+    assert_eq!(lit(&v), Some(mission::modes::Kind::Manual));
+}
+
+#[test]
 fn another_dock_chosen_in_flight_is_where_the_program_goes() {
     let mut v = flying(model());
     for _ in 0..200 {

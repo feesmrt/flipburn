@@ -86,7 +86,8 @@ again.
 2. Press `↑` a few times to speed up time, `Space` to pause.
 3. Press `M` to see the [map](guide/map.md), `M` again to return to the ship.
 4. Press `0` (or `F1`) for the in-game help. The flight rests while it is open.
-5. Press `P` to take the controls, `P` again to give them back.
+5. Press `N` to take the controls, `P` to give them back to the autopilot (or
+   click the switches at the right edge).
 
 ## Where your files go
 

@@ -1200,6 +1200,8 @@ impl Plugin for OutagePlugin {
                     .after(check)
                     .after(instruments::update)
                     .after(ui::cameras)
+                    // The switches keep clear of what these list in `Occupied`.
+                    .before(crate::switches::update)
                     .before(ui::markers),
             ),
         );

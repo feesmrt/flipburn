@@ -10,6 +10,7 @@ use mission::{
     flight::parking_radius,
     hud,
     leg::{Outlook, Refusal},
+    modes,
     station::{BESIDE, Site},
     voyage::{CAUGHT_HINT, FRESH_HINT, RESTART_HINT},
 };
@@ -1142,36 +1143,45 @@ fn restarting_on_the_way_is_only_in_the_menu() {
     }
 }
 
-/// P takes the controls from whatever flies the ship and hands them back.
+/// P always means the autopilot, N takes the controls from whatever flies the ship.
 #[test]
-fn one_key_switches_between_autopilot_and_manual() {
+fn p_engages_the_autopilot_and_n_takes_over() {
     let mut v = usual();
     pass(&mut v, 10.0);
     assert_eq!(v.mode(), Mode::Autopilot);
-    v.toggle_pilot();
+    v.choose_autopilot();
+    assert_eq!(v.mode(), Mode::Autopilot);
+    v.toggle_manual();
     assert_eq!(v.mode(), Mode::Manual);
-    v.toggle_pilot();
+    v.choose_autopilot();
     wait(&mut v);
     assert_eq!(v.mode(), Mode::Autopilot);
     v.orbit();
     assert_eq!(v.mode(), Mode::Orbit);
-    v.toggle_pilot();
+    v.toggle_manual();
     assert_eq!(v.mode(), Mode::Manual);
-    v.coast();
-    v.toggle_pilot();
-    // While it still plans anew, P takes over again.
+    v.toggle_manual();
+    v.choose_autopilot();
+    // While it still plans anew, N takes over again.
     if v.is_replanning() {
-        v.toggle_pilot();
+        v.toggle_manual();
         assert!(!v.is_replanning() && v.mode() == Mode::Manual);
     }
-    // A departing ship becomes the player's too.
+    // A departure is the autopilot's: P leaves it alone, N makes the ship the player's.
     let mut v = Voyage::from_json(&docked_at_harbor()).unwrap();
+    assert!(modes::switches(&v).is_none());
     v.depart();
     wait(&mut v);
     pass(&mut v, 60.0);
     assert!(v.departing());
-    v.toggle_pilot();
+    let top = modes::switches(&v).unwrap()[0];
+    assert_eq!((top.state, top.label.get()), (modes::State::Active, "AUTOPILOT"));
+    v.choose_autopilot();
+    assert!(v.departing());
+    v.toggle_manual();
     assert!(!v.departing() && v.mode() == Mode::Manual);
+    v.toggle_manual();
+    assert_eq!(v.mode(), Mode::Coast);
 }
 
 /// From coasting one touch of the controls is enough; X alone changes nothing.

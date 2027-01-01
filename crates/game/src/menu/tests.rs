@@ -353,7 +353,7 @@ fn keys_and_clicks_switch_the_tabs() {
 #[test]
 fn the_help_opens_on_the_fitting_tab() {
     let mut s = Play::new("passend", false);
-    s.tap(KeyCode::KeyP, character("p"));
+    s.tap(KeyCode::KeyN, character("n"));
     zero(&mut s);
     assert_eq!(tab(&s), Some(Tab::Fly));
     zero(&mut s);
@@ -646,7 +646,7 @@ fn closing_the_window_saves_only_what_is_worth_keeping() {
     s.app.update();
     assert!(matches!(s.slot(false, Slot::Auto), SlotState::Empty));
     let mut s = Play::new("frei", false);
-    s.tap(KeyCode::KeyP, character("p"));
+    s.tap(KeyCode::KeyN, character("n"));
     s.choose(Action::Quit);
     assert!(!s.app.world().resource::<Messages<AppExit>>().is_empty());
     assert!(matches!(s.slot(false, Slot::Auto), SlotState::Used(_)));

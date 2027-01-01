@@ -225,8 +225,8 @@ type Press = fn(&mut Voyage);
 #[test]
 fn every_takeover_ends_the_program_for_good() {
     let keys: [(&str, Press); 6] = [
-        ("P", Voyage::toggle_pilot),
-        ("N", Voyage::coast),
+        ("P", Voyage::choose_autopilot),
+        ("N", Voyage::toggle_manual),
         ("4", Voyage::orbit),
         ("G", Voyage::toggle_docking),
         ("I", |v| {
@@ -246,6 +246,22 @@ fn every_takeover_ends_the_program_for_good() {
         v.run_on(3600.0);
         assert_eq!((calls.load(Relaxed), v.mode()), (before, mode), "{key}");
     }
+}
+
+#[test]
+fn n_takes_over_from_the_program_and_then_alternates() {
+    let (mut v, _) = flying(law);
+    let top = crate::modes::switches(&v).unwrap()[0];
+    assert_eq!((top.state, top.label.get()), (crate::modes::State::Active, "DEIN AUTOPILOT"));
+    for mode in [Mode::Manual, Mode::Coast, Mode::Manual] {
+        v.toggle_manual();
+        assert!(!v.own_flying() && v.mode() == mode);
+    }
+    // P hands over to the built-in autopilot, as `Voyage::autopilot` does.
+    let (mut v, _) = flying(law);
+    v.choose_autopilot();
+    assert!(!v.own_flying());
+    assert_ne!(v.mode(), Mode::Program);
 }
 
 /// The captain, who wants to go to Depot 2 and nowhere else.

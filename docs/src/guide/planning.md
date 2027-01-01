@@ -49,7 +49,7 @@ autopilot first waits on its orbit until it has come round, for up to one orbit
 Docked, `Enter` first takes the ship away from the dock: the clamps push it off,
 the thrusters take it 1 km straight out along the dock's line (about four minutes
 of flight time, up to 100× time warp), then the flight begins. Any thruster or
-turn key, `P`, `N` or `G` cancels this and leaves the ship to you.
+turn key, `N` or `G` cancels this and leaves the ship to you.
 
 ### When a flight is refused
 

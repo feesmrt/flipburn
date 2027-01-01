@@ -24,12 +24,12 @@ use crate::{
     trade::{self, MONEY_HINT},
     trail::{TRAIL_POINTS, Trail},
     voyage::{
-        ARRAYS_HINT, ASIDE_HINT, AUTOPILOT_HINT, BOUGHT_HINT, CAUGHT_HINT, DOCK_REFERENCE_HINT,
-        DOCKED_HINT, DOCKING_RANGE_HINT, DRIFT_HINT, ENGINE_HINT, FAST_HINT, FRESH_HINT, HAND_HINT,
-        HINT, HINT_TIME, HOT_HINT, LEVER, LIMIT_HINT, LOCKED_HINT, NO_STATION_HINT, OUTAGE_HINT,
-        PROBE_CHUNK, READINGS, REST_CERES_HINT, REST_DEPOT_HINT, REST_HARBOR_HINT, REST_VESTA_HINT,
-        RESTART_HINT, Reading, SEVEN_HINT, SUN_HINT, TILTED_HINT, TRAIL_TICKS, hit_on, plan_path,
-        port_index, station_of,
+        ARRAYS_HINT, ASIDE_HINT, AUTOPILOT_HINT, BOUGHT_HINT, CAUGHT_HINT, COAST_DOCKING_HINT,
+        DOCK_REFERENCE_HINT, DOCKED_HINT, DOCKING_RANGE_HINT, DRIFT_HINT, ENGINE_HINT, FAST_HINT,
+        FRESH_HINT, HAND_HINT, HINT, HINT_TIME, HOT_HINT, LEVER, LIMIT_HINT, LOCKED_HINT,
+        NO_STATION_HINT, OUTAGE_HINT, PROBE_CHUNK, READINGS, REST_CERES_HINT, REST_DEPOT_HINT,
+        REST_HARBOR_HINT, REST_VESTA_HINT, RESTART_HINT, Reading, SEVEN_HINT, SUN_HINT,
+        TILTED_HINT, TRAIL_TICKS, hit_on, plan_path, port_index, station_of,
     },
 };
 use lang::{Text, t};
@@ -65,7 +65,7 @@ const MAX_VEL: f64 = 1e8;
 const MAX_ACCEL: f64 = 1e3;
 
 // Saved as index: new hints go to the end.
-const HINTS: [Text; 39] = [
+const HINTS: [Text; 40] = [
     HINT,
     SUN_HINT,
     OUTAGE_HINT,
@@ -105,6 +105,7 @@ const HINTS: [Text; 39] = [
     crate::mining::BEAM_HINT,
     defence::NO_AUTOMATIC_HINT,
     crate::traffic::TAKEN_HINT,
+    COAST_DOCKING_HINT,
 ];
 const MODES: [Mode; 5] = [Mode::Coast, Mode::Manual, Mode::Autopilot, Mode::Orbit, Mode::Program];
 const ENDS: [End; 3] = [End::Done, End::Abort, End::Overheat];

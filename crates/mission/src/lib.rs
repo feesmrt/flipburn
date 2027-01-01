@@ -43,6 +43,7 @@ pub mod map;
 pub mod menu;
 pub mod mining;
 pub mod model;
+pub mod modes;
 pub mod noise;
 pub mod orbit;
 pub mod perf;

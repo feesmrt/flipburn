@@ -121,7 +121,7 @@ While it flies you see the distance and the time to the next call. The map shows
 goes if the engine stays off, not a plan: your program has none. Time warp is as free as with the
 built-in autopilot, and it changes nothing the program does; only very short orders hold it down.
 
-Any steering key, the autopilot key (`P`), coasting (`N`), orbit or docking mode takes the ship
+Any steering key, the built-in autopilot (`P`), flying by hand (`N`), orbit or docking mode takes the ship
 back at once. If the program fails, the ship coasts and says so. Its memory is saved with the
 game; if you changed it meanwhile, it starts anew with `new()`.
 

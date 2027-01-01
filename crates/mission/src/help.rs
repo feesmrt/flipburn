@@ -11,6 +11,7 @@ use crate::{
     Systems,
     docking::keys::ThrusterKey,
     menu::wrap,
+    modes::Kind,
     screen::{Rect, ViewKind},
 };
 use lang::{Text, t};
@@ -582,10 +583,10 @@ impl Sheet {
         if !self.lessons() {
             self.step(
                 &mut c,
-                &[I::Letter('P')],
+                &[I::Letter(Kind::Manual.key()), I::Letter(Kind::Autopilot.key())],
                 t!(
-                    "Selbst fliegen: P gibt dir das Steuer. Noch einmal P gibt es dem Autopiloten zurück.",
-                    "Fly yourself: P gives you the controls. P again hands them back to the autopilot."
+                    "Selbst fliegen: N. Zurück zum Autopiloten: P. Rechts am Rand stehen beide auch als Schalter.",
+                    "Fly yourself: N. Back to the autopilot: P. Both are also switches at the right edge."
                 ),
             );
         }
@@ -602,18 +603,14 @@ impl Sheet {
         let right = 306.0;
         let mut c = Column::new(PAD, INNER - right - COLUMN_GAP, 90.0);
         self.heading(&mut c, t!("Wer steuert?", "Who is flying?"));
-        let pilot = if self.lessons() {
-            (I::Letter('P'), t!("Selbst steuern an / aus", "Fly by hand on / off"), N::Manual)
-        } else {
-            (
-                I::Letter('P'),
-                t!("Autopilot / selbst steuern", "Autopilot / fly by hand"),
-                N::Nothing,
-            )
-        };
+        let autopilot = if self.lessons() { N::Autopilot } else { N::Nothing };
         for (keys, text, need) in [
-            pilot,
-            (I::Letter('N'), t!("Antrieb aus, nur treiben", "Engines off, just drift"), N::Nothing),
+            (I::Letter(Kind::Autopilot.key()), t!("Autopilot", "Autopilot"), autopilot),
+            (
+                I::Letter(Kind::Manual.key()),
+                t!("Selbst steuern / antriebslos", "Fly by hand / coast"),
+                N::Manual,
+            ),
             (
                 I::Digit(4),
                 t!("In eine Umlaufbahn einschwenken", "Settle into an orbit"),
@@ -1159,7 +1156,7 @@ impl Sheet {
             Tone::Dim,
         );
         let resume = t!("Autopilot: weiter", "autopilot: resume");
-        self.row(&mut r, &[I::Letter('P')], resume, Need::Autopilot);
+        self.row(&mut r, &[I::Letter(Kind::Autopilot.key())], resume, Need::Autopilot);
         r.y += 6.0;
         self.paragraph(
             &mut r,

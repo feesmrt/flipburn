@@ -64,7 +64,8 @@ cargo run --release -p cli -- --g 0.3 --csv track.csv
 | `T` | [solar arrays](docs/src/guide/solar.md) open / folded |
 | `Space`, `↑` / `↓` | pause, time warp |
 | mouse drag, wheel | rotate, zoom |
-| `P` | autopilot / fly by hand |
+| `P` | autopilot |
+| `N` | fly by hand / coasting |
 | `W` `S` `A` `D` `Q` `E` | turn the ship |
 | `V` `C` `B` `X` | thrust more, less, full, off |
 | `Shift`+`X` | thrust that the flight preview asks for |
