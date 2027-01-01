@@ -70,7 +70,11 @@ mod traffic;
 mod ui;
 mod warp;
 
-use bevy::prelude::*;
+use bevy::{
+    app::ScheduleRunnerPlugin,
+    prelude::*,
+    winit::{WinitPlugin, WinitSettings},
+};
 use mission::{
     Destination, FlightConfig, Focus, Voyage, captain,
     fleet::design,
@@ -81,7 +85,10 @@ use mission::{
     station::Site,
 };
 use sim::{Body, ShipId, time::from_date};
-use std::sync::{Mutex, PoisonError};
+use std::{
+    sync::{Mutex, PoisonError},
+    time::Duration,
+};
 
 /// Fira Mono, replaces Bevy's built-in font, which is cut down to ASCII and has no umlauts.
 const FONT: &[u8] = include_bytes!("../fonts/FiraMono-Regular.ttf");
@@ -199,6 +206,13 @@ fn chosen_ship() -> Result<ShipId, String> {
     }
 }
 
+/// Pictures, scripted runs and measurements open no window: it would take the focus from whoever
+/// works at the computer. They draw into images anyway. `FLIPBURN_SHOW=1` opens one all the same.
+fn without_window() -> bool {
+    let set = |name| std::env::var_os(name).is_some();
+    (menu::picture() || set("FLIPBURN_PLAY")) && !set("FLIPBURN_SHOW")
+}
+
 /// Builds the app and runs it. Exits with status 1 if the first flight cannot be planned.
 fn main() {
     // The proof of concept of the warp gates is a free flight.
@@ -215,10 +229,21 @@ fn main() {
     cam.settle(map::focus_position(&voyage, look.focus));
 
     let mut app = App::new();
-    app.add_plugins(DefaultPlugins.set(WindowPlugin {
+    let plugins = DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window { title: "flipburn".into(), ..default() }),
         ..default()
-    }));
+    });
+    if without_window() {
+        app.add_plugins(plugins.disable::<WinitPlugin>());
+        // A measurement runs as fast as it can.
+        let measuring = std::env::var_os("FLIPBURN_MEASURE").is_some();
+        let frame = if measuring { Duration::ZERO } else { Duration::from_secs_f64(1.0 / 60.0) };
+        app.add_plugins(ScheduleRunnerPlugin::run_loop(frame));
+        // Systems set the pace through it; without a window nobody reads it.
+        app.init_resource::<WinitSettings>();
+    } else {
+        app.add_plugins(plugins);
+    }
     // Replaces the default font asset, so it applies to every text.
     app.world_mut()
         .resource_mut::<Assets<Font>>()

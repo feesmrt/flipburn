@@ -9,8 +9,10 @@ FLIPBURN_SCREENSHOT=$PWD/picture.png FLIPBURN_DISTANCE=150 FLIPBURN_THROTTLE=1 \
   cargo run --release -p game
 ```
 
-The camera draws into an image instead of the window, so this also works with the
-screen locked. In picture mode settings are not written and nothing is autosaved.
+The camera draws into an image, and no window opens: nothing takes the focus from
+whoever works at the computer, and it also works with the screen locked. This
+holds for pictures, measurements and scripted runs; `FLIPBURN_SHOW=1` opens the
+window all the same. In picture mode settings are not written and nothing is autosaved.
 The picture is taken once models, maps, sky and programs are loaded.
 
 A picture near a planet, without ship and text:
@@ -121,8 +123,9 @@ sips -z 360 640 swift.png --out crates/game/assets/portraits/swift.png
 
 ## Scripted runs
 
-`FLIPBURN_PLAY` plays input into the running game, with a real window, clock and
-all systems, and takes pictures:
+`FLIPBURN_PLAY` plays input into the running game, with the real clock and
+all systems, and takes pictures. Without a window (see above) only the pictures
+are drawn, not what lies between them:
 
 ```sh
 mkdir -p tmp/pictures
