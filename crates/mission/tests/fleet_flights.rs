@@ -224,7 +224,7 @@ fn the_albatross_goes_to_mars_and_back() {
     journey(ShipId::Albatross);
 }
 
-/// The Swift reaches Mars but not Jupiter; the Heron reaches everything.
+/// The Swift reaches Mars, and Jupiter only very gently; the Heron reaches everything.
 #[test]
 fn ranges() {
     let dates = [from_date(2035, 9, 10), from_date(2036, 10, 1), from_date(2038, 3, 1)];
@@ -254,7 +254,13 @@ fn ranges() {
             let fits = slow.is_ok_and(|f| f.plan.delta_v() * 1.02 <= full);
             match (ship, body) {
                 (ShipId::Heron, _) => assert!(fits, "{body:?}"),
-                (ShipId::Swift, Body::Jupiter) => assert!(!fits),
+                (ShipId::Swift, Body::Jupiter) => {
+                    assert!(fits);
+                    let brisk =
+                        FlightConfig { date: dates[0], ..config(Destination::usual(body), 0.1) };
+                    let brisk = Flight::new(brisk).unwrap();
+                    assert!(brisk.plan.delta_v() > full);
+                }
                 (ShipId::Swift, Body::Mars) => assert!(fits),
                 _ => {}
             }
@@ -265,13 +271,16 @@ fn ranges() {
 
 #[test]
 fn a_destination_beyond_the_tank_is_said_and_nothing_changes() {
+    // Jupiter behind the Sun and far out: too much even for the gentlest thrust.
+    let date = from_date(2040, 10, 10);
     let jupiter = Destination::usual(Body::Jupiter);
-    let why = Voyage::new_journey(ShipId::Swift, config(jupiter, 0.3)).err();
+    let why = Voyage::new_journey(ShipId::Swift, FlightConfig { date, ..config(jupiter, 0.3) });
+    let why = why.err();
     assert_eq!(why, Some(Refusal::Range(ShipId::Swift)));
 
     let mut v = Voyage::new_journey(ShipId::Swift, config(DEPOT, 0.3)).unwrap();
     let before = v.flight().config;
-    v.pending.destination = jupiter;
+    (v.pending.destination, v.pending.date) = (jupiter, date);
     v.plan_new();
     wait(&mut v);
     assert_eq!(v.refusal(), Some(Refusal::Range(ShipId::Swift)));
