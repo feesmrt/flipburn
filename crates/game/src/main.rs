@@ -63,6 +63,7 @@ mod screenshot;
 mod ship_model;
 mod ship_view;
 mod space;
+mod stale_jobs;
 mod station;
 mod terminal;
 mod textures;
@@ -216,7 +217,8 @@ fn without_window() -> bool {
 
 /// Lets the CPU sort the lamps into the picture instead of the graphics card. Bevy reads back from
 /// the card how much memory that takes and believes any number: after an attack it once asked for
-/// 12 GB and the game ended. For our few lamps the CPU is no slower.
+/// 12 GB and the game ended, probably because of what [`stale_jobs`] describes. For our few lamps
+/// the CPU is no slower.
 fn sort_lamps_on_cpu(mut settings: ResMut<GlobalClusterSettings>) {
     settings.gpu_clustering = None;
 }
@@ -253,6 +255,7 @@ fn main() {
         app.add_plugins(plugins);
     }
     app.add_systems(PreStartup, sort_lamps_on_cpu);
+    app.add_plugins(stale_jobs::StaleJobsPlugin);
     // Replaces the default font asset, so it applies to every text.
     app.world_mut()
         .resource_mut::<Assets<Font>>()
