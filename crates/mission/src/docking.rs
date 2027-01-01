@@ -13,6 +13,7 @@ use crate::{
     leg::{NextLeg, Outlook},
     lens,
     station::{self, Site},
+    trade,
 };
 use lang::t;
 use sim::{
@@ -20,7 +21,6 @@ use sim::{
     attitude::NOSE,
     docking::{DOCK_ANGLE, DOCK_ASIDE, DOCK_CLOSING, Docking, HATCH_AXIS, Relative},
 };
-use std::cmp::Ordering;
 
 pub mod keys;
 pub mod view;
@@ -313,15 +313,36 @@ impl Service {
         match (running, done) {
             (true, _) => RowState::Running,
             (false, true) => RowState::Done,
+            // Without money only the propellant for the next station is to be had.
+            (false, false) if self.penniless(voyage) => RowState::Short,
             (false, false) => RowState::Ready,
         }
+    }
+
+    /// Whether the free game's money does not pay a single unit and nothing is given on credit.
+    fn penniless(self, voyage: &Voyage) -> bool {
+        let Some(trade) = voyage.trade() else { return false };
+        let price = match self {
+            Self::Refuel => trade::FUEL_PRICE,
+            Self::Repair => trade::REPAIR_PRICE,
+            Self::Reload => trade::ROUNDS_PRICE,
+        };
+        trade.free_money() < price && !(self == Self::Refuel && voyage.emergency())
     }
 
     /// The word for that, in the current language.
     pub fn status(self, voyage: &Voyage) -> String {
         let defence = voyage.defence();
+        let paid = voyage.trade();
         match self.state(voyage) {
-            RowState::Ready | RowState::Short => t!("bereit", "ready").into(),
+            RowState::Ready => match paid {
+                Some(trade) if self == Self::Refuel && trade.free_money() < trade::FUEL_PRICE => {
+                    t!("auf Kredit", "on credit").into()
+                }
+                Some(_) => Voyage::price_label(self),
+                None => t!("bereit", "ready").into(),
+            },
+            RowState::Short => t!("kein Geld", "no money").into(),
             RowState::Running => match self {
                 Self::Refuel => t!("läuft", "running").into(),
                 Self::Repair => {
@@ -339,18 +360,6 @@ impl Service {
                 Self::Reload => t!("Magazin voll", "magazine full"),
             }
             .into(),
-        }
-    }
-
-    /// Starts it, or stops it while it runs. Only a secured ship is served.
-    pub(crate) fn toggle(self, voyage: &mut Voyage) {
-        match self {
-            Self::Refuel => {
-                let on = !voyage.vessel.refuelling();
-                voyage.vessel.set_refuelling(on);
-            }
-            Self::Repair => voyage.defence.set_repairing(!voyage.defence.repairing()),
-            Self::Reload => voyage.defence.set_reloading(!voyage.defence.reloading()),
         }
     }
 }
@@ -377,28 +386,36 @@ pub struct Panel {
     pub tank: String,
     /// Fill level of the tank, 0 to 1.
     pub share: f64,
-    /// The services in the order of [`Service::ALL`], then the departure for the chosen
-    /// destination, then undocking.
+    /// The services in the order of [`Service::ALL`], in the free game the trade, then the
+    /// departure for the chosen destination, then undocking.
     pub rows: Vec<Row>,
 }
 
-/// Number of rows of a [`Panel`].
-pub const PANEL_ROWS: usize = Service::ALL.len() + 2;
+/// Most rows a [`Panel`] has.
+pub const PANEL_ROWS: usize = Service::ALL.len() + 3;
 
 /// Key of the first service; the next ones follow.
 const FIRST_KEY: usize = 5;
 
-/// Does what row `index` of the [`panel`] stands for: the services first, then the departure,
-/// then undocking.
+/// Does what row `index` of the [`panel`] stands for: the services first, in the free game then
+/// the trade, then the departure, then undocking.
 pub fn choose(voyage: &mut Voyage, index: usize) {
     if !voyage.docked() {
         return;
     }
-    match index.cmp(&Service::ALL.len()) {
-        Ordering::Less => voyage.serve(index),
-        Ordering::Equal => voyage.depart(),
-        Ordering::Greater if index == Service::ALL.len() + 1 => voyage.toggle_docking(),
-        Ordering::Greater => {}
+    let services = Service::ALL.len();
+    if index < services {
+        return voyage.serve(index);
+    }
+    let index = match voyage.trade() {
+        Some(_) if index == services => return voyage.ask_trade(),
+        Some(_) => index - services - 1,
+        None => index - services,
+    };
+    match index {
+        0 => voyage.depart(),
+        1 => voyage.toggle_docking(),
+        _ => {}
     }
 }
 
@@ -454,23 +471,43 @@ pub fn panel(voyage: &Voyage) -> Option<Panel> {
             state: s.state(voyage),
         })
         .collect();
+    if let Some(trade) = voyage.trade() {
+        let load = trade.load();
+        let hold = voyage.hold_tonnes();
+        rows.push(Row {
+            key: (FIRST_KEY + Service::ALL.len()).to_string(),
+            name: t!("Handel und Programme", "Trade and programs").into(),
+            status: status(&t!(
+                format!("Fracht {load}/{hold} t"),
+                format!("cargo {load}/{hold} t")
+            )),
+            state: RowState::Ready,
+        });
+    }
     let mut departure = departure(voyage);
     departure.status = status(&departure.status);
     rows.push(departure);
     rows.push(Row {
-        key: "⇧4".into(),
+        key: "G".into(),
         name: t!("Ablegen", "Undock").into(),
         status: status(t!("bereit", "ready")),
         state: RowState::Ready,
     });
     let (propellant, tank) = (vessel.ship().propellant, vessel.ship().id.spec().tank);
     let (now, full) = (hud::grouped(propellant / 1e3, 0), hud::grouped(tank / 1e3, 0));
+    let mut line =
+        t!(format!("Treibstoff {now} t von {full} t"), format!("Propellant {now} t of {full} t"));
+    if let Some(trade) = voyage.trade() {
+        let money = hud::grouped(trade.money() as f64, 0);
+        line += &format!("   ·   {money} Cr");
+        if trade.debt() > 0 {
+            let debt = hud::grouped(trade.debt() as f64, 0);
+            line += &t!(format!("   ·   Schulden {debt}"), format!("   ·   debt {debt}"));
+        }
+    }
     Some(Panel {
         title: t!(format!("Angedockt · Dock {number}"), format!("Docked · Dock {number}")),
-        tank: t!(
-            format!("Treibstoff {now} t von {full} t"),
-            format!("Propellant {now} t of {full} t")
-        ),
+        tank: line,
         share: (propellant / tank).clamp(0.0, 1.0),
         rows,
     })

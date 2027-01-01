@@ -33,6 +33,12 @@ window, `Cmd`+`Q`). In free flight it is written only after at least a minute of
 flight or a change, and an untouched story never overwrites it.
 
 After a crash no flight is saved; loading such a save starts the flight again.
+After the prologue the save holds what `R` would lead to instead, the last dock
+or else a new start, with money, programs and story.
+
+After the prologue a save also holds money, debt, cargo, bought programs, the
+price lists you have seen and the story told (`"trade"` and `"story"`). A save
+from before has 2,000 Cr, an empty hold and the first message read.
 
 A save names the ship only if it is not the Kestrel (`"ship"` in the part
 `vessel`); without the name it is the Kestrel. A save of a ship this version does

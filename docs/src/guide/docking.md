@@ -181,8 +181,12 @@ row:
 | Refuel | `5` | 5 t per second, the Kestrel's whole tank takes 50 s; press again to stop |
 | Repair hull | `6` | 2 % per second; only needed after [hits by rock](../physics/defence.md) |
 | Reload guns | `7` | 256 rounds per second, a full magazine holds 3,000 to 9,000, [by ship](ships.md) |
+| Trade and programs | `8` | [after the prologue](trade.md): the trade page |
 | Fly on | `Enter` | the row shows destination, flight time and propellant; `Z` and `Shift`+`V` / `C` change them |
 | Undock | `G` | the clamps open and push the ship off with 0.2 m/s |
+
+After the prologue the services [cost money](trade.md#what-the-station-charges)
+and the panel shows money and debt.
 
 **Fly on** leaves the dock by itself: the clamps push the ship off, the
 thrusters take it 1 km straight out, and then the

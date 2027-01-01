@@ -511,7 +511,8 @@ pub fn markers(
     }
 
     let angle = pixel_angle(FOV_Y, size[1]);
-    let scan = outage.is_none_or(|mut o| o.state().session.is_done(System::Scanner));
+    let scan = outage.is_none_or(|mut o| o.state().session.is_done(System::Scanner))
+        || voyage.bought(mission::trade::Program::Scanner);
     // The station that is the target already has its mark, except on the way in, where the target
     // is the dock.
     let target_station = voyage.target_station().filter(|_| approach.is_none());

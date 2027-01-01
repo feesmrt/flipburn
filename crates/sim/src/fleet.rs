@@ -83,6 +83,8 @@ pub struct Spec {
     pub dry_mass: f64,
     /// Propellant in a full tank, kg.
     pub tank: f64,
+    /// Most cargo the hold takes, kg.
+    pub hold: f64,
     /// Exhaust velocity of the drive, m/s.
     pub exhaust_velocity: f64,
     /// Least and largest thrust of the main engine that can be chosen, in g.
@@ -108,6 +110,7 @@ pub struct Spec {
 static KESTREL: Spec = Spec {
     dry_mass: 500e3,
     tank: TANK,
+    hold: 60e3,
     exhaust_velocity: 0.015 * C,
     thrust_g: (0.05, 5.0),
     limits: Limits { accel: 2.0 * PI / 180.0, rate: 10.0 * PI / 180.0 },
@@ -132,6 +135,7 @@ const DEG: f64 = PI / 180.0;
 static SWIFT: Spec = Spec {
     dry_mass: 40e3,
     tank: 8e3,
+    hold: 5e3,
     exhaust_velocity: 0.015 * C,
     thrust_g: (0.05, 9.0),
     limits: Limits { accel: 8.0 * DEG, rate: 30.0 * DEG },
@@ -147,6 +151,7 @@ static SWIFT: Spec = Spec {
 static HERON: Spec = Spec {
     dry_mass: 600e3,
     tank: 600e3,
+    hold: 250e3,
     exhaust_velocity: 0.015 * C,
     thrust_g: (0.05, 0.6),
     limits: Limits { accel: 1.2 * DEG, rate: 6.0 * DEG },
@@ -162,6 +167,7 @@ static HERON: Spec = Spec {
 static ALBATROSS: Spec = Spec {
     dry_mass: 2500e3,
     tank: 900e3,
+    hold: 1_500e3,
     exhaust_velocity: 0.015 * C,
     thrust_g: (0.05, 0.4),
     limits: Limits { accel: 0.7 * DEG, rate: 4.0 * DEG },
@@ -192,6 +198,7 @@ mod probe {
     pub(super) static SPEC: Spec = Spec {
         dry_mass: 1.5e6,
         tank: 600e3,
+        hold: 100e3,
         exhaust_velocity: 0.015 * C,
         thrust_g: (0.02, 0.6),
         limits: Limits { accel: 0.8 * PI / 180.0, rate: 5.0 * PI / 180.0 },

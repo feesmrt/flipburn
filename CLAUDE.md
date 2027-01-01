@@ -292,6 +292,12 @@ to date with every change), the next steps in `PLAN.md`.
   programs and an emergency autopilot (`autopilot_limit`, 0.1 g). `learning()` means the prologue,
   `story()` prologue and after. Tests green, checked on screenshots and scripted runs; real
   keyboard, mouse, feel and understandability still to be judged.
+- Trade, buying programs, story (`mission::trade`, `mission::story`, `game/src/menu/trade.rs`,
+  book `guide/trade.md`): money, cargo with mass (`sim::Ship::cargo`), trade page (`8` docked),
+  paid services with credit, four programs, messages; only in `Stage::Open`. Ceres Port and Vesta
+  Post need one arm each in `trade::market::market_of` and `story::first_docking`. Tests green,
+  checked on screenshots and scripted runs; real mouse, keyboard, feel, balance and
+  understandability still to be judged.
 - Documentation: book in `docs/src`, English throughout.
 - Later: first-person view in the cockpit that switches to the ship view
   (`CameraMode::Cockpit` is prepared).

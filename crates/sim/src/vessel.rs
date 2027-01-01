@@ -304,6 +304,8 @@ struct Core {
     docked: Option<Docked>,
     leaving: bool,
     refuelling: bool,
+    /// Refuelling stops at this much propellant, kg, if it is below the tank.
+    fill_limit: f64,
     departing: bool,
     /// The departure has ended: the ship waits for [`Vessel::end_departure`].
     departed: bool,
@@ -382,6 +384,7 @@ impl Vessel {
             docked: None,
             leaving: false,
             refuelling: false,
+            fill_limit: f64::INFINITY,
             departing: false,
             departed: false,
             touch: None,
@@ -436,6 +439,7 @@ impl Vessel {
             docked,
             leaving,
             refuelling,
+            fill_limit: _, // set again by whoever set it
             departing,
             departed: _, // handled at once by whoever asked for the departure
             touch: _,    // only for the message at the time
@@ -501,6 +505,7 @@ impl Vessel {
             docked: s.docked.filter(|_| s.docking.is_some()),
             leaving: s.leaving,
             refuelling: s.refuelling,
+            fill_limit: f64::INFINITY,
             departing: s.departing && s.docking.is_some(),
             departed: false,
             touch: None,
@@ -691,6 +696,18 @@ impl Vessel {
     /// saved.
     pub fn touch(&self) -> Option<(u64, Touch)> {
         self.core.touch
+    }
+    /// Refuelling stops once the tank holds `kg`; infinity, the usual, fills it up. Not part of
+    /// a snapshot.
+    pub fn set_fill_limit(&mut self, kg: f64) {
+        self.core.fill_limit = kg;
+    }
+    /// The mass of the goods in the hold, kg: from the next step on. Values out of range are
+    /// ignored.
+    pub fn set_cargo(&mut self, kg: f64) {
+        if (0.0..=self.core.ship.id.spec().hold).contains(&kg) {
+            self.core.ship.cargo = kg;
+        }
     }
     /// Starts or stops refuelling. Starting needs a secured ship with room in
     /// the tank; it ends by itself when the tank is full.
@@ -1041,9 +1058,11 @@ impl Vessel {
     ) {
         if core.refuelling {
             let span = (ticks - core.ticks) as f64 / f64::from(TICKS_PER_SECOND);
-            let tank = core.ship.id.spec().tank;
-            core.ship.propellant = (core.ship.propellant + REFUEL_RATE * span).min(tank);
-            core.refuelling = core.ship.propellant < tank;
+            let full = core.ship.id.spec().tank.min(core.fill_limit);
+            let filled = (core.ship.propellant + REFUEL_RATE * span).min(full);
+            // A limit that is already passed takes nothing back.
+            core.ship.propellant = filled.max(core.ship.propellant);
+            core.refuelling = core.ship.propellant < full;
         }
         (core.state, core.attitude) = docked.pose(&docking, ticks, self.time(ticks));
         core.rates = Vec3::ZERO;

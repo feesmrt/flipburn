@@ -20,13 +20,16 @@ use crate::{
     look,
     power::{FOLD_TICKS, Power},
     station::Site,
+    story::{Message, Story},
+    trade::{self, MONEY_HINT},
     trail::{TRAIL_POINTS, Trail},
     voyage::{
-        ARRAYS_HINT, ASIDE_HINT, AUTOPILOT_HINT, CAUGHT_HINT, DOCK_REFERENCE_HINT, DOCKED_HINT,
-        DOCKING_RANGE_HINT, DRIFT_HINT, ENGINE_HINT, FAST_HINT, FRESH_HINT, HAND_HINT, HINT,
-        HINT_TIME, HOT_HINT, LEVER, LIMIT_HINT, LOCKED_HINT, NO_STATION_HINT, OUTAGE_HINT,
-        PROBE_CHUNK, READINGS, REST_DEPOT_HINT, REST_HARBOR_HINT, RESTART_HINT, Reading,
-        SEVEN_HINT, SUN_HINT, TILTED_HINT, TRAIL_TICKS, hit_on, plan_path, port_index, station_of,
+        ARRAYS_HINT, ASIDE_HINT, AUTOPILOT_HINT, BOUGHT_HINT, CAUGHT_HINT, DOCK_REFERENCE_HINT,
+        DOCKED_HINT, DOCKING_RANGE_HINT, DRIFT_HINT, ENGINE_HINT, FAST_HINT, FRESH_HINT, HAND_HINT,
+        HINT, HINT_TIME, HOT_HINT, LEVER, LIMIT_HINT, LOCKED_HINT, NO_STATION_HINT, OUTAGE_HINT,
+        PROBE_CHUNK, READINGS, REST_CERES_HINT, REST_DEPOT_HINT, REST_HARBOR_HINT, REST_VESTA_HINT,
+        RESTART_HINT, Reading, SEVEN_HINT, SUN_HINT, TILTED_HINT, TRAIL_TICKS, hit_on, plan_path,
+        port_index, station_of,
     },
 };
 use lang::{Text, t};
@@ -62,7 +65,7 @@ const MAX_VEL: f64 = 1e8;
 const MAX_ACCEL: f64 = 1e3;
 
 // Saved as index: new hints go to the end.
-const HINTS: [Text; 29] = [
+const HINTS: [Text; 33] = [
     HINT,
     SUN_HINT,
     OUTAGE_HINT,
@@ -92,6 +95,10 @@ const HINTS: [Text; 29] = [
     NO_PRACTICE_HINT,
     ARRAYS_HINT,
     LIMIT_HINT,
+    BOUGHT_HINT,
+    MONEY_HINT,
+    REST_CERES_HINT,
+    REST_VESTA_HINT,
 ];
 const MODES: [Mode; 4] = [Mode::Coast, Mode::Manual, Mode::Autopilot, Mode::Orbit];
 const ENDS: [End; 3] = [End::Done, End::Abort, End::Overheat];
@@ -99,6 +106,19 @@ const CAUSES: [Cause; 5] =
     [Cause::StartDate, Cause::ArrivalDate, Cause::Invalid, Cause::NoConvergence, Cause::Aborted];
 
 impl Voyage {
+    /// What a save game holds. After a crash in the free game that is what the key R would lead
+    /// to, the last dock or else a new start, so that money, programs and story are not lost;
+    /// otherwise after a crash there is nothing.
+    pub fn to_save(&mut self) -> Option<Value> {
+        if self.crash.is_none() || self.stage != Stage::Open {
+            return self.to_json();
+        }
+        match self.at_checkpoint() {
+            Some(back) => back.to_json(),
+            None => self.started_over().to_json(),
+        }
+    }
+
     /// Everything needed to fly on; `None` after a crash.
     pub fn to_json(&self) -> Option<Value> {
         let Voyage {
@@ -146,6 +166,10 @@ impl Voyage {
             // Loading ends an exercise.
             exercise: _,
             exercise_report: _,
+            trade,
+            story,
+            own: _,          // said by the game every frame
+            trade_wanted: _, // a request of this frame
         } = self;
         if crash.is_some() || vessel.impact().is_some() {
             return None;
@@ -203,6 +227,12 @@ impl Voyage {
         if let Some(power) = power_state(power) {
             out["power"] = power;
         }
+        if let Some(trade) = trade::write(trade) {
+            out["trade"] = trade;
+        }
+        if let Some(story) = write_story(story) {
+            out["story"] = story;
+        }
         Some(out)
     }
 
@@ -211,7 +241,11 @@ impl Voyage {
         let pending = read_config(field(v, "pending")?)?;
         let flight = read_flight(field(v, "flight")?)?;
         let origin = read_flight(field(v, "origin")?)?;
-        let ship = read_vessel(field(v, "vessel")?, &origin)?;
+        let mut ship = read_vessel(field(v, "vessel")?, &origin)?;
+        // The goods are part of the ship's mass.
+        let hold = (ship.ship.id.spec().hold / 1e3) as u32;
+        let trade = v.get("trade").map(|x| trade::read(x, hold)).transpose()?.unwrap_or_default();
+        ship.ship.cargo = f64::from(trade.load()) * 1e3;
         let clock = read_clock(field(v, "clock")?)?;
 
         // Clock and ship belong together: otherwise the next step would catch up endlessly.
@@ -286,7 +320,20 @@ impl Voyage {
         };
         power.ticks = vessel.ticks();
 
+        let stage = read_stage(v)?;
+        let story = match v.get("story") {
+            Some(x) => read_story(x)?,
+            // A free game saved before there was a story has had Harbor 1's word.
+            None if stage == Stage::Open => {
+                Story { told: vec![Message::Harbor], read: 1, ..Story::default() }
+            }
+            None => Story::default(),
+        };
         let mut voyage = Voyage {
+            trade,
+            story,
+            own: [false; 3],
+            trade_wanted: false,
             power,
             array_program: None,
             exercise: None,
@@ -319,7 +366,7 @@ impl Voyage {
             hint_text: HINTS[int(v, "hint_text", HINTS.len() as u64 - 1)? as usize],
             disturbed: boolean(v, "disturbed")?,
             readings: readings.collect::<Result<_, _>>()?,
-            stage: read_stage(v)?,
+            stage,
             systems: optional(v, "systems")?.map(read_keys).transpose()?,
             lever,
             lever_dir: num(v, "lever_dir", -1e6, 1e6)?,
@@ -337,6 +384,7 @@ impl Voyage {
             rested: false,
         };
         voyage.pending.g = voyage.capped(voyage.pending.g);
+        voyage.apply_limits();
         voyage.sync_reference();
         // Without a saved path both are computed with the next one.
         if !voyage.prediction.is_empty() {
@@ -379,6 +427,29 @@ impl Voyage {
 }
 
 // Writing
+
+fn write_story(s: &Story) -> Option<Value> {
+    if *s == Story::default() {
+        return None;
+    }
+    let Story { told, read, tabs } = s;
+    let told: Vec<&str> = told.iter().map(|m| m.code()).collect();
+    Some(json!({ "told": told, "read": read, "tabs": tabs }))
+}
+
+fn read_story(v: &Value) -> Result<Story, String> {
+    let mut story = Story::default();
+    for x in list(v, "told", Message::ALL.len())? {
+        let message = x.as_str().and_then(Message::from_code).ok_or_else(|| bad("told"))?;
+        story.tell(message);
+    }
+    story.read = int(v, "read", story.told.len() as u64)? as usize;
+    let tabs = list(v, "tabs", story.tabs.len())?;
+    for (seen, x) in story.tabs.iter_mut().zip(tabs) {
+        *seen = flag(x, "tabs")?;
+    }
+    Ok(story)
+}
 
 /// The stage: `outage` as saves have always had it, `open` only in the free game.
 fn read_stage(v: &Value) -> Result<Stage, String> {
@@ -528,7 +599,8 @@ fn ship_state(s: VesselSnapshot) -> Value {
         failed,
     } = s;
     let Quat { w, x, y, z } = attitude;
-    let Ship { id, dry_mass, propellant, exhaust_velocity } = ship;
+    // The cargo follows from the trade.
+    let Ship { id, dry_mass, propellant, exhaust_velocity, cargo: _ } = ship;
     let orbit = orbit.map(|o| {
         let Insertion { body, normal, radius } = o;
         json!({ "body": name(body), "normal": vec3(normal), "radius": radius })
@@ -712,6 +784,7 @@ fn refusal(r: Refusal) -> Value {
         Refusal::FromEarth => kind("from_earth"),
         Refusal::NoWay => kind("no_way"),
         Refusal::Aborted => kind("aborted"),
+        Refusal::Laden => kind("laden"),
     }
 }
 
@@ -736,6 +809,7 @@ fn read_refusal(v: &Value) -> Result<Refusal, String> {
         Some("from_earth") => Refusal::FromEarth,
         Some("no_way") => Refusal::NoWay,
         Some("aborted") => Refusal::Aborted,
+        Some("laden") => Refusal::Laden,
         _ => return Err(bad("refusal")),
     })
 }
@@ -758,7 +832,7 @@ fn within(x: &Value, key: &str, min: f64, max: f64) -> Result<f64, String> {
     x.as_f64().filter(|n| (min..=max).contains(n)).ok_or_else(|| bad(key))
 }
 
-fn num(v: &Value, key: &str, min: f64, max: f64) -> Result<f64, String> {
+pub(crate) fn num(v: &Value, key: &str, min: f64, max: f64) -> Result<f64, String> {
     within(field(v, key)?, key, min, max)
 }
 
@@ -955,6 +1029,7 @@ fn read_vessel(v: &Value, origin: &Flight) -> Result<VesselSnapshot, String> {
             dry_mass: num(v, "dry_mass", 1.0, 1e12)?,
             propellant: num(v, "propellant", 0.0, 1e12)?,
             exhaust_velocity: num(v, "exhaust_velocity", 1.0, sim::C)?,
+            cargo: 0.0,
         },
         hold: optional(v, "hold")?
             .map(|h| {

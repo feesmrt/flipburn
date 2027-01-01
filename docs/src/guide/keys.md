@@ -49,6 +49,7 @@ prologue `Enter` starts a fresh journey on the chosen date.
 | `G` | [docking mode](docking.md) near a station; docked: undock |
 | `5` … `9`, `Shift`+`7` … `9` | [pointing aids](aiming.md); while docking only `7` |
 | `5` … `7` (docked) | [station actions](docking.md#docked): refuel, repair, reload |
+| `8` (docked, after the prologue) | [trade and programs](trade.md) |
 | `W` `S` `A` `D` `Q` `E` | turn |
 | `H` | stop spinning on / off |
 | `,` | prograde and retrograde: [orbit or station](aiming.md#orbit-or-station) |

@@ -145,6 +145,10 @@ fn task_two_counts_after_one_and_then_at_once() {
     assert_eq!(s.take_solved(), [(WORKS, 2)]);
     assert_eq!(s.message(), Some(WORKS.chapter().outro.get()));
     s.dismiss_message();
+    // A project introduces itself when its tab is opened, not by itself.
+    assert_eq!(s.message(), None);
+    s.introduce(System::Scanner);
+    s.introduce(System::Scanner);
     assert_eq!(s.message(), Some(System::Scanner.chapter().intro.get()));
     s.dismiss_message();
     assert_eq!(s.message(), None);

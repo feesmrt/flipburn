@@ -269,7 +269,7 @@ pub fn draw(
         (0..system.chapter().tasks.len()).any(|n| state.session.is_solved(system, n));
     actions.extend(something_solved.then_some(Knob::Trick));
     let action_lengths: Vec<usize> =
-        actions.iter().map(|&k| label(k, state, mac, asking).chars().count()).collect();
+        actions.iter().map(|&k| label(k, state, mac, asking, false).chars().count()).collect();
     let t = l.talk_parts(area, &need_lengths, &suggestion_lengths, &action_lengths);
 
     let cw = 0.6 * t.font;

@@ -24,7 +24,9 @@ use crate::{
     preview::{self, Preview},
     scene::reference_body,
     station::{self, BESIDE, Site},
+    story::{Message, Story},
     thrusters,
+    trade::{self, Program, Trade},
     trail::Trail,
 };
 use lang::Text;
@@ -219,6 +221,8 @@ pub const EMERGENCY_G: f64 = 0.1;
 /// Hint: more thrust than the emergency autopilot has.
 pub const LIMIT_HINT: Text =
     Text::new("Notautopilot: höchstens 0,1 g", "Emergency autopilot: 0.1 g at most");
+/// Hint: more thrust than the bought autopilot has.
+pub const BOUGHT_HINT: Text = Text::new("Autopilot: höchstens 0,3 g", "Autopilot: 0.3 g at most");
 
 /// What already works by hand again during a system outage. X (engine off) always works, autopilot
 /// and orbit never.
@@ -358,6 +362,15 @@ pub struct Voyage {
     /// The exercise for the arrays that is running.
     pub(crate) exercise: Option<Exercise>,
     pub(crate) exercise_report: Option<Report>,
+    /// Money, cargo and bought programs; counts in [`Stage::Open`].
+    pub(crate) trade: Trade,
+    /// What the story has told.
+    pub(crate) story: Story,
+    /// Which of the player's scanner, defence and array programs are solved, as the game says
+    /// every frame. Not saved.
+    pub(crate) own: [bool; 3],
+    /// The trade page is asked for.
+    pub(crate) trade_wanted: bool,
 }
 
 impl Voyage {
@@ -423,6 +436,10 @@ impl Voyage {
             array_program: None,
             exercise: None,
             exercise_report: None,
+            trade: Trade::default(),
+            story: Story::default(),
+            own: [false; 3],
+            trade_wanted: false,
         };
         voyage.sync_reference();
         voyage
@@ -549,10 +566,11 @@ impl Voyage {
         self.stage == Stage::Open || self.learning()
     }
 
-    /// The most the autopilot may accelerate, in g; `None`: nothing limits it. A better
-    /// autopilot would lift the limit here.
+    /// The most the autopilot may accelerate, in g; `None`: nothing limits it. In the free game
+    /// that of the emergency autopilot, or of the bought one.
     pub fn autopilot_limit(&self) -> Option<f64> {
-        (self.stage == Stage::Open).then_some(EMERGENCY_G)
+        let bought = self.trade.owns(Program::Autopilot);
+        (self.stage == Stage::Open).then_some(if bought { trade::BOUGHT_G } else { EMERGENCY_G })
     }
 
     /// `g` within the [`Voyage::autopilot_limit`].
@@ -566,7 +584,8 @@ impl Voyage {
         let wanted = step_g(self.pending.g, steps, self.ship_id());
         self.pending.g = self.capped(wanted);
         if steps > 0 && self.autopilot_limit().is_some_and(|most| wanted > most) {
-            self.show_hint(LIMIT_HINT);
+            let bought = self.trade.owns(Program::Autopilot);
+            self.show_hint(if bought { BOUGHT_HINT } else { LIMIT_HINT });
         }
     }
 
@@ -585,6 +604,7 @@ impl Voyage {
             return;
         }
         self.stage = Stage::Open;
+        self.story.tell(Message::Harbor);
         self.end_burn();
         (self.lever, self.lever_dir) = (None, 0.0);
         self.input.throttle = 0.0;
@@ -753,8 +773,11 @@ impl Voyage {
         if !self.vessel.secured() || self.crash.is_some() {
             return;
         }
-        if let Some(service) = docking::Service::ALL.get(index) {
-            service.toggle(self);
+        if let Some(&service) = docking::Service::ALL.get(index) {
+            self.toggle_service(service);
+        } else if index == docking::Service::ALL.len() {
+            // The key after the services (8) is the trade.
+            self.ask_trade();
         }
     }
 
@@ -836,6 +859,9 @@ impl Voyage {
         self.seen_touch = touch;
         match touch.map(|t| t.1) {
             Some(Touch::Docked) => {
+                if let Some(docking) = self.vessel.docking() {
+                    self.note_docked(Site::of(&docking.station));
+                }
                 self.legs.flown = true;
                 self.input.rotate = Vec3::ZERO;
                 self.input.translate = Vec3::ZERO;
@@ -883,8 +909,10 @@ impl Voyage {
     pub(crate) fn power_env(&self, state: State, attitude: Quat) -> power::Env {
         let pretend = self.exercise.as_ref().map(|e| e.pretend(self.vessel.ticks()));
         let (shade, pretended) = pretend.unwrap_or_default();
+        // The bought arrays follow the Sun by themselves; an exercise is the player's own.
+        let bought = self.bought(Program::Arrays) && self.exercise.is_none();
         power::Env {
-            programmed: self.story(),
+            programmed: self.story() && !bought,
             pretended,
             attitude,
             pos: state.pos,
@@ -921,7 +949,7 @@ impl Voyage {
         if self.crash.is_some() {
             return;
         }
-        if self.story() {
+        if self.story() && !self.bought(Program::Arrays) {
             // From the chapter about them on the key belongs to the exercise.
             if !self.arrays_running() {
                 self.show_hint(ARRAYS_HINT);
@@ -1165,6 +1193,11 @@ impl Voyage {
             self.clock.advance(dt);
             let arrived = self.vessel.arrived();
             self.fly_defended();
+            self.settle();
+            // Prices of the dock as soon as the ship is pulled in.
+            if self.vessel.secured() {
+                self.look_at_prices();
+            }
             self.legs.flown |= !arrived && self.vessel.arrived();
             self.finish_departure();
             self.note_touch();
@@ -1460,10 +1493,16 @@ impl Voyage {
         self.probe = None;
     }
 
-    /// Replaces the journey by a fresh one with `flight`; the choice of the next stays.
+    /// Replaces the journey by a fresh one with `flight`; the choice of the next stays. In the
+    /// free game the propellant that fills the tank for it is written down as debt, so that a
+    /// fresh journey is no way round paying.
     fn begin(&mut self, flight: Flight) {
         let pending = self.pending;
+        let filled = (self.ship_id().spec().tank - self.vessel.ship().propellant) / 1e3;
         let mut next = self.take_over(flight);
+        if next.stage == Stage::Open {
+            next.trade.debt += filled.max(0.0).ceil() as u64 * trade::FUEL_PRICE;
+        }
         next.pending = pending;
         next.legs.date = pending.date;
         *self = next;
@@ -1480,6 +1519,12 @@ impl Voyage {
         }
         next.systems = self.systems;
         next.stage = self.stage;
+        // Money, programs and story stay with the player; the goods are lost with the old ship.
+        next.trade = self.trade.clone();
+        next.trade.cargo = Default::default();
+        next.trade.bills = Default::default();
+        next.story = self.story.clone();
+        next.own = self.own;
         next.array_program = self.array_program.clone();
         next.input.hold = self.input.hold;
         next.set_pilot(self.vessel.pilot());
@@ -1499,7 +1544,7 @@ impl Voyage {
             Stage::Open => {
                 next.vessel.set_attitude_failure(true);
                 next.pending.g = next.capped(next.pending.g);
-                if next.flight.config.g > EMERGENCY_G {
+                if next.autopilot_limit().is_some_and(|most| next.flight.config.g > most) {
                     next.coast();
                     next.left_plan = true;
                 } else {
@@ -1528,12 +1573,18 @@ impl Voyage {
     /// The journey from its start again, with a full tank.
     pub fn restart(&mut self) {
         let new_flight = std::mem::take(&mut self.new_flight);
+        let mut next = self.started_over();
+        next.new_flight = new_flight;
+        *self = next;
+    }
+
+    /// What [`Voyage::restart`] makes of this voyage.
+    pub(crate) fn started_over(&mut self) -> Self {
         let origin = self.origin.clone();
         let mut next = self.take_over(origin);
         next.pending = self.pending;
         next.legs.date = self.pending.date;
-        next.new_flight = new_flight;
-        *self = next;
+        next
     }
 
     /// Pauses or resumes; nothing after an impact.

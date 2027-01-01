@@ -41,6 +41,7 @@ use lang::t;
 use mission::{
     layout::{self, Readouts},
     screen::Rect,
+    trade::Program as Bought,
 };
 use std::collections::HashSet;
 
@@ -132,6 +133,8 @@ pub struct Terminal {
     chat_offset: usize,
     /// Brings the function of the open task into view.
     jump: bord::Jump,
+    /// The field below the code shows the story so far.
+    pub log: bool,
 }
 
 impl Terminal {
@@ -142,6 +145,7 @@ impl Terminal {
         self.focus(false);
         (self.chat_scroll, self.chat_jump) = (0, true);
         self.jump.reset();
+        self.log = false;
     }
 
     /// Removes a standing message.
@@ -479,6 +483,20 @@ pub enum Knob {
     Trick,
     /// In a small window: between code and conversation.
     Switch,
+    /// Between the player's own program and the bought one.
+    Source,
+    /// The story so far, in place of the tasks.
+    Log,
+}
+
+/// The program that can be bought for a system.
+fn bought_for(system: System) -> Option<Bought> {
+    match system {
+        System::Scanner => Some(Bought::Scanner),
+        System::Defence => Some(Bought::Defence),
+        System::Solar => Some(Bought::Arrays),
+        _ => None,
+    }
 }
 
 impl Knob {
@@ -492,7 +510,7 @@ impl Knob {
 const FOOT: [Knob; 5] = [Knob::Save, Knob::Tip, Knob::Template, Knob::Extern, Knob::Close];
 
 /// Caption of a button for the current state.
-fn label(knob: Knob, state: &State, mac: bool, asking: bool) -> String {
+fn label(knob: Knob, state: &State, mac: bool, asking: bool, bought: bool) -> String {
     let document = &state.tab().document;
     let question = document.has_conflict();
     match knob {
@@ -504,6 +522,10 @@ fn label(knob: Knob, state: &State, mac: bool, asking: bool) -> String {
         Knob::Trick => t!("Geht es kürzer?", "Can it be shorter?").into(),
         Knob::Switch if asking => to_code().into(),
         Knob::Switch => t!("Fragen", "Ask").into(),
+        // Which of the two runs; short, the foot has little room.
+        Knob::Source if bought => t!("Gekauft", "Bought").into(),
+        Knob::Source => t!("Eigenes", "Own").into(),
+        Knob::Log => t!("Funk", "Log").into(),
         Knob::Tip | Knob::AskTip => {
             let next = state.session.next_tip(state.active);
             next.map_or_else(
@@ -540,6 +562,7 @@ pub fn pointer(
     mut clipboard: Option<ResMut<Clipboard>>,
     mut terminal: ResMut<Terminal>,
     mut outage: ResMut<Outage>,
+    mut game: ResMut<crate::Game>,
 ) {
     let terminal = &mut *terminal;
     let state = outage.state();
@@ -566,6 +589,30 @@ pub fn pointer(
                 None
             }
             Knob::Switch => Some(EditCommand::Toggle),
+            Knob::Source => {
+                if let Some(program) = bought_for(state.active) {
+                    let voyage = game.voyage();
+                    if voyage.own_solved(program) {
+                        voyage.switch_program(program);
+                    } else {
+                        terminal.message = Some(
+                            t!(
+                                "Dein eigenes Programm ist noch nicht fertig: Bis dahin läuft \
+                                 das gekaufte.",
+                                "Your own program is not finished yet: until then the bought one \
+                                 runs."
+                            )
+                            .into(),
+                        );
+                    }
+                }
+                None
+            }
+            Knob::Log => {
+                terminal.log = !terminal.log;
+                terminal.info_scroll = 0;
+                None
+            }
             Knob::Topic(_) | Knob::Need | Knob::Explain | Knob::AskTip | Knob::Trick => {
                 // The confirmation takes precedence.
                 if !terminal.question {
@@ -817,7 +864,7 @@ pub fn setup(mut commands: Commands) {
 
     // All buttons; which are visible is decided per frame.
     let tabs = System::ALL.map(Knob::TabButton);
-    let others = [Knob::Yes, Knob::No, Knob::Switch];
+    let others = [Knob::Yes, Knob::No, Knob::Switch, Knob::Source, Knob::Log];
     for knob in FOOT.into_iter().chain(others).chain(tabs) {
         spawn_knob(&mut commands, knob, panel);
     }
@@ -941,6 +988,18 @@ fn info_lines(
     sheet
 }
 
+/// The story so far, the newest first.
+fn log_lines(story: &[(&str, &str)], width: f64, font_px: f64) -> Vec<bord::Line> {
+    let columns = ((width / (0.6 * font_px)) as usize).max(10);
+    let line = |text: String, tone, space_above| bord::Line { text, tone, size: 1.0, space_above };
+    let mut out = Vec::new();
+    for (sender, text) in story.iter().rev() {
+        out.push(line(sender.to_uppercase(), Tone::Good, if out.is_empty() { 0.0 } else { 0.5 }));
+        out.extend(wrap(text, columns).lines().map(|l| line(l.into(), Tone::Text, 0.0)));
+    }
+    out
+}
+
 /// Lays out and fills the terminal every frame; hidden unless open in the ship view. Stores the
 /// [`Plan`] for mouse input and reports the covered areas in `Covered`.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -998,6 +1057,13 @@ pub fn draw(
     };
     let mac = cfg!(target_os = "macos");
     let crashed = game.voyage().crash().is_some();
+    let voyage = game.voyage();
+    let source =
+        bought_for(outage.state().active).filter(|&p| voyage.trade().is_some_and(|t| t.owns(p)));
+    let bought = source.is_some_and(|p| voyage.bought(p));
+    let free = voyage.trade().is_some();
+    let story: Vec<(&str, &str)> =
+        voyage.story_log().log().iter().map(|m| (m.sender(), m.text())).collect();
     let values = game.voyage().steering();
     let state = outage.state();
     let status = mark(state);
@@ -1037,13 +1103,19 @@ pub fn draw(
     }
     let lengths = |knobs: &[Knob]| -> Vec<usize> {
         let asking = terminal.asking;
-        knobs.iter().map(|&k| label(k, state, mac, asking).chars().count()).collect()
+        knobs.iter().map(|&k| label(k, state, mac, asking, bought).chars().count()).collect()
     };
     let mut foot = FOOT.to_vec();
     // Same length whether "Ask" or "To code": nothing jumps.
     if side.is_none() {
         // Same length whether "Ask" or "To code": nothing jumps.
         foot.push(Knob::Switch);
+    }
+    if source.is_some() {
+        foot.push(Knob::Source);
+    }
+    if free {
+        foot.push(Knob::Log);
     }
     let tabs: Vec<Knob> = System::ALL
         .into_iter()
@@ -1207,7 +1279,11 @@ pub fn draw(
     // Below the code: explanation, task, values and hints.
     let info_font = (l.font(11.5).max(10.5) * desk.text).max(9.5);
     let values = values.filter(|_| state.active == System::Attitude);
-    let sheet = info_lines(terminal, state, status.as_ref(), values, desk.info.size[0], info_font);
+    let mut sheet =
+        info_lines(terminal, state, status.as_ref(), values, desk.info.size[0], info_font);
+    if terminal.log && free {
+        sheet.lines = log_lines(&story, desk.info.size[0], sheet.font_px);
+    }
     let heights: Vec<f64> =
         sheet.lines.iter().take(INFO_LINES).map(|z| z.height(sheet.font_px)).collect();
     let progress = (problem, state.session.tip_state(state.active));
@@ -1313,7 +1389,7 @@ pub fn draw(
             let dim = matches!(knob, Knob::Tip | Knob::AskTip)
                 && state.session.next_tip(state.active).is_none();
             let color = if dim { DIM.with_alpha(0.45) } else { ICE };
-            let wanted = label(knob, state, mac, asking);
+            let wanted = label(knob, state, mac, asking, bought);
             write(&mut text, &mut tf, &mut tint, &wanted, desk.button_font, color);
         }
     }
@@ -1335,7 +1411,7 @@ pub fn draw(
             }
             None if knob == Knob::Switch => None,
             None => question.map(|_| {
-                let chars = label(knob, state, mac, asking).chars().count() as f64;
+                let chars = label(knob, state, mac, asking, bought).chars().count() as f64;
                 let w = 0.6 * desk.button_font * chars + 14.0 * s;
                 let height = desk.buttons[0].size[1];
                 // If the second does not fit beside, it goes below.

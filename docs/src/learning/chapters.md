@@ -60,7 +60,9 @@ second and gives distances to the surface in million kilometres.
 With the last task of chapter 4 the same ship flies on, without a break:
 position, time and propellant stay. A save that already has chapter 4 solved goes
 on this way when loaded. Harbor 1 has seen your engine flare and sends an
-**emergency autopilot**.
+**emergency autopilot**. From here on there is [money, trade and
+programs to buy](../guide/trade.md), and a story that goes on in short messages.
+A project introduces itself when you first open its tab in the terminal.
 
 - Docking by hand, further legs, the map, the flight preview and the speed
   reference work as in the free flight. By hand you have the full thrust of the
@@ -69,7 +71,8 @@ on this way when loaded. Harbor 1 has seen your engine flare and sends an
   every leg (`Shift`+`V` stops there and says why).
 - Your programs still fly: `A` `D`, the thrust lever, the pointing aids, and the
   engine program, now on `Shift`+`,` (`,` switches the speed reference).
-- Scanner, defence and solar arrays are all open, in any order. The board shrinks
+- Scanner, defence and solar arrays are all open, in any order; each can also be
+  [bought](../guide/trade.md#programs) and solved later. The board shrinks
   to one line that says how far they are; it is shown in full during a trial or
   exercise, while there is a notice and in the terminal (`.`).
 - Until a project is solved, its system is as before: no distances from the
@@ -79,6 +82,7 @@ on this way when loaded. Harbor 1 has seen your engine flare and sends an
   defence program is the automatic defence (`Shift`+`P`) in real swarms. If it
   crashes, the guns are yours (`F`, `Tab`). Practices cost nothing: hull, rounds
   and the automatic are afterwards as before.
+- Stations charge for propellant, repair and rounds.
 - `Enter`, `R` and a crash work as in the free flight. *Start from scratch* in
   the menu erases the programs and begins with the prologue.
 

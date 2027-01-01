@@ -177,7 +177,10 @@ own design, is built and then tried by the user.
       programs comes with trade (step 4)
 - [ ] 3. Asteroid belt, the real large asteroids (Ceres, Vesta, ...), stations on them;
       the autopilot must fly around large asteroids and comets
-- [ ] 4. Goods and trade with profit; large asteroids sell ore
+- [x] 4. Goods and trade with profit, programs to buy, the story after the prologue
+      (`docs/superpowers/specs/2026-12-31-trade-and-story-design.md`, book `guide/trade.md`): built;
+      markets of Ceres and Vesta wait for their stations; feel, balance and understandability
+      still to be judged
 - [ ] 5. Mining: shoot small asteroids, collect the pieces with the tractor beam (part
       of the ship from the start, its program is missing)
 - [ ] 6. Other ships on real routes between the stations

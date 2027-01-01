@@ -171,7 +171,8 @@ pub fn draw(
     let size = cameras.iter().find(|c| c.is_active).and_then(Camera::logical_viewport_size);
     let mut node = (**overlay).clone();
     // The choice of ship has a page of its own (`ships`).
-    let open = menu.open && menu.help().is_none() && menu.page() != Page::Ships;
+    let open =
+        menu.open && menu.help().is_none() && menu.trade().is_none() && menu.page() != Page::Ships;
     node.display = if open && size.is_some() { Display::Flex } else { Display::None };
     overlay.set_if_neq(node);
     let Some(window) = size.filter(|_| open) else { return };

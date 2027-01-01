@@ -3,7 +3,8 @@
 //!
 //! [`voyage`] is the flying game itself: a [`Flight`] from [`flight`] or a ship steered by hand,
 //! its crash and its readings; [`power`] runs its solar arrays and battery, [`arrays`] places
-//! their nodes; [`defence`] holds off loose rock; [`leg`] flies on from there; [`docking`] holds the rules for the way into a port. [`map`],
+//! their nodes; [`defence`] holds off loose rock; [`leg`] flies on from there; [`docking`] holds the rules for the way into a port. After the prologue
+//! [`trade`] keeps money, goods and programs, and [`story`] tells what happened. [`map`],
 //! [`scene`], [`layout`] and [`hud`] turn that into things to draw; [`menu`], [`help`],
 //! [`settings`] and [`save`] are what surrounds it.
 //!
@@ -56,8 +57,10 @@ pub mod sky;
 pub mod sky_map;
 pub mod space;
 pub mod station;
+pub mod story;
 pub mod texture;
 pub mod thrusters;
+pub mod trade;
 pub mod trail;
 pub mod voyage;
 pub mod warp;

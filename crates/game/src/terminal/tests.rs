@@ -431,7 +431,7 @@ fn the_buttons_fit_in_both_languages() {
     let state = state.state();
     for language in Lang::ALL {
         lang::with(language, || {
-            let length = |k| label(k, state, false, false).chars().count();
+            let length = |k| label(k, state, false, false, false).chars().count();
             let mut foot: Vec<usize> = FOOT.into_iter().map(length).collect();
             foot.push(to_code().len());
             let tabs: Vec<usize> =
