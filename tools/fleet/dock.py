@@ -1,8 +1,8 @@
-"""Does a ship of the fleet (arrays folded) fit at every dock of Harbor 1 and Depot 2?
+"""Does a ship of the fleet (arrays folded) fit at every dock of each station?
 
 Uses the distance field of `tools/station/check.py` and its limits (15 m free
 space around the docked ship and along 120 m of approach, the arm exempt) on the
-committed `hafen1.glb` and `depot2.glb`. The ring of Harbor 1 turns, so it counts
+committed `.glb` files of the stations. The ring of Harbor 1 turns, so it counts
 as a solid of revolution. `--ship kestrel` gives the values of the present ship.
 
 Run: blender -b --factory-startup -P tools/fleet/dock.py -- --ship swift|albatross|heron|kestrel
@@ -30,7 +30,8 @@ _spec = importlib.util.spec_from_file_location("station_check", os.path.join(STA
 sc = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(sc)
 
-STATIONS = (("Harbor 1", "hafen1.glb", "hub", 4), ("Depot 2", "depot2.glb", "depot", 2))
+STATIONS = (("Harbor 1", "hafen1.glb", "hub", 4), ("Depot 2", "depot2.glb", "depot", 2),
+            ("Ceres Port", "ceres.glb", "ceres", 2), ("Vesta Post", "vesta.glb", "vesta", 2))
 FAR = 40.0
 
 

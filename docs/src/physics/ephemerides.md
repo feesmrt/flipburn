@@ -83,7 +83,7 @@ group (values from Archinal et al. 2011 and 2018, compared with NAIF's
 
 `sim::station` puts a station on a fixed circular orbit around its body, a pure
 function of the time since the flight started: Harbor 1 around Earth, Depot 2 around Mars, Ceres Port around Ceres (radius
-1,500 km) and Vesta Post around Vesta (900 km), the last three with the same model
+1,500 km) and Vesta Post around Vesta (900 km), each with a model of its own
 (`mission::station::Site`). The axis points to the ecliptic north and
 the solar wings to the Sun; Harbor 1's ring turns twice a minute. A coasting
 ship also feels Sun and Moon, so it slowly drifts relative to the station

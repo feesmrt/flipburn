@@ -1,9 +1,10 @@
 """Builds a station and writes its game-ready .glb.
 
 Run: blender -b --factory-startup -P tools/station/export.py --
-        [--station hub|depot] [--out FILE.glb] [--docks FILE.json] [--draft]
+        [--station hub|depot|ceres|vesta] [--out FILE.glb] [--docks FILE.json] [--draft]
   --station  which station of `stations.py`: hub (Harbor 1, default, writes
-             hafen1.glb) or depot (Depot 2, writes depot2.glb)
+             hafen1.glb), depot (Depot 2, depot2.glb), ceres (Ceres Port, ceres.glb)
+             or vesta (Vesta Post, vesta.glb)
   --draft  without textures and ambient occlusion (quick preview)
 
 Layout of the glTF (+Y up, metres, gltf = (blender.x, blender.z, -blender.y)):
@@ -37,7 +38,8 @@ from stations import STATIONS
 
 ASSETS = os.path.normpath(os.path.join(HERE, "..", "..", "crates", "game", "assets"))
 # station -> file of the game
-TARGETS = {"hub": os.path.join(ASSETS, "hafen1.glb"), "depot": os.path.join(ASSETS, "depot2.glb")}
+TARGETS = {"hub": os.path.join(ASSETS, "hafen1.glb"), "depot": os.path.join(ASSETS, "depot2.glb"),
+           "ceres": os.path.join(ASSETS, "ceres.glb"), "vesta": os.path.join(ASSETS, "vesta.glb")}
 C = np.array(((1, 0, 0), (0, 0, 1), (0, -1, 0)), float)  # Blender -> glTF
 SECTORS = 6  # the ring repeats every 60 degrees
 AO_REACH = 5.0  # geometry occludes up to this distance

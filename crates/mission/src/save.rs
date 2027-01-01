@@ -1202,13 +1202,20 @@ fn read_clamps(d: &Value, docking: Docking, s: &mut VesselSnapshot) -> Result<()
         }
         // Only a ship that really is where the clamps hold it.
         let t = s.epoch + s.ticks as f64 / f64::from(TICKS_PER_SECOND);
-        let (at, attitude) = docked.pose(&docking, s.ticks, t);
-        if (s.pos - at.pos).length() > SAME_PLACE
-            || (s.vel - at.vel).length() > SAME_PLACE
-            || s.attitude.angle_to(attitude) > SAME_PLACE
-            || s.rates != Vec3::ZERO
-        {
-            return Err(bad("docked"));
+        let held = |docking: &Docking| {
+            let (at, attitude) = docked.pose(docking, s.ticks, t);
+            (s.pos - at.pos).length() <= SAME_PLACE
+                && (s.vel - at.vel).length() <= SAME_PLACE
+                && s.attitude.angle_to(attitude) <= SAME_PLACE
+                && s.rates == Vec3::ZERO
+        };
+        if !held(&docking) {
+            if !former(docking).is_some_and(|old| held(&old)) {
+                return Err(bad("docked"));
+            }
+            // The port has moved since: the ship moves with it.
+            let (at, attitude) = docked.pose(&docking, s.ticks, t);
+            (s.pos, s.vel, s.attitude) = (at.pos, at.vel, attitude);
         }
         s.docked = Some(docked);
     }
@@ -1218,6 +1225,13 @@ fn read_clamps(d: &Value, docking: Docking, s: &mut VesselSnapshot) -> Result<()
         return Err(bad("refuelling"));
     }
     Ok(())
+}
+
+/// `docking` with its port where it was before the station got its present model.
+fn former(docking: Docking) -> Option<Docking> {
+    let site = Site::of(&docking.station);
+    let index = site.ports().iter().position(|p| *p == docking.port)?;
+    Some(Docking { port: *site.former_ports().get(index)?, ..docking })
 }
 
 /// The ship of the save: the Kestrel where nothing is said.

@@ -9,7 +9,7 @@ are ordinary files. They are not embedded in the program.
 |---|---|
 | `kestrel.glb` | `tools/ship` |
 | `swift.glb`, `albatross.glb`, `heron.glb`, `dock_adapter.glb` | `tools/fleet` (measures in `tools/fleet/<ship>.json`, copied into `mission::fleet` and compared by `mission/tests/fleet_models.rs`) |
-| `hafen1.glb`, `depot2.glb` | `tools/station` |
+| `hafen1.glb`, `depot2.glb`, `ceres.glb`, `vesta.glb` | `tools/station` |
 | `pdc.glb` | `tools/pdc` |
 | `planets/*` | downloaded, see [`LIZENZ.md`](https://github.com/feesmrt/flipburn/blob/main/crates/game/assets/planets/LIZENZ.md) |
 
@@ -106,15 +106,25 @@ holds the constants and sample poses, and `kestrel_glb.rs` compares the file wit
 them. `check.py` poses the arrays at ten fold shares and seven turns and looks for
 parts that run through each other or through the ship.
 
-## Stations: Harbor 1 and Depot 2
+## Stations
 
-Three stations come from one kit: `parts.py` (parts with standard connectors) and
-`stations.py` (part lists; a new station is a new entry). Harbor 1 and Depot 2
-are in the game; Yard 3 exists only in Blender.
+Five stations come from one kit: `parts.py` and `parts_belt.py` (parts with
+standard connectors) and `stations.py` (part lists; a new station is a new
+entry). Four are in the game; Yard 3 exists only in Blender. Each is told apart
+by silhouette, colour and lettering:
+
+| Station | Silhouette | Colour |
+|---|---|---|
+| Harbor 1 | rotating ring, four docks, large wings | orange |
+| Depot 2 | long truss with tanks, two docks | red brown |
+| Ceres Port | broad quay, a wall of six spherical water tanks, control tower, three radiators below, cargo at both ends | teal |
+| Vesta Post | small and lopsided: patched modules, a leaning cabin, a crane, a tall mast, an unfinished frame | ochre yellow |
 
 ```sh
 blender -b --factory-startup -P tools/station/export.py              # hafen1.glb
 blender -b --factory-startup -P tools/station/export.py -- --station depot   # depot2.glb
+blender -b --factory-startup -P tools/station/export.py -- --station ceres   # ceres.glb
+blender -b --factory-startup -P tools/station/export.py -- --station vesta   # vesta.glb
 blender -b --factory-startup -P tools/station/check.py               # a few minutes
 blender -b --factory-startup -P tools/station/check.py -- --selftest # must find planted errors
 blender -b --factory-startup -P tools/station/shots.py -- --out pictures   # pictures of the .glb
@@ -123,8 +133,11 @@ blender -b --factory-startup -P tools/station/render.py -- --out pictures  # all
 ```
 
 `check.py` checks connectors, intersections, triangle counts, the Sun, docking
-with the real `kestrel.glb`, the turning ring and the finished `hafen1.glb` and
-`depot2.glb`.
+with the real `kestrel.glb`, the turning ring and the finished `.glb` files. The
+larger ships are checked against those with
+`tools/fleet/dock.py -- --ship <ship>`. At the two docks of Depot 2, Ceres Port
+and Vesta Post two large ships do not fit beside each other; the timetable of
+other ships knows that (`mission::traffic`).
 
 `export.py` writes the `.glb` itself (`glb.py`), so the same sources give the
 same bytes. It also takes `--draft` (no textures, no ambient occlusion) and
@@ -134,11 +147,13 @@ same bytes. It also takes `--draft` (no textures, no ambient occlusion) and
 |---|---|
 | origin | centre of mass, assuming uniform area density |
 | nodes, Harbor 1 | `hub` (root), `hub.ring` (turns about X), `hub.dock_1` to `hub.dock_4` (+X approach axis, +Y direction of the ship's nose) |
-| nodes, Depot 2 | `depot` (root), `depot.dock_1`, `depot.dock_2`; no ring |
+| nodes, Depot 2, Ceres Port, Vesta Post | `depot`, `ceres` or `vesta` (root) with `.dock_1` and `.dock_2`; no ring |
 | surfaces | three tiling texture sets (`textures.py`, `surfaces.py`) with cube projection; ambient occlusion in vertex colours |
 
 If the geometry changes, centre of mass, docks, ring and hull radius move: update
-`mission::station` as well (`--docks` prints the numbers).
+`mission::station` as well (`--docks` prints the numbers). If a dock moves,
+a save made with a ship docked there no longer matches: name the old place in
+`Site::former_ports`, and it is moved on loading.
 
 ## Point defence gun
 

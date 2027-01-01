@@ -111,7 +111,9 @@ pub fn load(
         }
         let what = match site {
             Site::Harbor1 => "Harbor 1 model",
-            Site::Depot2 | Site::CeresPort | Site::VestaPost => "Depot model",
+            Site::Depot2 => "Depot 2 model",
+            Site::CeresPort => "Ceres Port model",
+            Site::VestaPost => "Vesta Post model",
         };
         let loader = models.0[slot].get_or_insert_with(|| Loader::new(&assets, site.file(), what));
         let scene = loader.scene();

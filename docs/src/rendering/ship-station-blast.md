@@ -59,7 +59,8 @@ and marks; places come from `mission::layout`.
 
 `station.rs` loads a model the first time the ship is within 5,000 km of its
 station (`mission::station::wants_model`), so a flight never pays for one it does
-not see. `hafen1.glb` and `depot2.glb` are placed by `station.rs` from
+not see. Every station has its own file (`hafen1.glb`, `depot2.glb`,
+`ceres.glb`, `vesta.glb`), placed by `station.rs` from
 `sim::station` (position, attitude, ring angle) and `mission::station` (size, ring
 centre, docks). The ring of Harbor 1 is the node `hub.ring`. For the Swift
 `station.rs` puts `dock_adapter.glb` on the chosen port. Sunlight has its own shadow cascades for a nearby station.

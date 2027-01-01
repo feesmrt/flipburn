@@ -42,7 +42,8 @@ Done when: a disturbed flight still arrives in the target orbit.
       mouse handling still to be judged.
 - [x] Asteroid belt and large asteroids
       (`docs/superpowers/specs/2026-12-31-belt-design.md`): Ceres, Vesta, Pallas and
-      Hygiea as bodies and destinations, stations at Ceres and Vesta, the belt on
+      Hygiea as bodies and destinations, stations at Ceres and Vesta (each with a model
+      of its own; looks in motion still to be judged), the belt on
       the map, the autopilot goes round planets; real mouse, keyboard and looks in
       motion still to be judged. The four have their real shapes (`sim::shape`,
       drawn and hit alike); looks in motion still to be judged.

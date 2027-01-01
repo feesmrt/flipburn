@@ -1,7 +1,7 @@
 """Pictures of the exported .glb (re-imported, not the build scene).
 
 Run: blender -b --factory-startup -P tools/station/shots.py -- --out DIR
-        [--station hub|depot] [--glb FILE] [--views ...] [--size 1920x1080] [--samples 64]
+        [--station hub|depot|ceres|vesta] [--glb FILE] [--views ...] [--size 1920x1080] [--samples 64]
 """
 import argparse
 import math
@@ -51,6 +51,18 @@ def depot_views(dock):
     }
 
 
+def belt_views(dock):
+    """Ceres Port and Vesta Post: from the docks, from behind, from above and close."""
+    hub_like = views(dock)
+    return {
+        "overview": ((150, -330, 130), (0, 0, 0), 38, SUN, True),
+        "other_side": ((-220, 210, 140), (0, 10, 0), 38, (-0.5, 0.45, 0.74), True),
+        "front": ((0, -420, 20), (0, 0, 0), 34, (0.3, -0.6, 0.6), False),
+        "dock150": hub_like["dock150"],
+        "dock40": hub_like["dock40"],
+    }
+
+
 def main():
     """Command line entry point."""
     ap = argparse.ArgumentParser()
@@ -81,7 +93,7 @@ def main():
         for c in list(o.users_collection):
             c.objects.unlink(o)
     placed = ship.place(craft, ship.docked(dock[2]))
-    table = (views if args.station == "hub" else depot_views)(dock)
+    table = {"hub": views, "depot": depot_views}.get(args.station, belt_views)(dock)
     for name in args.views.split(",") if args.views else table:
         eye, target, angle, toward, with_ship = table[name]
         for o in placed:

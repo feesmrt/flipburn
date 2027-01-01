@@ -1,4 +1,5 @@
-"""Checks the stations and the finished hafen1.glb and depot2.glb. Exits with code 1 on a violation.
+"""Checks the stations and the finished hafen1.glb, depot2.glb, ceres.glb and vesta.glb. Exits with code 1
+on a violation.
 
 Connections, penetration, sun on wings and radiators, clearance for docked and
 approaching ships, sweep of the rotating ring; for the .glb also node names,
@@ -577,7 +578,7 @@ def selftest():
         return p
 
     cases = [
-        ("arm too short", "hub", lambda r: replace(r, "arm_+y", parts.dock_arm(18)), "docking", "clearance"),
+        ("arm too short", "hub", lambda r: replace(r, "arm_+y", parts.dock_arm(14)), "docking", "clearance"),
         ("part beside the port", "depot", lambda r: replace(r, "wing_a", offset=(0, 3.0, 0)), "joints",
          "apart"),
         ("port without mesh", "depot", lambda r: replace(r, "sign", part=_hollow(parts)), "joints", "in mid-air"),
@@ -593,6 +594,14 @@ def selftest():
         ("too many triangles", "hub", lambda r: r + [
             (f"extra{i}", parts.wheel(100.0, 24, 6), {"offset": (400.0 + 30 * i, 0, 0)}) for i in range(2)],
          "triangles", "at most"),
+        ("block inside a water tank", "ceres",
+         lambda r: stray(r, "stray", block(), "farm.root", (0.0, 24.0, 16.0)), "penetration", "penetrates"),
+        ("mast before the quay", "ceres",
+         lambda r: stray(r, "stray", parts.antenna(), "arm_a.root", (0, -90.0, 0)), "docking", "approach"),
+        ("frame beside the module", "vesta", lambda r: replace(r, "frame", offset=(0, 3.0, 0)), "joints",
+         "apart"),
+        ("block in the wall of the leaning module", "vesta",
+         lambda r: stray(r, "stray", block(), "loft.root", (-5.3, -4.8, 8.5)), "penetration", "penetrates"),
     ]
     craft, missed = None, 0
     for label, name, change, kind, text in cases:

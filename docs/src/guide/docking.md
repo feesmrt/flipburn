@@ -4,11 +4,13 @@ Docking mode helps you fly the last kilometre to a dock of a station with the
 attitude thrusters. Arrive slowly and straight and the clamps catch the ship;
 docked, you can refuel, repair the hull and reload the guns.
 
-There are two stations:
+There are four stations:
 
 - **Harbor 1** circles Earth and has four docks.
 - **Depot 2** is a fuel depot around Mars: a long truss with tanks and two docks,
   without a ring. A flight to Depot 2 [ends 3 km behind it](planning.md#arriving).
+- **Ceres Port** and **Vesta Post** in the asteroid belt have two docks each and
+  no ring ([what they look like](flying.md#ceres-port-and-vesta-post)).
 
 Press `G` within 5 km of a station; the mode takes the nearest one. You
 start about 1 km from Harbor 1, so this works right at the beginning of a flight. Press `G` again to leave;

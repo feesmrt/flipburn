@@ -80,8 +80,19 @@ impl Site {
     pub fn ports(self) -> &'static [Port] {
         match self {
             Self::Harbor1 => &HARBOR_DOCKS,
-            // The same model as Depot 2, until they get one of their own.
-            Self::Depot2 | Self::CeresPort | Self::VestaPost => &DEPOT_DOCKS,
+            Self::Depot2 => &DEPOT_DOCKS,
+            Self::CeresPort => &CERES_DOCKS,
+            Self::VestaPost => &VESTA_DOCKS,
+        }
+    }
+
+    /// Where the ports were before the station got a model of its own, in the same order; empty
+    /// where they never moved. Saves made with a ship docked there still load.
+    pub(crate) fn former_ports(self) -> &'static [Port] {
+        match self {
+            // The belt stations had the model of Depot 2.
+            Self::CeresPort | Self::VestaPost => &DEPOT_DOCKS,
+            Self::Harbor1 | Self::Depot2 => &[],
         }
     }
 
@@ -90,7 +101,9 @@ impl Site {
     pub fn radius(self) -> f64 {
         match self {
             Self::Harbor1 => 215.1,
-            Self::Depot2 | Self::CeresPort | Self::VestaPost => 153.91,
+            Self::Depot2 => 153.91,
+            Self::CeresPort => 120.68,
+            Self::VestaPost => 117.51,
         }
     }
 
@@ -106,7 +119,9 @@ impl Site {
     pub fn file(self) -> &'static str {
         match self {
             Self::Harbor1 => "hafen1.glb",
-            Self::Depot2 | Self::CeresPort | Self::VestaPost => "depot2.glb",
+            Self::Depot2 => "depot2.glb",
+            Self::CeresPort => "ceres.glb",
+            Self::VestaPost => "vesta.glb",
         }
     }
 }
@@ -123,6 +138,18 @@ const HARBOR_DOCKS: [Port; 4] = [
 const DEPOT_DOCKS: [Port; 2] = [
     dock(Vec3::new(-16.9797, -45.5826, 0.0798), Vec3::new(0.0, -1.0, 0.0)),
     dock(Vec3::new(101.0203, -45.5826, 0.0798), Vec3::new(0.0, -1.0, 0.0)),
+];
+
+/// The ports 1 and 2 of Ceres Port, at the two ends of its quay.
+const CERES_DOCKS: [Port; 2] = [
+    dock(Vec3::new(-60.5929, -53.6985, -0.4034), Vec3::new(0.0, -1.0, 0.0)),
+    dock(Vec3::new(61.4071, -53.6985, -0.4034), Vec3::new(0.0, -1.0, 0.0)),
+];
+
+/// The ports 1 and 2 of Vesta Post, on its two long modules.
+const VESTA_DOCKS: [Port; 2] = [
+    dock(Vec3::new(-51.6264, -42.8148, -1.8651), Vec3::new(0.0, -1.0, 0.0)),
+    dock(Vec3::new(68.3736, -43.7387, -1.8651), Vec3::new(0.0, -1.0, 0.0)),
 ];
 
 const fn dock(position: Vec3, axis: Vec3) -> Port {

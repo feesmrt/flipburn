@@ -6,6 +6,7 @@ radiators it is the face normal). Sun: +Z. Ring axis: +X.
 """
 from parts import (antenna, bearing, cargo_rack, command, crane, dock_arm, hull_frame, module, node, radiator,
                    shipyard_frame, sign, solar_wing, tank_cluster, truss, wheel)
+from parts_belt import elbow, quay, shack, skeleton, tank_farm
 
 
 def on(at, up=None, own="root"):
@@ -90,9 +91,66 @@ def yard():
     ]
 
 
+def ceres():
+    """Port on the ice of Ceres: broad quay, a wall of water tanks behind it, control
+    tower, radiators below, cargo at both ends."""
+    mounts = [(14.0, "-y", "L"), (136.0, "-y", "L"), (75.0, "+y", "L"), (75.0, "+z", "L"),
+              (38.0, "-z", "S"), (75.0, "-z", "S"), (112.0, "-z", "S")]
+    boards = [(75.0, "-y", "CERES", 7.0), (44.0, "+z", "CERES", 5.5)]
+    return [
+        ("quay", quay(150, 9.0, mounts, boards), {}),
+        ("arm_a", dock_arm(32, 1), on("quay.-y0", "+x")),
+        ("arm_b", dock_arm(32, 2), on("quay.-y1", "+x")),
+        ("farm", tank_farm(15.0, 3, 2), on("quay.+y2", "+z")),
+        ("tower", module(34, 7.0, 0.8, [(20.0, "+y", "S"), (28.0, "+z", "S")]), on("quay.+z3", "+x")),
+        ("control", command(8.0), on("tower.end", "+x")),
+        ("sign", sign("CERES", 6.0), on("tower.+y0", "+z")),
+        ("mast", antenna(22, 3), on("tower.+z1", "+y")),
+        *[(f"rad_{i}", radiator(42, 26), on(f"quay.-z{n}", "+y")) for i, n in enumerate((4, 5, 6))],
+        ("cargo_a", cargo_rack(3, 4, 3), on("quay.root", "+z")),
+        ("cargo_b", cargo_rack(4, 4, 2), on("quay.end", "+z")),
+        ("wing_a", solar_wing(66, 22), on("farm.+y", "+z")),
+        ("wing_b", solar_wing(66, 22), on("farm.-y", "+z")),
+    ]
+
+
+def vesta():
+    """Trading post of Vesta: grown piece by piece, crooked, with a crane and a
+    frame that was never finished."""
+    # the western module is turned round: its +y side is the side of the docks
+    hub_side = [(30.0, "+y", "L"), (39.0, "+z", "S"), (36.0, "-y", "L")]
+    far_side = [(34.0, "-y", "L"), (20.0, "-z", "S")]
+    boom = [(16.0, "-y", "S"), (30.0, "+y", "S"), (36.0, "+z", "S"), (22.0, "-z", "S")]
+    return [
+        ("hub", node(7.0, 14.0), {}),
+        ("west", shack(44, 5.5, 1, hub_side, [(15.0, "+z", "VESTA", 4.0)]), on("hub.root", "+z")),
+        ("link", truss(42, 6.0), on("hub.+x", "+z")),
+        ("east", shack(46, 6.5, 2, far_side, [(14.0, "-y", "VESTA", 5.0)]), on("link.end", "+z")),
+        ("arm_a", dock_arm(32, 1), on("west.+y0", "+x")),
+        ("arm_b", dock_arm(32, 2), on("east.-y0", "+x")),
+        # upwards: a bent passage to a cabin that leans
+        ("knee", elbow(32.0, 4.5), on("hub.+z", "-y")),
+        ("loft", shack(20, 5.0, 3, windows=0.6), on("knee.end", "+y")),
+        ("cabin", command(5.0), on("loft.end", "+y")),
+        # behind: a boom with everything that found no room elsewhere
+        ("boom", truss(44, 6.0, boom), on("hub.+y", "+z")),
+        ("wing_a", solar_wing(58, 18), on("boom.-y0", "+z")),
+        ("wing_b", solar_wing(38, 14), on("boom.+y1", "+z")),
+        ("crane", crane(24, 22), on("boom.+z2", "+y")),
+        ("rad", radiator(33, 14), on("boom.-z3", "+x")),
+        ("stock", cargo_rack(3, 3, 2), on("west.-y2", "+z")),
+        ("cellar", cargo_rack(2, 4, 1), on("hub.-z", "+x")),
+        ("mast", antenna(40, 3), on("west.+z1", "+x")),
+        ("tank", tank_cluster(4.5, 20.0, 1, 2), on("east.-z1", "+x")),
+        ("frame", skeleton(36.0, 8.0), on("east.end", "+z")),
+    ]
+
+
 # name -> (parts list, identification colour)
 STATIONS = {
     "hub": (hub, (0.52, 0.25, 0.025)),
     "depot": (depot, (0.33, 0.045, 0.025)),
     "yard": (yard, (0.015, 0.17, 0.19)),
+    "ceres": (ceres, (0.008, 0.2, 0.33)),
+    "vesta": (vesta, (0.6, 0.4, 0.02)),
 }
