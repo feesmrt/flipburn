@@ -62,6 +62,7 @@ pub mod story;
 pub mod texture;
 pub mod thrusters;
 pub mod trade;
+pub mod traffic;
 pub mod trail;
 pub mod voyage;
 pub mod warp;

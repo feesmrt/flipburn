@@ -303,6 +303,10 @@ to date with every change), the next steps in `PLAN.md`.
   Post need one arm each in `trade::market::market_of` and `story::first_docking`. Tests green,
   checked on screenshots and scripted runs; real mouse, keyboard, feel, balance and
   understandability still to be judged.
+- Other ships (`mission::traffic`, `game/src/traffic.rs`, book `guide/traffic.md`): 12 ships on a
+  timetable that is a pure function of seed and time; ports held by the player are left to him
+  (`Hold`, saved), `.` filters the map, radio greetings, arrivals shift prices a little. Tests green,
+  checked on screenshots; real mouse, keyboard, looks in motion and balance still to be judged.
 - Documentation: book in `docs/src`, English throughout.
 - Later: first-person view in the cockpit that switches to the ship view
   (`CameraMode::Cockpit` is prepared).

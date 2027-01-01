@@ -18,6 +18,7 @@
 - [Mining](guide/mining.md)
 - [Solar arrays and battery](guide/solar.md)
 - [The map](guide/map.md)
+- [Other ships](guide/traffic.md)
 - [Planning a flight](guide/planning.md)
 - [Menu, saves and settings](guide/menu-and-saves.md)
 - [All keys](guide/keys.md)

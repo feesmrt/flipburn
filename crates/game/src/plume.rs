@@ -89,6 +89,19 @@ impl Plugin for PlumePlugin {
     }
 }
 
+/// The material of a jet of a ship that stands at `origin` in the scene, turned by `turn`; its
+/// mouth `root` is in the scene axes of the ship, the rest as [`model::plume_shape`] gives it.
+pub fn jet(origin: Vec3, turn: Quat, root: Vec3, shape: Vec4) -> PlumeMaterial {
+    let world_from_jet = Mat4::from_rotation_translation(turn, origin + turn * root);
+    PlumeMaterial {
+        data: Uniforms {
+            local_from_world: world_from_jet.inverse(),
+            shape,
+            tube: Vec4::new(model::PLUME_TUBE as f32, 0.0, 0.0, 0.0),
+        },
+    }
+}
+
 /// Gives new jets their tube and shows all with length, width and brightness from the thrust.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn draw(

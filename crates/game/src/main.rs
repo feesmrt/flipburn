@@ -65,6 +65,7 @@ mod space;
 mod station;
 mod terminal;
 mod textures;
+mod traffic;
 mod ui;
 mod warp;
 
@@ -109,6 +110,8 @@ pub struct View {
     pub cam: MapCam,
     /// Clicked object whose info panel is open.
     pub selected: Option<Focus>,
+    /// The other ships are filtered out of the map.
+    pub hide_traffic: bool,
     /// Left mouse button currently held in the map, if the press started outside the UI.
     pub press: Option<map::Press>,
 }
@@ -116,7 +119,7 @@ pub struct View {
 impl View {
     /// Map state for a freshly set up camera: nothing selected, no button held.
     pub fn new(cam: MapCam) -> Self {
-        Self { cam, selected: None, press: None }
+        Self { cam, selected: None, hide_traffic: false, press: None }
     }
 }
 
@@ -233,6 +236,7 @@ fn main() {
         defence_hud::DefenceHudPlugin,
     ));
     app.add_plugins(mining::MiningPlugin);
+    app.add_plugins(traffic::TrafficPlugin);
     app.insert_resource(ClearColor(Color::BLACK))
         .insert_resource(Initial(voyage.pending))
         .insert_resource(Game(Mutex::new(voyage)))
@@ -289,6 +293,8 @@ fn main() {
                 ship_view::shine,
                 ship_view::engine,
                 (station::place, station::adapter).chain(),
+                traffic::update,
+                traffic::radio,
                 (corridor::draw, arrows::draw).chain(),
                 (map::camera, map::panels, planets::update_map, map::sky, map::draw).chain(),
                 (

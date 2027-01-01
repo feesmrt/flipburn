@@ -44,7 +44,8 @@ pub struct Label {
 /// The `look` and the `label` as one JSON object.
 pub fn to_json(look: &Look, label: Label) -> Value {
     let Look { view, orbit, camera, map, focus } = *look;
-    let focus = focus.map(|f| match f {
+    // Another ship is not kept: saves before them know no word for it.
+    let focus = focus.filter(|f| !matches!(f, Focus::Traffic(_))).map(|f| match f {
         Focus::Ship => "ship".to_string(),
         // Harbor 1 keeps the name it had when it was the only one.
         Focus::Station(Site::Harbor1) => "station".to_string(),
@@ -52,6 +53,7 @@ pub fn to_json(look: &Look, label: Label) -> Value {
         Focus::Station(Site::CeresPort) => "ceres_port".to_string(),
         Focus::Station(Site::VestaPost) => "vesta_post".to_string(),
         Focus::Body(body) => format!("{body:?}"),
+        Focus::Traffic(_) => String::new(),
     });
     let mut out = json!({
         "view": if view == ViewKind::Map { "map" } else { "ship" },

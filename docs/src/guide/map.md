@@ -94,6 +94,7 @@ background, so that you can switch over at any time.
 | wheel | zoom |
 | click a body, the ship or a station | focus it and open its panel |
 | click empty space | close the panel |
+| `.` | [other ships](traffic.md) on / off |
 | `Tab` / `Shift`+`Tab` | focus the next / previous object |
 
 `Tab` goes through: Sun, ship, Harbor 1, Earth, Depot 2, Mars, Mercury, Venus,
@@ -111,6 +112,11 @@ stations, each as a point with its
 name and orbit. A click
 shows its distance and relative speed (in the story only once the
 scanner works).
+
+## Other ships
+
+The [other ships](traffic.md) under way are small pale arrows. Click one for its
+name, its destination line and a panel; `.` hides them.
 
 ## Panels
 

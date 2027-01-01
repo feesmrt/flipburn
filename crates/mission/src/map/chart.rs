@@ -17,6 +17,7 @@ use crate::{
     scene::{reference_body, soi_radius},
     screen::{LARGE_DISC, Rect, place_name},
     station::Site,
+    traffic::Phase,
 };
 use lang::t;
 use sim::{
@@ -32,6 +33,8 @@ pub const TEAL: Color = [0.310, 0.890, 0.757, 1.0];
 pub const AMBER: Color = [1.0, 0.690, 0.341, 1.0];
 /// The flip.
 pub const FLIP: Color = [0.93, 0.90, 1.0, 1.0];
+/// The other ships.
+pub const OTHER: Color = [0.74, 0.80, 0.94, 1.0];
 /// The ship and its orbit.
 pub const SHIP: Color = [0.42, 1.0, 0.56, 1.0];
 /// The predicted coasting path.
@@ -186,6 +189,8 @@ pub struct Style {
     pub blocked: Vec<Rect>,
     /// No planets behind the lines: they are drawn here as discs.
     pub plain: bool,
+    /// The other ships are filtered out.
+    pub traffic_hidden: bool,
 }
 
 /// The autopilot flies the plan and has not arrived yet.
@@ -1185,6 +1190,67 @@ impl Painter<'_> {
         self.names.push((3, name));
     }
 
+    /// The other ships as small arrows along their way; the chosen one with its name and a
+    /// line to where it goes. A docked ship is shown only when chosen.
+    fn traffic(&mut self) {
+        if self.style.traffic_hidden {
+            return;
+        }
+        let s = self.scale();
+        let [w, h] = self.eye.window;
+        for sail in self.voyage.sails() {
+            let chosen = self.style.selected == Some(Focus::Traffic(sail.ship));
+            if sail.phase == Phase::Docked && !chosen {
+                continue;
+            }
+            if chosen {
+                let there = self.voyage.station(sail.to.site).state(self.t).pos;
+                let from = sail.pos;
+                let knots = [0.0, 0.25, 0.5, 0.75, 1.0];
+                let at = |u: f64| from + (there - from) * u;
+                self.line(&knots, at, 1.0, |_| faded(OTHER, 0.6));
+            }
+            let Some(px) = self.eye.project(sail.pos) else { continue };
+            if !((0.0..w).contains(&px[0]) && (0.0..h).contains(&px[1])) {
+                continue;
+            }
+            let hidden = covered(self.eye.pos, sail.pos, &self.occluders);
+            let tint = faded(OTHER, if hidden { 0.3 } else { 0.9 });
+            // Along the velocity against the station it goes to, as the screen shows it.
+            let way = sail.vel - self.voyage.station(sail.to.site).state(self.t).vel;
+            let reach = 0.02 * (sail.pos - self.eye.pos).length();
+            let ahead = self.eye.project(sail.pos + way.normalize() * reach);
+            let along = ahead.map_or([0.0, -1.0], |a| [a[0] - px[0], a[1] - px[1]]);
+            let length = along[0].hypot(along[1]);
+            let d =
+                if length > 1e-9 { [along[0] / length, along[1] / length] } else { [0.0, -1.0] };
+            let size = if chosen { 1.3 * s } else { s };
+            let at = |forward: f64, side: f64| {
+                [
+                    px[0] + (d[0] * forward - d[1] * side) * size,
+                    px[1] + (d[1] * forward + d[0] * side) * size,
+                ]
+            };
+            self.chart.shapes.polygon(&[at(7.0, 0.0), at(-5.0, -4.5), at(-2.0, 0.0)], tint);
+            self.chart.shapes.polygon(&[at(7.0, 0.0), at(-2.0, 0.0), at(-5.0, 4.5)], tint);
+            let focus = Focus::Traffic(sail.ship);
+            self.chart.targets.push(Target { focus, center: px, radius: 10.0 * s });
+            if chosen {
+                self.brackets(px, 12.0 * s);
+                let name = Name {
+                    text: sail.name().into(),
+                    center: px,
+                    radius: 10.0 * s,
+                    color: tint,
+                    focus: Some(focus),
+                    font: 13.0 * s,
+                    below: false,
+                };
+                self.names.push((1, name));
+            }
+        }
+    }
+
     /// Distributes the names to free places by rank.
     fn place(&mut self) {
         let mut names = std::mem::take(&mut self.names);
@@ -1271,6 +1337,7 @@ pub fn draw(voyage: &Voyage, eye: &Eye, style: &Style) -> Chart {
     for site in Site::ALL {
         painter.station(site);
     }
+    painter.traffic();
     painter.ship();
     painter.place();
     painter.chart
@@ -1306,6 +1373,7 @@ mod tests {
         cam.settle(Some(match focus {
             Focus::Ship => voyage.render_state().0.pos,
             Focus::Station(site) => voyage.station(site).state(t).pos,
+            Focus::Traffic(k) => voyage.sails().iter().find(|s| s.ship == k).unwrap().pos,
             Focus::Body(b) => b.position(t),
         }));
         let style = Style { scale: 1.0, selected: Some(focus), ..Style::default() };

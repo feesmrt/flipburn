@@ -160,6 +160,8 @@ pub struct Dealer {
     pub t: f64,
     /// Factor on stock and demand for the ship, see [`Dealer::size_for`].
     pub size: f64,
+    /// Tonnes of each good the other ships have brought ([`crate::traffic::supply`]).
+    pub supply: [f64; GOODS],
 }
 
 impl Dealer {
@@ -183,6 +185,8 @@ impl Dealer {
 
     /// The middle price of a tonne, with `taken` tonnes more bought than sold.
     pub fn middle(self, good: Good, taken: f64) -> f64 {
+        // What others brought counts like goods sold to the station, what they took like bought.
+        let taken = taken - self.supply[good.index()];
         let depth = if taken >= 0.0 { self.stock(good) } else { self.demand(good) };
         let depth = depth.max(MIN_DEPTH);
         let influence = 1.0 + INFLUENCE * (taken / depth).clamp(-1.0, 1.0);

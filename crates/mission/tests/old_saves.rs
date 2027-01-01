@@ -43,9 +43,10 @@ fn reached(save: &Value) -> Value {
     let mut v = Voyage::from_json(save).unwrap();
     fly_on(&mut v);
     let mut after = v.to_json().unwrap();
-    // Arrays and battery came later: an old save has nothing to say about them, and they do not
-    // touch the flight that the hash is about.
+    // Arrays, battery and the docks held against other ships came later: an old save has nothing
+    // to say about them, and they do not touch the flight that the hash is about.
     after.as_object_mut().unwrap().remove("power");
+    after.as_object_mut().unwrap().remove("traffic");
     json!({
         "hash": hash(&after.to_string()),
         "pos": after["vessel"]["pos"],

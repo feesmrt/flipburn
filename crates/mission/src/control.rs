@@ -11,6 +11,8 @@ pub enum Focus {
     Ship,
     /// A station.
     Station(Site),
+    /// Another ship, by its number in the timetable ([`crate::traffic`]).
+    Traffic(usize),
     /// A celestial body.
     Body(Body),
 }

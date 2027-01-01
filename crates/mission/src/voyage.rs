@@ -27,6 +27,7 @@ use crate::{
     story::{Message, Story},
     thrusters,
     trade::{self, Program, Trade},
+    traffic::Traffic,
     trail::Trail,
 };
 use lang::Text;
@@ -375,6 +376,8 @@ pub struct Voyage {
     pub(crate) mining: crate::mining::Mining,
     /// The player's beam program, if solved.
     pub(crate) beam: Option<Arc<dyn crate::mining::BeamProgram>>,
+    /// The other ships: the ports held against them and their radio.
+    pub(crate) traffic: Traffic,
 }
 
 impl Voyage {
@@ -446,6 +449,7 @@ impl Voyage {
             trade_wanted: false,
             mining: Default::default(),
             beam: None,
+            traffic: Traffic::default(),
         };
         voyage.sync_reference();
         voyage
@@ -802,7 +806,8 @@ impl Voyage {
             return self.undock();
         }
         if self.vessel.docking().is_some() {
-            return self.vessel.set_docking(None);
+            self.vessel.set_docking(None);
+            return self.hold_port();
         }
         if self.learning() {
             return self.show_hint(OUTAGE_HINT);
@@ -821,7 +826,9 @@ impl Voyage {
             return self.show_hint(DOCKING_RANGE_HINT);
         };
         let id = self.ship_id();
-        let port = site.ports()[docking::nearest(id, site, &station, ship, attitude)];
+        let nearest = docking::nearest(id, site, &station, ship, attitude);
+        let free = self.free_port(site, nearest, 1);
+        let port = site.ports()[free];
         self.enter_manual();
         while self.clock.warp() > docking::WARP {
             self.clock.slower();
@@ -830,6 +837,10 @@ impl Voyage {
         self.stop_drill();
         self.vessel.set_docking(Some(Docking { station, port, align: false, ship: id }));
         self.fit_thrust(self.mode());
+        self.hold_port();
+        if free != nearest {
+            self.show_hint(crate::traffic::TAKEN_HINT);
+        }
     }
 
     fn undock(&mut self) {
@@ -891,7 +902,12 @@ impl Voyage {
         let Some(docking) = self.vessel.docking() else { return };
         let count = Site::of(&docking.station).ports().len();
         let step = if back { count - 1 } else { 1 };
-        self.choose_dock((port_index(docking) + step) % count);
+        let next = (port_index(docking) + step) % count;
+        let free = self.free_port(Site::of(&docking.station), next, step);
+        self.choose_dock(free);
+        if free != next {
+            self.show_hint(crate::traffic::TAKEN_HINT);
+        }
     }
 
     /// Chooses the port with this index in [`Site::ports`] of the station; nothing outside of
@@ -901,8 +917,16 @@ impl Voyage {
         let Some(docking) = self.vessel.docking().filter(|_| free) else {
             return;
         };
-        if let Some(&port) = Site::of(&docking.station).ports().get(index) {
-            self.vessel.set_docking(Some(Docking { port, ..docking }));
+        let site = Site::of(&docking.station);
+        if index >= site.ports().len() {
+            return;
+        }
+        // A port with a ship on it is not to be had: the next free one is taken.
+        let free = self.free_port(site, index, 1);
+        self.vessel.set_docking(Some(Docking { port: site.ports()[free], ..docking }));
+        self.hold_port();
+        if free != index {
+            self.show_hint(crate::traffic::TAKEN_HINT);
         }
     }
 
@@ -1207,6 +1231,8 @@ impl Voyage {
             self.legs.flown |= !arrived && self.vessel.arrived();
             self.finish_departure();
             self.note_touch();
+            self.hold_port();
+            self.tend_greeting(dt);
             self.check_crash(dt);
             self.keep_checkpoint();
         }

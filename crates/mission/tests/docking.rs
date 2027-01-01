@@ -21,7 +21,7 @@ use sim::{
     Aim, Body, Mode, Obstacle, Quat, ShipId, State, Vec3,
     docking::{HATCH, Relative},
     ship::TANK,
-    time::from_date,
+    time::{DAY, from_date},
 };
 use std::{thread, time::Duration};
 
@@ -35,7 +35,26 @@ fn voyage() -> Voyage {
 }
 
 fn docked_mode() -> Voyage {
-    let mut v = voyage();
+    docked_mode_after(0)
+}
+
+/// In docking mode on the first day on which no other ship uses a dock of Harbor 1: a taken dock
+/// cannot be chosen.
+fn docked_free() -> Voyage {
+    (0..60)
+        .map(docked_mode_after)
+        .find(|v| v.ports_taken(Site::Harbor1).is_empty())
+        .expect("a day with every dock free")
+}
+
+/// In docking mode at the start of a flight `days` days later.
+fn docked_mode_after(days: u32) -> Voyage {
+    let config = FlightConfig {
+        date: from_date(2035, 9, 10) + f64::from(days) * DAY,
+        g: 0.3,
+        destination: Destination::usual(Body::Mars),
+    };
+    let mut v = Voyage::new(Flight::new(config).unwrap());
     v.toggle_docking();
     assert!(v.docking().is_some());
     v
@@ -202,7 +221,7 @@ fn the_target_aid_lines_the_ship_up() {
 
 #[test]
 fn tab_goes_round_all_four_ports() {
-    let mut v = docked_mode();
+    let mut v = docked_free();
     let first = v.docking().unwrap().0;
     let (ship, attitude) = v.render_state();
     assert_eq!(
@@ -334,7 +353,7 @@ fn fly_to_port(v: &mut Voyage) -> f64 {
 #[test]
 fn every_dock_can_be_reached() {
     for port in 0..4 {
-        let mut v = docked_mode();
+        let mut v = docked_free();
         while v.docking().unwrap().0 != port {
             v.next_dock(false);
         }
@@ -751,7 +770,7 @@ fn the_panel_lists_refuelling_and_undocking() {
 fn the_pilot_docks_refuels_and_leaves_at_every_port() {
     for port in 0..4 {
         // Almost empty.
-        let mut json = docked_mode().to_json().unwrap();
+        let mut json = docked_free().to_json().unwrap();
         json["vessel"]["propellant"] = json!(1e3);
         let mut v = Voyage::from_json(&json).unwrap();
         while v.docking().unwrap().0 != port {
@@ -1029,4 +1048,22 @@ fn the_solar_arrays_fold_for_docking_and_come_back() {
     // The station feeds the ship.
     assert_eq!(v.power().charge(), 1.0);
     assert!(v.power().wanted_open());
+}
+
+#[test]
+fn a_dock_with_a_ship_on_it_is_passed_over() {
+    // A day on which some dock of Harbor 1 is in use.
+    let mut v = (0..60)
+        .map(docked_mode_after)
+        .find(|v| !v.ports_taken(Site::Harbor1).is_empty())
+        .expect("a day with a ship at a dock");
+    let taken = v.ports_taken(Site::Harbor1)[0];
+    assert_ne!(v.docking().unwrap().0, taken, "the first choice");
+    v.choose_dock(taken);
+    assert_ne!(v.docking().unwrap().0, taken);
+    assert_eq!(v.hint(), Some(mission::traffic::TAKEN_HINT));
+    for _ in 0..8 {
+        v.next_dock(false);
+        assert!(!v.ports_taken(Site::Harbor1).contains(&v.docking().unwrap().0));
+    }
 }

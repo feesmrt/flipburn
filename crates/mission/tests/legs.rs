@@ -388,9 +388,13 @@ fn dock_at(v: &mut Voyage, port: Option<usize>) {
     warp(v, 1);
     v.toggle_docking();
     assert!(v.docking().is_some(), "{:?}", v.hint());
-    while port.is_some_and(|p| v.docking().unwrap().0 != p) {
-        v.next_dock(false);
+    // A taken dock is passed over, so this may not end.
+    for _ in 0..8 {
+        if port.is_some_and(|p| v.docking().unwrap().0 != p) {
+            v.next_dock(false);
+        }
     }
+    assert!(port.is_none_or(|p| v.docking().unwrap().0 == p), "{:?}", v.hint());
     v.aim(Aim::Target);
     let dt = 0.125;
     let mut time = 0.0;
@@ -549,11 +553,20 @@ fn docked_at_harbor() -> Value {
 #[test]
 fn the_departure_clears_the_station() {
     for (site, port) in [(Site::Harbor1, 0), (Site::Harbor1, 2), (Site::Depot2, 1)] {
-        let mut v = usual();
-        if site == Site::Depot2 {
-            let end = v.flight().track.end().t;
-            fly_to(&mut v, end + 60.0);
-        }
+        // Other ships use the docks too: the first flight that finds all of this station's free.
+        let arrive = |days: u32| {
+            let date = from_date(2035, 9, 10) + f64::from(days) * DAY;
+            let mut v = voyage_at(date, 0.3, DEPOT);
+            if site == Site::Depot2 {
+                let end = v.flight().track.end().t;
+                fly_to(&mut v, end + 60.0);
+            }
+            v
+        };
+        let mut v = (0..60)
+            .map(arrive)
+            .find(|v| v.ports_taken(site).is_empty())
+            .expect("a day with every dock free");
         dock_port(&mut v, port);
         refuel(&mut v);
         v.pending.destination = if site == Site::Harbor1 { DEPOT } else { HARBOR };

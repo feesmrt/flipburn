@@ -43,7 +43,7 @@
 //! - `FLIPBURN_SKY=center|anticenter|nebula1` to `nebula4|sun`: look at the sky towards the
 //!   galactic centre, the anticentre, a nebula of the sky or the Sun, `FLIPBURN_LOOK_SIDE` and `FLIPBURN_LOOK_UP` aside.
 //! - `FLIPBURN_VIEW=map`: the map instead of the ship view, with
-//!   `FLIPBURN_MAP_FOCUS=<body|ship|harbor|depot|ceresport|vestapost>`, `FLIPBURN_MAP_SELECT=<…>` (clicked object),
+//!   `FLIPBURN_MAP_FOCUS=<body|ship|harbor|depot|ceresport|vestapost|traffic<n>>`, `FLIPBURN_MAP_SELECT=<…>` (clicked object),
 //!   `FLIPBURN_MAP_DISTANCE` (m), `FLIPBURN_MAP_PITCH` and `FLIPBURN_MAP_YAW` (degrees).
 //!   Body names are the English ones.
 //!
@@ -362,7 +362,8 @@ fn chart_view(view: &mut View, game: &mut Game) {
         .into_iter()
         .find(|s| name.eq_ignore_ascii_case(s.0))
         .map(|s| Focus::Station(s.1));
-        ship.or(station).or_else(|| body_named(name).map(Focus::Body))
+        let other = name.strip_prefix("traffic").and_then(|n| n.parse().ok()).map(Focus::Traffic);
+        ship.or(station).or(other).or_else(|| body_named(name).map(Focus::Body))
     };
     let mut pose = view.cam.pose;
     pose.distance = number("FLIPBURN_MAP_DISTANCE").unwrap_or(pose.distance);

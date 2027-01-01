@@ -65,7 +65,7 @@ const MAX_VEL: f64 = 1e8;
 const MAX_ACCEL: f64 = 1e3;
 
 // Saved as index: new hints go to the end.
-const HINTS: [Text; 38] = [
+const HINTS: [Text; 39] = [
     HINT,
     SUN_HINT,
     OUTAGE_HINT,
@@ -104,6 +104,7 @@ const HINTS: [Text; 38] = [
     crate::mining::HULL_HINT,
     crate::mining::BEAM_HINT,
     defence::NO_AUTOMATIC_HINT,
+    crate::traffic::TAKEN_HINT,
 ];
 const MODES: [Mode; 4] = [Mode::Coast, Mode::Manual, Mode::Autopilot, Mode::Orbit];
 const ENDS: [End; 3] = [End::Done, End::Abort, End::Overheat];
@@ -177,6 +178,7 @@ impl Voyage {
             story,
             own: _,          // said by the game every frame
             trade_wanted: _, // a request of this frame
+            traffic: _,      // written below
         } = self;
         if crash.is_some() || vessel.impact().is_some() {
             return None;
@@ -239,6 +241,9 @@ impl Voyage {
         }
         if let Some(trade) = trade::write(trade) {
             out["trade"] = trade;
+        }
+        if let Some(traffic) = self.write_traffic() {
+            out["traffic"] = traffic;
         }
         if let Some(story) = write_story(story) {
             out["story"] = story;
@@ -358,6 +363,7 @@ impl Voyage {
             trade_wanted: false,
             mining,
             beam: None,
+            traffic: Default::default(),
             power,
             array_program: None,
             exercise: None,
@@ -410,6 +416,7 @@ impl Voyage {
         voyage.pending.g = voyage.capped(voyage.pending.g);
         voyage.apply_limits();
         voyage.sync_reference();
+        voyage.read_traffic(v.get("traffic"))?;
         // Without a saved path both are computed with the next one.
         if !voyage.prediction.is_empty() {
             voyage.preview_key = voyage.preview_key();

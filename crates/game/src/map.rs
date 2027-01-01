@@ -134,6 +134,10 @@ pub fn focus_position(voyage: &Voyage, focus: Option<Focus>) -> Option<sim::Vec3
         Focus::Ship => voyage.render_state().0.pos,
         Focus::Station(site) => voyage.station(site).state(voyage.clock().time()).pos,
         Focus::Body(body) => body.position(voyage.clock().time()),
+        Focus::Traffic(k) => {
+            let found = voyage.sails().into_iter().find(|s| s.ship == k);
+            found.map_or_else(|| voyage.render_state().0.pos, |s| s.pos)
+        }
     })
 }
 
@@ -501,6 +505,7 @@ pub fn draw(
         selected: view.selected,
         blocked: frame.blocked.clone(),
         plain: saving.0.plain(),
+        traffic_hidden: view.hide_traffic,
     };
     let mut chart = chart::draw(voyage, &eye, &style);
     frame.radar = close_range(voyage, &eye, &frame, &options);
@@ -623,6 +628,10 @@ pub fn panels(
         Focus::Station(site) => {
             let [r, g, b, _] = chart::HARBOR;
             Some((info::station(voyage, site, scan), [r, g, b]))
+        }
+        Focus::Traffic(k) => {
+            let [r, g, b, _] = chart::OTHER;
+            info::traffic(voyage, k).map(|panel| (panel, [r, g, b]))
         }
         Focus::Ship => None,
     });

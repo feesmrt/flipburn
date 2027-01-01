@@ -60,6 +60,7 @@ cargo run --release -p cli -- --g 0.3 --csv track.csv
 | `0` or `F1` | **help** (all keys, by topic) |
 | `Esc` | menu: save, load, settings |
 | `M` | map open / closed |
+| `.` (map) | [other ships](docs/src/guide/traffic.md) on / off |
 | `T` | [solar arrays](docs/src/guide/solar.md) open / folded |
 | `Space`, `↑` / `↓` | pause, time warp |
 | mouse drag, wheel | rotate, zoom |

@@ -22,6 +22,7 @@ where you type with your own layout. `Z` and `Y` both work for the next target.
 | drag | rotate the camera |
 | click on a dock's mark (ship view while docking) | choose that dock |
 | click (map) | select body, ship or station |
+| `.` | [other ships](traffic.md) on the map on / off |
 | `Tab` / `Shift`+`Tab` | map focus forward / back (during a swarm: next / previous rock; in the ship view while docking: next / previous dock) |
 
 ## Flight plan

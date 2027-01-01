@@ -8,6 +8,12 @@ save has another ship. `glb.rs` loads it, builds mipmaps in the
 background and only then shows it. The 32 thruster puffs
 are meshes from `mission::model`, placed by `mission::thrusters`.
 
+## Other ships
+
+`traffic.rs` shows the ships of `mission::traffic`: the models of the two nearest within 50 km
+(freed again, and freed by the saving map), beyond that a light and a streak. Their meshes cast no
+shadows: it is hardly seen, and with shadows two docked ships cost twice as much per frame.
+
 ## Engine jets
 
 `plume.wgsl` adds up the light of the gas along the view ray inside a tube behind

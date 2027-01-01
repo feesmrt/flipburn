@@ -175,16 +175,17 @@ own design, is built and then tried by the user.
       any order; Harbor 1 gives an emergency autopilot with at most 0.1 g, docking
       stays by hand. Feel and understandability still to be judged. Buying
       programs comes with trade (step 4)
-- [ ] 3. Asteroid belt, the real large asteroids (Ceres, Vesta, ...), stations on them;
-      the autopilot must fly around large asteroids and comets
+- [x] 3. Asteroid belt, the real large asteroids (Ceres, Vesta, Pallas, Hygiea), two stations;
+      the autopilot flies around planets and asteroids. Comets are not built
 - [x] 4. Goods and trade with profit, programs to buy, the story after the prologue
       (`docs/superpowers/specs/2026-12-31-trade-and-story-design.md`, book `guide/trade.md`): built;
-      markets of Ceres and Vesta wait for their stations; feel, balance and understandability
-      still to be judged
+      feel, balance and understandability still to be judged
 - [x] 5. Mining (`docs/superpowers/specs/2026-12-31-mining-design.md`, book `guide/mining.md`):
       four fields, guns break rocks, the tractor beam hauls the pieces in, chapter 8 or 25,000 Cr
       for its program. Feel, motion, balance and understandability still to be judged
-- [ ] 6. Other ships on real routes between the stations
+- [x] 6. Other ships on real routes between the stations
+      (`docs/superpowers/specs/2026-12-31-traffic-design.md`, `mission::traffic`, book
+      `guide/traffic.md`); real mouse, keyboard, looks in motion and balance still to be judged
 - [ ] 7. Larger programs that remember things: own autopilot, docking, trade routes
 
 ## Backlog (user's ideas, for later)

@@ -5,6 +5,7 @@ use mission::{
     Controls, Destination, Flight, FlightConfig, Voyage, leg::Refusal, station::Site,
     voyage::CAUGHT_HINT,
 };
+use serde_json::json;
 use sim::{Aim, Body, G0, Mode, ShipId, Vec3, ship::Ship, time::from_date};
 use std::{thread, time::Duration};
 
@@ -132,8 +133,22 @@ fn dock_everywhere(v: &mut Voyage, site: Site) {
                 v.advance(0.125);
             }
         }
+        keep_free(v, site, port);
         dock(v, port);
     }
+}
+
+/// Other ships use the docks too, and a taken one cannot be chosen. A save that has held the port
+/// since ever makes the ship concerned take another one.
+fn keep_free(v: &mut Voyage, site: Site, port: usize) {
+    if !v.ports_taken(site).contains(&port) {
+        return;
+    }
+    let mut json = v.to_json().unwrap();
+    let index = Site::ALL.iter().position(|&s| s == site);
+    json["traffic"] = json!({ "holds": [[index, port, -1e15, null]] });
+    *v = Voyage::from_json(&json).unwrap();
+    assert!(!v.ports_taken(site).contains(&port), "{site:?} {port}");
 }
 
 fn refuel(v: &mut Voyage) {
