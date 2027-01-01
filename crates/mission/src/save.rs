@@ -177,6 +177,7 @@ impl Voyage {
             story,
             own: _,          // said by the game every frame
             trade_wanted: _, // a request of this frame
+            autodock,
         } = self;
         if crash.is_some() || vessel.impact().is_some() {
             return None;
@@ -236,6 +237,9 @@ impl Voyage {
         }
         if let Some(mining) = crate::mining::write(mining, defence) {
             out["mining"] = mining;
+        }
+        if let Some(program) = autodock.write() {
+            out["program"] = program;
         }
         if let Some(trade) = trade::write(trade) {
             out["trade"] = trade;
@@ -351,7 +355,16 @@ impl Voyage {
             }
             None => Story::default(),
         };
+        let autodock = match v.get("program") {
+            Some(p) if stage == Stage::Open => {
+                crate::docking::program::Autodock::read(p, &vessel, clock.ticks)
+                    .ok_or_else(|| bad("program"))?
+            }
+            Some(_) => return Err(bad("program")),
+            None => Default::default(),
+        };
         let mut voyage = Voyage {
+            autodock,
             trade,
             story,
             own: Default::default(),
@@ -437,13 +450,18 @@ impl Voyage {
             None if departing => return Err(bad("leg")),
             None => {}
         }
-        // A loaded state is one to return to.
+        // A loaded state is one to return to, by hand: a program that has just wrecked the ship
+        // must not fly it again by itself.
         if !voyage.learning() {
+            let mut v = v.clone();
+            if let Some(object) = v.as_object_mut() {
+                object.remove("program");
+            }
             let docked = voyage.vessel.docked();
             voyage.legs.checkpoint = Some(Checkpoint {
                 dock: docked.is_some(),
                 since: docked.map(|d| d.since),
-                save: v.clone(),
+                save: v,
             });
         }
         Ok(voyage)

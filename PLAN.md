@@ -185,7 +185,10 @@ own design, is built and then tried by the user.
       four fields, guns break rocks, the tractor beam hauls the pieces in, chapter 8 or 25,000 Cr
       for its program. Feel, motion, balance and understandability still to be judged
 - [ ] 6. Other ships on real routes between the stations
-- [ ] 7. Larger programs that remember things: own autopilot, docking, trade routes
+- [ ] 7. Larger programs that remember things
+      (`docs/superpowers/specs/2026-12-31-large-programs-design.md`): the foundation and the
+      docking program are built (book `learning/docking-program.md`, feel and understandability
+      still to be judged); trade captain and own autopilot are open
 
 ## Backlog (user's ideas, for later)
 - **Own docking program (optional):** Write a program in Rust that docks the ship,

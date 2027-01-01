@@ -9,6 +9,7 @@ rust-version.workspace = true
 test-ship = ["sim/test-ship"]
 
 [dependencies]
+base64 = "0.22"
 lang = { path = "../lang" }
 sim = { path = "../sim" }
 # `float_roundtrip`: saves must come back bit for bit.

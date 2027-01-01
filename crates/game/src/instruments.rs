@@ -310,6 +310,8 @@ pub enum Switch {
     Hatch,
     /// The arrows at the ship.
     Arrows,
+    /// The player's docking program, in the free game of the story.
+    Program,
 }
 
 impl Switch {
@@ -318,6 +320,7 @@ impl Switch {
         match self {
             Self::Hatch => (layout::HATCH_BUTTON, "1"),
             Self::Arrows => (layout::ARROWS_BUTTON, "⇧G"),
+            Self::Program => (layout::PROGRAM_BUTTON, "8"),
         }
     }
 }
@@ -479,7 +482,7 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
     }
 
     // The buttons of the hatch camera and of the arrows, each with its name and key.
-    for switch in [Switch::Hatch, Switch::Arrows] {
+    for switch in [Switch::Hatch, Switch::Arrows, Switch::Program] {
         let node = Node { border: UiRect::all(Val::Px(1.0)), ..absolute() };
         let button = commands
             .spawn((Button, node, BackgroundColor(GROUND), BorderColor::all(Color::NONE)))
@@ -576,6 +579,7 @@ pub fn click(
             Switch::Arrows if keys::switchable(game.voyage(), ship.mode) => {
                 options.change(|s| s.arrows = !s.arrows);
             }
+            Switch::Program => game.voyage().toggle_program(),
             Switch::Hatch | Switch::Arrows => {}
         }
     }
@@ -809,11 +813,13 @@ pub fn update(
     // On the way in only 7 aims, and the hatch camera has its button beside it.
     let approach = voyage.approach().is_some();
     let in_hatch = ship.mode == CameraMode::Hatch;
+    let program_button = voyage.program_possible();
     // In the hatch view there are no arrows, so their button is not lit there.
     let arrows = options.settings.arrows && !in_hatch;
     let switched_on = |switch| match switch {
         Switch::Hatch => in_hatch,
         Switch::Arrows => arrows,
+        Switch::Program => voyage.program_flying(),
     };
     // While docking Shift means full force and the target aid lines the ship up with the port.
     let shown_aim = |index: usize| {
@@ -914,7 +920,8 @@ pub fn update(
             place(&mut node, r.min, Some(r.size));
             let mut new = node.clone();
             new.border_radius = BorderRadius::all(Val::Px((4.0 * s) as f32));
-            new.display = if approach { lit } else { Display::None };
+            let there = approach && (switch != Switch::Program || program_button);
+            new.display = if there { lit } else { Display::None };
             node.set_if_neq(new);
             let hover = interaction.is_some_and(|&i| i != Interaction::None);
             let on = switched_on(switch);
@@ -1161,6 +1168,7 @@ pub fn update(
                 let name = dock.map_or("", |d| match switch {
                     Switch::Hatch => d.hatch,
                     Switch::Arrows => d.arrows,
+                    Switch::Program => mission::docking::program::button_label(),
                 });
                 if text.0 != name {
                     text.0 = name.into();

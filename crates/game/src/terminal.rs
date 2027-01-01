@@ -135,6 +135,8 @@ pub struct Terminal {
     jump: bord::Jump,
     /// The field below the code shows the story so far.
     pub log: bool,
+    /// The name of a new file of the project being typed.
+    naming: Option<String>,
 }
 
 impl Terminal {
@@ -146,6 +148,7 @@ impl Terminal {
         (self.chat_scroll, self.chat_jump) = (0, true);
         self.jump.reset();
         self.log = false;
+        self.naming = None;
     }
 
     /// Removes a standing message.
@@ -179,6 +182,7 @@ impl Terminal {
     pub fn close(&mut self) {
         self.open = false;
         self.question = false;
+        self.naming = None;
         self.focus(false);
         self.stuck = self.held.iter().copied().filter(|&k| !is_modifier(k)).collect();
     }
@@ -229,6 +233,10 @@ pub fn apply(
         }
         return;
     }
+    if terminal.naming.is_some() {
+        name_file(command, terminal, state);
+        return;
+    }
     if command == E::Toggle {
         terminal.focus(!terminal.asking);
         return;
@@ -238,8 +246,11 @@ pub fn apply(
         chat::command(command, terminal, state, clipboard);
         return;
     }
-    let station = state.tab_mut();
-    let editor = &mut station.document.editor;
+    if command == E::Save {
+        save(terminal, state);
+        return;
+    }
+    let editor = &mut state.document_mut().editor;
     match command {
         E::Text(text) => editor.type_text(&text),
         E::NewLine => editor.newline(),
@@ -283,17 +294,55 @@ pub fn apply(
         E::Undo => editor.undo(),
         E::Redo => editor.redo(),
         E::Comment => editor.toggle_comment(),
-        E::Save => match station.document.save() {
-            Ok(text) => {
-                terminal.message = None;
-                if let Ok(computer) = &mut station.computer {
-                    computer.source_saved(&text);
+        E::Close => terminal.close(),
+        E::Save | E::Toggle => {}
+    }
+}
+
+/// Saves the text shown and starts building it.
+fn save(terminal: &mut Terminal, state: &mut State) {
+    let project = state.viewing_project;
+    match state.document_mut().save() {
+        Ok(text) => {
+            terminal.message = None;
+            match &mut state.project {
+                Some(shown) if project => shown.saved(),
+                _ => {
+                    if let Ok(computer) = &mut state.tab_mut().computer {
+                        computer.source_saved(&text);
+                    }
                 }
             }
-            Err(message) => terminal.message = Some(message),
-        },
-        E::Close => terminal.close(),
-        E::Toggle => {}
+        }
+        Err(message) => terminal.message = Some(message),
+    }
+}
+
+/// Keys while the name of a new file is asked for.
+fn name_file(command: EditCommand, terminal: &mut Terminal, state: &mut State) {
+    use EditCommand as E;
+    let Some(name) = &mut terminal.naming else { return };
+    match command {
+        E::Text(text) => {
+            // A little longer than a name may be, so that the refusal can say why.
+            name.extend(text.chars().filter(|c| !c.is_control()));
+            *name = name.chars().take(32).collect();
+        }
+        E::Backspace(_) => {
+            name.pop();
+        }
+        E::NewLine => {
+            let Some(project) = &mut state.project else { return };
+            match project.create(name) {
+                Ok(()) => terminal.switched(),
+                Err(why) => terminal.message = Some(why),
+            }
+        }
+        E::Close => {
+            terminal.naming = None;
+            terminal.message = None;
+        }
+        _ => {}
     }
 }
 
@@ -413,7 +462,7 @@ pub fn input(
         } else if over(plan.desk.info) {
             terminal.info_scroll = terminal.info_scroll.saturating_add_signed(whole as isize);
         } else {
-            state.tab_mut().document.editor.scroll_by(whole as isize);
+            state.document_mut().editor.scroll_by(whole as isize);
         }
         scroll.delta = Vec2::ZERO;
     }
@@ -487,6 +536,14 @@ pub enum Knob {
     Source,
     /// The story so far, in place of the tasks.
     Log,
+    /// From the chapters to the docking project.
+    Projects,
+    /// And back.
+    Chapters,
+    /// A file of the project.
+    ProjectFile(usize),
+    /// A new file of the project.
+    NewFile,
 }
 
 /// The program that can be bought for a system.
@@ -512,8 +569,7 @@ const FOOT: [Knob; 5] = [Knob::Save, Knob::Tip, Knob::Template, Knob::Extern, Kn
 
 /// Caption of a button for the current state.
 fn label(knob: Knob, state: &State, mac: bool, asking: bool, bought: bool) -> String {
-    let document = &state.tab().document;
-    let question = document.has_conflict();
+    let question = state.document().has_conflict();
     match knob {
         Knob::Save if mac => t!("Speichern und starten (Cmd+S)", "Save and run (Cmd+S)").into(),
         Knob::Save => t!("Speichern und starten (Strg+S)", "Save and run (Ctrl+S)").into(),
@@ -527,8 +583,18 @@ fn label(knob: Knob, state: &State, mac: bool, asking: bool, bought: bool) -> St
         Knob::Source if bought => t!("Gekauft", "Bought").into(),
         Knob::Source => t!("Eigenes", "Own").into(),
         Knob::Log => t!("Funk", "Log").into(),
+        Knob::Projects => t!("Projekte", "Projects").into(),
+        Knob::Chapters => t!("< Kapitel", "< Chapters").into(),
+        Knob::NewFile => t!("+ Neue Datei", "+ New file").into(),
+        Knob::ProjectFile(index) => {
+            let file = state.project.as_ref().and_then(|p| p.files().get(index));
+            file.map_or_else(String::new, |f| {
+                let dirty = if f.document.is_unsaved() { " *" } else { "" };
+                format!("{}{dirty}", f.name)
+            })
+        }
         Knob::Tip | Knob::AskTip => {
-            let next = state.session.next_tip(state.active);
+            let next = next_tip(state);
             next.map_or_else(
                 || t!("Keine Tipps", "No hints").into(),
                 |n| t!(format!("Tipp {n}"), format!("Hint {n}")),
@@ -545,6 +611,14 @@ fn label(knob: Knob, state: &State, mac: bool, asking: bool, bought: bool) -> St
         Knob::No if question => t!("Neuen Stand laden", "Load the new version").into(),
         Knob::Yes => t!("Ja, Vorlage", "Yes, template").into(),
         Knob::No => t!("Abbrechen", "Cancel").into(),
+    }
+}
+
+/// The number of the next hint for what is shown.
+fn next_tip(state: &State) -> Option<usize> {
+    match state.shown_project() {
+        Some(project) => project.next_tip(),
+        None => state.session.next_tip(state.active),
     }
 }
 
@@ -582,7 +656,10 @@ pub fn pointer(
                 Some(EditCommand::Close)
             }
             Knob::Tip => {
-                state.session.reveal_tip(state.active);
+                match &mut state.project {
+                    Some(project) if state.viewing_project => project.reveal_tip(),
+                    _ => state.session.reveal_tip(state.active),
+                }
                 // The hint is shown below the conversation.
                 if terminal.plan.as_ref().is_some_and(|p| p.overlay) {
                     terminal.focus(false);
@@ -621,6 +698,31 @@ pub fn pointer(
                 }
                 None
             }
+            Knob::Projects => {
+                state.show_project(game.voyage());
+                terminal.switched();
+                None
+            }
+            Knob::Chapters => {
+                state.viewing_project = false;
+                terminal.switched();
+                None
+            }
+            Knob::ProjectFile(index) => {
+                if let Some(project) = &mut state.project
+                    && project.current() != index
+                {
+                    project.select(index);
+                    terminal.switched();
+                }
+                None
+            }
+            Knob::NewFile => {
+                terminal.focus(false);
+                terminal.naming = Some(String::new());
+                terminal.message = None;
+                None
+            }
             Knob::TabButton(system) => {
                 if system != state.active && state.session.is_unlocked(system) {
                     state.active = system;
@@ -629,11 +731,11 @@ pub fn pointer(
                 None
             }
             Knob::Template => {
-                terminal.question = !state.tab().document.has_conflict();
+                terminal.question = !state.document().has_conflict();
                 None
             }
             Knob::Extern => {
-                if state.tab().document.is_unsaved() {
+                if state.document().is_unsaved() {
                     terminal.message = Some(
                         t!(
                             "Außen siehst du den gespeicherten Stand. Das Ungespeicherte steht \
@@ -643,21 +745,21 @@ pub fn pointer(
                         .into(),
                     );
                 }
-                state.open(state.active);
+                state.open_shown();
                 None
             }
-            Knob::Yes if state.tab().document.has_conflict() => {
-                state.tab_mut().document.keep_mine();
+            Knob::Yes if state.document().has_conflict() => {
+                state.document_mut().keep_mine();
                 terminal.message = None;
                 None
             }
-            Knob::No if state.tab().document.has_conflict() => {
-                state.tab_mut().document.take_external();
+            Knob::No if state.document().has_conflict() => {
+                state.document_mut().take_external();
                 terminal.message = None;
                 None
             }
             Knob::Yes => {
-                state.tab_mut().document.reset_to_template();
+                state.document_mut().reset_to_template();
                 terminal.question = false;
                 None
             }
@@ -692,7 +794,7 @@ pub fn pointer(
         return;
     }
     let (row, column) = plan.cell(at);
-    let editor = &mut state.tab_mut().document.editor;
+    let editor = &mut state.document_mut().editor;
     let absolute_row = editor.top_row().saturating_add_signed(row);
     if buttons.just_pressed(MouseButton::Left) && inside(plan.desk.editor, at) && !terminal.question
     {
@@ -722,6 +824,14 @@ pub fn pointer(
 /// Updates the error line in the editor and returns the status with the line as it is now (the
 /// saved line number may have shifted).
 pub fn mark(state: &mut State) -> Option<RunState> {
+    if state.viewing_project
+        && let Some(project) = &mut state.project
+    {
+        let place = project.error_line().map(|(source, line)| (source.to_string(), line));
+        let editor = &mut project.document_mut().editor;
+        editor.set_error_line(place.as_ref().map(|(source, line)| (source.as_str(), *line)));
+        return None;
+    }
     let station = state.tab_mut();
     let computer = station.computer.as_ref().ok()?;
     let mut status = computer.status();
@@ -866,7 +976,9 @@ pub fn setup(mut commands: Commands) {
     // All buttons; which are visible is decided per frame.
     let tabs = System::ALL.map(Knob::TabButton);
     let others = [Knob::Yes, Knob::No, Knob::Switch, Knob::Source, Knob::Log];
-    for knob in FOOT.into_iter().chain(others).chain(tabs) {
+    let project = (0..bord::docking::MAX_FILES).map(Knob::ProjectFile);
+    let project = project.chain([Knob::Projects, Knob::Chapters, Knob::NewFile]);
+    for knob in FOOT.into_iter().chain(others).chain(tabs).chain(project) {
         spawn_knob(&mut commands, knob, panel);
     }
 }
@@ -963,7 +1075,13 @@ fn info_lines(
         terminal: true,
     };
     // Scrolled instead of shortened, hence no height limit.
-    let mut sheet = state.session.sheet(&panel, width, f64::INFINITY, size, size / 12.0);
+    let mut sheet = match state.shown_project() {
+        Some(project) => {
+            let columns = (width / (0.6 * size)) as usize;
+            Sheet { font_px: size, lines: project.lines(columns), shortened: 0 }
+        }
+        None => state.session.sheet(&panel, width, f64::INFINITY, size, size / 12.0),
+    };
     // A message goes on top, wrapped at word boundaries.
     if let Some(message) = &terminal.message {
         let column_count = (width / (0.6 * sheet.font_px)) as usize;
@@ -1059,10 +1177,12 @@ pub fn draw(
     let mac = cfg!(target_os = "macos");
     let crashed = game.voyage().crash().is_some();
     let voyage = game.voyage();
-    let source =
-        bought_for(outage.state().active).filter(|&p| voyage.trade().is_some_and(|t| t.owns(p)));
+    let in_project = outage.state().viewing_project;
+    let source = bought_for(outage.state().active)
+        .filter(|&p| !in_project && voyage.trade().is_some_and(|t| t.owns(p)));
     let bought = source.is_some_and(|p| voyage.bought(p));
     let free = voyage.trade().is_some();
+    let open = voyage.stage() == mission::Stage::Open;
     let story: Vec<(&str, &str)> =
         voyage.story_log().log().iter().map(|m| (m.sender(), m.text())).collect();
     let values = game.voyage().steering();
@@ -1071,7 +1191,10 @@ pub fn draw(
     // A new error also brings its line into view.
     let problem = match &status {
         Some(RunState::Problem(f) | RunState::Crashed(f)) => Some(f.explanation.clone()),
-        _ => None,
+        _ => match state.shown_project().map(bord::docking::Project::state) {
+            Some(bord::docking::State::Problem(f, _)) => Some(f.explanation),
+            _ => None,
+        },
     };
 
     let l = options.layout([f64::from(window_size.x), f64::from(window_size.y)]);
@@ -1087,7 +1210,13 @@ pub fn draw(
         Readouts::None
     };
     let side = l.talk(below, readouts);
-    let question = if state.tab().document.has_conflict() {
+    let naming = terminal.naming.as_ref().map(|name| {
+        t!(
+            format!("Name der neuen Datei: {name}_\n(Enter: anlegen, Esc: abbrechen)"),
+            format!("Name of the new file: {name}_\n(Enter: create, Esc: cancel)")
+        )
+    });
+    let question = if state.document().has_conflict() {
         Some(t!(
             "Die Datei wurde außerhalb geändert. Welcher Stand soll gelten?",
             "The file was changed outside the game. Which version should count?"
@@ -1106,7 +1235,12 @@ pub fn draw(
         let asking = terminal.asking;
         knobs.iter().map(|&k| label(k, state, mac, asking, bought).chars().count()).collect()
     };
+    // The template of a helper file is empty, restoring it would only delete.
+    let helper = state.shown_project().is_some_and(|p| p.current() != 0);
     let mut foot = FOOT.to_vec();
+    if helper {
+        foot.retain(|&k| k != Knob::Template);
+    }
     // Same length whether "Ask" or "To code": nothing jumps.
     if side.is_none() {
         // Same length whether "Ask" or "To code": nothing jumps.
@@ -1115,17 +1249,24 @@ pub fn draw(
     if source.is_some() {
         foot.push(Knob::Source);
     }
-    if free {
+    if free && !in_project {
         foot.push(Knob::Log);
     }
-    let tabs: Vec<Knob> = System::ALL
-        .into_iter()
-        .filter(|&s| state.session.is_unlocked(s))
-        .map(Knob::TabButton)
-        .collect();
+    let tabs: Vec<Knob> = if let Some(project) = state.shown_project() {
+        let files = (0..project.files().len()).map(Knob::ProjectFile);
+        [Knob::Chapters].into_iter().chain(files).chain([Knob::NewFile]).collect()
+    } else {
+        System::ALL
+            .into_iter()
+            .filter(|&s| state.session.is_unlocked(s))
+            .map(Knob::TabButton)
+            .chain(open.then_some(Knob::Projects))
+            .collect()
+    };
     let mut foot_lengths = lengths(&foot);
     if side.is_none() {
-        foot_lengths[FOOT.len()] = to_code().len();
+        let switch = foot.iter().position(|&k| k == Knob::Switch).unwrap_or(0);
+        foot_lengths[switch] = to_code().len();
     }
     let desk = l.desk(&foot_lengths, &lengths(&tabs));
     let talk_area = side.or_else(|| terminal.asking.then(|| desk.over()));
@@ -1134,9 +1275,11 @@ pub fn draw(
     let cw = 0.6 * font;
     let lh = (1.35 * font).round();
     let lift = 0.5 * (lh - 1.2 * font);
-    let (system, task) = (state.active, state.session.open_task(state.active));
-    let document = &mut state.tab_mut().document;
-    terminal.jump.follow(system, task, document);
+    if !in_project {
+        let (system, task) = (state.active, state.session.open_task(state.active));
+        terminal.jump.follow(system, task, &mut state.tab_mut().document);
+    }
+    let document = state.document_mut();
     let digits = document.editor.line_count().to_string().len().max(2);
     let gutter = (digits + 1) as f64 * cw;
     let rows = ((desk.editor.size[1] / lh) as usize).clamp(1, ROWS);
@@ -1178,7 +1321,7 @@ pub fn draw(
         place(&mut node, true, local(r));
     }
 
-    let editor = &state.tab().document.editor;
+    let editor = &state.document().editor;
     let chars = editor.chars();
     let wrapped = editor.rows();
     let top_row = editor.top_row();
@@ -1279,15 +1422,19 @@ pub fn draw(
 
     // Below the code: explanation, task, values and hints.
     let info_font = (l.font(11.5).max(10.5) * desk.text).max(9.5);
-    let values = values.filter(|_| state.active == System::Attitude);
+    let values = values.filter(|_| state.active == System::Attitude && !in_project);
     let mut sheet =
         info_lines(terminal, state, status.as_ref(), values, desk.info.size[0], info_font);
-    if terminal.log && free {
+    if terminal.log && free && !in_project {
         sheet.lines = log_lines(&story, desk.info.size[0], sheet.font_px);
     }
     let heights: Vec<f64> =
         sheet.lines.iter().take(INFO_LINES).map(|z| z.height(sheet.font_px)).collect();
-    let progress = (problem, state.session.tip_state(state.active));
+    let tips = match state.shown_project() {
+        Some(project) => project.tip_state(),
+        None => state.session.tip_state(state.active),
+    };
+    let progress = (problem, tips);
     // If not everything fits, the note about it needs a line of its own.
     let more_height = 1.25 * info_font;
     let room = if heights.iter().sum::<f64>() > desk.info.size[1] {
@@ -1314,9 +1461,16 @@ pub fn draw(
     terminal.info_scroll = terminal.info_scroll.min(limit);
     let first = terminal.info_scroll;
 
-    let name = state.tab().document.is_unsaved();
-    let file = state.active.chapter().file;
-    let (word, word_tone) = bord::status_word(status.as_ref());
+    let name = state.document().is_unsaved();
+    let file = match state.shown_project() {
+        Some(p) => format!("{}/{}", bord::docking::FOLDER, p.file().name),
+        None => state.active.chapter().file.into(),
+    };
+    let file = file.as_str();
+    let (word, word_tone) = match state.shown_project() {
+        Some(project) => project.status_word(),
+        None => bord::status_word(status.as_ref()),
+    };
     let (word, word_color) = if crashed {
         (t!("ZERSTÖRT · Esc, R", "DESTROYED · Esc, R"), RED)
     } else {
@@ -1359,7 +1513,8 @@ pub fn draw(
             };
             write(&mut text, &mut tf, &mut tint, &wanted, font, color);
         } else if let Some(&InfoLine(i)) = line {
-            let z = sheet.lines.get(i).filter(|_| i >= first && question.is_none());
+            let covered = question.is_some() || naming.is_some();
+            let z = sheet.lines.get(i).filter(|_| i >= first && !covered);
             let top: f64 = heights.get(first..i).map_or(0.0, |h| h.iter().sum());
             // Only whole lines.
             let z = z.filter(|_| top + heights[i] <= room + 0.5);
@@ -1374,21 +1529,26 @@ pub fn draw(
                 }
             }
         } else if more.is_some() {
-            let below = first < limit && question.is_none();
+            let below = first < limit && question.is_none() && naming.is_none();
             let w = 0.6 * info_font * (more_text().chars().count() + 1) as f64;
             let pos = [desk.info.size[0] - w, desk.info.size[1] - more_height];
             at(&mut node, below, pos[0], pos[1]);
             write(&mut text, &mut tf, &mut tint, more_text(), info_font, AMBER);
         } else if ask.is_some() {
-            at(&mut node, question.is_some(), 0.0, 4.0 * s);
-            if let Some(q) = question {
+            let prompt = naming.as_deref().or(question);
+            at(&mut node, prompt.is_some(), 0.0, 4.0 * s);
+            if let Some(naming) = &naming {
+                let message = terminal.message.as_deref().unwrap_or("");
+                let columns = (desk.info.size[0] / (0.6 * head_font)) as usize;
+                let wanted = format!("{naming}\n{}", wrap(message, columns));
+                write(&mut text, &mut tf, &mut tint, &wanted, head_font, AMBER);
+            } else if let Some(q) = question {
                 let column_count = (desk.info.size[0] / (0.6 * head_font)) as usize;
                 let wanted = wrap(q, column_count);
                 write(&mut text, &mut tf, &mut tint, &wanted, head_font, AMBER);
             }
         } else if let Some(&KnobText(knob)) = knob {
-            let dim = matches!(knob, Knob::Tip | Knob::AskTip)
-                && state.session.next_tip(state.active).is_none();
+            let dim = matches!(knob, Knob::Tip | Knob::AskTip) && next_tip(state).is_none();
             let color = if dim { DIM.with_alpha(0.45) } else { ICE };
             let wanted = label(knob, state, mac, asking, bought);
             write(&mut text, &mut tf, &mut tint, &wanted, desk.button_font, color);
@@ -1407,7 +1567,15 @@ pub fn draw(
         }
         let r = match foot.iter().position(|&k| k == knob) {
             Some(i) => Some(local(desk.buttons[i])),
-            None if matches!(knob, Knob::TabButton(_)) => {
+            None if matches!(
+                knob,
+                Knob::TabButton(_)
+                    | Knob::Projects
+                    | Knob::Chapters
+                    | Knob::ProjectFile(_)
+                    | Knob::NewFile
+            ) =>
+            {
                 tabs.iter().position(|&k| k == knob).map(|i| local(desk.tabs[i]))
             }
             None if knob == Knob::Switch => None,
@@ -1430,7 +1598,11 @@ pub fn draw(
         new.border_radius = BorderRadius::all(px(4.0 * s));
         node.set_if_neq(new);
         let hover = *interaction != Interaction::None;
-        let main = knob == Knob::Save && name || knob == Knob::TabButton(state.active);
+        let active = match state.shown_project() {
+            Some(project) => Knob::ProjectFile(project.current()),
+            None => Knob::TabButton(state.active),
+        };
+        let main = knob == Knob::Save && name || knob == active;
         let base = if main { TEAL.with_alpha(0.22) } else { ICE.with_alpha(0.05) };
         bg.set_if_neq(BackgroundColor(if hover { ICE.with_alpha(0.16) } else { base }));
         border.set_if_neq(BorderColor::all(if main { TEAL } else { ICE.with_alpha(0.3) }));

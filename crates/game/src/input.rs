@@ -34,7 +34,7 @@ use sim::{Aim, Vec3 as DVec3, time::DAY};
 /// - Space pause, Up / Down faster / slower time.
 /// - P autopilot or manual control, N coast, 4 orbit autopilot, G docking mode (docked: undock).
 /// - 5 to 9 pointing aids (Shift on 7 to 9: opposite direction); docked, the services of the
-///   station.
+///   station. On the way into a dock 8 starts and stops the player's docking program.
 /// - Shift+G, in the ship view while docking: arrows at the ship on / off (remembered in the
 ///   settings).
 /// - Comma switch the reference of speed, prograde and retrograde between orbit and station,
@@ -131,6 +131,9 @@ pub fn keys(
         }
         if voyage.docked() {
             voyage.serve(service);
+        } else if key == KeyCode::Digit8 && voyage.program_possible() {
+            // On the way in, 8 hands the ship to the player's docking program.
+            voyage.toggle_program();
         } else {
             voyage.aim(if shift { opposite } else { aim });
         }

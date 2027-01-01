@@ -39,7 +39,7 @@ use crate::{
 };
 use bevy::{prelude::*, text::FontSize};
 use bord::{
-    BoardComputer, LINE_HEIGHT, Progress, Readout, RunState, Session, Sheet, System, Tone,
+    BoardComputer, LINE_HEIGHT, Progress, Readout, RunState, Session, Sheet, System, Tone, docking,
     saves::{self, Learning},
 };
 use lang::t;
@@ -48,6 +48,7 @@ use mission::{
     array_control::ArrayProgram,
     burn::{self, End},
     defence::Gunner,
+    docking::program::Offer,
     hud,
     layout::Layout,
     light,
@@ -173,6 +174,10 @@ pub struct State {
     stations: Vec<Station>,
     /// The tab in the terminal.
     pub active: System,
+    /// The docking project of the free game, once its folder is there or it is shown.
+    pub project: Option<docking::Project>,
+    /// The terminal shows the project instead of the chapter of `active`.
+    pub viewing_project: bool,
     /// The chapter the tab was last switched to.
     chapter: System,
     /// Tasks, progress and messages.
@@ -273,6 +278,8 @@ impl State {
         Self {
             stations,
             active: session.current(),
+            project: None,
+            viewing_project: false,
             chapter: session.current(),
             session,
             folder,
@@ -333,9 +340,11 @@ impl State {
         result
     }
 
-    /// Deletes programs and progress and starts with the templates.
+    /// Deletes programs and progress and starts with the templates. The docking project moves
+    /// aside instead.
     pub fn erase(&mut self) -> std::io::Result<()> {
         self.stations.clear();
+        (self.project, self.viewing_project) = (None, false);
         let result = saves::erase(&self.folder);
         self.reload();
         result
@@ -363,12 +372,20 @@ impl State {
                 computer.language_changed();
             }
         }
+        for file in self.project.iter_mut().flat_map(docking::Project::files_mut) {
+            if let Err(why) = file.document.follow_language() {
+                failed.push(format!("{}: {why}", file.name));
+            }
+        }
         self.since_scan = SCAN;
         failed
     }
 
     /// An unlocked program is not yet compiled or not yet in the ship.
     pub fn translating(&self) -> bool {
+        if self.project.as_ref().is_some_and(docking::Project::translating) {
+            return true;
+        }
         System::ALL.into_iter().filter(|&s| self.session.is_unlocked(s)).any(|s| {
             let station = self.station(s);
             station
@@ -421,6 +438,67 @@ impl State {
         &mut self.stations[self.active.number()]
     }
 
+    /// The text the terminal shows: a file of the project or that of the chapter.
+    pub fn document(&self) -> &bord::Document {
+        match &self.project {
+            Some(project) if self.viewing_project => project.document(),
+            _ => &self.tab().document,
+        }
+    }
+
+    /// The same, to edit it.
+    pub fn document_mut(&mut self) -> &mut bord::Document {
+        match &mut self.project {
+            Some(project) if self.viewing_project => project.document_mut(),
+            _ => &mut self.stations[self.active.number()].document,
+        }
+    }
+
+    /// The project, while the terminal shows it.
+    pub fn shown_project(&self) -> Option<&docking::Project> {
+        self.project.as_ref().filter(|_| self.viewing_project)
+    }
+
+    /// Opens the project, creating its folder and the template the first time. Shows it; a
+    /// failure becomes a notice.
+    pub fn show_project(&mut self, voyage: &Voyage) {
+        self.open_project(voyage);
+        self.viewing_project = self.project.is_some();
+    }
+
+    fn open_project(&mut self, voyage: &Voyage) {
+        if self.project.is_some() {
+            return;
+        }
+        match docking::Project::open(&self.folder, voyage.ship_id()) {
+            Ok(project) => self.project = Some(project),
+            Err(e) => self.session.notice_localized(|| {
+                t!(
+                    format!("Projektordner nicht angelegt: {e}"),
+                    format!("Could not create the project folder: {e}")
+                )
+            }),
+        }
+    }
+
+    /// The docking program of the free game: watched, built, tried and offered to the ship.
+    fn tend_project(&mut self, voyage: &mut Voyage) {
+        if voyage.stage() != Stage::Open {
+            return;
+        }
+        if self.project.is_none() && self.folder.join(docking::FOLDER).is_dir() {
+            self.open_project(voyage);
+        }
+        let offer = match &mut self.project {
+            Some(project) => {
+                project.poll(voyage.ship_id());
+                project.offer()
+            }
+            None => Offer::Unavailable,
+        };
+        voyage.set_docking_program(offer);
+    }
+
     /// Dismisses the message shown: the story's, else the board computer's.
     fn dismiss_message(&mut self, voyage: &mut Voyage) {
         if voyage.story_message().is_some() {
@@ -471,6 +549,7 @@ impl State {
         if voyage.stage() == Stage::Outage && self.session.prologue_done() {
             voyage.open_up();
         }
+        self.tend_project(voyage);
         let done = |system| self.session.is_done(system);
         voyage.set_own_solved([done(System::Scanner), done(System::Solar), done(System::Defence)]);
         let beam_done = done(System::Tractor);
@@ -889,8 +968,9 @@ impl State {
     }
 
     /// Starts the external editor without waiting; errors come through `open_errors`.
-    pub fn open(&self, system: System) {
-        let (file, errors) = (self.station(system).file.clone(), self.open_errors.0.clone());
+    pub fn open_shown(&self) {
+        let file = self.shown_project().map_or_else(|| self.tab().file.clone(), |p| p.path());
+        let errors = self.open_errors.0.clone();
         thread::spawn(move || {
             let (program, args) = bord::open_command(std::env::consts::OS, &file);
             let result = Command::new(program)
@@ -1372,6 +1452,7 @@ pub fn connect(
     // A project introduces itself when its tab is first open.
     let project = state.active.number().checked_sub(System::PROLOGUE);
     if terminal.open
+        && !state.viewing_project
         && state.session.is_unlocked(state.active)
         && project.is_some_and(|n| voyage.open_project_tab(n))
     {
@@ -1389,6 +1470,10 @@ pub fn connect(
             conflict = station.file.file_name().map(|n| n.to_string_lossy().into_owned());
         }
         station.warned = now;
+    }
+    // A chapter takes the terminal again when a new one comes.
+    if state.chapter != state.session.current() && !terminal.open {
+        state.viewing_project = false;
     }
     if let Some(file) = conflict {
         state.session.notice_localized(|| {
@@ -1467,8 +1552,12 @@ pub(crate) fn check(
 /// `Update`.
 pub(crate) fn flush(mut outage: ResMut<Outage>, mut exit: MessageReader<AppExit>) {
     if exit.read().count() > 0 {
-        for station in &mut outage.state().stations {
+        let state = outage.state();
+        for station in &mut state.stations {
             station.document.back_up();
+        }
+        for file in state.project.iter_mut().flat_map(docking::Project::files_mut) {
+            file.document.back_up();
         }
     }
 }

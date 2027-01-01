@@ -748,10 +748,89 @@ impl History {
     }
 }
 
+/// A history, wrapped for `column_count` characters (at least 10).
+fn wrapped(history: &History, column_count: usize) -> Vec<ChatLine> {
+    let column_count = column_count.max(10);
+    let mut out = Vec::new();
+    for entry in &history.entries {
+        let role = if entry.from_player { Role::Player } else { Role::BoardComputer };
+        if !out.is_empty() {
+            out.push(ChatLine { text: String::new(), role });
+        }
+        for paragraph in &entry.paragraphs {
+            match paragraph {
+                Paragraph::Text(text) => out.extend(
+                    wrap_words(text, column_count).into_iter().map(|text| ChatLine { text, role }),
+                ),
+                Paragraph::Code(code) => out.extend(
+                    code.lines()
+                        .flat_map(|l| wrap_code(l, column_count))
+                        .map(|text| ChatLine { text, role: Role::Code }),
+                ),
+            }
+        }
+    }
+    out
+}
+
+/// The building blocks the docking project offers.
+pub const PROJECT_TOPICS: [Topic; 5] =
+    [Topic::Enum, Topic::Match, Topic::Struct, Topic::Method, Topic::Optional];
+
+/// The answer to a free question about the docking project.
+fn project_answer(question: &str, problem: Option<&Problem>) -> Answer {
+    let words = words(question);
+    let mentions =
+        |phrases: Phrases| phrases.get().iter().any(|w| match_score(&words, w).is_some());
+    let topics = PROJECT_TOPICS.to_vec();
+    let text = |text: &str| Answer {
+        paragraphs: vec![text_paragraph(text)],
+        topics: PROJECT_TOPICS.to_vec(),
+    };
+    if problem.is_some() && (mentions(DOING_WRONG) || mentions(TROUBLE)) {
+        let context = Context { system: System::Tractor, task: None, problem };
+        return Answer { topics, ..problem_answer(&context) };
+    }
+    const SHIP: Phrases = Phrases {
+        de: &["ship", "schiff", "order", "steer", "push", "turn"],
+        en: &["ship", "order", "steer", "push", "turn"],
+    };
+    // A question about a word of the language goes to the lexicon.
+    let hit = Topic::ALL
+        .into_iter()
+        .filter_map(|t| {
+            let points =
+                t.entry().words.get().iter().filter_map(|w| match_score(&words, w)).max()?;
+            Some((points, t))
+        })
+        .max_by_key(|f| (f.0, std::cmp::Reverse(f.1 as usize)));
+    if mentions(SHIP) {
+        return text(t!(
+            "ship sagt dir, wo die Luke ist (pos, velocity, von 0 = am Port aus) und wie weit das \
+             Schiff noch drehen muss (turn, rates, angle). Du antwortest mit Order::Nothing oder \
+             Order::Steer { turn, push, thrust }. Alle Werte stehen unter Projekte im Buch.",
+            "ship tells you where the hatch is (pos, velocity, from 0 = at the port) and how far \
+             the ship still has to turn (turn, rates, angle). You answer with Order::Nothing or \
+             Order::Steer { turn, push, thrust }. All values are in the book under Projects."
+        ));
+    }
+    if let Some((_, topic)) = hit {
+        return Answer { topics, ..topic_answer(topic) };
+    }
+    text(t!(
+        "Für dein Andockprogramm stehen die Aufgaben und Tipps unter dem Code. Frag mich nach \
+         enum, match, struct, self oder nach ship und Order.",
+        "The tasks and hints for your docking program are below the code. Ask me about enum, \
+         match, struct, self, or about ship and Order."
+    ))
+}
+
 /// One history per system and one input line.
 #[derive(Clone, Debug, Default)]
 pub struct Conversation {
     histories: [History; System::COUNT],
+    /// The one of the docking project.
+    project: History,
     input: Vec<char>,
     cursor: usize,
 }
@@ -935,6 +1014,57 @@ impl Conversation {
         history.suggestions = reply.topics;
     }
 
+    /// Asks about the docking project: the building blocks from the lexicon, what the ship says
+    /// to the program, or the current problem.
+    pub fn ask_project(&mut self, question: &str, problem: Option<&Problem>) {
+        let question: String = sanitize(question.trim())
+            .into_iter()
+            .take(INPUT)
+            .map(|c| if c == '\n' { ' ' } else { c })
+            .collect();
+        let reply = project_answer(&question, problem);
+        self.remember_project(question, reply);
+    }
+
+    /// [`Conversation::ask_project`] with what is in the input line.
+    pub fn submit_project(&mut self, problem: Option<&Problem>) {
+        let question = self.input();
+        if !question.trim().is_empty() {
+            self.clear();
+            self.ask_project(&question, problem);
+        }
+    }
+
+    /// A clicked building block in the project.
+    pub fn explain_in_project(&mut self, topic: Topic) {
+        let mut reply = topic_answer(topic);
+        reply.topics = PROJECT_TOPICS.into_iter().filter(|&t| t != topic).collect();
+        let title = topic.entry().title;
+        let question = t!(format!("Erklär mir: {title}"), format!("Explain: {title}"));
+        self.remember_project(question, reply);
+    }
+
+    /// The button that explains the current error of the project.
+    pub fn explain_project_problem(&mut self, problem: &Problem) {
+        let question = t!("Erklär den Fehler", "Explain the error").into();
+        let context = Context { system: System::Tractor, task: None, problem: Some(problem) };
+        let mut reply = problem_answer(&context);
+        reply.topics = PROJECT_TOPICS.to_vec();
+        self.remember_project(question, reply);
+    }
+
+    fn remember_project(&mut self, question: String, reply: Answer) {
+        let history = &mut self.project;
+        history.push(Entry { from_player: true, paragraphs: vec![text_paragraph(question)] });
+        history.push(Entry { from_player: false, paragraphs: reply.paragraphs });
+        history.suggestions = reply.topics;
+    }
+
+    /// The history of the project, wrapped like [`Conversation::lines`].
+    pub fn project_lines(&self, column_count: usize) -> Vec<ChatLine> {
+        wrapped(&self.project, column_count)
+    }
+
     /// The suggestions of the latest answer.
     pub fn suggestions(&self, system: System) -> &[Topic] {
         &self.histories[system.number()].suggestions
@@ -942,29 +1072,7 @@ impl Conversation {
 
     /// The history, wrapped for `column_count` characters (at least 10).
     pub fn lines(&self, system: System, column_count: usize) -> Vec<ChatLine> {
-        let column_count = column_count.max(10);
-        let mut out = Vec::new();
-        for entry in &self.histories[system.number()].entries {
-            let role = if entry.from_player { Role::Player } else { Role::BoardComputer };
-            if !out.is_empty() {
-                out.push(ChatLine { text: String::new(), role });
-            }
-            for paragraph in &entry.paragraphs {
-                match paragraph {
-                    Paragraph::Text(text) => out.extend(
-                        wrap_words(text, column_count)
-                            .into_iter()
-                            .map(|text| ChatLine { text, role }),
-                    ),
-                    Paragraph::Code(code) => out.extend(
-                        code.lines()
-                            .flat_map(|l| wrap_code(l, column_count))
-                            .map(|text| ChatLine { text, role: Role::Code }),
-                    ),
-                }
-            }
-        }
-        out
+        wrapped(&self.histories[system.number()], column_count)
     }
 }
 
