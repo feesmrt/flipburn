@@ -1746,6 +1746,7 @@ fn draw(
     mut game: ResMut<Game>,
     mut outage: ResMut<Outage>,
     (terminal, options): (Res<Terminal>, Res<Options>),
+    (time, mut reminder): (Res<Time<Real>>, Local<bord::Reminder>),
     camera: Single<&Camera, With<ShipCamera>>,
     mut panel: Single<&mut Node, With<Panel>>,
     mut texts: Query<
@@ -1769,7 +1770,12 @@ fn draw(
 ) {
     let Some(window) = camera.logical_viewport_size() else { return };
     let voyage = game.voyage();
-    let shown = screen.0.view == ViewKind::Ship && !terminal.open && voyage.crash().is_none();
+    let free = screen.0.view == ViewKind::Ship && !terminal.open && voyage.crash().is_none();
+    // The line with the projects goes again after a while, the whole board stays.
+    let shown = free && {
+        let state = outage.state();
+        state.whole_board(voyage) || reminder.shows(state.session.progress(), time.delta_secs_f64())
+    };
     let mut node = (**panel).clone();
     node.display = if shown { Display::Flex } else { Display::None };
     if !shown {

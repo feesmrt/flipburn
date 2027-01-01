@@ -939,7 +939,8 @@ impl Session {
         System::ALL.into_iter().take(System::PROLOGUE).all(|s| self.is_done(s))
     }
 
-    /// The one line of the board in the free game: how far each project is.
+    /// The one line of the board in the free game: how far each project is. It shows only for a
+    /// while, see [`crate::Reminder`].
     /// Wrapped to `columns` characters.
     pub fn projects(&self, columns: usize) -> Vec<String> {
         let mut parts: Vec<String> = System::ALL
