@@ -57,6 +57,9 @@ the rocks drift about. To get up to one rock:
 Under 3 m/s you need no thrust at all: `6` brakes with the thrusters alone. From
 5 m/s with a lever worth 0.5 m/s² it takes about 10 s and 25 m, plus the turn.
 
+Click the chosen rock or piece again to let go of it; then the middle of the field
+is the reference.
+
 A **piece** can be the target too: click its mark. The guns pay no attention to
 that, they stay on their rock. While the beam draws the chosen piece in, the
 speed refers to the field again (matching the piece would flee from it); `7` and
@@ -75,7 +78,15 @@ The beam has a range of 400 m and holds one piece at a time. It pushes and pulls
 with at most 5 kN, and the ship is pushed back with the same force. A piece that
 reaches the hatch slower than **3 m/s** is loaded; a faster one bounces off and
 scrapes the hull. Pieces that drift more than 5 km away are lost, and so are all
-of them when you leave the field. `Shift`+`T` switches the beam off and on.
+of them when you leave the field.
+
+The beam is **on from the start** and works by itself: break a rock, come within
+400 m of the pieces and nearly stop beside them (under 3 m/s), and it hauls them in
+one after the other. `Shift`+`T` switches it off and on again. While it holds
+nothing, the panel says why: no pieces, too far, too fast or no room.
+
+With a nearly full hold the built-in beam leaves the ice and takes only ore and
+platinum: with less than 10 t free, in the Swift with less than a sixth of its hold.
 
 The beam needs a program:
 

@@ -65,6 +65,7 @@ mod ship_view;
 mod space;
 mod stale_jobs;
 mod station;
+mod switches;
 mod terminal;
 mod textures;
 mod traffic;
@@ -291,6 +292,7 @@ fn main() {
         .init_resource::<perf::Perf>()
         .insert_resource(ship_view::Frame::default())
         .init_resource::<ui::PortMarks>()
+        .init_resource::<switches::Places>()
         .init_resource::<station::StationShadow>()
         .insert_resource(ship_view::ambient())
         .insert_resource(ship_view::shadow_map())
@@ -303,6 +305,7 @@ fn main() {
                 blast::setup,
                 ui::setup,
                 instruments::setup,
+                switches::setup,
                 dock_panel::setup,
                 perf::setup,
                 space::setup,
@@ -315,6 +318,7 @@ fn main() {
             (
                 (
                     input::keys.run_if(menu::closed).run_if(warp::idle),
+                    switches::click.run_if(menu::closed).run_if(warp::idle),
                     input::steering.run_if(menu::closed).run_if(warp::idle),
                     input::mouse.run_if(menu::closed).run_if(warp::idle),
                     map::mouse.run_if(menu::closed).run_if(warp::idle),
@@ -348,6 +352,7 @@ fn main() {
                     (dock_panel::update, dock_panel::map_button),
                     defence_hud::panel,
                     mining::panel,
+                    switches::update,
                 )
                     .chain(),
                 ui::markers,

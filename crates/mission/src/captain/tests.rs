@@ -4,7 +4,7 @@ use super::*;
 use crate::{Controls, Stage, Voyage, trade::Program};
 use crate::{defence::Frequency, mining::FieldSite, station::Site};
 use serde_json::{Value, json};
-use sim::{ShipId, Vec3};
+use sim::{Mode, ShipId, Vec3};
 use std::sync::Arc;
 
 /// The program; the number is its memory.
@@ -117,6 +117,19 @@ fn what_the_pilot_does_stops_it_and_the_same_key_starts_it_again() {
     }
     v.toggle_captain();
     assert!(v.captain_paused());
+}
+
+#[test]
+fn n_takes_the_ship_from_the_captain_and_p_leaves_its_flight_alone() {
+    let mut v = started(|_, _| Some(Order::FlyTo(Site::Depot2)));
+    run(&mut v, 3600.0);
+    assert_eq!(v.mode(), Mode::Autopilot);
+    v.choose_autopilot();
+    assert!(v.captain_active());
+    v.toggle_manual();
+    assert!(v.captain_paused() && v.mode() == Mode::Manual);
+    v.toggle_manual();
+    assert_eq!(v.mode(), Mode::Coast);
 }
 
 #[test]

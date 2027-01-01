@@ -196,7 +196,7 @@ and the panel shows money and debt.
 **Fly on** leaves the dock by itself: the clamps push the ship off, the
 thrusters take it 1 km straight out, and then the
 [flight to your destination](planning.md#flying-on) begins. Any thruster or turn
-key, `P`, `N` or `G` cancels this.
+key, `N` or `G` cancels this.
 
 While docked the engine, the thrusters, the pointing aids and the autopilot do
 nothing. Time runs up to 100 times faster. Saving works as usual.
@@ -205,6 +205,10 @@ After undocking, docking mode stays on. The ship drifts out and comes to rest
 about 10 m from the dock, or sooner when you press a thruster key. Press
 `G` again to leave docking mode, then `P` for the autopilot to plan your
 flight anew.
+
+In docking mode `N` does not make the ship coast, since that would end the
+approach: it says to leave docking mode with `G` first. While your docking program
+flies, `N` takes the ship back and docking mode stays on.
 
 ## Docking for the first time
 

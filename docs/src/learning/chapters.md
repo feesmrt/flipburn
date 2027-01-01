@@ -66,6 +66,8 @@ on this way when loaded. Harbor 1 has seen your engine flare and sends an
 **emergency autopilot**. From here on there is [money, trade and
 programs to buy](../guide/trade.md), and a story that goes on in short messages.
 A project introduces itself when you first open its tab in the terminal.
+A line in the ship view says how far the projects are; it goes after twelve seconds
+and comes back when you solve a task. The terminal (`.`) always shows it.
 
 - Docking by hand, further legs, the map, the flight preview and the speed
   reference work as in the free flight. By hand you have the full thrust of the
@@ -182,7 +184,7 @@ bounced. The third task is a bug hunt.
 - Your own code really flies the ship. In chapters 3 and 4 one function
   computes a value the ship reads, so a bug there has effects in flight.
 - `X` (thrust off) always works. In the prologue there is no autopilot and no
-  orbit autopilot (`4`), and `P` switches flying by hand on and off.
+  orbit autopilot (`4`), and `N` switches between flying by hand and coasting.
 
 ## The engine in chapter 4
 

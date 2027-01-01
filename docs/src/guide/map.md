@@ -71,6 +71,11 @@ propellant, delta-v, battery, hull, rounds and rotation. In a very small window
 its last lines give way. The board terminal (`.` in the story) opens
 over the map; the panels on the left rest until you close it.
 
+## Who is flying
+
+The [three switches](flying.md#the-switches) for autopilot, manual and coasting
+stand at the right edge of the map too.
+
 ## When rocks come
 
 The defence panel and all its keys work on the map too: `F` fires, `Tab` chooses

@@ -122,7 +122,7 @@ use mission::{
     station::Site,
     thrusters,
 };
-use sim::{Body, Mode, Quat as DQuat, State, Vec3 as DVec3, time::parse_date, vessel::RCS_MANUAL};
+use sim::{Body, Quat as DQuat, State, Vec3 as DVec3, time::parse_date, vessel::RCS_MANUAL};
 use std::collections::VecDeque;
 
 /// Frames until environment, shadows and exposure are stable.
@@ -396,9 +396,7 @@ pub fn setup(
     let voyage = game.voyage();
     let ship_id = voyage.ship_id();
     if let Some(throttle) = number("FLIPBURN_THROTTLE") {
-        if voyage.mode() != Mode::Manual {
-            voyage.toggle_manual();
-        }
+        voyage.choose_manual();
         // The run in `scenario` may already have cut it.
         if std::env::var_os("FLIPBURN_CUTOFF").is_none() {
             voyage.set_throttle(throttle);

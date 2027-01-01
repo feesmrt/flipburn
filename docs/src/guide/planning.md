@@ -49,7 +49,7 @@ autopilot first waits on its orbit until it has come round, for up to one orbit
 Docked, `Enter` first takes the ship away from the dock: the clamps push it off,
 the thrusters take it 1 km straight out along the dock's line (about four minutes
 of flight time, up to 100× time warp), then the flight begins. Any thruster or
-turn key, `P`, `N` or `G` cancels this and leaves the ship to you.
+turn key, `N` or `G` cancels this and leaves the ship to you.
 
 ### When a flight is refused
 
@@ -75,7 +75,7 @@ highest on the best date. More thrust is faster and takes more propellant.
 
 | Ship | Earth to Ceres | Mars to Ceres | Earth to Vesta | Mars to Vesta | Flight |
 |---|---|---|---|---|---|
-| Swift | 0.05 g, only 6 of 24 dates | 0.05 g, only 6 of 24 | 0.05 g, only 8 of 24 | 0.05 g (to 0.10 g), only 6 of 24 | 10 to 19 days |
+| Swift | 0.05 g (to 0.15) | 0.05 g (to 0.20) | 0.05 g (to 0.25) | 0.05 g (to 0.25) | 6 to 28 days |
 | Kestrel | 0.10 g (to 0.30) | 0.10 g (to 0.40) | 0.15 g (to 0.45) | 0.10 g (to 0.45) | 5 to 20 days |
 | Heron | 0.40 g (to 0.60) | 0.35 g (to 0.60) | 0.45 g (to 0.60) | 0.40 g (to 0.60) | 4 to 10 days |
 | Albatross | 0.05 g (to 0.15) | 0.05 g (to 0.25) | 0.05 g (to 0.25) | 0.05 g (to 0.25) | 6 to 28 days |

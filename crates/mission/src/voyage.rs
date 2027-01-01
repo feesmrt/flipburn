@@ -93,7 +93,7 @@ pub const FRESH_HINT: Text = Text::new(
     "Press Shift+Enter again for a fresh journey from Earth",
 );
 /// Hint: the ship is not flown by hand yet.
-pub const HINT: Text = Text::new("Zum Steuern erst P drücken", "Press P to take the controls");
+pub const HINT: Text = Text::new("Zum Steuern erst N drücken", "Press N to take the controls");
 /// Hint: there is no orbit around the Sun.
 pub const SUN_HINT: Text =
     Text::new("Um die Sonne ist kein Orbit möglich", "No orbit possible around the Sun");
@@ -121,6 +121,9 @@ pub const SEVEN_HINT: Text =
     Text::new("Im Andockmodus richtet nur 7 aus", "In docking mode only 7 lines up");
 /// Hint: the clamps hold, so nothing flies.
 pub const DOCKED_HINT: Text = Text::new("Angedockt: ablegen mit G", "Docked: undock with G");
+/// Hint: coasting is not to be had during a docking approach.
+pub const COAST_DOCKING_HINT: Text =
+    Text::new("Andockmodus: erst mit G beenden", "Docking mode: end it with G first");
 /// Hint: the clamps have closed.
 pub const CAUGHT_HINT: Text = Text::new("Angedockt", "Docked");
 /// Hint after a bump: closing too fast.
@@ -1740,36 +1743,80 @@ impl Voyage {
         }
     }
 
-    /// Take the controls, or go back to coasting.
+    /// The key N. Whatever flies the ship by itself (the autopilot, also the one for orbits, the
+    /// player's own autopilot or docking program, the trade captain, a departure or a running
+    /// replanning) gives way to manual control, and so does coasting. Flying by hand, N lets the
+    /// ship coast ([`Voyage::choose_coast`]).
     pub fn toggle_manual(&mut self) {
-        if self.crash.is_some() || self.held() {
-            return;
-        }
-        self.interrupt_by_steering();
-        // A departure ends, and the ship is the player's.
-        if self.departing() {
-            self.drop_leg();
-            return self.vessel.set_docking(None);
-        }
-        if self.mode() == Mode::Manual {
-            self.coast();
-        } else if self.systems.is_some_and(|s| !s.manual()) {
-            self.show_hint(HAND_HINT);
+        if self.mode() == Mode::Manual && !self.flown_by_itself() {
+            self.choose_coast();
         } else {
-            self.enter_manual();
+            self.choose_manual();
         }
     }
 
-    /// The key P: takes the controls from the autopilot (also the one for orbits, a departure or a
-    /// running replanning), or hands them back to it. During a system outage there is no
-    /// autopilot, so it is [`Voyage::toggle_manual`] there.
-    pub fn toggle_pilot(&mut self) {
-        let flown = matches!(self.mode(), Mode::Autopilot | Mode::Orbit | Mode::Program);
-        if self.learning() || flown || self.departing() || self.is_replanning() {
-            self.toggle_manual();
-        } else {
-            self.autopilot();
+    /// Whether something else than the pilot decides what the ship does next, in whatever
+    /// [`Mode`] it is at the moment.
+    pub(crate) fn flown_by_itself(&self) -> bool {
+        self.departing()
+            || self.is_replanning()
+            || self.program_flying()
+            || self.captain_flying()
+            || matches!(self.mode(), Mode::Autopilot | Mode::Orbit | Mode::Program)
+    }
+
+    /// Takes the controls (the switch "manual"); it never lets go of them again. Docking mode
+    /// stays, except during a departure, which ends with the ship in the player's hand.
+    pub fn choose_manual(&mut self) {
+        if self.crash.is_some() || self.held() {
+            return;
         }
+        if self.mode() == Mode::Manual && !self.flown_by_itself() {
+            return;
+        }
+        if self.manual_down() {
+            return self.show_hint(HAND_HINT);
+        }
+        self.interrupt_by_steering();
+        self.stop_program();
+        if self.departing() {
+            self.drop_leg();
+            self.vessel.set_docking(None);
+        }
+        self.enter_manual();
+    }
+
+    /// All engines off (the switch "coasting"). Unlike [`Voyage::coast`] it keeps a docking
+    /// approach: coasting would end docking mode, so it only says how to leave that.
+    pub fn choose_coast(&mut self) {
+        if self.crash.is_some() || self.held() {
+            return;
+        }
+        if self.approach_held() {
+            return self.show_hint(COAST_DOCKING_HINT);
+        }
+        if self.mode() != Mode::Coast || self.flown_by_itself() {
+            self.coast();
+        }
+    }
+
+    /// Whether the ship is in docking mode on the way in, which coasting would throw away.
+    pub(crate) fn approach_held(&self) -> bool {
+        self.vessel.docking().is_some() && !self.departing()
+    }
+
+    /// Whether nothing at all works by hand, as at the start of the prologue.
+    pub(crate) fn manual_down(&self) -> bool {
+        self.systems.is_some_and(|s| !s.manual())
+    }
+
+    /// The key P and the switch "autopilot": [`Voyage::autopilot`], but nothing at all while the
+    /// autopilot flies or plans already, a departure included.
+    pub fn choose_autopilot(&mut self) {
+        if self.mode() == Mode::Autopilot || self.departing() || self.is_replanning() {
+            return;
+        }
+        self.autopilot();
     }
 
     fn enter_manual(&mut self) {

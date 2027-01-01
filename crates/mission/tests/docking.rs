@@ -10,10 +10,11 @@ use mission::{
         nearest, panel,
     },
     hud, lens,
+    modes::{self, Kind, State as Lit},
     station::Site,
     voyage::{
-        ASIDE_HINT, CAUGHT_HINT, DOCKED_HINT, DOCKING_RANGE_HINT, DRIFT_HINT, FAST_HINT, HINT,
-        LOCKED_HINT, OUTAGE_HINT, SEVEN_HINT, TILTED_HINT,
+        ASIDE_HINT, CAUGHT_HINT, COAST_DOCKING_HINT, DOCKED_HINT, DOCKING_RANGE_HINT, DRIFT_HINT,
+        FAST_HINT, HINT, LOCKED_HINT, OUTAGE_HINT, SEVEN_HINT, TILTED_HINT,
     },
 };
 use serde_json::{Value, json};
@@ -263,12 +264,11 @@ fn the_port_in_front_of_the_hatch_is_chosen() {
 #[test]
 fn every_other_command_ends_it() {
     type Command = fn(&mut Voyage);
-    let commands: [(&str, Command); 5] = [
+    let commands: [(&str, Command); 4] = [
         ("restart", Voyage::restart),
         ("coast", Voyage::coast),
         ("autopilot", Voyage::autopilot),
         ("orbit", Voyage::orbit),
-        ("M", Voyage::toggle_manual),
     ];
     for (name, command) in commands {
         let mut v = docked_mode();
@@ -633,6 +633,35 @@ fn a_crash_at_the_station_names_it_and_the_speed() {
 }
 
 #[test]
+fn n_and_its_switches_keep_a_docking_approach() {
+    let mut v = docked_mode();
+    v.toggle_manual();
+    said(
+        &v,
+        COAST_DOCKING_HINT,
+        "Andockmodus: erst mit G beenden",
+        "Docking mode: end it with G first",
+    );
+    assert!(on(&v) && v.mode() == Mode::Manual);
+    let states = modes::switches(&v).unwrap().map(|s| s.state);
+    assert_eq!(states, [Lit::Available, Lit::Active, Lit::Blocked]);
+    modes::choose(&mut v, Kind::Coast);
+    assert!(on(&v));
+    v.toggle_docking();
+    v.toggle_manual();
+    assert_eq!(v.mode(), Mode::Coast);
+}
+
+/// Docked and after a crash there is nothing to switch.
+#[test]
+fn the_switches_are_gone_docked_and_crashed() {
+    assert!(modes::switches(&secured(CLEAN)).is_none());
+    let mut v = arriving(Approach { closing: 3.0, ..CLEAN });
+    v.advance(0.125);
+    assert!(v.crash().is_some() && modes::switches(&v).is_none());
+}
+
+#[test]
 fn docked_nothing_flies() {
     type Command = fn(&mut Voyage);
     fn keys(v: &mut Voyage, controls: Controls) {
@@ -641,7 +670,7 @@ fn docked_nothing_flies() {
     let refused: [(&str, Command); 9] = [
         ("P", Voyage::autopilot),
         ("N", Voyage::coast),
-        ("M", Voyage::toggle_manual),
+        ("manual", Voyage::choose_manual),
         ("4", Voyage::orbit),
         ("B", |v| v.set_throttle(1.0)),
         ("V", |v| keys(v, Controls { throttle: 1.0, ..Controls::default() })),

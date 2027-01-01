@@ -375,3 +375,18 @@ fn slow_speeds_need_no_main_engine() {
     assert!(propellant - v.vessel().ship().propellant < 20.0);
     assert_eq!(v.exhaust(), 0.0);
 }
+
+#[test]
+fn a_second_click_lets_go_of_the_rock() {
+    let mut v = in_field(ShipId::Kestrel);
+    let id = pick_moving(&mut v);
+    assert_eq!((v.field_pick(), v.defence().selected()), (Some(id), Some(id)));
+    v.aim(Aim::Target);
+    v.select_rock(id);
+    assert_eq!((v.field_pick(), v.defence().selected()), (None, None));
+    assert!(v.assist().is_none());
+    assert!(matches!(v.speed_reference(), Reference::Field(FieldMark::Middle(_))));
+    // Tab and a click choose again.
+    v.select_rock(id);
+    assert_eq!(v.field_pick(), Some(id));
+}

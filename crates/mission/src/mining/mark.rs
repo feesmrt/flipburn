@@ -200,6 +200,18 @@ impl Voyage {
         self.sync_reference();
     }
 
+    /// Lets go of the chosen rock or piece: the middle of the field is the reference again and
+    /// the guns take the nearest rock. Retrograde stays on, the other aids go off.
+    pub(crate) fn unpick_in_field(&mut self) {
+        let Some(active) = &mut self.mining.active else { return };
+        let pick = active.pick.take();
+        if self.defence.selected() == pick {
+            self.defence.set_selected(None);
+        }
+        self.drop_field_aids(false);
+        self.sync_reference();
+    }
+
     /// Switches off the aids that point somewhere because of the field, and the lever with them:
     /// what they meant is gone, and nothing shall burn on towards something else. Returns
     /// whether one was on. Retrograde stays, it only ever takes speed out.

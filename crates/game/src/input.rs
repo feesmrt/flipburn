@@ -33,7 +33,7 @@ use sim::{Aim, Vec3 as DVec3, time::DAY};
 ///   focus (Shift: backwards), in the ship view while docking the next port instead.
 /// - Space pause, Up / Down faster / slower time.
 /// - Period: the other ships on the map on / off.
-/// - P autopilot or manual control, N coast, 4 orbit autopilot, G docking mode (docked: undock).
+/// - P autopilot, N manual control or coasting (`mission::modes`), 4 orbit autopilot, G docking mode (docked: undock).
 /// - 5 to 9 pointing aids (Shift on 7 to 9: opposite direction); docked, the services of the
 ///   station. On the way into a dock 8 starts and stops the player's docking program.
 /// - Shift+G, in the ship view while docking: arrows at the ship on / off (remembered in the
@@ -110,10 +110,10 @@ pub fn keys(
     let practice = voyage.systems().is_some_and(|s| s.drill);
     let taken = shift && (!voyage.learning() || practice);
     if keys.just_pressed(KeyCode::KeyP) && !taken {
-        voyage.toggle_pilot();
+        voyage.choose_autopilot();
     }
     if keys.just_pressed(KeyCode::KeyN) {
-        voyage.coast();
+        voyage.toggle_manual();
     }
     // Not with Shift, which once was the docking mode.
     if keys.just_pressed(KeyCode::Digit4) && !shift {

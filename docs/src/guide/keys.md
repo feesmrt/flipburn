@@ -44,8 +44,9 @@ prologue `Enter` starts a fresh journey on the chosen date.
 
 | Key | Effect |
 |---|---|
-| `P` | autopilot / fly by hand (prologue: fly by hand on / off) |
-| `N` | drift |
+| `P` | autopilot (prologue: it says that the autopilot is down) |
+| `N` | fly by hand; pressed again, coasting, and so on in turn |
+| click on a switch at the right edge | [autopilot, manual or coasting](flying.md#the-switches) |
 | `4` | orbit autopilot |
 | `G` | [docking mode](docking.md) near a station; docked: undock |
 | `5` … `9`, `Shift`+`7` … `9` | [pointing aids](aiming.md); while docking only `7` |

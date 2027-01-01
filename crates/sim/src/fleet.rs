@@ -134,7 +134,7 @@ const DEG: f64 = PI / 180.0;
 
 static SWIFT: Spec = Spec {
     dry_mass: 40e3,
-    tank: 8e3,
+    tank: 14e3,
     hold: 5e3,
     exhaust_velocity: 0.015 * C,
     thrust_g: (0.05, 9.0),

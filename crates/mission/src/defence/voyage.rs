@@ -83,10 +83,15 @@ impl Voyage {
         }
     }
 
-    /// Chooses the rock with this id, as a click on its mark does; in a field also a piece.
+    /// Chooses the rock with this id, as a click on its mark does; in a field also a piece, and
+    /// there a second click lets go of it.
     pub fn select_rock(&mut self, rock: u32) {
         if self.crash.is_none() && self.in_field() && !self.defence.running() {
-            self.pick_in_field(rock);
+            if self.field_pick() == Some(rock) {
+                self.unpick_in_field();
+            } else {
+                self.pick_in_field(rock);
+            }
         } else if self.armed() {
             self.defence.select(rock);
         }

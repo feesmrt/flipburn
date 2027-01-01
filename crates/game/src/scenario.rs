@@ -51,7 +51,7 @@ pub fn setup(mut game: ResMut<Game>, mut window: Single<&mut Window>, mut fx: Re
     let voyage = game.voyage();
     // Set here so that the run below already flies with thrust.
     if let Some(throttle) = number("FLIPBURN_THROTTLE") {
-        voyage.toggle_manual();
+        voyage.choose_manual();
         voyage.set_throttle(throttle);
     }
     // Indexed by key number minus 5.

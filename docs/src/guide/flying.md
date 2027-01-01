@@ -57,11 +57,29 @@ before the end of that burn.
 
 | Key | Mode |
 |---|---|
-| `P` | **Autopilot.** Follows the planned flight. If the plan no longer fits, it plans a new one first; time stands still while it does. Press `P` again to fly **by hand**; this also takes the ship from the orbit autopilot. |
-| `N` | **Drift.** All engines off. As soon as you turn, push or give thrust you fly by hand. |
+| `P` | **Autopilot.** Follows the planned flight. If the plan no longer fits, it plans a new one first; time stands still while it does. While it flies or plans already, `P` does nothing. |
+| `N` | **Manual / coasting.** Whatever flies the ship (the autopilot, the orbit autopilot, your own programs, the trade captain, a departure or a running planning), the first press puts it in your hands. After that every press switches between flying **by hand** and **coasting**: all engines off. As soon as you turn, push or give thrust you fly by hand again. |
 | `4` | **Orbit.** Settle into a circular orbit and hold it, see below. |
 | `Enter` | [Fly on](planning.md#flying-on) from here to the chosen destination. |
 | `R` | After a crash: back to the last dock, or else to the start. |
+
+### The switches
+
+At the right edge of the screen, below the destination and the hull panel, three
+switches show who flies the ship, in the ship view and on the map: **Autopilot**
+(`P`), **Manual** (`N`) and **Coasting** (`N`). The lit one with the green border
+is the present mode. A click leads into that mode and never away from it.
+
+- The top switch reads **Orbit** in orbit, **Your autopilot** while your program
+  flies and **Planning …** while a flight is planned. In orbit and under your
+  program a click hands over to the built-in autopilot, as `P` does.
+- A grey switch is not to be had now (the autopilot in the prologue, flying by
+  hand before its chapter, coasting on the way into a dock); a click says why.
+- While your docking program flies, none is lit. A click on **Manual**, or `N`,
+  takes the ship back.
+
+They are hidden while docked, after a crash and while the menu or the terminal is
+open. In small windows they get smaller and move aside where needed.
 
 ## The emergency autopilot
 

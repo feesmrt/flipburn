@@ -27,9 +27,22 @@ pub const FIELD_HINT: Text =
 pub const FULL_HINT: Text = Text::new("Frachtraum voll", "The hold is full");
 /// Hint: a piece came in too fast, or a rock was touched.
 pub const HULL_HINT: Text = Text::new("Rumpf angeschlagen", "Hull scraped");
-/// Hint: the beam has been switched.
+/// Hint: the beam has been switched. Only saves of earlier versions still show it.
 pub const BEAM_HINT: Text =
     Text::new("Traktorstrahl umgeschaltet", "Tractor beam switched on or off");
+/// Hint: the beam is on now.
+pub const BEAM_ON_HINT: Text = Text::new(
+    "Traktorstrahl an: holt Stücke bis 400 m von selbst",
+    "Tractor beam on: hauls in pieces up to 400 m away by itself",
+);
+/// Hint: the beam is off now.
+pub const BEAM_OFF_HINT: Text =
+    Text::new("Traktorstrahl aus (Shift+T: an)", "Tractor beam off (Shift+T: on)");
+/// Hint: there is nothing to haul here.
+pub const NO_FIELD_HINT: Text = Text::new(
+    "Der Traktorstrahl arbeitet nur in einem Asteroidenfeld (Z: Ziel wählen)",
+    "The tractor beam only works in an asteroid field (Z: choose destination)",
+);
 
 /// Hull lost by a piece that comes in too fast, percent.
 const BOUNCE_DAMAGE: u32 = 1;
@@ -193,6 +206,8 @@ pub struct PiecePin {
     pub mass: f64,
     /// From the hatch, m.
     pub distance: f64,
+    /// How fast it moves, seen from the ship, m/s.
+    pub speed: f64,
     /// What it is made of.
     pub kind: Kind,
     /// The beam holds it.
@@ -398,13 +413,16 @@ impl Voyage {
         !self.mining.off
     }
 
-    /// Switches the beam on or off; in a field only.
+    /// Switches the beam on or off; in a field only. It is on at first.
     pub fn toggle_beam(&mut self) {
-        if self.crash.is_some() || self.stage == Stage::Outage || self.mining.active.is_none() {
+        if self.crash.is_some() || self.stage == Stage::Outage {
             return;
         }
+        if self.mining.active.is_none() {
+            return self.show_hint(NO_FIELD_HINT);
+        }
         self.mining.off = !self.mining.off;
-        self.show_hint(BEAM_HINT);
+        self.show_hint(if self.mining.off { BEAM_OFF_HINT } else { BEAM_ON_HINT });
     }
 
     /// The middle of a field now: where the autopilot holds the ship after a flight there.
@@ -942,6 +960,7 @@ fn view_of(
             radius: p.radius(),
             mass: p.mass,
             distance: (p.pos - place - hatch).length(),
+            speed: (p.vel - vel).length(),
             kind: p.kind,
             locked: grab.lock == Some(p.id),
         })

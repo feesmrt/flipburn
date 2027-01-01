@@ -17,6 +17,7 @@ use crate::{
     outage::Outage,
     saving::Saving,
     ship_view::{ShipCamera, Sky, quat},
+    switches,
     ui::{BELOW_HUD, UiRoot},
 };
 use bevy::{
@@ -552,7 +553,12 @@ fn scanner(outage: Option<ResMut<Outage>>) -> bool {
 pub fn panels(
     mut game: ResMut<Game>,
     mut view: ResMut<View>,
-    (screen, options, covered): (Res<ScreenState>, Res<Options>, Res<Covered>),
+    (screen, options, covered, switches): (
+        Res<ScreenState>,
+        Res<Options>,
+        Res<Covered>,
+        Option<Res<switches::Places>>,
+    ),
     outage: Option<ResMut<Outage>>,
     mut frame: ResMut<MapFrame>,
     mut inset: ResMut<MapInset>,
@@ -767,6 +773,7 @@ pub fn panels(
     frame.blocked = vec![layout.top_left(), layout.target(0.0), footer];
     let defence = [frame.defence.as_ref().map(|d| d.panel), frame.radar.as_ref().map(|r| r.0)];
     frame.blocked.extend(defence.into_iter().chain([covered.0, covered.1]).flatten());
+    frame.blocked.extend(switches.and_then(|s| s.0).into_iter().flatten());
     let mut highest: f64 = foot;
     for (node, transform, visibility) in &placed {
         let size = node.size * node.inverse_scale_factor;
