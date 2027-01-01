@@ -8,7 +8,8 @@
 //! reads the areas [`update`] puts into `Occupied`.
 
 use crate::{
-    Game, ScreenState, ShipView, menu::Options, perf::PerfPanel, ship_view::ShipCamera, ui::UiRoot,
+    Game, ScreenState, ShipView, menu::Options, perf::PerfPanel, picker, ship_view::ShipCamera,
+    ui::UiRoot,
 };
 use bevy::{
     asset::embedded_asset,
@@ -400,7 +401,8 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<Instrument>>) 
     }
     commands.spawn((text(L::Mode, 12.0, 1.5, 4.0, DIM), Detail, ChildOf(top)));
     commands.spawn((text(L::Countdown, 12.0, 0.0, 4.0, ICE), Detail, ChildOf(top)));
-    commands.spawn((text(L::Next, 11.0, 0.0, 9.0, DIM), Detail, ChildOf(top)));
+    let next = commands.spawn((text(L::Next, 11.0, 0.0, 9.0, DIM), Detail, ChildOf(top))).id();
+    commands.entity(next).insert(picker::button());
     commands.spawn((text(L::Solar, 11.0, 0.0, 5.0, DIM), Detail, ChildOf(top)));
     let row = Node { column_gap: Val::Px(12.0), align_items: AlignItems::FlexEnd, ..default() };
     let row = commands.spawn((row, ChildOf(top))).id();
@@ -799,6 +801,7 @@ pub fn update(
     let s = l.scale;
     let voyage = game.voyage();
     let i = hud::instruments(voyage);
+    let destination_chosen = voyage.pending.destination;
     let mode = voyage.mode();
     let marks = voyage.marks();
     let free = matches!(mode, Mode::Manual | Mode::Coast)
@@ -1115,6 +1118,8 @@ pub fn update(
             let empty = match label {
                 Some(Field::Solar) => i.solar.is_none(),
                 Some(Field::Countdown) => i.countdown.is_none(),
+                // Nor is there an empty button.
+                Some(Field::Next) => i.next_flight.is_empty(),
                 _ => false,
             };
             let mut new = node.clone();
@@ -1125,7 +1130,11 @@ pub fn update(
         let parent = parent.map(ChildOf::parent);
         let mut margin = f64::from(style.gap) * s;
         if let Some(&label) = label {
-            let (wanted, colored) = content(label, &i, mode);
+            let (mut wanted, colored) = content(label, &i, mode);
+            // It opens the list of destinations.
+            if label == Field::Next && !wanted.is_empty() {
+                wanted = mission::picker::marked(&wanted, destination_chosen);
+            }
             if text.0 != wanted {
                 text.0 = wanted;
             }

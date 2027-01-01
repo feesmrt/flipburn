@@ -29,7 +29,7 @@ where you type with your own layout. `Z` and `Y` both work for the next target.
 
 | Key | Effect |
 |---|---|
-| `Z` / `Y` | next destination |
+| `Z` / `Y` | next destination (or click the destination line at the top left) |
 | `Shift`+`V` / `Shift`+`C` | more / less thrust of the autopilot, for the next flight |
 | `Enter` | [fly on](planning.md#flying-on) from here to the destination; docked: leave the dock first |
 | `←` / `→` (with `Shift`) | date of a fresh journey ±1 day (±30) |

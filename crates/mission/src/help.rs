@@ -1105,8 +1105,8 @@ impl Sheet {
         self.paragraph(
             &mut l,
             t!(
-                "Oben links steht, wohin Enter fliegt, wie lange und mit wie viel Treibstoff. Los geht es dort, wo du gerade bist.",
-                "Top left shows where Enter flies, how long and how much propellant. You set off from where you are."
+                "Oben links steht, wohin Enter fliegt (Klick: Liste der Ziele), wie lange und mit wie viel Treibstoff. Los geht es, wo du bist.",
+                "Top left shows where Enter flies (click: list of targets), how long and the propellant. You set off from where you are."
             ),
             Tone::Dim,
         );
@@ -1179,8 +1179,8 @@ impl Sheet {
         self.paragraph(
             &mut l,
             t!(
-                "Oben links steht deine Wahl („Neuer Flug“). Sie gilt erst mit Enter.",
-                "Your choice is shown top left (“New flight”). It counts once you press Enter."
+                "Oben links steht deine Wahl („Neuer Flug“), ein Klick zeigt alle Ziele. Sie gilt erst mit Enter.",
+                "Your choice is shown top left (“New flight”), a click lists the targets. It counts with Enter."
             ),
             Tone::Dim,
         );

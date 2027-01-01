@@ -47,6 +47,7 @@ pub mod modes;
 pub mod noise;
 pub mod orbit;
 pub mod perf;
+pub mod picker;
 pub mod planner;
 pub mod power;
 pub mod preview;

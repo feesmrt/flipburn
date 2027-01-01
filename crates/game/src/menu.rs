@@ -29,7 +29,9 @@ mod trade;
 
 pub use options::Options;
 
-use crate::{Game, ScreenState, instruments::MenuHint, outage::Outage, screenshot, terminal};
+use crate::{
+    Game, ScreenState, instruments::MenuHint, outage::Outage, picker, screenshot, terminal,
+};
 use bevy::{
     input::{
         ButtonState, InputSystems,
@@ -279,7 +281,8 @@ fn trade_meaning(event: &KeyboardInput) -> Option<TradeKey> {
     Some(key)
 }
 
-/// Esc opens the menu, 0 and F1 the help; while open the keyboard is theirs and no other system
+/// Esc closes the open list of destinations, otherwise it opens the menu; 0 and F1 open the help.
+/// While menu or help are open the keyboard is theirs and no other system
 /// sees it or the mouse wheel. Runs before the terminal: if that is open, Esc belongs to it, even
 /// when it closes it.
 #[allow(clippy::too_many_arguments)]
@@ -295,6 +298,7 @@ pub fn input(
     mut game: ResMut<Game>,
     screen: Option<Res<ScreenState>>,
     outage: Option<Res<Outage>>,
+    mut dropdown: Option<ResMut<picker::Dropdown>>,
 ) {
     let was_open = menu.open;
     let in_terminal = terminal.is_some_and(|t| t.open);
@@ -346,7 +350,10 @@ pub fn input(
             && !in_terminal
             && !menu.stuck.contains(&code)
         {
-            menu.show(game.voyage().crash().is_some());
+            // The open list of destinations takes Esc for itself.
+            if !dropdown.as_mut().is_some_and(|d| d.0.close()) {
+                menu.show(game.voyage().crash().is_some());
+            }
         }
     }
     if lost.read().count() > 0 {

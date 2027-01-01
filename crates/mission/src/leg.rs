@@ -730,18 +730,43 @@ impl Voyage {
         Problem { vessel: self.vessel.clone(), station, destination, radius, extra }
     }
 
-    /// Chooses the next destination in [`DESTINATIONS`]: the key Z. The learning mode chooses a
-    /// body as before, and with it its station, and leaves out the asteroids: a fresh journey
-    /// there takes more propellant than the tank holds.
+    /// Whether `destination` can be chosen. The learning mode chooses a body as before, and with
+    /// it its station, and leaves out the asteroids: a fresh journey there takes more propellant
+    /// than the tank holds.
+    pub fn offers(&self, destination: Destination) -> bool {
+        let body = destination.body();
+        !self.learning() || destination == Destination::usual(body) && !body.is_small()
+    }
+
+    /// Chooses where `Enter` flies to, without setting off; nothing if it is not offered.
+    pub fn choose_destination(&mut self, destination: Destination) {
+        if self.offers(destination) {
+            debug_assert!(DESTINATIONS.contains(&destination));
+            self.pending.destination = destination;
+        }
+    }
+
+    /// Chooses the next destination in [`DESTINATIONS`] that is offered: the key Z.
     pub fn choose_next_destination(&mut self) {
         let mut next = self.pending.destination.next();
-        if self.learning() {
-            while next != Destination::usual(next.body()) || next.body().is_small() {
-                next = next.next();
-            }
+        while !self.offers(next) {
+            next = next.next();
         }
-        debug_assert!(DESTINATIONS.contains(&next));
-        self.pending.destination = next;
+        self.choose_destination(next);
+    }
+
+    /// Distance in m from the ship to `destination` now: to the station, the middle of the field
+    /// or the centre of the planet.
+    pub fn destination_distance(&self, destination: Destination) -> f64 {
+        let ship = self.render_state().0;
+        let there = match destination {
+            Destination::Station(site) => self.station(site).state(ship.t).pos,
+            Destination::Field(field) => {
+                crate::mining::centre(&crate::mining::anchor(&self.origin, field), ship.t).pos
+            }
+            Destination::Planet(body) => body.position(ship.t),
+        };
+        (there - ship.pos).length()
     }
 
     /// The next leg as chosen ([`Voyage::pending`]), from here. Cheap enough to ask in every

@@ -356,15 +356,19 @@ pub fn mouse(
     }
 }
 
-/// Moves the map camera towards its focus and records the eye of this frame.
+/// Moves the map camera towards its focus, on opening the map the own ship, and records the eye of
+/// this frame.
 pub fn camera(
     time: Res<Time<Real>>,
+    screen: Res<ScreenState>,
     mut game: ResMut<Game>,
     mut view: ResMut<View>,
     mut frame: ResMut<MapFrame>,
     scene: Single<(&Camera, &mut Transform), With<MapScene>>,
 ) {
     let voyage = game.voyage();
+    // Opened, the map looks at the own ship.
+    view.cam.watch(screen.0.view == ViewKind::Map, voyage.render_state().0.pos);
     let focus = view.cam.focus;
     view.cam.advance(time.delta_secs_f64(), focus_position(voyage, focus));
     let (camera, mut transform) = scene.into_inner();

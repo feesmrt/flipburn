@@ -77,7 +77,7 @@ cargo run --release -p cli -- --g 0.3 --csv track.csv
 | `8` (docked, after the prologue) | [trade goods and buy programs](docs/src/guide/trade.md) |
 | `F` (hold), `Tab`, `Shift`+`P` | during a swarm or in a [field](docs/src/guide/mining.md): fire, next rock (in a field also your [target](docs/src/guide/mining.md#coming-alongside)), automatic on / off |
 | `Shift`+`T` | tractor beam off / on |
-| `Z`, `Shift`+`V` `C`, `Enter` | choose destination and thrust of the autopilot, fly on from here |
+| `Z` or a click on the destination, `Shift`+`V` `C`, `Enter` | choose destination and thrust of the autopilot, fly on from here |
 | (terminal, Projects) | [your own autopilot](docs/src/learning/own-autopilot.md) can fly these flights |
 | `←` `→`, `Shift`+`Enter` | a fresh journey from Earth on another date |
 

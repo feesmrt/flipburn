@@ -3,6 +3,12 @@
 Press `M` for the map and `M` again for the ship (`2` and `1` work too). The flight
 keys work the same in both views.
 
+Opened, the map always looks at your own ship, at once; the angle and the zoom
+stay as you left them. Until you close it, a click or `Tab` can focus something
+else, and an open panel stays open the next time. The destination line at the top
+left opens the [list of destinations](planning.md#the-list-of-destinations) here
+too.
+
 ![The map with the autopilot's route from Earth to Mars](../images/map.jpg)
 
 The map is three-dimensional. It shows:
@@ -40,7 +46,8 @@ thrust is the one chosen for the autopilot (`Shift`+`V` / `Shift`+`C`), at most
 the ship's own.
 
 Far from the planet the lines are drawn as the ship flies them around the Sun.
-Look at the planet (click it or `Tab`) and zoom in, or come close: then the path
+The map opens on the ship, so look at the planet (click it or `Tab`) and zoom in,
+or come close: then the path
 is drawn relative to the planet, so that you see the approach, the burn and the
 orbit around it.
 

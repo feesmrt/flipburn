@@ -106,6 +106,8 @@ pub struct MapCam {
     travel: Option<Travel>,
     /// Focus point shown last.
     center: Vec3,
+    /// The map was shown in the last frame.
+    open: bool,
 }
 
 impl MapCam {
@@ -113,7 +115,25 @@ impl MapCam {
     pub fn new(pose: Pose, focus: Option<Focus>) -> Self {
         let mut pose = pose.limited();
         pose.distance = pose.distance.max(min_distance(focus));
-        Self { pose, focus, shown: pose.distance, travel: None, center: pose.point }
+        Self { pose, focus, shown: pose.distance, travel: None, center: pose.point, open: false }
+    }
+
+    /// Every frame: whether the map is `shown`, and where the own ship is. Whenever the map is
+    /// opened its focus is the ship, there at once; angles and distance stay. Until it is closed
+    /// another focus can be chosen.
+    pub fn watch(&mut self, shown: bool, ship: Vec3) {
+        if shown && !self.open {
+            self.focus = Some(Focus::Ship);
+            self.pose.distance = self.pose.distance.max(min_distance(self.focus));
+            self.settle(Some(ship));
+        }
+        self.open = shown;
+    }
+
+    /// The map counts as open already, so that the focus stays as it is: for pictures that name
+    /// their own.
+    pub fn keep_focus(&mut self) {
+        self.open = true;
     }
 
     /// Travels smoothly to the new focus.
@@ -378,6 +398,36 @@ mod tests {
             assert!((x - to_scene(eye.right)).length() < 1e-9, "{yaw} {pitch}");
             assert!((z - to_scene(eye.forward)).length() < 1e-9, "{yaw} {pitch}");
         }
+    }
+
+    #[test]
+    fn opening_the_map_focuses_the_ship_at_once() {
+        let ship = Vec3::new(1e11, 2e10, 0.0);
+        let mars = Focus::Body(Body::Mars);
+        let mut map = cam(1.0, 0.5, 4e9);
+        map.watch(false, ship);
+        assert_eq!((map.focus, map.center()), (None, Vec3::ZERO));
+        map.watch(true, ship);
+        assert_eq!((map.focus, map.center()), (Some(Focus::Ship), ship));
+        assert!(map.settled(), "no travel");
+        assert_eq!((map.pose.yaw, map.pose.pitch, map.distance()), (1.0, 0.5, 4e9));
+        // While it stays open another focus holds.
+        map.set_focus(mars);
+        map.watch(true, ship);
+        assert_eq!(map.focus, Some(mars));
+        // Closed and opened again: the ship, even half way to Mars.
+        map.watch(false, ship);
+        map.watch(true, ship);
+        assert_eq!(map.focus, Some(Focus::Ship));
+        assert!(map.settled());
+        // The closest zoom at the ship still works, also after the Sun held the camera far out.
+        map.zoom(1e9);
+        assert_eq!(map.pose.distance, MIN_DISTANCE);
+        // A picture keeps the focus it names.
+        let mut map = MapCam::new(Pose::default(), Some(mars));
+        map.keep_focus();
+        map.watch(true, ship);
+        assert_eq!(map.focus, Some(mars));
     }
 
     #[test]

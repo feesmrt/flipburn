@@ -14,7 +14,8 @@
 //!   `dock_panel` and `perf` (not chained). `menu` and `outage` add their own setups.
 //! - `PostStartup`: `scenario::setup` then `screenshot::setup` (developer pictures only).
 //! - `Update`, one chain: input and clock (`input::keys`, `input::steering`, `input::mouse`,
-//!   `map::mouse`, `input::advance`), what the saving map draws and frees (`saving`), camera switch (`ui::cameras`), ship view (camera, ship,
+//!   `map::mouse`, `input::advance`; the list of destinations, `picker::mouse`, right after the
+//!   keys), what the saving map draws and frees (`saving`), camera switch (`ui::cameras`), ship view (camera, ship,
 //!   plume, puffs, planets, sky, lights, station, the rings of `corridor`, the arrows of `arrows`), map (camera, panels, planets, sky, lines), HUD
 //!   (`instruments::click`, `instruments::update`, the docked panel beside them) and `ui::markers`.
 //!   The chain fixes the order so that everything drawn in a frame shows the same instant.
@@ -29,7 +30,8 @@
 //! Camera layers: 0 is the ship view (ship, planets, stars, explosion), 1 the explosion cloud
 //! (`blast`), 2 the 3D map and 3 the 2D overlay of the map (`map`). UI stacking (`GlobalZIndex`):
 //! -1 marks and map labels (`ui::BELOW_HUD`), 0 HUD and map panels, 5 the board computer message of
-//! the learning mode, 10 the board terminal, 11 its chat panel, 100 the pause menu, 110 the help.
+//! the learning mode, 10 the board terminal, 11 its chat panel, 19 and 20 the list of destinations
+//! and what is behind it, 100 the pause menu, 110 the help.
 //!
 //! The resources `Game`, `View`, `ShipView` and `ScreenState` are defined here because loading a
 //! save and restarting replace them as a set (`menu`).
@@ -51,6 +53,7 @@ mod menu;
 mod mining;
 mod outage;
 mod perf;
+mod picker;
 mod planets;
 mod play;
 mod plume;
@@ -87,7 +90,7 @@ use mission::{
     screen::{Screen, ViewKind},
     station::Site,
 };
-use sim::{Body, ShipId, time::from_date};
+use sim::{ShipId, time::from_date};
 use std::{
     sync::{Mutex, PoisonError},
     time::Duration,
@@ -184,7 +187,7 @@ fn fresh_voyage(outage: bool, ship: ShipId) -> Result<Voyage, String> {
     Ok(voyage)
 }
 
-/// View and camera at program start: ship view, camera on the sunlit side, map focused on the Sun.
+/// View and camera at program start: ship view, camera on the sunlit side, map focused on the ship.
 fn start_look(voyage: &Voyage) -> Look {
     let mut orbit = OrbitCamera::sunlit(to_scene(-voyage.render_state().0.pos));
     orbit.distance = design(voyage.ship_id()).cameras.start_distance;
@@ -193,7 +196,7 @@ fn start_look(voyage: &Voyage) -> Look {
         orbit,
         camera: CameraMode::default(),
         map: Pose::default(),
-        focus: Some(Focus::Body(Body::Sun)),
+        focus: Some(Focus::Ship),
     }
 }
 
@@ -293,6 +296,7 @@ fn main() {
         .insert_resource(ship_view::Frame::default())
         .init_resource::<ui::PortMarks>()
         .init_resource::<switches::Places>()
+        .init_resource::<picker::Dropdown>()
         .init_resource::<station::StationShadow>()
         .insert_resource(ship_view::ambient())
         .insert_resource(ship_view::shadow_map())
@@ -306,6 +310,7 @@ fn main() {
                 ui::setup,
                 instruments::setup,
                 switches::setup,
+                picker::setup,
                 dock_panel::setup,
                 perf::setup,
                 space::setup,
@@ -318,6 +323,8 @@ fn main() {
             (
                 (
                     input::keys.run_if(menu::closed).run_if(warp::idle),
+                    // First of all that reads the mouse: what the list takes, the rest misses.
+                    picker::mouse.run_if(menu::closed).run_if(warp::idle),
                     switches::click.run_if(menu::closed).run_if(warp::idle),
                     input::steering.run_if(menu::closed).run_if(warp::idle),
                     input::mouse.run_if(menu::closed).run_if(warp::idle),
@@ -353,6 +360,7 @@ fn main() {
                     defence_hud::panel,
                     mining::panel,
                     switches::update,
+                    picker::update,
                 )
                     .chain(),
                 ui::markers,

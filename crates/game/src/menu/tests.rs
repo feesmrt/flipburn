@@ -4,7 +4,7 @@
 use super::{help, *};
 use crate::{
     ScreenState, ShipView, View, fresh_voyage, input as control, instruments::Power,
-    keymap::tests::print_count, map::MapCamera, outage, ship_view::ShipCamera,
+    keymap::tests::print_count, map::MapCamera, outage, picker::Dropdown, ship_view::ShipCamera,
 };
 use bevy::{input::InputPlugin, time::TimeUpdateStrategy};
 use bord::saves::SlotState;
@@ -825,4 +825,18 @@ fn shift_g_switches_the_arrows_while_docking() {
     assert_eq!(s.app.world().resource::<ShipView>().mode, CameraMode::Hatch);
     point(&mut s);
     assert!(arrows(&s) && file(&s));
+}
+
+#[test]
+fn esc_closes_the_list_of_destinations_and_only_that() {
+    use mission::picker::{Hit, Press};
+    let mut s = Play::new("liste", false);
+    s.app.insert_resource(Dropdown::default());
+    let opened = s.app.world_mut().resource_mut::<Dropdown>().0.press(Hit::Button, ViewKind::Ship);
+    assert_eq!(opened, Press::Taken);
+    s.esc();
+    assert!(!s.app.world().resource::<Dropdown>().0.is_open());
+    assert!(!s.open(), "Esc did its work on the list");
+    s.esc();
+    assert!(s.open());
 }

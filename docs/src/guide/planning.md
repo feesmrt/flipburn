@@ -16,7 +16,7 @@ time and propellant. It is counted from now and follows your ship.
 
 | Key | Choice |
 |---|---|
-| `Z` or `Y` | next destination: Harbor 1 (Earth), Earth, Depot 2 (Mars), Mars, Venus, Mercury, Jupiter, Ceres Port, Ceres, Vesta Post, Vesta, Pallas, Hygiea |
+| `Z` or `Y` | next destination: Harbor 1 (Earth), Earth, Depot 2 (Mars), Mars, Venus, Mercury, Jupiter, Ceres Port, Ceres, Vesta Post, Vesta, Pallas, Hygiea, the four mining fields; or pick it from the [list](#the-list-of-destinations) |
 | `Shift`+`V` / `C` | more / less thrust, from 0.05 g up to what the [ship](ships.md) can do (5 g for the Kestrel), in steps of 0.05 g, above 1 g of 0.25 g and above 3 g of 0.5 g. The autopilot never uses more than this; only by hand the throttle reaches the full thrust of the ship |
 | `Enter` | fly on from here |
 
@@ -51,6 +51,22 @@ the thrusters take it 1 km straight out along the dock's line (about four minute
 of flight time, up to 100× time warp), then the flight begins. Any thruster or
 turn key, `N` or `G` cancels this and leaves the ship to you.
 
+### The list of destinations
+
+The line at the top left is a button, with a small `▼` behind the destination.
+Click it, in the ship view or on the map, and all destinations drop down in four
+groups: stations, planets, asteroids and mining fields, each with its distance
+from the ship now. The chosen one is lit; where the ship is already, the row says
+*you are there*. The list gives no flight times: after choosing, the line shows
+the one of your choice.
+
+A click on a row chooses it, exactly as `Z` would, and closes the list. Nothing
+flies before you press `Enter`. `Z` still works while the list is open, and the
+list follows. A second click on the line, a click elsewhere (which does nothing
+else), `Esc` or `Enter` close it, and so does opening the menu, the help, the
+terminal or the trade page, a crash or a change of view. In the prologue it holds
+only what `Z` reaches there.
+
 ### When a flight is refused
 
 Nothing changes then, and a message says why:
@@ -61,7 +77,7 @@ Nothing changes then, and a message says why:
 | *Out of range for the …* | even a full tank is too small at any thrust: choose another destination or another [ship](ships.md) |
 | *Not enough propellant: refuel first* | dock at Harbor 1 or Depot 2 and [refuel](docking.md#docked) |
 | *The way leads through Earth* | wait a while, or choose another destination. The autopilot has already tried to [go round](../physics/autopilot.md#going-round) |
-| *Already there: …* | choose another destination with `Z` |
+| *Already there: …* | choose another destination with `Z` or from the list |
 | *Arrival outside 1800 to 2050* | the orbit data ends here |
 
 The line at the top left turns red when the tank is too small. A flight needs 2 %

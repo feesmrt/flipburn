@@ -373,6 +373,10 @@ fn chart_view(view: &mut View, game: &mut Game) {
     view.selected = std::env::var("FLIPBURN_MAP_SELECT").ok().and_then(|n| focus(&n));
     let focus_now = wanted.or(view.selected).or(view.cam.focus);
     view.cam = MapCam::new(pose, focus_now);
+    // A focus named for the picture stays; without one the map focuses the ship as in the game.
+    if wanted.or(view.selected).is_some() {
+        view.cam.keep_focus();
+    }
     view.cam.settle(map::focus_position(game.voyage(), focus_now));
 }
 
