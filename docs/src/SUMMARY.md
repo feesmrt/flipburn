@@ -41,6 +41,7 @@
   - [Autopilot](physics/autopilot.md)
   - [Attitude control](physics/attitude.md)
   - [Orbits and impact](physics/orbits.md)
+  - [Shapes of the asteroids](physics/shapes.md)
   - [Flight preview](physics/preview.md)
   - [Asteroid defence](physics/defence.md)
   - [Solar arrays and power](physics/solar.md)

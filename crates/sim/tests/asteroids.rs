@@ -135,11 +135,13 @@ fn one_can_hit_a_small_body() {
         let impact = vessel.impact().unwrap_or_else(|| panic!("{body:?}: no impact"));
         assert_eq!(impact.obstacle, Obstacle::Body(body));
         let there = vessel.state();
-        let off = (there.pos - body.position(there.t)).length() - body.radius();
+        let offset = there.pos - body.position(there.t);
+        // On the ground of its shape, which on the asteroids is not the mean radius.
+        let ground = body.surface_radius(there.t, offset);
+        let off = offset.length() - ground;
         assert!(off.abs() < 1.0, "{body:?}: {off} m");
         // Energy: v^2/2 = mu (1/R - 1/(R + h)).
-        let expected =
-            (2.0 * body.mu() * (1.0 / body.radius() - 1.0 / (body.radius() + height))).sqrt();
+        let expected = (2.0 * body.mu() * (1.0 / ground - 1.0 / (body.radius() + height))).sqrt();
         assert!((impact.velocity.length() / expected - 1.0).abs() < 0.01, "{body:?}");
     }
 }

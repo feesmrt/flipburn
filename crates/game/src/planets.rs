@@ -43,6 +43,7 @@ use mission::{
     globe::{self, Demand, Look},
     map::chart::body_color,
     model::NIGHT,
+    rock,
     scene::{apparent, quat_to_scene, to_scene},
     screen::{ViewKind, min_pixels, min_radius, pixel_angle},
     texture::{TextureKind, keep_channels, mip_chain},
@@ -70,6 +71,8 @@ const AIR_PIXELS: f64 = 3.0;
 pub enum Part {
     /// The ground (or cloud tops of a gas planet, or the Sun).
     Surface,
+    /// The ground of an asteroid, of its own shape.
+    Rock,
     /// The atmosphere rim around the disc.
     Air,
     /// Saturn's ring.
@@ -111,12 +114,42 @@ struct Uniforms {
     axis_z: Vec4,
 }
 
+/// Uniform block of the asteroids (struct `Rock` in `planet.wgsl`), see [`rock::RockData`]; all
+/// zero for the other bodies, whose shaders do not read it.
+#[derive(Clone, Copy, Default, ShaderType)]
+struct RockUniforms {
+    axes: Vec4,
+    bounds: Vec4,
+    features: [Vec4; 2 * rock::FEATURES],
+    tint: Vec4,
+    craters: Vec4,
+    extra: Vec4,
+    marks: [Vec4; 2 * rock::MARKS],
+}
+
+impl From<rock::RockData> for RockUniforms {
+    fn from(r: rock::RockData) -> Self {
+        Self {
+            axes: r.axes.into(),
+            bounds: r.bounds.into(),
+            features: r.features.map(Vec4::from),
+            tint: r.tint.into(),
+            craters: r.craters.into(),
+            extra: r.extra.into(),
+            marks: r.marks.map(Vec4::from),
+        }
+    }
+}
+
 /// Material of one part of one body; textures are `None` until loaded.
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 #[bind_group_data(Part)]
 pub struct PlanetMaterial {
     #[uniform(0)]
     data: Uniforms,
+    /// Shape and looks of an asteroid.
+    #[uniform(9)]
+    rock: RockUniforms,
     /// Colour map (binding 1).
     #[texture(1)]
     #[sampler(2)]
@@ -154,7 +187,7 @@ impl Material for PlanetMaterial {
     fn alpha_mode(&self) -> AlphaMode {
         match self.part {
             // The edge only arises in the shader and is smoothed this way.
-            Part::Surface => AlphaMode::AlphaToCoverage,
+            Part::Surface | Part::Rock => AlphaMode::AlphaToCoverage,
             Part::Air => AlphaMode::Add,
             Part::Ring => AlphaMode::Premultiplied,
         }
@@ -173,7 +206,7 @@ impl Material for PlanetMaterial {
         false
     }
 
-    /// Selects the fragment shader variant (`SURFACE`, `AIR`, `RING`) and culling for the part.
+    /// Selects the fragment shader variant (`SURFACE`, `ROCK`, `AIR`, `RING`) and culling for the part.
     fn specialize(
         _: &MaterialPipeline,
         descriptor: &mut RenderPipelineDescriptor,
@@ -183,6 +216,7 @@ impl Material for PlanetMaterial {
         let (def, cull) = match key.bind_group_data {
             // The back side of the hull: also visible just above the ground.
             Part::Surface => ("SURFACE", Some(Face::Front)),
+            Part::Rock => ("ROCK", Some(Face::Front)),
             // Only the back side: in front of the planet it is hidden by it, leaving the rim, also
             // seen from inside.
             Part::Air => ("AIR", Some(Face::Front)),
@@ -432,7 +466,6 @@ fn uniforms(body: Body, look: &Look) -> Uniforms {
         Body::Earth => 1.0,
         Body::Sun => 2.0,
         Body::Saturn => 3.0,
-        _ if body.is_small() => 4.0,
         _ => 0.0,
     };
     // For an asteroid instead of the rings: the number its craters are sown from.
@@ -467,10 +500,12 @@ pub fn setup(
     let ring = meshes.add(mesh(globe::ring(inner, outer, RING_SEGMENTS)));
     for body in Body::ALL {
         let look = globe::look(body);
+        let ground = rock::data(body).map(RockUniforms::from).unwrap_or_default();
         let mut spawn = |part, shape: &Handle<Mesh>| {
             let mut entity = || {
                 let material = PlanetMaterial {
                     data: uniforms(body, &look),
+                    rock: ground,
                     map: None,
                     night: None,
                     clouds: None,
@@ -496,7 +531,7 @@ pub fn setup(
                 .entity(chart)
                 .insert((MapBody { body, part }, RenderLayers::layer(SCENE_LAYER)));
         };
-        spawn(Part::Surface, &sphere);
+        spawn(if body.is_small() { Part::Rock } else { Part::Surface }, &sphere);
         if globe::air(body).is_some() {
             spawn(Part::Air, &sphere);
         }
@@ -532,6 +567,8 @@ fn place(
         // Slightly larger than the top of the atmosphere, the mesh lies inside.
         Part::Air => radius * (1.002 + f64::from(globe::air(body).map_or(0.0, |a| a.top()))),
         Part::Surface => radius * HULL,
+        // The hull holds the highest ground.
+        Part::Rock => radius * HULL * body.max_radius() / body.radius(),
         Part::Ring => radius,
     };
     *transform =
@@ -548,7 +585,13 @@ fn place(
     material.data.sun = vec3(sun).extend(NIGHT);
     material.data.pole = pole.extend(map.fade);
     // In `f64`: in `f32` a height of 100 m on top of 6400 km would be lost.
-    let (up, height) = globe::eye_above(eye - placed, radius);
+    let (up, height) = if part == Part::Rock {
+        // Ground of an asteroid lies below its mean radius too, and so may the eye.
+        let off = eye - placed;
+        (off.normalize(), off.length() / radius - 1.0)
+    } else {
+        globe::eye_above(eye - placed, radius)
+    };
     material.data.eye = vec3(up).extend(height as f32);
     material.data.axis_x = (rotation * Vec3::X).extend(0.0);
     material.data.axis_z = (rotation * Vec3::Z).extend(0.0);
@@ -601,7 +644,7 @@ pub fn update(
         let map = &mut maps.0[index(body)];
         map.pixels = real;
         let shown = match part {
-            Part::Surface => true,
+            Part::Surface | Part::Rock => true,
             Part::Air => real > AIR_PIXELS,
             Part::Ring => matches!(map.stage, Stage::Ready(_)),
         };
@@ -642,7 +685,7 @@ pub fn update_map(
         // Only what is in the picture needs maps.
         map.pixels = if seen { real } else { 0.0 };
         let shown = match part {
-            Part::Surface => real > 1.5,
+            Part::Surface | Part::Rock => real > 1.5,
             Part::Air => real > AIR_PIXELS,
             Part::Ring => real > 1.5 && matches!(map.stage, Stage::Ready(_)),
         };

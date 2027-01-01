@@ -1062,7 +1062,7 @@ fn read_vessel(v: &Value, origin: &Flight) -> Result<VesselSnapshot, String> {
     }
     let pos = vector(v, "pos", MAX_POS)?;
     // Inside a body there is no ship, and at its centre no gravity.
-    if Body::ALL.into_iter().any(|b| (pos - b.position(t)).length() < 0.99 * b.radius()) {
+    if Body::ALL.into_iter().any(|b| (pos - b.position(t)).length() < 0.99 * b.min_radius()) {
         return Err(bad("pos"));
     }
     let attitude = match list(v, "attitude", 4)? {

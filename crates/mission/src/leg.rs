@@ -1298,10 +1298,10 @@ mod tests {
     }
 
     /// Real legs at 0.1 g where the first path that misses the asteroid they leave does so by
-    /// less than 1.05 radii (Pallas by 38 m): the leg flown waits further and keeps clear.
+    /// less than 1.05 radii: the leg flown waits further and keeps clear.
     #[test]
     fn a_leg_that_would_graze_waits_on_its_orbit() {
-        for (body, k) in [(Body::Pallas, 41), (Body::Vesta, 4), (Body::Ceres, 27)] {
+        for (body, k) in [(Body::Pallas, 89), (Body::Vesta, 83), (Body::Ceres, 33)] {
             let problem = leaving(body, k);
             let mut grazing = None;
             assert!(problem.solve_straight(0.1, &mut grazing).is_ok(), "{body:?}");

@@ -5,7 +5,8 @@
 - Planet orbits are valid from 1800 to the end of 2049. The clock stops at the
   end of that range. The Moon's orbit is only roughly approximated.
 - There is no air drag and no landing. Touching a body's mean radius destroys
-  the ship.
+  the ship; on the four large asteroids it is their uneven ground that counts
+  (some [estimates still take a sphere](physics/shapes.md#what-still-takes-a-sphere)).
 - The autopilot does not steer around anything. The game warns when a path
   passes close to the Sun (below 0.2 AU) or to another body (below 1.05 radii).
 - A flight to the Earth itself (20,000 km) or Mars itself (12,000 km) from far

@@ -58,6 +58,7 @@ use crate::{
     ephemeris::{gravity, gravity_from, positions_near},
     impact::{self, Impact, Obstacle},
     integrator::{Tolerance, dopri5_bounded, leapfrog},
+    shape::Shape,
     ship::Ship,
 };
 use std::{f64::consts::PI, fmt::Debug, sync::Arc};
@@ -1022,7 +1023,13 @@ impl Vessel {
             core.state = match hit.obstacle {
                 Obstacle::Body(body) => {
                     let center = body.state(t);
-                    State { pos: center.pos + hit.normal * body.radius(), ..center }
+                    // The wreck lies on the ground and turns with it.
+                    let up = match Shape::of(body) {
+                        Some(_) => (body.orientation(t) * body.orientation(hit.t).inverse())
+                            .rotate(hit.normal),
+                        None => hit.normal,
+                    };
+                    State { pos: center.pos + up * body.surface_radius(t, up), ..center }
                 }
                 Obstacle::Station { station, at } => {
                     let center = station.state(t);

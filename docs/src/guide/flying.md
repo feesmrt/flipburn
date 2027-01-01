@@ -130,7 +130,7 @@ your target again.
 
 If your path leads into a body, the HUD warns you, and the time warp is slowed
 so that at least 10 real seconds remain before impact. Touching the mean radius
-destroys the ship: it glows and explodes. Press `R` to return to the last dock
+(on Ceres, Vesta, Pallas and Hygiea their uneven ground) destroys the ship: it glows and explodes. Press `R` to return to the last dock
 (or to the start), or `Enter` for a
 [fresh journey](planning.md#a-fresh-journey).
 

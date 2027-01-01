@@ -4,11 +4,13 @@
 
 Displays and pointing aids use the body whose sphere of influence the ship is
 in. `mission::orbit` computes the momentary Kepler orbit around it: altitude,
-lowest and highest point, period.
+lowest and highest point, period. Over an asteroid the altitude is that over the
+[ground below](shapes.md#altitude).
 
 ## Impact
 
-`sim::impact` detects the first contact with a body's **mean radius**. It works
+`sim::impact` detects the first contact with a body's **mean radius**, for the
+four large asteroids with their [uneven ground](shapes.md). It works
 relative to the body and treats the path between two states as a parabola, so a
 fast or grazing ship cannot tunnel through. After contact the ship rests on the
 body and all engines are off. There is no atmosphere drag and no landing.

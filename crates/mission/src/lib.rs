@@ -49,6 +49,7 @@ pub mod perf;
 pub mod planner;
 pub mod power;
 pub mod preview;
+pub mod rock;
 pub mod save;
 pub mod saving;
 pub mod scan;

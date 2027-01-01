@@ -8,7 +8,7 @@
 //! UTC and TDB (about 1 min) is ignored.
 //!
 //! [`ephemeris`] gives the bodies and their gravity, [`rotation`] how they are
-//! turned. [`integrator`] advances a state, [`autopilot`] plans a flight that
+//! turned, [`shape`] how the large asteroids are formed. [`integrator`] advances a state, [`autopilot`] plans a flight that
 //! accelerates, flips and brakes, [`track`] keeps the planned path. [`vessel`]
 //! flies the ship in fixed control steps with the help of [`attitude`], [`aim`]
 //! and [`ship`], [`preview`] looks ahead without flying, [`fleet`] describes
@@ -21,7 +21,7 @@
 //! or time warp.
 //!
 //! Left out are relativity, atmospheric drag, landing, the flattening of the
-//! bodies and the mutual motion of anything but the ship: planets move on
+//! planets and the mutual motion of anything but the ship: planets move on
 //! prescribed paths.
 
 #![warn(missing_docs)]
@@ -40,6 +40,7 @@ pub mod integrator;
 pub mod mining;
 pub mod preview;
 pub mod rotation;
+pub mod shape;
 pub mod ship;
 pub mod solar;
 pub mod station;

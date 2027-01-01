@@ -13,9 +13,25 @@ lamp would give wrong phases. The ground is intersected analytically in
 `planet.wgsl`, and the mesh is only a slightly larger hull: the mesh facets lay
 more than a kilometre below the true radius and left a gap close to the ground.
 
-The four large asteroids have no map: `planet.wgsl` computes a grey ball with
-craters of six sizes from noise, the same every time, with slopes that catch the
-light. Their real shapes are left for later.
+## Asteroids
+
+The four large asteroids have no map and their own shader variant (`ROCK`), so
+the planets' code is not touched by them. The hull mesh encloses the highest
+ground. Per pixel the view ray marches, inside an enclosing ellipsoid, to the ground of
+[their shape](../physics/shapes.md) in steps that cannot pass through it, then
+bisects; a ray that misses by less than a pixel covers part of it, which
+alpha-to-coverage smooths. The depth is written from the hit. A second, shorter
+march towards the Sun casts the shadows of the large forms.
+
+The numbers come from `mission::rock` (uniform block `Rock`): shape, colour,
+crater statistics and bright or dark marks. `mission::rock::height` repeats the
+shader's height formula and is tested against `sim::shape`; a second test checks
+that the shader still has those lines.
+
+On top, computed from noise and the same every time: craters of seven sizes,
+worn ones shallow with filled floors, young ones sharp with bright rims and
+streaks, later and smaller ones covering older ones; mottling and patches; on
+Vesta troughs round the basin and ridges inside it.
 
 ## Atmosphere
 

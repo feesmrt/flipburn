@@ -3,7 +3,7 @@
 // bloom follow afterwards as for everything else.
 //
 // Passes, selected by shader def: SURFACE (the disc, written with its own depth and
-// alpha-to-coverage), AIR (rim of the atmosphere, additive) and RING (Saturn's ring,
+// alpha-to-coverage), ROCK (an asteroid of its own shape, the same way), AIR (rim of the atmosphere, additive) and RING (Saturn's ring,
 // premultiplied). The vertex stage is Bevy's default; the meshes are only hulls.
 //
 // Units: scene positions in m; inside the atmosphere maths everything is in body radii around the
@@ -46,7 +46,6 @@ const PI = 3.14159265;
 const EARTH = 1.0;
 const SUN = 2.0;
 const SATURN = 3.0;
-const ROCK = 4.0;
 
 // Moves a colour towards or away from its luminance (amount 1: unchanged).
 fn saturate_color(c: vec3<f32>, amount: f32) -> vec3<f32> {
@@ -322,48 +321,6 @@ fn noise3(x: vec3<f32>, seed: u32) -> f32 {
     return sum;
 }
 
-// The surface of an asteroid at the point `p` of the unit sphere: slope of the ground (in the
-// body frame) and factor on the albedo. Craters of six sizes, one per cell of a grid at most,
-// each a bowl with a raised rim; sizes that would be finer than `pixel` (in radii) fade out.
-struct Rock {
-    slope: vec3<f32>,
-    albedo: f32,
-}
-
-fn rock_surface(p: vec3<f32>, seed: u32, pixel: f32) -> Rock {
-    var slope = vec3(0.0);
-    var albedo = 0.75 + 0.3 * noise3(p * 2.3, seed) + 0.2 * noise3(p * 9.0, seed + 1u);
-    // Cells per radius.
-    var cells = 2.5;
-    for (var octave = 0u; octave < 6u; octave++) {
-        let weight = smoothstep(2.0, 6.0, 1.0 / (cells * max(pixel, 1e-7)));
-        if weight > 0.0 {
-            let x = p * cells;
-            let low = vec3<i32>(floor(x - 0.5));
-            for (var k = 0; k < 8; k++) {
-                let cell = low + vec3(k & 1, (k >> 1) & 1, (k >> 2) & 1);
-                let h = hash3(cell, seed + 7u * octave + 11u);
-                let size = hash3(cell, seed + 7u * octave + 13u);
-                // Small craters are far more common than large ones.
-                let radius = 0.08 + 0.22 * size.x * size.x;
-                let d = x - (vec3<f32>(cell) + 0.2 + 0.6 * h);
-                let far = length(d);
-                let t = far / radius;
-                if t < 1.6 && far > 1e-5 {
-                    let rim = exp(-16.0 * (t - 1.0) * (t - 1.0));
-                    let bowl = select(0.0, 2.0 * t, t < 1.0);
-                    let steep = (bowl - 11.2 * (t - 1.0) * rim) * (0.3 + 0.4 * size.y);
-                    slope += d / far * steep * weight;
-                    // Fresh craters have bright rims.
-                    albedo += weight * (0.25 * size.z * size.z * rim - 0.08 * select(0.0, 1.0 - t * t, t < 1.0));
-                }
-            }
-        }
-        cells *= 2.35;
-    }
-    return Rock(slope, max(albedo, 0.3));
-}
-
 // The view ray against the sphere of radius 1, the eye at height `eye.w` above it. `disc` > 0: hit
 // after `t` radii, otherwise `t` is the nearest point. This form avoids cancellation even 100 m
 // above the ground.
@@ -388,6 +345,341 @@ fn ground_hit(d: vec3<f32>) -> Ground {
 fn eye_position() -> vec3<f32> {
     return planet.eye.xyz * (1.0 + planet.eye.w);
 }
+
+#ifdef ROCK
+// The asteroids: an ellipsoid with basins and peaks (`sim::shape`, numbers from `mission::rock`),
+// craters and colours computed here. Everything in the body frame of `sim` and in mean radii.
+struct Rock {
+    axes: vec4<f32>,
+    bounds: vec4<f32>,
+    features: array<vec4<f32>, 24>,
+    tint: vec4<f32>,
+    craters: vec4<f32>,
+    extra: vec4<f32>,
+    marks: array<vec4<f32>, 12>,
+}
+
+@group(#{MATERIAL_BIND_GROUP}) @binding(9) var<uniform> rock: Rock;
+
+// Most steps of the march to the ground and towards the Sun.
+const GROUND_STEPS = 128;
+const SHADOW_STEPS = 24;
+
+// Height of `p` over the ground along its direction from the centre (`mission::rock::height`).
+fn ground_height(p: vec3<f32>) -> f32 {
+    let q = p / rock.axes.xyz;
+    let l = length(q);
+    let u = q / l;
+    var h = 0.0;
+    for (var i = 0; i < i32(rock.bounds.z); i++) {
+        let place = rock.features[2 * i];
+        let x = length(u - place.xyz) / place.w;
+        if x < 2.0 {
+            let form = rock.features[2 * i + 1];
+            let bowl = max(1.0 - x * x, 0.0);
+            let edge = (x - 1.0) / rock.bounds.w;
+            let middle = x / form.w;
+            h += -form.x * bowl * bowl + form.y * exp(-edge * edge) + form.z * exp(-middle * middle);
+        }
+    }
+    return length(p) * (1.0 - (1.0 + h) / l);
+}
+
+// Outward normal of the ground from four heights `e` around `p`.
+fn ground_normal(p: vec3<f32>, e: f32) -> vec3<f32> {
+    let k = vec2(1.0, -1.0);
+    return normalize(
+        k.xyy * ground_height(p + k.xyy * e) + k.yyx * ground_height(p + k.yyx * e)
+            + k.yxy * ground_height(p + k.yxy * e) + k.xxx * ground_height(p + k.xxx * e),
+    );
+}
+
+struct Hit {
+    // Distance along the ray in radii, and how much of the pixel the body covers.
+    t: f32,
+    cover: f32,
+}
+
+// The ray from `o` along `d` to the ground; `angle` is that of a pixel. Steps of the height over
+// the steepest slope cannot pass through the ground. A ray that misses by less than a pixel covers
+// part of it.
+fn march(o: vec3<f32>, d: vec3<f32>, angle: f32) -> Hit {
+    // Only inside the ellipsoid that holds all of the ground (a sphere after dividing by the
+    // axes), a pixel wider for the smooth rim.
+    let q = o / rock.axes.xyz;
+    let r = d / rock.axes.xyz;
+    let outer = 1.0 + rock.extra.w + length(o) * angle / min(rock.axes.x, rock.axes.z);
+    let a = dot(r, r);
+    let along = dot(q, r) / a;
+    let beside = q - r * along;
+    let far2 = dot(beside, beside);
+    if far2 >= outer * outer {
+        return Hit(0.0, 0.0);
+    }
+    let half = sqrt((outer * outer - far2) / a);
+    var t = max(-along - half, 0.0);
+    var end = -along + half;
+    if end <= 0.0 {
+        return Hit(0.0, 0.0);
+    }
+    var above = t;
+    var nearest = 1e9;
+    var nearest_t = t;
+    for (var i = 0; i < GROUND_STEPS; i++) {
+        let f = ground_height(o + d * t);
+        let px = max(t * angle, 1e-7);
+        if f <= 0.0 {
+            var low = above;
+            var high = t;
+            for (var k = 0; k < 10; k++) {
+                let mid = 0.5 * (low + high);
+                if ground_height(o + d * mid) > 0.0 {
+                    low = mid;
+                } else {
+                    high = mid;
+                }
+            }
+            return Hit(high, 1.0);
+        }
+        if f < max(0.1 * px, 4e-7) {
+            return Hit(t, 1.0);
+        }
+        if f / px < nearest {
+            nearest = f / px;
+            nearest_t = t;
+        }
+        above = t;
+        t += max(f / rock.bounds.y, 0.6 * px);
+        if t > end {
+            return Hit(nearest_t, clamp(1.0 - nearest, 0.0, 1.0));
+        }
+    }
+    // Out of steps while creeping along the ground towards the horizon: what is close counts.
+    if nearest < 1.5 {
+        return Hit(nearest_t, 1.0);
+    }
+    return Hit(nearest_t, clamp(1.0 - nearest, 0.0, 1.0));
+}
+
+// Share of the Sun (direction `s`) that the ground around leaves at `p`: the shadows of the basins,
+// peaks and the body itself.
+fn sunlit_share(p: vec3<f32>, s: vec3<f32>) -> f32 {
+    var t = 0.006;
+    var share = 1.0;
+    for (var i = 0; i < SHADOW_STEPS; i++) {
+        let q = p + s * t;
+        if dot(q, q) > rock.bounds.x * rock.bounds.x {
+            break;
+        }
+        let f = ground_height(q);
+        share = min(share, clamp(0.5 + 20.0 * f / t, 0.0, 1.0));
+        if share <= 0.0 {
+            break;
+        }
+        t += max(f / rock.bounds.y, 0.012);
+    }
+    return share;
+}
+
+// Slope of the ground (body frame) and factor on the albedo from craters, troughs and marks.
+struct Detail {
+    slope: vec3<f32>,
+    albedo: f32,
+}
+
+// Craters in six sizes, at most one per cell of a grid in space, each drawn on the ground through
+// it. Their age decides how sharp, deep and bright they are; later and smaller ones cover what was
+// there. Sizes finer than `pixel` (in radii) fade out.
+fn add_craters(detail: ptr<function, Detail>, p: vec3<f32>, up: vec3<f32>, seed: u32, pixel: f32) {
+    var cells = 1.5;
+    for (var octave = 0u; octave < 7u; octave++) {
+        let weight = smoothstep(4.0, 11.0, 1.0 / (cells * max(pixel, 1e-7)));
+        if weight > 0.0 {
+            let x = p * cells;
+            let low = vec3<i32>(floor(x - 0.5));
+            for (var k = 0; k < 8; k++) {
+                let cell = low + vec3(k & 1, (k >> 1) & 1, (k >> 2) & 1);
+                // Too far wherever in the cell its middle lies: spare the numbers.
+                let gap = max(abs(x - vec3<f32>(cell) - 0.5) - 0.3, vec3(0.0));
+                let reach2 = dot(gap, gap);
+                if reach2 > 0.29 {
+                    continue;
+                }
+                let size = hash3(cell, seed + 7u * octave + 13u);
+                // Small craters are far more common than large ones.
+                let radius = 0.085 + 0.215 * size.x * size.x;
+                if size.y >= rock.craters.x || reach2 > 2.25 * radius * radius + 0.09 {
+                    continue;
+                }
+                let h = hash3(cell, seed + 7u * octave + 11u);
+                let offset = x - (vec3<f32>(cell) + 0.2 + 0.6 * h);
+                let off = dot(offset, up);
+                let flat_offset = offset - up * off;
+                let far = length(flat_offset);
+                if far > 1.5 * radius || abs(off) > 0.3 || far < 1e-5 {
+                    continue;
+                }
+                let age = hash3(cell, seed + 7u * octave + 17u);
+                let out = flat_offset / far;
+                // Not quite round.
+                let lumps = dot(out, h.yzx - 0.5) * dot(out, age.zxy - 0.5);
+                let t = far / radius * (1.0 + 0.3 * dot(out, age - 0.5) + 0.8 * lumps);
+                let on = weight * (1.0 - smoothstep(0.18, 0.3, abs(off)));
+                let young = step(age.x, rock.craters.z);
+                let worn = mix(0.3 + 0.7 * age.y * age.y, 1.35, young);
+                let width = mix(0.32, 0.16, young);
+                let edge = (t - 1.0) / width;
+                let lip = exp(-edge * edge);
+                // Old floors are filled and flat.
+                let flat_floor = mix(0.55 * (1.0 - age.y), 0.0, young);
+                let bowl = select(0.0, 2.0 * max(t - flat_floor, 0.0) / (1.0 - flat_floor), t < 1.0);
+                let steep = (bowl - 0.45 * edge * lip / width) * 0.9 * worn * rock.craters.y * mix(0.6, 1.0, min(f32(octave) / 2.0, 1.0));
+                let inside = 1.0 - smoothstep(0.8, 1.15, t);
+                // What was there is dug away.
+                (*detail).slope *= 1.0 - inside * on * mix(0.35, 0.9, young) * step(0.4, age.y);
+                (*detail).slope += out * steep * on;
+                // Young ones throw out bright ground in streaks.
+                let streak = 0.5 + 0.5 * sin(9.0 * atan2(dot(out, h.zxy - 0.5), dot(out, h.yzx - 0.5)) + 20.0 * h.x);
+                let apron = young * (1.0 - smoothstep(1.0, 1.5, t)) * smoothstep(0.8, 1.05, t);
+                (*detail).albedo += on * (young * 0.35 * lip + apron * 0.3 * streak + 0.03 * lip
+                    - 0.06 * inside * worn);
+                (*detail).albedo -= on * inside * step(age.z, rock.craters.w) * 0.22;
+            }
+        }
+        cells *= 2.3;
+    }
+}
+
+// Long troughs round the middle of the first basin, as on Vesta: narrow grooves, broken here and
+// there.
+fn add_troughs(detail: ptr<function, Detail>, u: vec3<f32>, seed: u32, pixel: f32) {
+    let axis = rock.features[0].xyz;
+    let c = clamp(dot(u, axis), -1.0, 1.0);
+    let wander = 0.09 * (noise3(u * 3.0, seed + 31u) - 0.5) + 0.03 * (noise3(u * 14.0, seed + 32u) - 0.5);
+    let angle = acos(c) + wander;
+    // Towards growing angle from the axis.
+    let away = (u * c - axis) / max(sqrt(1.0 - c * c), 1e-4);
+    // Ridges that spiral out from the middle of the basin.
+    let reach = rock.features[0].w;
+    let inside = (1.0 - smoothstep(0.75, 0.95, angle / reach)) * smoothstep(0.2, 0.35, angle / reach);
+    if inside > 0.0 {
+        let side = normalize(cross(axis, vec3(0.0, 0.0, 1.0) + axis.zxy * 0.3));
+        let phi = atan2(dot(u, cross(axis, side)), dot(u, side));
+        let ripple_at = 13.0 * phi + 9.0 * angle + 5.0 * noise3(u * 6.0, seed + 33u);
+        let around = normalize(cross(axis, u));
+        let seen = inside * smoothstep(1.0, 3.0, 0.1 / max(pixel, 1e-7));
+        (*detail).slope += around * (0.09 * cos(ripple_at) * seen);
+        (*detail).albedo += 0.025 * sin(ripple_at) * seen;
+    }
+    for (var i = 0u; i < 5u; i++) {
+        let place = array<f32, 5>(1.50, 1.62, 1.71, 1.86, 2.02)[i];
+        let width = array<f32, 5>(0.018, 0.028, 0.012, 0.021, 0.014)[i];
+        let x = (angle - place) / width;
+        if abs(x) < 2.5 {
+            let open = smoothstep(0.3, 0.55, noise3(u * 2.2, seed + 40u + i));
+            let seen = smoothstep(1.0, 3.0, width / max(pixel, 1e-7)) * open * rock.extra.x;
+            let dip = exp(-x * x);
+            (*detail).slope += away * (2.0 * x * dip * 0.55) * seen;
+            (*detail).albedo -= 0.05 * dip * seen;
+        }
+    }
+}
+
+// Bright and dark marks: salt, fresh ejecta with rays, dark ground.
+fn mark_albedo(u: vec3<f32>, seed: u32) -> f32 {
+    var factor = 1.0;
+    for (var i = 0; i < i32(rock.extra.z); i++) {
+        let place = rock.marks[2 * i];
+        let look = rock.marks[2 * i + 1];
+        let ragged = 1.0 + 1.1 * (noise3(u * 2.5 / place.w, seed + 50u) - 0.5);
+        let x = length(u - place.xyz) / place.w * ragged;
+        if x < 8.0 {
+            factor *= 1.0 + look.x * exp(-x * x * x * x);
+            if look.y > 0.0 && x > 0.5 {
+                let side = normalize(cross(place.xyz, vec3(0.3, 0.5, 0.8)));
+                let angle = atan2(dot(u, cross(place.xyz, side)), dot(u, side));
+                let ring = vec3(cos(angle), sin(angle), 0.0) * 7.0;
+                let ray = smoothstep(0.52, 0.8, noise3(ring, seed + 60u + u32(i)));
+                factor *= 1.0 + look.y * ray * exp(-x / 3.0) * (1.0 - smoothstep(5.0, 8.0, x));
+            }
+        }
+    }
+    return factor;
+}
+
+// Scene axes to the body frame of `sim` and back: the map axes are x, z and -y of it.
+fn to_body(v: vec3<f32>) -> vec3<f32> {
+    return vec3(
+        dot(v, planet.axis_x.xyz),
+        -dot(v, planet.axis_z.xyz),
+        dot(v, planet.pole.xyz),
+    );
+}
+
+struct Surface {
+    @location(0) color: vec4<f32>,
+    @builtin(frag_depth) depth: f32,
+}
+
+@fragment
+fn fragment(in: VertexOutput) -> Surface {
+    let d = normalize(in.world_position.xyz - view.world_position);
+    // Angle of a pixel; taken before any branch.
+    let angle = length(fwidth(d)) * 0.7;
+    let o = to_body(eye_position());
+    let ray = to_body(d);
+    let hit = march(o, ray, angle);
+    if hit.cover <= 0.0 {
+        discard;
+    }
+    let clip = view.clip_from_world
+        * vec4(view.world_position + d * hit.t * planet.center.w, 1.0);
+    let p = o + ray * hit.t;
+    let s = to_body(planet.sun.xyz);
+    let px = hit.t * angle;
+    let normal = ground_normal(p, max(px, 3e-4));
+    // Foreshortening makes a pixel longer on the ground.
+    let pixel = px / max(abs(dot(normal, ray)), 0.25);
+    let u = normalize(p / rock.axes.xyz);
+    let seed = u32(planet.extra.y);
+
+    var detail = Detail(vec3(0.0), 1.0);
+    let broad = noise3(p * 2.1, seed) - 0.5;
+    let fine = noise3(p * 8.0, seed + 1u) - 0.5;
+    detail.albedo += rock.tint.w * (1.6 * broad + 0.9 * fine);
+    // Dark and light patches with ragged edges.
+    let dark = noise3(p * 2.7, seed + 2u) + 0.45 * noise3(p * 8.0, seed + 3u)
+        + 0.25 * noise3(p * 23.0, seed + 9u);
+    detail.albedo += rock.extra.y * (0.3 * smoothstep(0.75, 0.45, dark) - smoothstep(0.78, 1.2, dark));
+    // Grain that only shows close up.
+    var cells = 60.0;
+    for (var i = 0u; i < 3u; i++) {
+        let weight = smoothstep(2.0, 6.0, 1.0 / (cells * max(pixel, 1e-7)));
+        detail.albedo += weight * 0.14 * (noise3(p * cells, seed + 4u + i) - 0.5);
+        cells *= 7.0;
+    }
+    add_craters(&detail, p, normal, seed, pixel);
+    if rock.extra.x > 0.0 {
+        add_troughs(&detail, u, seed, pixel);
+    }
+
+    // The slope lies along the ground.
+    let along = detail.slope - normal * dot(detail.slope, normal);
+    let bumped = normalize(normal - along);
+    let mu = dot(normal, s);
+    var lit = daylight(dot(bumped, s), 0.02) * smoothstep(-0.03, 0.12, mu);
+    // Under a high Sun nothing casts a shadow.
+    if lit > 0.0 && mu < 0.7 {
+        lit *= sunlit_share(p + normal * max(0.0015, px), s);
+    }
+    let albedo = rock.tint.rgb * max(detail.albedo, 0.3) * mark_albedo(u, seed);
+    let night = planet.sun.w;
+    let flat_lit = night + (1.0 - night) * daylight(mu, 0.08);
+    let shaded = albedo * (night + (1.0 - night) * day_gain(albedo) * lit);
+    let color = mix(planet.flat_color.rgb * flat_lit, shaded, planet.pole.w);
+    return Surface(vec4(dither(in.position.xy, color), hit.cover), clip.z / clip.w);
+}
+#endif
 
 #ifdef SURFACE
 struct Surface {
@@ -461,18 +753,7 @@ fn fragment(in: VertexOutput) -> Surface {
     }
 
     var color = planet.flat_color.rgb * (night + (1.0 - night) * daylight(mu_flat, 0.08));
-    if kind == ROCK {
-        let rock = rock_surface(local, u32(planet.extra.y), pixel);
-        // The slope lies along the ground; turned from the body frame into the scene.
-        let along = rock.slope - local * dot(rock.slope, local);
-        let tilted = normalize(local - along);
-        let bumped = tilted.x * planet.axis_x.xyz + tilted.y * pole + tilted.z * planet.axis_z.xyz;
-        // The far side of the ball stays dark whatever the craters say.
-        let lit = daylight(dot(bumped, s), 0.02) * smoothstep(-0.05, 0.15, mu_flat);
-        let albedo = vec3(0.30, 0.29, 0.27) * planet.params.y * rock.albedo;
-        let shaded = albedo * (night + (1.0 - night) * day_gain(albedo) * lit);
-        color = mix(color, shaded, fade);
-    } else if fade > 0.0 {
+    if fade > 0.0 {
         var albedo = saturate_color(base, planet.params.x) * planet.params.y;
         var mu = mu_flat;
         let soft = select(0.04, 0.1, planet.absorb.w > 0.0);

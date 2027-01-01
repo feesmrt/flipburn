@@ -44,7 +44,11 @@ pub fn osculating(pos: Vec3, vel: Vec3, mu: f64, radius: f64) -> Orbit {
 /// The orbit of the ship around `body`; `ship` is heliocentric.
 pub fn around(body: Body, ship: State) -> Orbit {
     let center = body.state(ship.t);
-    osculating(ship.pos - center.pos, ship.vel - center.vel, body.mu(), body.radius())
+    let offset = ship.pos - center.pos;
+    let orbit = osculating(offset, ship.vel - center.vel, body.mu(), body.radius());
+    // The altitude is over the ground below, which on an uneven asteroid is not the mean radius;
+    // periapsis and apoapsis stay over the mean radius, so that they do not turn with the body.
+    Orbit { altitude: offset.length() - body.surface_radius(ship.t, offset), ..orbit }
 }
 
 /// Orbital period in s from the rate of the mean longitude in the orbital elements. `None` for the

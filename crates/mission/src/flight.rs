@@ -229,7 +229,12 @@ fn find_warnings(track: &Track) -> Vec<Warning> {
     Body::ALL
         .into_iter()
         .filter_map(|body| {
-            let limit = if body == Body::Sun { 0.2 * AU } else { 1.05 * body.radius() };
+            let limit = if body == Body::Sun {
+                0.2 * AU
+            } else {
+                // An uneven asteroid reaches farther out than its mean radius.
+                (1.05 * body.radius()).max(1.02 * body.max_radius())
+            };
             let distance = closest(&states, body);
             (distance < limit).then_some(Warning { body, distance })
         })

@@ -34,6 +34,7 @@ is no N-body drift.
 ## The large asteroids
 
 Ceres, Vesta, Pallas and Hygiea move on fixed two-body ellipses around the Sun.
+They are not spheres, see [their shapes](shapes.md).
 Their elements are the osculating heliocentric elements of JPL Horizons
 (<https://ssd.jpl.nasa.gov/horizons/>, ecliptic J2000) at **1 January 2038 TDB**,
 fetched on 31 December 2026; radius and gravity come from the JPL Small-Body

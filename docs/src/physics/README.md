@@ -17,6 +17,7 @@ Pages:
 - [Autopilot](autopilot.md)
 - [Attitude control](attitude.md)
 - [Orbits and impact](orbits.md)
+- [Shapes of the asteroids](shapes.md)
 - [Flight preview](preview.md)
 - [Asteroid defence](defence.md)
 - [Solar arrays and power](solar.md)

@@ -60,10 +60,12 @@ pub struct Blast {
 
 /// Reports the impact from the flight; after a restart it is gone again.
 pub fn crash(mut commands: Commands, mut game: ResMut<Game>) {
+    let t = game.voyage().clock().time();
     match game.voyage().crash() {
         Some(c) => commands.insert_resource(Blast {
             since: c.since,
-            normal: c.normal,
+            // The debris flies along the ground, which on an asteroid is sloped.
+            normal: c.obstacle.body().map_or(c.normal, |body| body.surface_normal(t, c.normal)),
             velocity: c.velocity,
         }),
         None => commands.remove_resource::<Blast>(),

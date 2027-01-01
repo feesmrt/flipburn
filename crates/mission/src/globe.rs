@@ -290,12 +290,8 @@ pub fn look(body: Body) -> Look {
         Body::Saturn => of("saturn.jpg", 0.8, 0.95, 0.3),
         Body::Uranus => of("uranus.jpg", 0.8, 0.9, 0.35),
         Body::Neptune => of("neptune.jpg", 0.65, 0.9, 0.35),
-        // No map: the surface is computed (`planet.wgsl`). Brightness: the albedo of each against
-        // the others, chosen by eye.
-        Body::Ceres => of("", 1.0, 0.85, 0.0),
-        Body::Vesta => of("", 1.0, 1.35, 0.0),
-        Body::Pallas => of("", 1.0, 1.0, 0.0),
-        Body::Hygiea => of("", 1.0, 0.75, 0.0),
+        // No map: the surface is computed (`planet.wgsl`), its colour is in [`crate::rock`].
+        Body::Ceres | Body::Vesta | Body::Pallas | Body::Hygiea => of("", 1.0, 1.0, 0.0),
     }
 }
 

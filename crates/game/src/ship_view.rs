@@ -34,7 +34,7 @@ use mission::{
     fleet::design,
     light,
     model::{self, MeshData},
-    scene::{self, CameraMode, quat_to_scene, to_scene},
+    scene::{self, CameraMode, from_scene, quat_to_scene, to_scene},
     screen::pixel_angle,
     thrusters,
 };
@@ -375,7 +375,10 @@ pub fn camera(
         let clearance = CLEARANCE * f64::from(scale);
         let into = BLAST_CLEARANCE * design(id).blast_size;
         let margin = clearance + (into - clearance) * eased;
-        pose = scene::above_ground(pose, center, body.radius(), margin);
+        // The ground below the camera: an uneven asteroid is not a sphere.
+        let above = from_scene(pose.0 - center);
+        let ground = body.surface_radius(ship.t, above);
+        pose = scene::above_ground(pose, center, ground, margin);
         // On the ground the horizon is level during the impact.
         if explosion.is_some_and(|b| b.normal.length() > 0.0) {
             pose.1 = scene::level(pose.1, -center, eased);

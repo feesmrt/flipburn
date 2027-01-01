@@ -44,7 +44,8 @@ Done when: a disturbed flight still arrives in the target orbit.
       (`docs/superpowers/specs/2026-12-31-belt-design.md`): Ceres, Vesta, Pallas and
       Hygiea as bodies and destinations, stations at Ceres and Vesta, the belt on
       the map, the autopilot goes round planets; real mouse, keyboard and looks in
-      motion still to be judged. Real shapes of the asteroids later.
+      motion still to be judged. The four have their real shapes (`sim::shape`,
+      drawn and hit alike); looks in motion still to be judged.
 - [x] Asteroid defence in the game: guns, rocks, tracers, marks, keys, setting,
       help and book (`docs/superpowers/specs/2026-12-31-defence-design.md`, stages
       A to C); real keyboard, mouse, feel and balance still to be judged
