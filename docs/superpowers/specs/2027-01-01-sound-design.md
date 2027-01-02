@@ -93,4 +93,4 @@ Speech, radio voices, music programmable in the board terminal, sounds of combat
 - Every piece has its own stems in one tempo: `pad`, `tones`, `motion`, `thrust` (engine burn) and
   `danger`. So there is no shared danger stem.
 - The rocks alarm repeats only while a rock is on course.
-- Open: the pieces for the station and the belt; open flight stands in for them.
+- Station and belt have pieces of their own; the belt counts five beats to the bar.

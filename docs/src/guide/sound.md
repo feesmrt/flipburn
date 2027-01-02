@@ -48,9 +48,8 @@ chooses how loud each is.
 | Crash | the music stops with the ship; it returns with the next voyage |
 | The story before the emergency power is back | no music |
 
-- There are pieces for the open flight and for the map and menu; pieces for
-  stations and the asteroid belt are to come, and the open flight plays there
-  until then. A piece changes at most every 20 s.
+- There are four pieces: open flight, near a station, in an asteroid field, and
+  map and menu. A piece changes at most every 20 s.
 - A piece plays for 2 to 4 minutes, then there is silence for 1 to 3 minutes.
   Danger does not wait for the silence to end.
 - Time warp does not speed the music up.

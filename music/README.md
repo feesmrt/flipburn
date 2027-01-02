@@ -10,6 +10,8 @@ licences of their own.
 | File | Key | Tempo | Loop length (48 kHz) | Stems |
 |---|---|---|---|---|
 | `open-flight.strudel.js` | D minor | 100 bpm, bar = 2.4 s | 64 bars, 153.6 s, 7,372,800 samples | `pad`, `tones`, `motion`, `thrust`; `danger` (16 bars, 38.4 s, 1,843,200 samples) |
+| `station.strudel.js` (near a station, docking, docked) | D dorian (D minor with B natural) | 80 bpm, bar = 3 s | 48 bars, 144 s, 6,912,000 samples | `pad`, `tones`, `motion`, `thrust`; `danger` (12 bars, 36 s, 1,728,000 samples) |
+| `belt.strudel.js` (asteroid field, mining) | D minor with Eb | 96 bpm, five beats (3 + 2), bar = 3.125 s | 48 bars, 150 s, 7,200,000 samples | `pad`, `tones`, `motion`, `thrust`; `danger` (12 bars, 37.5 s, 1,800,000 samples) |
 | `map.strudel.js` | D minor | 60 bpm, bar = 4 s | 36 bars, 144 s, 6,912,000 samples | `pad`, `tones`, `motion`; `danger` (12 bars, 48 s, 2,304,000 samples) |
 
 Exported files are named after the piece and the stem: `open_flight_pad.ogg`, `map_tones.ogg`.
@@ -20,7 +22,7 @@ Exported files are named after the piece and the stem: `open_flight_pad.ogg`, `m
 - Drums are synthesized: a sine that drops a little in pitch, and filtered noise.
 - The loudness of a whole stem is its `.postgain(..)` at the end of the file.
 
-## How the game mixes `open-flight`
+## How the game mixes `open-flight`, `station` and `belt`
 
 All stems run in step; the game only changes their level. Gains in dB on top of the files as they
 are, a dash means silent:
@@ -33,8 +35,9 @@ are, a dash means silent:
 | danger | -6 | -9 | -9 | - | 0 |
 | danger during a burn | -6 | -9 | -9 | -9 | 0 |
 
-`danger` comes in within 0.25 s; every other change takes one bar (2.4 s). Danger is then about
-3.5 dB louder than normal flight.
+`danger` comes in within 0.25 s; every other change takes one bar of the piece (2.4 s, 3 s,
+3.125 s). Danger is then about 3 to 3.5 dB louder than normal flight. The normal mixes of the three
+pieces are equally loud (about -21 LUFS).
 
 ## Listen and change
 

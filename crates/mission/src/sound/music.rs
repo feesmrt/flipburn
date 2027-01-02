@@ -32,8 +32,9 @@ impl Piece {
     fn bar(self) -> f64 {
         match self {
             Self::Map => 4.0,
-            // Station and belt are still to be composed.
-            Self::OpenFlight | Self::Station | Self::Belt => 2.4,
+            Self::OpenFlight => 2.4,
+            Self::Station => 3.0,
+            Self::Belt => 3.125,
         }
     }
 }
