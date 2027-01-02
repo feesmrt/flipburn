@@ -57,4 +57,4 @@ and for a few seconds after a change. If something keeps them folded, it says so
 
 Unfolded arrays are not hit by rocks and do not collide with anything. In the
 [story](../learning/chapters.md#the-arrays-in-chapter-7) they stay folded
-until chapter 7, where your program runs them.
+until you solve chapter 7 or buy its program, which then runs them.

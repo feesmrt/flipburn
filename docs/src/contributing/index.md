@@ -22,14 +22,14 @@ cargo run --release -p game -- free     # the free flight
 
 The `bord` tests compile real player code and need
 `rustup target add wasm32-unknown-unknown`. The model tests in `mission` need the
-Git LFS files. In `lang`, `sim`, `mission` and `bord` the lint `missing_docs` is
+Git LFS files. In `lang`, `sound`, `sim`, `mission` and `bord` the lint `missing_docs` is
 on, so `clippy` with `-D warnings` fails on an undocumented public item.
 
 Test builds are optimised (`opt-level = 2`) because long orbits are integrated.
 
 ## Rules
 
-- New logic goes into `sim`, `mission` or `bord`, where it can be tested without
+- New logic goes into `sim`, `mission`, `bord` or `sound`, where it can be tested without
   Bevy. `game` only reads input and draws.
 - Compute in `f64`; convert to `f32` only for finished values.
 - **Never loosen a test limit to make a test pass.** Find the cause.

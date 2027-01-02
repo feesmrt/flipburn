@@ -5,14 +5,14 @@
 | Need | Why |
 |---|---|
 | Rust 1.95 or newer (install with [rustup](https://rustup.rs)) | builds the game |
-| Git LFS | the ship and station models are stored with it |
+| Git LFS | the ship and station models and the music are stored with it |
 | the `wasm32-unknown-unknown` target | for the story and the `bord` tests |
 
 The game is developed on macOS (Apple silicon). On Windows 11 it builds and draws
 correctly with Vulkan, which it chooses by itself; see
 [Known limits](known-limits.md#other) for DirectX 12. Linux is an intended target
 but has not been tested. There, Bevy usually
-needs some system packages; see Bevy's own setup instructions.
+needs some system packages (sound needs the ALSA headers); see Bevy's own setup instructions.
 
 ## Get the code
 
@@ -20,7 +20,7 @@ needs some system packages; see Bevy's own setup instructions.
 git lfs install                 # once per machine
 git clone https://github.com/feesmrt/flipburn.git
 cd flipburn
-git lfs pull                    # if the .glb files are only small text stubs
+git lfs pull                    # if the .glb and .ogg files are only small text stubs
 ```
 
 ## Play
@@ -104,7 +104,7 @@ existing files keep working.
 
 ## Running a built binary elsewhere
 
-The models and planet maps are not embedded in the program. Under `cargo` the
+The models, planet maps and music are not embedded in the program. Under `cargo` the
 game finds them by itself. If you copy the binary somewhere else, put the
 folder `crates/game/assets` next to it, or set `BEVY_ASSET_ROOT` to a folder
 that contains `assets`. Without the ship model the game prints a message and

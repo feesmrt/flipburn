@@ -22,6 +22,9 @@ Note that `git push`, even with `--dry-run`, uploads LFS files through the hook.
   (renamed, some downscaled or converted). The maps are based on NASA data,
   slightly oversaturated, and gaps without data are invented. The attribution
   must stay visible in the game (it is on the help page).
+- **Music:** own compositions, written in [Strudel](https://strudel.cc) with its
+  built-in synthesizers only. The sources are in `music/`, with a README on how to
+  change and export them; Strudel itself (AGPL-3.0) is not part of the repository.
 - **Font:** Fira Mono in `crates/game/fonts`, SIL Open Font License 1.1
   (`OFL.txt`).
 

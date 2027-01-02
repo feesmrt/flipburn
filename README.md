@@ -15,21 +15,26 @@ ship view and 3D map, one unbroken journey between Earth, Mars, Venus, Mercury,
 Jupiter and the large asteroids Ceres, Vesta, Pallas and Hygiea, with stations
 at the Earth, Mars, Ceres and Vesta, with the propellant on board, saves, German and English,
 and a learning mode with eight chapters in which you write the ship's systems in
-Rust. You can dock by hand and refuel at Harbor 1 around the
-Earth and at Depot 2, a fuel depot around Mars, with prograde marks, rings along
-the way in and a camera at the hatch. On long flights swarms of (invented)
+Rust. You can dock by hand and refuel at all four stations, with prograde marks, rings along
+the way in and a camera at the hatch. After the prologue you
+[trade](docs/src/guide/trade.md), [mine](docs/src/guide/mining.md) asteroid fields with
+guns and a tractor beam, meet [other ships](docs/src/guide/traffic.md), and write larger
+programs that [dock](docs/src/learning/docking-program.md),
+[trade](docs/src/learning/trade-captain.md) and [fly](docs/src/learning/own-autopilot.md)
+for you. On long flights swarms of (invented)
 asteroids cross your way: its guns defend the ship, on their own or by your
 hand ([Asteroid defence](docs/src/guide/defence.md)). A new journey from the menu
 starts with the choice of [four ships](docs/src/guide/ships.md), from the 30 m
 Swift to the 180 m Albatross. While the engine is off, folding
-[solar arrays](docs/src/guide/solar.md) supply the ship.
+[solar arrays](docs/src/guide/solar.md) supply the ship. You hear your own ship, muffled
+through its hull, and [music](docs/src/guide/sound.md) that follows the flight.
 Not there yet: collision with the rest of the station, an external interface, air
 drag and landing. See [Known limits](docs/src/known-limits.md).
 
 ## Requirements
 
 - Rust 1.95 or newer ([rustup](https://rustup.rs))
-- [Git LFS](https://git-lfs.com) for the ship and station models
+- [Git LFS](https://git-lfs.com) for the ship and station models and the music
 - for the learning mode: `rustup target add wasm32-unknown-unknown`
 
 Developed on macOS. On Windows 11 it builds and draws correctly with Vulkan (the
@@ -71,7 +76,7 @@ cargo run --release -p cli -- --g 0.3 --csv track.csv
 | `Shift`+`X` | thrust that the flight preview asks for |
 | `5` to `9` | point the nose (prograde, retrograde, target ...) |
 | `,` | near a station: prograde and retrograde against the orbit or the station |
-| `G` | [docking mode](docs/src/guide/docking.md) near Harbor 1 or Depot 2, [fine control](docs/src/guide/flying.md#fine-control) elsewhere |
+| `G` | [docking mode](docs/src/guide/docking.md) near a station, [fine control](docs/src/guide/flying.md#fine-control) elsewhere |
 | `1` (while docking or in fine control) | view out of the hatch on / off |
 | `8` (docking, after the prologue) | [your own docking program](docs/src/learning/docking-program.md) flies |
 | `8` (docked, after the prologue) | [trade goods and buy programs](docs/src/guide/trade.md) |
@@ -108,12 +113,17 @@ scanner, defence, solar arrays and tractor beam are projects in any order.
   [asteroid defence](docs/src/guide/defence.md),
   [solar arrays](docs/src/guide/solar.md),
   [mining](docs/src/guide/mining.md),
+  [trade and story](docs/src/guide/trade.md),
+  [other ships](docs/src/guide/traffic.md),
   [sound](docs/src/guide/sound.md),
   [menu and saves](docs/src/guide/menu-and-saves.md),
   [all keys](docs/src/guide/keys.md)
 - Learning mode: [chapters](docs/src/learning/chapters.md),
   [terminal](docs/src/learning/terminal.md),
-  [board computer](docs/src/learning/board-computer.md)
+  [board computer](docs/src/learning/board-computer.md),
+  your [docking program](docs/src/learning/docking-program.md),
+  [trade captain](docs/src/learning/trade-captain.md) and
+  [autopilot](docs/src/learning/own-autopilot.md)
 - Developers: [architecture](docs/src/architecture.md),
   [physics](docs/src/physics/README.md), [rendering](docs/src/rendering/README.md),
   [learning mode internals](docs/src/internals/learning-mode.md),

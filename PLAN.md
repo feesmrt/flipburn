@@ -50,7 +50,7 @@ Done when: a disturbed flight still arrives in the target orbit.
 - [x] Asteroid defence in the game: guns, rocks, tracers, marks, keys, setting,
       help and book (`docs/superpowers/specs/2026-12-31-defence-design.md`, stages
       A to C); real keyboard, mouse, feel and balance still to be judged
-- [ ] Asteroid defence, later: sound, swarms on the map
+- [ ] Asteroid defence, later: swarms on the large map
 
 ## Solar arrays and fleet (`docs/superpowers/specs/2026-12-31-solar-and-fleet-design.md`)
 - [x] Stage 1: folding arrays and short radiators in the Kestrel, sunlight and
@@ -120,7 +120,8 @@ The game teaches Rust: failed ship systems are restarted with your own code.
       with practice rocks; real keyboard, mouse and understandability still to
       be judged
 - [x] Chapter 7 "Solar arrays", see above
-- [ ] Then radio message (text) and chapter 8 sequence and orbit (states)
+- [x] Chapter 8 "Tractor beam", see mining below
+- [ ] Then radio message (text) and a chapter on sequence and orbit (states)
 - [x] Program code in English: names in player code (functions, fields, files)
       and in `bord`; existing player files converted, with a backup copy
 - [ ] Board computer with an LLM: first locally (e.g. Gemma), then also
@@ -155,7 +156,7 @@ The game teaches Rust: failed ship systems are restarted with your own code.
 - [ ] Crew strain from high thrust, waste heat and radiators
 - [ ] Sensors with light-travel time
 
-## Living system (branch `living-system`, order agreed with the user on 2026-12-31)
+## Living system (in `main`; order agreed with the user on 2026-12-31)
 The system failure is only the prologue (chapters 1 to 4, in the Kestrel); after it
 the same game goes on, with the player's programs still running. Each step gets its
 own design, is built and then tried by the user.
@@ -194,14 +195,20 @@ own design, is built and then tried by the user.
       (`learning/trade-captain.md`) and the own autopilot (`learning/own-autopilot.md`); feel,
       balance and understandability still to be judged
 
+After the steps, from playing:
+- [x] Switches at the right edge, `P` autopilot and `N` manual or coasting
+- [x] In a field, speed, marks and aids refer to the rock or piece chosen
+- [x] Fine control with the thrusters alone everywhere (`G`)
+- [x] List of destinations to click; the map opens on the own ship
+- [x] New look of the tractor beam
+- [x] A larger tank for the Swift (14 t)
+
+## Sound and music (`docs/superpowers/specs/2027-01-01-sound-design.md`)
+- [x] The own ship heard through its hull, silence outside (crate `sound`)
+- [x] Four pieces composed in Strudel (`music/`), their layers follow the flight
+- [ ] Balance after longer play; sound on Windows
+
 ## Backlog (user's ideas, for later)
-- **Own docking program (optional):** Write a program in Rust that docks the ship,
-  for those who no longer want to do it by hand. Never required: docking by hand
-  stays, and no chapter depends on it. A first step towards the own autopilot.
-- **Own autopilot without limits:** Write a complete program of any complexity
-  that, for example, flies to Mars alone, docks at a station, loads goods, flies
-  back to Earth, docks and unloads. Needs stations, docking, goods and programs
-  that remember things.
 - **Buying ships:** Swift, Heron and Albatross (and more) for money at stations. Money,
   cargo hold, programs and saves must be built so that the player can own several
   ships; nothing may assume the Kestrel.

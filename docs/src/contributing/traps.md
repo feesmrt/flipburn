@@ -57,9 +57,17 @@ Each of these has cost time before.
 - Picture runs load the autosave too: for comparable pictures and measurements,
   point `FLIPBURN_SAVES` at an empty folder each time.
 
+## Sound
+
+- Runs without a window leave out Bevy's `AudioPlugin`; only that keeps the sound
+  device closed. `FLIPBURN_SOUND_FILE` records instead.
+- Whatever puts another voyage in place must call `sound::Ears::forget`, or old
+  events ring again.
+- Nothing on the sound thread may wait, allocate or decode, see [Sound](../internals/sound.md).
+
 ## Repository
 
-- The ship model is in Git LFS: even `git push --dry-run` uploads files through
+- Models and music are in Git LFS: even `git push --dry-run` uploads files through
   the hook.
 - Do not share a `target` directory between working copies; the main one then
   built with stale parts.

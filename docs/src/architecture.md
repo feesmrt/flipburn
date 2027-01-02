@@ -6,16 +6,17 @@ about any game engine, so it can be tested quickly.
 | Crate | Content | Depends on |
 |---|---|---|
 | `crates/lang` | chosen language and two-language texts (`t!`, `Text`) | nothing |
-| `crates/sound` | the sounds of the own ship, made from numbers ([sound](internals/sound.md)) | nothing |
+| `crates/sound` | the sounds of the own ship, made from numbers, and the mixing of the music ([sound](internals/sound.md)) | nothing |
 | `crates/sim` | physics: ephemerides, gravity, integrators, engine, attitude, autopilot, impact, station orbit, loose rock and hull shapes | nothing |
-| `crates/mission` | flights, the running journey, asteroid defence and its effects, map mathematics, HUD and help texts, layout, saves of the flight, numbers for the rendering | `lang`, `sim`, `sound`, `serde_json` |
-| `crates/bord` | the learning mode: compile and run player code, tasks and chapters, editor, board computer, saved games | `lang`, `mission`, `sim`, `wasmi`, `serde_json` |
+| `crates/mission` | flights, the running journey, asteroid defence and its effects, mining, trade, story, other ships, docking, trade captain, own autopilot, map mathematics, HUD and help texts, layout, saves of the flight, what is to be heard, numbers for the rendering | `lang`, `sim`, `sound`, `serde_json` |
+| `crates/bord` | the learning mode: compile and run player code, tasks and chapters, programs that remember, editor, board computer, saved games | `lang`, `mission`, `sim`, `wasmi`, `serde_json` |
 | `crates/cli` | console demo Earth to Mars | `lang`, `mission`, `sim` |
 | `crates/game` | the Bevy game: input and drawing | all of the above except `cli`, `bevy` 0.19 |
 
 ```text
-              lang        sim
-                \        /
+              lang   sim   sound
+                 \    |    /
+                  \   |   /
                  mission ------- cli
                 /       \
              bord        \
@@ -25,8 +26,8 @@ about any game engine, so it can be tested quickly.
 
 Two rules keep it that way:
 
-- New logic belongs in `sim`, `mission` or `bord`. `game` only reads input,
-  calls them and draws.
+- New logic belongs in `sim`, `mission` or `bord` (sounds in `sound`). `game` only
+  reads input, calls them, draws and passes sound on.
 - Everything is computed in `f64` (SI units). Only finished values are converted
   to `f32` for the graphics card.
 
@@ -52,6 +53,7 @@ rocks::feed      defence events    -> mission::defence::effects
 drawing          camera, ship, planets, station, map, HUD, markers,
                  rocks and their marks (guns.rs and arrays.rs run on
                  their own in Update)
+sound::listen    what is to be heard of the Voyage -> sound thread (PostUpdate)
 ```
 
 While the pause menu or the help is open, the systems that fly or listen for
@@ -93,6 +95,7 @@ tick ([Asteroid defence](physics/defence.md)). See
 ## Background work
 
 Planning a flight runs in its own thread (`mission::planner`), as do compiling
-player code (`bord`), rendering the sky and preparing model textures. The
+player code (`bord`), decoding the music, rendering the sky and preparing model
+textures. The
 picture keeps running; only while replanning the current flight does simulation
 time stand still.

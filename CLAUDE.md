@@ -7,19 +7,20 @@ Language: the project is in English (code, all names including in player code,
 comments, documentation, commit messages). Conversation with the user stays in
 German. The game itself is in German and English: every new game text in both.
 Every module and every public item is documented (`missing_docs` is on in `lang`,
-`sim`, `mission` and `bord`; clippy fails on it).
+`sound`, `sim`, `mission` and `bord`; clippy fails on it).
 
 Structure and keys are in `README.md` and the book `docs/src` (mdBook, keep it up
 to date with every change), the next steps in `PLAN.md`.
 
 ## Commands
 
-- `cargo test -p lang -p sim -p mission -p cli -p bord` (about 1 minute, no Bevy;
+- `cargo test -p lang -p sound -p sim -p mission -p cli -p bord` (about 1 minute, no Bevy;
   `bord` needs `rustup target add wasm32-unknown-unknown`)
 - `cargo test -p game`
 - `cargo clippy --workspace --all-targets -- -D warnings`
 - `cargo fmt`
-- `cargo run --release -p game` (the story), free flight with `-- free`
+- `cargo run --release -p game` (the story), free flight with `-- free`,
+  everything unlocked with `-- test [harbor|depot|ceres|vesta]` (own folder `testspiel/`)
 - `mdbook build docs`
 
 ## Way of working
@@ -41,6 +42,9 @@ to date with every change), the next steps in `PLAN.md`.
   panels) without an engine, tested. `bord`: board computer of the learning mode
   without an engine (player code with rustc to WebAssembly, editor, chapters and
   tasks). `game`: thin Bevy layer (0.19.1), only input and drawing.
+- `sound`: synthesizer of the ship's sounds and mixer of the music, no dependencies.
+  `mission::sound` decides what is heard (music levels in one table in
+  `mission::sound::music`); `game` decodes (`music.rs`) and passes it on (`sound.rs`).
 - New logic belongs in `sim`, `mission` or `bord`, so it is testable without Bevy.
 - Everything stays `f64` up to the graphics; only finished values become `f32`.
 
@@ -99,7 +103,7 @@ to date with every change), the next steps in `PLAN.md`.
   it), otherwise up close it costs up to 39 ms.
 - Not the same `target` for several working copies: the main directory then built
   with stale parts.
-- The ship model is in Git LFS: even `git push --dry-run` uploads real files
+- Models and music are in Git LFS: even `git push --dry-run` uploads real files
   through the hook.
 - `crates/mission/tests/data/saves-before-legs.json` holds saves of the version
   before further legs: never regenerate it, it shows that old saves still load.
@@ -134,6 +138,13 @@ to date with every change), the next steps in `PLAN.md`.
   despawns the ship: a system that takes them as `Res` needs `run_if(resource_exists)`, and new
   large images or models of the ship view must be freed and rebuilt in `saving::memory`.
 - `footprint` counts freed buffers for 20 to 30 s after loading.
+- Runs without a window (`FLIPBURN_SCREENSHOT`, `FLIPBURN_MEASURE`, `FLIPBURN_PLAY`) leave out
+  `AudioPlugin`, which alone keeps the sound device closed; `FLIPBURN_SOUND_FILE` records instead.
+- Whatever swaps the voyage must call `sound::Ears::forget`, otherwise old events ring again.
+- Nothing on the sound thread may wait, allocate or decode.
+- Hints are saved by their index in `HINTS` (`mission/src/save.rs`), stations by the order of
+  `Site::ALL`: add new ones only at the end.
+- `stale_jobs.rs` works around a Bevy error (#25595); a test reminds of it at a Bevy update.
 
 ## State
 
@@ -157,7 +168,7 @@ to date with every change), the next steps in `PLAN.md`.
   `tools/ship/surface.py`: checked on screenshots.
 - Orbit and crash (impact in `sim::impact`, key 4, explosion) and HUD with course
   lens: recomputed against Kepler, tested successfully by the user on the Mac.
-- Learning mode "System Failure" (branch `rust-prototyp`): board terminal and
+- Learning mode "System Failure": board terminal and
   chapters 1 to 4 (emergency power, manual control, attitude control, engine),
   tests green, checked on screenshots. Real keyboard, mouse and how
   understandable the tasks are still to be judged. Design of all six chapters:
@@ -284,7 +295,8 @@ to date with every change), the next steps in `PLAN.md`.
 - Asteroid belt (spec `docs/superpowers/specs/2026-12-31-belt-design.md`): Ceres, Vesta, Pallas,
   Hygiea are bodies (two-body ellipses, epoch 2038; errors in book `physics/ephemerides.md`); their
   pull ends where it is tiny (`sim::ephemeris::reach`, by state alone). Stations Ceres Port and
-  Vesta Post use `depot2.glb`; all six are destinations. The belt on the map (`mission::belt`) is
+  Vesta Post have models of their own (`ceres.glb`, `vesta.glb`); all six are destinations. The four
+  have real shapes (`sim::shape`), drawn and hit alike. The belt on the map (`mission::belt`) is
   only a picture. `mission::around` leads a plan round planets and asteroids (`Plan::tilt`); the Sun
   stays a refusal. Tests green; real mouse, keyboard, looks in motion still to be judged.
 - Mining (`sim::mining`, `mission::mining`, `game/src/mining.rs`, chapter 8 `bord`
@@ -313,15 +325,30 @@ to date with every change), the next steps in `PLAN.md`.
   `internals/player-programs.md`): the player's docking program (`8` while docking, Projects view
   with several files in `programme/docking`), state in the save; tests green, checked on
   screenshots and scripted runs; real keyboard, mouse, understandability still to be judged.
-  Trade captain and own autopilot still to come.
 - Trade captain (`mission::captain`, `bord::captain`, `bord::project` shared with the docking
   program, `mission::docking::pilot`, book `learning/trade-captain.md`): the player's program runs a
   route with goals (`Shift`+`H`), built-in approach round the station, bought docking program; tests
   green, checked on screenshots and scripted runs; real keyboard, mouse, balance and
   understandability still to be judged. It is asked on a tick grid; `captain/api.rs`, `glue.rs` and
   `encode` change together.
+- Own autopilot (`mission::autopilot`, book `learning/own-autopilot.md`): the player's program flies
+  from station to station; tests green; real keyboard, mouse and understandability still to be judged.
+- Modes (`mission::modes`, `game/src/switches.rs`): `P` is always the autopilot, `N` manual or
+  coasting, switches at the right edge. The line with the projects goes after 12 s.
+- Aids in a field (`sim::aim`, `mission::mining::mark`): a click or `Tab` chooses a rock or piece,
+  then speed, marks and aids refer to it. Fine control (`Voyage::fine`, `G` beyond 5 km from a
+  station): thrusters alone, everywhere. List of destinations (`mission::picker`,
+  `game/src/picker.rs`); the map opens on the own ship. Tractor beam with its own look
+  (`game/src/beam.rs`, `mission::mining::look`). Tests green, checked on screenshots; feel still to
+  be judged.
+- Sound and music (spec `docs/superpowers/specs/2027-01-01-sound-design.md`, book
+  `internals/sound.md`): the own ship muffled through the hull, silence outside; four pieces with
+  layers that follow the flight, composed in Strudel (`music/`, built-in synthesizers only; Strudel
+  is AGPL and stays out of the repository); settings under Settings > Sound. Tests green, demos
+  approved by the user's ear; balance in play and Windows still to be judged.
 - Documentation: book in `docs/src`, English throughout.
 - Later: first-person view in the cockpit that switches to the ship view
   (`CameraMode::Cockpit` is prepared).
-- Known gaps: no air drag, no landing, the autopilot does not avoid the Sun,
+- Known gaps: no air drag, no landing, no collision with the rest of a
+  station, the autopilot does not avoid the Sun,
   replanning does not check fuel, orbit data only to 2050.
