@@ -12,6 +12,7 @@ test-ship = ["sim/test-ship"]
 base64 = "0.22"
 lang = { path = "../lang" }
 sim = { path = "../sim" }
+sound = { path = "../sound" }
 # `float_roundtrip`: saves must come back bit for bit.
 serde_json = { version = "1", features = ["float_roundtrip"] }
 

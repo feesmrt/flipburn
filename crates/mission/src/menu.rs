@@ -29,6 +29,8 @@ pub enum Page {
     Load,
     /// The settings.
     Settings,
+    /// The settings of the sound, reached from [`Page::Settings`].
+    Sound,
     /// Confirmation before overwriting a slot.
     Overwrite(u8),
     /// Confirmation before loading a slot.
@@ -204,6 +206,21 @@ fn place_row(context: &Context, number: u8, action: Option<Action>) -> Vec<Item>
     vec![maybe(label, action), maybe(text::DELETE.get(), delete)]
 }
 
+/// One row per setting: its value and the buttons back and forth.
+fn setting_rows(entries: &[Entry], settings: &Settings) -> Vec<Vec<Item>> {
+    entries
+        .iter()
+        .map(|&e| {
+            let label = format!("{}: {}", e.label(), settings.value(e));
+            vec![
+                item(label, Action::Step(e, true)),
+                item("<", Action::Step(e, false)),
+                item(">", Action::Step(e, true)),
+            ]
+        })
+        .collect()
+}
+
 /// Yes or cancel; the second is preselected.
 fn confirm(yes: &str, action: Action) -> Vec<Vec<Item>> {
     vec![vec![item(yes, action)], vec![item(text::CANCEL.get(), Action::Back)]]
@@ -372,19 +389,17 @@ impl Menu {
                 (text::TITLE_LOAD.get(), String::new(), rows)
             }
             Page::Settings => {
-                let mut rows: Vec<Vec<Item>> = Entry::ALL
-                    .into_iter()
-                    .map(|e| {
-                        let label = format!("{}: {}", e.label(), context.settings.value(e));
-                        vec![
-                            item(label, Action::Step(e, true)),
-                            item("<", Action::Step(e, false)),
-                            item(">", Action::Step(e, true)),
-                        ]
-                    })
-                    .collect();
-                rows.push(back());
+                let mut rows = setting_rows(&Entry::ALL, context.settings);
+                // Beside "Back", so that the long page gets no longer.
+                let mut last = back();
+                last.push(item(text::SOUND.get(), Action::Open(Page::Sound)));
+                rows.push(last);
                 (text::TITLE_SETTINGS.get(), String::new(), rows)
+            }
+            Page::Sound => {
+                let mut rows = setting_rows(&Entry::SOUND, context.settings);
+                rows.push(back());
+                (text::TITLE_SOUND.get(), String::new(), rows)
             }
             Page::Overwrite(n) => {
                 let body = format!("{}\n{}", text::ask_overwrite(n), describe(context.places, n));

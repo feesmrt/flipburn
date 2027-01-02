@@ -14,6 +14,7 @@ use std::{
 const UI_SCALE: (u16, u16, u16) = (80, 140, 10);
 const CODE_SCALE: (u16, u16, u16) = (80, 160, 10);
 const MOUSE: (u16, u16, u16) = (50, 200, 25);
+const VOLUME: (u16, u16, u16) = (0, 100, 10);
 /// Samples per pixel; 1 = off.
 const SAMPLES: [u8; 3] = [1, 2, 4];
 
@@ -59,6 +60,47 @@ impl Effects {
     }
 }
 
+/// What is heard while the window is not in front.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Background {
+    /// Everything, as in front.
+    On,
+    /// Only the alarms.
+    #[default]
+    Alarms,
+    /// Nothing.
+    Off,
+}
+
+impl Background {
+    /// In the order the menu steps through them.
+    pub const ALL: [Self; 3] = [Self::On, Self::Alarms, Self::Off];
+
+    /// The name in the settings file.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::On => "on",
+            Self::Alarms => "alarms",
+            Self::Off => "off",
+        }
+    }
+
+    /// The setting of a code.
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|b| b.code() == code)
+    }
+
+    /// The name in the current language.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::On => text::ON,
+            Self::Alarms => text::ALARMS_ONLY,
+            Self::Off => text::OFF,
+        }
+        .get()
+    }
+}
+
 /// The settings as chosen by the player.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
@@ -90,6 +132,14 @@ pub struct Settings {
     pub asteroids: Frequency,
     /// The ship chosen last; the next start flies it.
     pub ship: ShipId,
+    /// Volume of everything in percent, 0 to 100.
+    pub sound_total: u16,
+    /// Volume of the sounds of the ship in percent, 0 to 100.
+    pub sound_effects: u16,
+    /// Volume of the music in percent, 0 to 100.
+    pub sound_music: u16,
+    /// What is heard while the window is not in front.
+    pub sound_background: Background,
 }
 
 /// Looks like having no settings.
@@ -110,6 +160,10 @@ impl Default for Settings {
             saving_map: true,
             asteroids: Frequency::Rare,
             ship: ShipId::Kestrel,
+            sound_total: 80,
+            sound_effects: 100,
+            sound_music: 70,
+            sound_background: Background::Alarms,
         }
     }
 }
@@ -141,10 +195,22 @@ pub enum Entry {
     SavingMap,
     /// [`Settings::asteroids`].
     Asteroids,
+    /// [`Settings::sound_total`], on the page for sound.
+    SoundTotal,
+    /// [`Settings::sound_effects`], on the page for sound.
+    SoundEffects,
+    /// [`Settings::sound_music`], on the page for sound.
+    SoundMusic,
+    /// [`Settings::sound_background`], on the page for sound.
+    SoundBackground,
 }
 
 impl Entry {
-    /// In the order of the menu.
+    /// The lines of the page for sound, in the order of the menu.
+    pub const SOUND: [Self; 4] =
+        [Self::SoundTotal, Self::SoundEffects, Self::SoundMusic, Self::SoundBackground];
+
+    /// The lines of the settings in the order of the menu.
     pub const ALL: [Self; 12] = [
         Self::Language,
         Self::Fullscreen,
@@ -175,6 +241,10 @@ impl Entry {
             Self::Performance => text::PERFORMANCE.get(),
             Self::SavingMap => text::SAVING_MAP.get(),
             Self::Asteroids => text::ASTEROIDS.get(),
+            Self::SoundTotal => text::SOUND_TOTAL.get(),
+            Self::SoundEffects => text::SOUND_EFFECTS.get(),
+            Self::SoundMusic => text::SOUND_MUSIC.get(),
+            Self::SoundBackground => text::SOUND_BACKGROUND.get(),
         }
     }
 }
@@ -207,6 +277,10 @@ impl Settings {
             Entry::Performance => switch(self.performance),
             Entry::SavingMap => switch(self.saving_map),
             Entry::Asteroids => self.asteroids.label().into(),
+            Entry::SoundTotal => percent(self.sound_total),
+            Entry::SoundEffects => percent(self.sound_effects),
+            Entry::SoundMusic => percent(self.sound_music),
+            Entry::SoundBackground => self.sound_background.label().into(),
         }
     }
 
@@ -242,6 +316,17 @@ impl Settings {
                 let at = all.iter().position(|&f| f == self.asteroids).unwrap_or(0);
                 let shift = if forward { 1 } else { all.len() - 1 };
                 self.asteroids = all[(at + shift) % all.len()];
+            }
+            Entry::SoundTotal => self.sound_total = stepped(self.sound_total, forward, VOLUME),
+            Entry::SoundEffects => {
+                self.sound_effects = stepped(self.sound_effects, forward, VOLUME);
+            }
+            Entry::SoundMusic => self.sound_music = stepped(self.sound_music, forward, VOLUME),
+            Entry::SoundBackground => {
+                let all = Background::ALL;
+                let at = all.iter().position(|&b| b == self.sound_background).unwrap_or(0);
+                let shift = if forward { 1 } else { all.len() - 1 };
+                self.sound_background = all[(at + shift) % all.len()];
             }
         }
     }
@@ -279,6 +364,13 @@ impl Settings {
                 .and_then(Frequency::from_code)
                 .unwrap_or(default.asteroids),
             ship: json["ship"].as_str().and_then(ShipId::from_code).unwrap_or(default.ship),
+            sound_total: percent("sound_total", default.sound_total, VOLUME),
+            sound_effects: percent("sound_effects", default.sound_effects, VOLUME),
+            sound_music: percent("sound_music", default.sound_music, VOLUME),
+            sound_background: json["sound_background"]
+                .as_str()
+                .and_then(Background::from_code)
+                .unwrap_or(default.sound_background),
         }
     }
 
@@ -299,6 +391,10 @@ impl Settings {
             "saving_map": self.saving_map,
             "asteroids": self.asteroids.code(),
             "ship": self.ship.code(),
+            "sound_total": self.sound_total,
+            "sound_effects": self.sound_effects,
+            "sound_music": self.sound_music,
+            "sound_background": self.sound_background.code(),
         });
         // A link stays a link.
         let target = fs::canonicalize(path).unwrap_or_else(|_| path.into());
@@ -357,6 +453,10 @@ mod tests {
             saving_map: false,
             asteroids: Frequency::Often,
             ship: ShipId::Heron,
+            sound_total: 30,
+            sound_effects: 0,
+            sound_music: 40,
+            sound_background: Background::Off,
         };
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path), settings);
@@ -392,6 +492,30 @@ mod tests {
         assert_eq!(loaded.asteroids, Frequency::Rare);
         assert_eq!(loaded.ship, ShipId::Kestrel);
         assert_eq!(loaded.effects, Effects::High);
+        assert_eq!((loaded.sound_total, loaded.sound_effects), (80, 100));
+        assert_eq!(loaded.sound_music, 70);
+        assert_eq!(loaded.sound_background, Background::Alarms);
+    }
+
+    #[test]
+    fn the_volumes_go_from_nothing_to_full_in_tens() {
+        let mut s = Settings::default();
+        let seen: Vec<String> = Entry::SOUND.iter().map(|&e| s.value(e)).collect();
+        assert_eq!(seen, ["80 %", "100 %", "70 %", "nur Alarme"]);
+        s.step(Entry::SoundTotal, false);
+        assert_eq!(s.sound_total, 70);
+        (0..20).for_each(|_| s.step(Entry::SoundEffects, false));
+        assert_eq!(s.sound_effects, 0);
+        (0..20).for_each(|_| s.step(Entry::SoundEffects, true));
+        assert_eq!(s.sound_effects, 100);
+        (0..20).for_each(|_| s.step(Entry::SoundMusic, false));
+        assert_eq!(s.sound_music, 0);
+        s.step(Entry::SoundBackground, true);
+        assert_eq!(s.sound_background, Background::Off);
+        s.step(Entry::SoundBackground, true);
+        assert_eq!(s.sound_background, Background::On);
+        s.step(Entry::SoundBackground, false);
+        assert_eq!(s.sound_background, Background::Off);
     }
 
     #[test]

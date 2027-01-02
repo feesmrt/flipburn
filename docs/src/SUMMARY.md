@@ -20,6 +20,7 @@
 - [The map](guide/map.md)
 - [Other ships](guide/traffic.md)
 - [Planning a flight](guide/planning.md)
+- [Sound](guide/sound.md)
 - [Menu, saves and settings](guide/menu-and-saves.md)
 - [All keys](guide/keys.md)
 
@@ -55,6 +56,7 @@
   - [Add a task or a chapter](internals/add-a-chapter.md)
   - [Programs that remember](internals/player-programs.md)
 - [Add a ship](internals/add-a-ship.md)
+- [Sound](internals/sound.md)
 - [Models and textures](models.md)
 - [Contributing](contributing/index.md)
   - [Screenshots and scripted runs](contributing/screenshots.md)

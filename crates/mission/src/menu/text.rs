@@ -112,6 +112,20 @@ pub const ASTEROIDS: Text = Text::new("Asteroiden", "Asteroids");
 pub const SAVING_MAP: Text = Text::new("Sparsame Karte", "Saving map");
 /// Setting: performance panel.
 pub const PERFORMANCE: Text = Text::new("Leistungsanzeige", "Performance display");
+/// Button to the page for sound.
+pub const SOUND: Text = Text::new("Ton …", "Sound …");
+/// Title of the page for sound.
+pub const TITLE_SOUND: Text = Text::new("TON", "SOUND");
+/// Setting: volume of everything.
+pub const SOUND_TOTAL: Text = Text::new("Gesamtlautstärke", "Total volume");
+/// Setting: volume of the sounds of the ship.
+pub const SOUND_EFFECTS: Text = Text::new("Geräusche", "Sound effects");
+/// Setting: volume of the music.
+pub const SOUND_MUSIC: Text = Text::new("Musik", "Music");
+/// Setting: what is heard while the window is not in front.
+pub const SOUND_BACKGROUND: Text = Text::new("Im Hintergrund", "In background");
+/// Value of that setting: nothing but the alarms.
+pub const ALARMS_ONLY: Text = Text::new("nur Alarme", "alarms only");
 /// Value of a switch that is on.
 pub const ON: Text = Text::new("an", "on");
 /// Value of a switch that is off.

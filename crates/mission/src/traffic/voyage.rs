@@ -181,6 +181,12 @@ impl Voyage {
         holds.drain(..excess);
     }
 
+    /// Which ship has greeted with which line and how long it still shows, also while a story
+    /// message hides it: for the chime of the radio.
+    pub(crate) fn last_greeting(&self) -> Option<(usize, usize, f64)> {
+        self.traffic.greeting.map(|g| (g.ship, g.line, g.left))
+    }
+
     /// The greeting on the radio, unless a message of the story is there to be read.
     pub fn greeting(&self) -> Option<Greeting> {
         self.traffic.greeting.filter(|_| self.story_message().is_none())

@@ -196,7 +196,7 @@ fn open_game(ship: ShipId, site: Option<Site>) -> Option<Voyage> {
 }
 
 /// Lets the bought docking program bring the ship in.
-fn dock(mut voyage: Voyage) -> Option<Voyage> {
+pub(crate) fn dock(mut voyage: Voyage) -> Option<Voyage> {
     voyage.toggle_docking();
     voyage.toggle_program();
     for _ in 0..4000 {

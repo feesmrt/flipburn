@@ -143,6 +143,9 @@ with `FLIPBURN_LOAD`.
 Always point the three folder variables somewhere else, so that a run never
 touches your own files.
 
+Such a run never opens the sound device. `FLIPBURN_SOUND_FILE=<file.wav>`
+writes what would have been heard into a file, as long as the run took.
+
 Steps are separated by `;`:
 
 | Step | Effect |

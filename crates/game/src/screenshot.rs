@@ -59,7 +59,7 @@
 //! - `FLIPBURN_NEBULA=<n>[,share]`: the ship inside the invented cloud number n (from 1, see
 //!   `mission::space::nebula`), that share of its radius (0.3) off its middle.
 //! - `FLIPBURN_PERF=1`: with the performance display (F3).
-//! - `FLIPBURN_MENU=main|save|load|settings|restart|ships`: with that page of the pause
+//! - `FLIPBURN_MENU=main|save|load|settings|sound|restart|ships`: with that page of the pause
 //!   menu open. Saves and settings come from `FLIPBURN_SAVES` and `FLIPBURN_SETTINGS`,
 //!   see `menu`.
 //! - `FLIPBURN_THRUSTERS=x,y,z,rx,ry,rz`: thruster command for push and turn in the body frame,

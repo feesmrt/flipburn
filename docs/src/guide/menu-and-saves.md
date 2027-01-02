@@ -69,6 +69,7 @@ Settings apply at once and are stored in `einstellungen.json`.
 | Performance display | on / off |
 | Saving map | on (default) / off: [the map saves processor and memory](map.md#it-saves-your-computer) |
 | Asteroids | off, rare (default), often: [swarms](defence.md) on the way; in the story only once the defence program is solved |
+| Sound … | the button beside **Back**: total volume, sound effects, music and what is heard [in the background](sound.md#settings) |
 
 In a small window, the HUD grows only as far as everything still fits.
 

@@ -18,7 +18,7 @@
 //! - `FLIPBURN_SETTINGS=<file>`: instead of `einstellungen.json`.
 //!
 //! Only for pictures (`FLIPBURN_SCREENSHOT`):
-//! `FLIPBURN_MENU=main|save|load|settings|restart|ships`, `FLIPBURN_HELP=<tab number>`.
+//! `FLIPBURN_MENU=main|save|load|settings|sound|restart|ships`, `FLIPBURN_HELP=<tab number>`.
 
 mod draw;
 mod help;
@@ -752,6 +752,7 @@ fn open_for_picture(mut menu: ResMut<Menu>) {
         "save" => Some(Page::Save),
         "load" => Some(Page::Load),
         "settings" => Some(Page::Settings),
+        "sound" => Some(Page::Sound),
         "restart" => Some(Page::Restart),
         "ships" => Some(Page::Ships),
         // Needs a save docked in the free game (`FLIPBURN_LOAD`).

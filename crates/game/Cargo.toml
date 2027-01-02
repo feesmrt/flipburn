@@ -19,11 +19,18 @@ bevy = { version = "0.19.1", default-features = false, features = [
     "jpeg",
     # The system clipboard, for the board terminal.
     "system_clipboard",
+    # Sound output only: the game makes its samples itself, so no decoders.
+    "bevy_audio",
 ] }
 bord = { path = "../bord" }
+# The Ogg Vorbis music; as rodio would use, without its audio source.
+lewton = "0.10"
 mission = { path = "../mission" }
+sound = { path = "../sound" }
 lang = { path = "../lang" }
 sim = { path = "../sim" }
 
 [dev-dependencies]
+# For the sample rate conversion of the sound source, without a device; as `bevy_audio` takes it.
+rodio = { version = "0.22", default-features = false, features = ["playback"] }
 serde_json = "1"

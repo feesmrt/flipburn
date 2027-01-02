@@ -408,6 +408,17 @@ impl Voyage {
         self.beam = program;
     }
 
+    /// How hard the tractor beam pulls the piece it holds, -1 (push) to 1; `None` if it holds
+    /// none.
+    pub fn beam_pull(&self) -> Option<f64> {
+        let grab = match (&self.mining.trial, &self.mining.active) {
+            (Some(trial), _) => &trial.grab,
+            (None, Some(active)) => &active.grab,
+            _ => return None,
+        };
+        grab.lock.map(|_| grab.pull)
+    }
+
     /// Whether the beam is switched on.
     pub fn beam_on(&self) -> bool {
         !self.mining.off

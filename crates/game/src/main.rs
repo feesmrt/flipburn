@@ -10,6 +10,8 @@
 //!
 //! `main` builds the voyage and the initial look, then registers:
 //!
+//! - [`sound`] listens in `PostUpdate`, after everything that flies the ship or answers input.
+//!   Runs without a window leave out Bevy's `AudioPlugin`.
 //! - `Startup`: the `setup` of `map`, `ship_view`, `planets`, `blast`, `ui`, `instruments`,
 //!   `dock_panel` and `perf` (not chained). `menu` and `outage` add their own setups.
 //! - `PostStartup`: `scenario::setup` then `screenshot::setup` (developer pictures only).
@@ -52,6 +54,7 @@ mod keymap;
 mod map;
 mod menu;
 mod mining;
+mod music;
 mod outage;
 mod perf;
 mod picker;
@@ -66,6 +69,7 @@ mod scenario;
 mod screenshot;
 mod ship_model;
 mod ship_view;
+mod sound;
 mod space;
 mod stale_jobs;
 mod station;
@@ -78,6 +82,7 @@ mod warp;
 
 use bevy::{
     app::ScheduleRunnerPlugin,
+    audio::AudioPlugin,
     light::cluster::GlobalClusterSettings,
     prelude::*,
     winit::{WinitPlugin, WinitSettings},
@@ -249,7 +254,8 @@ fn main() {
         ..default()
     });
     if without_window() {
-        app.add_plugins(plugins.disable::<WinitPlugin>());
+        // Nor the sound device: nobody expects to hear anything from such a run.
+        app.add_plugins(plugins.disable::<WinitPlugin>().disable::<AudioPlugin>());
         // A measurement runs as fast as it can.
         let measuring = std::env::var_os("FLIPBURN_MEASURE").is_some();
         let frame = if measuring { Duration::ZERO } else { Duration::from_secs_f64(1.0 / 60.0) };
@@ -284,7 +290,7 @@ fn main() {
         defence_hud::DefenceHudPlugin,
     ));
     app.add_plugins((mining::MiningPlugin, beam::BeamPlugin));
-    app.add_plugins(traffic::TrafficPlugin);
+    app.add_plugins((traffic::TrafficPlugin, sound::SoundPlugin));
     app.insert_resource(ClearColor(Color::BLACK))
         .insert_resource(Initial(voyage.pending))
         .insert_resource(Game(Mutex::new(voyage)))

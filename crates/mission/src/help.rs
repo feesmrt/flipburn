@@ -593,7 +593,10 @@ impl Sheet {
         self.step(
             &mut c,
             &[I::Escape],
-            t!("Das Menü: speichern, laden, Einstellungen.", "The menu: save, load, settings."),
+            t!(
+                "Das Menü: speichern, laden, Einstellungen (auch der Ton).",
+                "The menu: save, load, settings (sound too)."
+            ),
         );
     }
 

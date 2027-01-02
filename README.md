@@ -108,6 +108,7 @@ scanner, defence, solar arrays and tractor beam are projects in any order.
   [asteroid defence](docs/src/guide/defence.md),
   [solar arrays](docs/src/guide/solar.md),
   [mining](docs/src/guide/mining.md),
+  [sound](docs/src/guide/sound.md),
   [menu and saves](docs/src/guide/menu-and-saves.md),
   [all keys](docs/src/guide/keys.md)
 - Learning mode: [chapters](docs/src/learning/chapters.md),
@@ -124,7 +125,7 @@ To read it as a website, install [mdBook](https://rust-lang.github.io/mdBook/)
 ## Development
 
 ```sh
-cargo test -p lang -p sim -p mission -p cli -p bord   # without Bevy
+cargo test -p lang -p sim -p mission -p cli -p bord -p sound   # without Bevy
 cargo test -p game
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt
@@ -138,6 +139,7 @@ and English. Next steps are in [`PLAN.md`](PLAN.md).
 - Planet maps: [Solar System Scope](https://www.solarsystemscope.com/textures/),
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), edited; details in
   [`crates/game/assets/planets/LIZENZ.md`](crates/game/assets/planets/LIZENZ.md)
+- Music: own compositions, written in Strudel (sources in `music/`)
 - Font: Fira Mono, SIL Open Font License 1.1
   ([`crates/game/fonts/OFL.txt`](crates/game/fonts/OFL.txt))
 - Planet orbits: JPL approximate elements; body rotation: IAU working group

@@ -12,7 +12,7 @@ The repository's `CLAUDE.md` holds the working rules for AI assistants, and
 ## Commands
 
 ```sh
-cargo test -p lang -p sim -p mission -p cli -p bord   # no Bevy build, about a minute
+cargo test -p lang -p sim -p mission -p cli -p bord -p sound   # no Bevy build, about a minute
 cargo test -p game                                    # input, menu, terminal tests
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt

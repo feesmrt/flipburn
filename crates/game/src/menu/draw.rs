@@ -262,6 +262,7 @@ mod tests {
             Page::Save,
             Page::Load,
             Page::Settings,
+            Page::Sound,
             Page::Delete(1),
             Page::Restart,
             Page::QuitFailed,

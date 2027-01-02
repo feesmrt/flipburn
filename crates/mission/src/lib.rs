@@ -6,7 +6,8 @@
 //! their nodes; [`defence`] holds off loose rock; [`leg`] flies on from there; [`docking`] holds the rules for the way into a port. After the prologue
 //! [`trade`] keeps money, goods and programs, and [`story`] tells what happened. [`map`],
 //! [`scene`], [`layout`] and [`hud`] turn that into things to draw; [`menu`], [`help`],
-//! [`settings`] and [`save`] are what surrounds it.
+//! [`settings`] and [`save`] are what surrounds it. [`sound`] tells what is to be heard of the
+//! voyage.
 //!
 //! Quantities are SI and `f64` unless stated otherwise. Positions come from `sim` and are
 //! heliocentric in the ecliptic frame J2000 ("ecliptic frame": x towards the vernal equinox, z
@@ -61,6 +62,7 @@ pub mod settings;
 pub mod shipyard;
 pub mod sky;
 pub mod sky_map;
+pub mod sound;
 pub mod space;
 pub mod station;
 pub mod story;

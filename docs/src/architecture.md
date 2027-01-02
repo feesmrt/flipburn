@@ -6,8 +6,9 @@ about any game engine, so it can be tested quickly.
 | Crate | Content | Depends on |
 |---|---|---|
 | `crates/lang` | chosen language and two-language texts (`t!`, `Text`) | nothing |
+| `crates/sound` | the sounds of the own ship, made from numbers ([sound](internals/sound.md)) | nothing |
 | `crates/sim` | physics: ephemerides, gravity, integrators, engine, attitude, autopilot, impact, station orbit, loose rock and hull shapes | nothing |
-| `crates/mission` | flights, the running journey, asteroid defence and its effects, map mathematics, HUD and help texts, layout, saves of the flight, numbers for the rendering | `lang`, `sim`, `serde_json` |
+| `crates/mission` | flights, the running journey, asteroid defence and its effects, map mathematics, HUD and help texts, layout, saves of the flight, numbers for the rendering | `lang`, `sim`, `sound`, `serde_json` |
 | `crates/bord` | the learning mode: compile and run player code, tasks and chapters, editor, board computer, saved games | `lang`, `mission`, `sim`, `wasmi`, `serde_json` |
 | `crates/cli` | console demo Earth to Mars | `lang`, `mission`, `sim` |
 | `crates/game` | the Bevy game: input and drawing | all of the above except `cli`, `bevy` 0.19 |
