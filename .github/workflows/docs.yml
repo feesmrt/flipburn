@@ -5,8 +5,7 @@ name: Docs
 
 on:
   push:
-    # rust-prototyp can go once it is merged into main.
-    branches: [main, rust-prototyp]
+    branches: [main]
     paths:
       - docs/book.toml
       - docs/src/**
